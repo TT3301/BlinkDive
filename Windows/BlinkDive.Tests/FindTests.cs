@@ -6,6 +6,22 @@ namespace BlinkDive.Tests;
 public class FindTests
 {
     [Theory]
+    [InlineData("Stop icon", "Stop icon", "Visual", "ListItem")]
+    [InlineData("Downloads tab", "Downloads", "OCR", "Text")]
+    public void DescribedFindKeepsHintsInsideRowsAndStaticText(string query, string name, string role, string container)
+    {
+        var find = Command.Parse("Find " + query);
+        var word = new Target(name, new Rect(40, 50, 90, 20), role);
+        var parent = new Target(container == "Text" ? name : "Recording", new Rect(10, 40, 180, 40), container);
+        var controls = new List<Target> { parent };
+        FrontWindow.AddWords(find, controls, [word]);
+        Assert.Equal(word, Review.First(find, controls));
+        controls = [parent];
+        FrontWindow.AddWords(Command.Parse("Click " + query), controls, [word]);
+        Assert.Equal(parent, Assert.Single(controls));
+    }
+
+    [Theory]
     [InlineData("the Downloads tab", "Downloads", "TabItem")]
     [InlineData("Account link", "Account", "Hyperlink")]
     [InlineData("Preview button", "Preview", "Button")]
