@@ -39,6 +39,7 @@ public struct Planner: Sendable {
         guard !name.isEmpty, name.rangeOfCharacter(from: .controlCharacters) == nil,
               apiKey.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil
         else { throw WorkflowError.endpoint }
+        if api == .jev && apiKey.isEmpty { throw WorkflowError.endpoint }
         let url = try api.url(endpoint: endpoint, model: name)
         self.model = name
         self.api = api
@@ -111,7 +112,7 @@ public struct Planner: Sendable {
                 prompt = total(counts?.prompt_tokens)
                 completion = total(counts?.completion_tokens)
                 cache = counts?.prompt_tokens_details?.cached_tokens
-            case .responses:
+            case .responses, .jev:
                 prompt = total(counts?.input_tokens)
                 completion = total(counts?.output_tokens)
                 cache = counts?.input_tokens_details?.cached_tokens
@@ -182,7 +183,7 @@ public struct Planner: Sendable {
         guard !TargetEvidence.requiresPrivateInput(goal) else { throw WorkflowError.privateInput }
         let instruction: String
         let candidates: [Label]
-        switch mode {
+        switch api == .jev ? .target : mode {
         case .target:
             candidates = labels.filter(Self.selectable)
             guard !candidates.isEmpty else { throw WorkflowError.missing }
@@ -232,12 +233,13 @@ public struct Planner: Sendable {
     }
 
     public enum AnswerError: LocalizedError {
-        case question, response
+        case question, response, selectionOnly
 
         public var errorDescription: String? {
             switch self {
             case .question: return "Ask a question in 500 characters or fewer."
             case .response: return "I couldn't read the model's answer. Please try again."
+            case .selectionOnly: return "Jev selects one visible control. Use Task or switch models to ask questions."
             }
         }
     }
@@ -247,6 +249,7 @@ public struct Planner: Sendable {
     }
 
     private func questionPrompt(_ question: String, previous: Exchange?) throws -> Prompt {
+        guard api != .jev else { throw AnswerError.selectionOnly }
         struct Input: Encodable {
             let question: String
             let previous: Exchange?
@@ -305,7 +308,9 @@ public struct Planner: Sendable {
 
     static func decode(_ data: Data, labels: [Label], api: ModelAPI = .chat,
                        mode: Mode = .workflow, goal: String = "") throws -> Decision {
-        let content = try api.reply(data)
+        let mode: Mode = api == .jev ? .target : mode
+        let candidates = api == .jev ? labels.filter(selectable).map(\.text) : []
+        let content = try api.reply(data, candidates: candidates)
         guard let value = try? JSONSerialization.jsonObject(with: content, options: .fragmentsAllowed)
         else { throw WorkflowError.invalid }
         var reply: [String: Any]

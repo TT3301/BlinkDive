@@ -5,7 +5,7 @@ import FoundationNetworking
 
 /// Wire formats are independent of model names and hosting providers.
 public enum ModelAPI: String, CaseIterable, Sendable {
-    case chat, responses, messages, gemini, ollama, adapter
+    case chat, responses, messages, gemini, ollama, jev, adapter
 
     public var title: String {
         switch self {
@@ -14,6 +14,7 @@ public enum ModelAPI: String, CaseIterable, Sendable {
         case .messages: return "Anthropic Messages"
         case .gemini: return "Gemini generateContent"
         case .ollama: return "Ollama Chat"
+        case .jev: return "TypeSafe Jev (one control)"
         case .adapter: return "Custom JSON adapter"
         }
     }
@@ -25,12 +26,14 @@ public enum ModelAPI: String, CaseIterable, Sendable {
         case .messages: return "https://api.anthropic.com/v1/messages"
         case .gemini: return "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         case .ollama: return "http://127.0.0.1:11434/api/chat"
+        case .jev: return "https://api.typesafe.ai/v1/systemone"
         case .adapter: return "http://127.0.0.1:8080/plan"
         }
     }
 
     func url(endpoint: String, model: String) throws -> URL {
         var address = endpoint
+        if self == .jev && endpoint != defaultEndpoint { throw WorkflowError.endpoint }
         if self == .gemini {
             guard endpoint.hasSuffix("/{model}:generateContent"),
                   model.range(of: #"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$"#, options: .regularExpression) != nil
@@ -77,6 +80,8 @@ public enum ModelAPI: String, CaseIterable, Sendable {
             body = ["systemInstruction": ["parts": [["text": instruction]]],
                     "contents": [["role": "user", "parts": [["text": input]]]],
                     "generationConfig": ["responseMimeType": "application/json"]]
+        case .jev:
+            body = try JevChoice.body(model: model, input: input)
         case .adapter:
             body = ["model": model, "instructions": instruction,
                     "observation": try JSONSerialization.jsonObject(with: Data(input.utf8))]
@@ -85,7 +90,7 @@ public enum ModelAPI: String, CaseIterable, Sendable {
         return request
     }
 
-    func reply(_ data: Data) throws -> Data {
+    func reply(_ data: Data, candidates: [String] = []) throws -> Data {
         typealias Object = [String: Any]
         guard let envelope = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
         else { throw WorkflowError.invalid }
@@ -130,6 +135,8 @@ public enum ModelAPI: String, CaseIterable, Sendable {
                 throw WorkflowError.invalid
             }
             text = (json["message"] as? Object)?["content"] as? String
+        case .jev:
+            return try JevChoice.reply(data, candidates: candidates)
         case .adapter:
             return data
         }
