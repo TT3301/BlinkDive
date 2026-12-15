@@ -1,0 +1,623 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		04839A7A103990EA9EEAB132 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2FB73F230FC48585E02AC42 /* QRScannerView.swift */; };
+		0675BE8F0D75E493AF9686E1 /* BlinkDiveMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 712ADE3447AF50F5EA3D9B22 /* BlinkDiveMobileCore */; };
+		0BC606A0130CF6E199258DCC /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59CA57EBE743EACE4AD70FE6 /* SettingsView.swift */; };
+		1A8185727E4043142FF96047 /* BlinkDiveLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90A051C719AD213D94DE6B8F /* BlinkDiveLiveActivity.swift */; };
+		25E8B2F18E253C367C84701E /* BlinkDiveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0216FEBACD8C27629B8D562 /* BlinkDiveApp.swift */; };
+		26A78955B265118A085A8E72 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 178EA88DBCFB40E212F65369 /* RootView.swift */; };
+		30EEAA25EC807D6B09496B7C /* DesktopRemoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B359F79A6FB37CA6725BB44 /* DesktopRemoteView.swift */; };
+		531A221737C8F3D4E01DC38B /* BlinkDiveWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F31A654633C841BC0D7789 /* BlinkDiveWidgetsBundle.swift */; };
+		6C8C3F843641BE96E397BF45 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6483A9917BC146336AAC7726 /* KeychainStore.swift */; };
+		6D7BB2B23188D5C830843E43 /* BlinkDiveWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 38977F5F16AF3E69F3AF2774 /* BlinkDiveWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		7FD1E4DBF78C586EF12A993F /* BrowserWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C98C278927CE4871CDC40A7 /* BrowserWebView.swift */; };
+		944E99C78EC7787B3D401E06 /* TalkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BED581A77CEE2353CB62C22 /* TalkView.swift */; };
+		AA27DAEA0B21C4C43282DC28 /* BlinkDiveMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = C736C33CA1771F712F6D596A /* BlinkDiveMobileCore */; };
+		AD7D1E1EF871AE58F6DA99F3 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */; };
+		AAAAAAAAAAAAAAAAAAAAAA01 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */; };
+		B71E6040551CD6C60D5EA1A1 /* BlinkDiveIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F4A9BF9544C422DB24D32F /* BlinkDiveIntents.swift */; };
+		BB588C6893C7DF0FFA883D26 /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB70C4F367ED4437EAB8AA91 /* LiveActivityManager.swift */; };
+		E1D600A81E4964D935278514 /* SpeechController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4730A6204AAE1EFAE20011E3 /* SpeechController.swift */; };
+		ECE64997050F67E5D02A2F94 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0D153F1033653D461F01C26B /* Assets.xcassets */; };
+		FB7731ED96534399AE94EB90 /* BrowserControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E315712ED0BB37074DAA4B5C /* BrowserControlView.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB011 /* StopTaskIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB012 /* StopTaskIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB021 /* TaskSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB020 /* TaskSetup.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB031 /* Renewal.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB030 /* Renewal.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB041 /* VoiceHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB040 /* VoiceHome.swift */; };
+		BB1800000000000000000000 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = BB1700000000000000000000 /* Localizable.xcstrings */; };
+		BB1800000000000000000001 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = BB1700000000000000000001 /* InfoPlist.xcstrings */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D0D48AF3462D0BE294546F33 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1D0C4DB064FBDDFCE8AC563B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A8AAD2F371154E158BB49363;
+			remoteInfo = BlinkDiveWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		04285306A594E9D5C76C548A /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				6D7BB2B23188D5C830843E43 /* BlinkDiveWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0D153F1033653D461F01C26B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		178EA88DBCFB40E212F65369 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		2B359F79A6FB37CA6725BB44 /* DesktopRemoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopRemoteView.swift; sourceTree = "<group>"; };
+		38977F5F16AF3E69F3AF2774 /* BlinkDiveWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BlinkDiveWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		38F4A9BF9544C422DB24D32F /* BlinkDiveIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlinkDiveIntents.swift; sourceTree = "<group>"; };
+		4730A6204AAE1EFAE20011E3 /* SpeechController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechController.swift; sourceTree = "<group>"; };
+		59CA57EBE743EACE4AD70FE6 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		6483A9917BC146336AAC7726 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		651EB1BB9B5BA4FFA3274710 /* iOS */ = {isa = PBXFileReference; lastKnownFileType = folder; name = iOS; path = .; sourceTree = SOURCE_ROOT; };
+		6C98C278927CE4871CDC40A7 /* BrowserWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserWebView.swift; sourceTree = "<group>"; };
+		79A3C9486D9174300414F04D /* BlinkDive.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BlinkDive.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		90A051C719AD213D94DE6B8F /* BlinkDiveLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlinkDiveLiveActivity.swift; sourceTree = "<group>"; };
+		9BED581A77CEE2353CB62C22 /* TalkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalkView.swift; sourceTree = "<group>"; };
+		A0216FEBACD8C27629B8D562 /* BlinkDiveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlinkDiveApp.swift; sourceTree = "<group>"; };
+		AB70C4F367ED4437EAB8AA91 /* LiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityManager.swift; sourceTree = "<group>"; };
+		C3F31A654633C841BC0D7789 /* BlinkDiveWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlinkDiveWidgetsBundle.swift; sourceTree = "<group>"; };
+		E2FB73F230FC48585E02AC42 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
+		E315712ED0BB37074DAA4B5C /* BrowserControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserControlView.swift; sourceTree = "<group>"; };
+		FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
+		BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/StopTaskIntent.swift; sourceTree = "<group>"; };
+		BBBBBBBBBBBBBBBBBBBBB020 /* TaskSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/TaskSetup.swift; sourceTree = "<group>"; };
+		BBBBBBBBBBBBBBBBBBBBB030 /* Renewal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/Renewal.swift; sourceTree = "<group>"; };
+		BBBBBBBBBBBBBBBBBBBBB040 /* VoiceHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/VoiceHome.swift; sourceTree = "<group>"; };
+		BB1700000000000000000000 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = App/Localizable.xcstrings; sourceTree = "<group>"; };
+		BB1700000000000000000001 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = App/InfoPlist.xcstrings; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		88C76F5EB7915585AF8A1E6E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0675BE8F0D75E493AF9686E1 /* BlinkDiveMobileCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C681AC54F5E1AD6016DDB890 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA27DAEA0B21C4C43282DC28 /* BlinkDiveMobileCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4EC16EE22BF1C022CC73F975 /* Widgets */ = {
+			isa = PBXGroup;
+			children = (
+				90A051C719AD213D94DE6B8F /* BlinkDiveLiveActivity.swift */,
+				C3F31A654633C841BC0D7789 /* BlinkDiveWidgetsBundle.swift */,
+			);
+			path = Widgets;
+			sourceTree = "<group>";
+		};
+		5711BA611CF60E3887780667 = {
+			isa = PBXGroup;
+			children = (
+				BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */,
+				BBBBBBBBBBBBBBBBBBBBB020 /* TaskSetup.swift */,
+				BBBBBBBBBBBBBBBBBBBBB030 /* Renewal.swift */,
+				BBBBBBBBBBBBBBBBBBBBB040 /* VoiceHome.swift */,
+				BB1700000000000000000000 /* Localizable.xcstrings */,
+				BB1700000000000000000001 /* InfoPlist.xcstrings */,
+				8803F3A44951558677968A30 /* App */,
+				FF2EC8FA38F26DC0EA086C25 /* Packages */,
+				4EC16EE22BF1C022CC73F975 /* Widgets */,
+				B820267824A1D3D661830D7D /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		80BD3C00B33EB05111AFF956 /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				38F4A9BF9544C422DB24D32F /* BlinkDiveIntents.swift */,
+			);
+			path = Intents;
+			sourceTree = "<group>";
+		};
+		8803F3A44951558677968A30 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */,
+				AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */,
+				0D153F1033653D461F01C26B /* Assets.xcassets */,
+				A0216FEBACD8C27629B8D562 /* BlinkDiveApp.swift */,
+				6C98C278927CE4871CDC40A7 /* BrowserWebView.swift */,
+				6483A9917BC146336AAC7726 /* KeychainStore.swift */,
+				AB70C4F367ED4437EAB8AA91 /* LiveActivityManager.swift */,
+				E2FB73F230FC48585E02AC42 /* QRScannerView.swift */,
+				4730A6204AAE1EFAE20011E3 /* SpeechController.swift */,
+				80BD3C00B33EB05111AFF956 /* Intents */,
+				E0E51BEFE864DE2E84846718 /* Views */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		B820267824A1D3D661830D7D /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				79A3C9486D9174300414F04D /* BlinkDive.app */,
+				38977F5F16AF3E69F3AF2774 /* BlinkDiveWidgets.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		E0E51BEFE864DE2E84846718 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				E315712ED0BB37074DAA4B5C /* BrowserControlView.swift */,
+				2B359F79A6FB37CA6725BB44 /* DesktopRemoteView.swift */,
+				178EA88DBCFB40E212F65369 /* RootView.swift */,
+				59CA57EBE743EACE4AD70FE6 /* SettingsView.swift */,
+				9BED581A77CEE2353CB62C22 /* TalkView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		FF2EC8FA38F26DC0EA086C25 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				651EB1BB9B5BA4FFA3274710 /* iOS */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		07299025F3B61788957FD744 /* BlinkDiveiOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1054717C3B2A8A7CCB60505 /* Build configuration list for PBXNativeTarget "BlinkDiveiOS" */;
+			buildPhases = (
+				DF4E5DB47F9E5E28B4AF203A /* Sources */,
+				536B009B0201F04C0125FD1D /* Resources */,
+				C681AC54F5E1AD6016DDB890 /* Frameworks */,
+				04285306A594E9D5C76C548A /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FBDE1D40BA0AB11C4EB63E08 /* PBXTargetDependency */,
+			);
+			name = BlinkDiveiOS;
+			packageProductDependencies = (
+				C736C33CA1771F712F6D596A /* BlinkDiveMobileCore */,
+			);
+			productName = BlinkDiveiOS;
+			productReference = 79A3C9486D9174300414F04D /* BlinkDive.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A8AAD2F371154E158BB49363 /* BlinkDiveWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A2C49E0DA61BBFDB3F5209A0 /* Build configuration list for PBXNativeTarget "BlinkDiveWidgets" */;
+			buildPhases = (
+				EE915163B51D518194015C3B /* Sources */,
+				88C76F5EB7915585AF8A1E6E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BlinkDiveWidgets;
+			packageProductDependencies = (
+				712ADE3447AF50F5EA3D9B22 /* BlinkDiveMobileCore */,
+			);
+			productName = BlinkDiveWidgets;
+			productReference = 38977F5F16AF3E69F3AF2774 /* BlinkDiveWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		1D0C4DB064FBDDFCE8AC563B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					07299025F3B61788957FD744 = {
+						ProvisioningStyle = Automatic;
+					};
+					A8AAD2F371154E158BB49363 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 59B1DF08CD9389A0C1D40777 /* Build configuration list for PBXProject "BlinkDive" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+				"zh-Hans",
+				"zh-Hant",
+			);
+			mainGroup = 5711BA611CF60E3887780667;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B64184CEB631ECFCE297D878 /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B820267824A1D3D661830D7D /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				07299025F3B61788957FD744 /* BlinkDiveiOS */,
+				A8AAD2F371154E158BB49363 /* BlinkDiveWidgets */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		536B009B0201F04C0125FD1D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BB1800000000000000000000 /* Localizable.xcstrings in Resources */,
+				BB1800000000000000000001 /* InfoPlist.xcstrings in Resources */,
+				ECE64997050F67E5D02A2F94 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		45148D283823FBA14642CA63 /* Copy Swift Objective-C Interface Header */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(DERIVED_SOURCES_DIR)/$(SWIFT_OBJC_INTERFACE_HEADER_NAME)",
+			);
+			name = "Copy Swift Objective-C Interface Header";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/include/$(PRODUCT_MODULE_NAME)/$(SWIFT_OBJC_INTERFACE_HEADER_NAME)",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "ditto \"${SCRIPT_INPUT_FILE_0}\" \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		DF4E5DB47F9E5E28B4AF203A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BBBBBBBBBBBBBBBBBBBBB011 /* StopTaskIntent.swift in Sources */,
+				BBBBBBBBBBBBBBBBBBBBB021 /* TaskSetup.swift in Sources */,
+				BBBBBBBBBBBBBBBBBBBBB031 /* Renewal.swift in Sources */,
+				BBBBBBBBBBBBBBBBBBBBB041 /* VoiceHome.swift in Sources */,
+				AD7D1E1EF871AE58F6DA99F3 /* AppState.swift in Sources */,
+				AAAAAAAAAAAAAAAAAAAAAA01 /* Welcome.swift in Sources */,
+				25E8B2F18E253C367C84701E /* BlinkDiveApp.swift in Sources */,
+				B71E6040551CD6C60D5EA1A1 /* BlinkDiveIntents.swift in Sources */,
+				FB7731ED96534399AE94EB90 /* BrowserControlView.swift in Sources */,
+				7FD1E4DBF78C586EF12A993F /* BrowserWebView.swift in Sources */,
+				30EEAA25EC807D6B09496B7C /* DesktopRemoteView.swift in Sources */,
+				6C8C3F843641BE96E397BF45 /* KeychainStore.swift in Sources */,
+				BB588C6893C7DF0FFA883D26 /* LiveActivityManager.swift in Sources */,
+				04839A7A103990EA9EEAB132 /* QRScannerView.swift in Sources */,
+				26A78955B265118A085A8E72 /* RootView.swift in Sources */,
+				0BC606A0130CF6E199258DCC /* SettingsView.swift in Sources */,
+				E1D600A81E4964D935278514 /* SpeechController.swift in Sources */,
+				944E99C78EC7787B3D401E06 /* TalkView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EE915163B51D518194015C3B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BBBBBBBBBBBBBBBBBBBBB012 /* StopTaskIntent.swift in Sources */,
+				1A8185727E4043142FF96047 /* BlinkDiveLiveActivity.swift in Sources */,
+				531A221737C8F3D4E01DC38B /* BlinkDiveWidgetsBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		FBDE1D40BA0AB11C4EB63E08 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A8AAD2F371154E158BB49363 /* BlinkDiveWidgets */;
+			targetProxy = D0D48AF3462D0BE294546F33 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		7C15DD6623110872C85C6022 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios;
+				PRODUCT_NAME = BlinkDive;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		8206602B2AD9E2147DA61881 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		99C5BF88BD8AE2BD44B8B05F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios.widgets;
+				PRODUCT_NAME = BlinkDiveWidgets;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		9D5113E3A20CB2865CCA441A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios;
+				PRODUCT_NAME = BlinkDive;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		9FBCAD5E4E355605BF7BF606 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios.widgets;
+				PRODUCT_NAME = BlinkDiveWidgets;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		CF9FD76759AE8F9CFCAEADD6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		59B1DF08CD9389A0C1D40777 /* Build configuration list for PBXProject "BlinkDive" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CF9FD76759AE8F9CFCAEADD6 /* Debug */,
+				8206602B2AD9E2147DA61881 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A1054717C3B2A8A7CCB60505 /* Build configuration list for PBXNativeTarget "BlinkDiveiOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9D5113E3A20CB2865CCA441A /* Debug */,
+				7C15DD6623110872C85C6022 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A2C49E0DA61BBFDB3F5209A0 /* Build configuration list for PBXNativeTarget "BlinkDiveWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9FBCAD5E4E355605BF7BF606 /* Debug */,
+				99C5BF88BD8AE2BD44B8B05F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B64184CEB631ECFCE297D878 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		712ADE3447AF50F5EA3D9B22 /* BlinkDiveMobileCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BlinkDiveMobileCore;
+		};
+		C736C33CA1771F712F6D596A /* BlinkDiveMobileCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BlinkDiveMobileCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 1D0C4DB064FBDDFCE8AC563B /* Project object */;
+}

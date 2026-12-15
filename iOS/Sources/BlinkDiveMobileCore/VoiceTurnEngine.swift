@@ -1,0 +1,244 @@
+import Foundation
+
+public enum VoicePhase: String, Codable, Equatable, Sendable {
+    case idle
+    case listening
+    case thinking
+    case speaking
+    case reviewing
+    case running
+    case waitingPC
+}
+
+public struct ChatMessage: Identifiable, Equatable, Sendable {
+    public enum Role: String, Codable, Sendable {
+        case user
+        case assistant
+        case system
+    }
+
+    public let id: UUID
+    public let role: Role
+    public let text: String
+    public let timestamp: Date
+    public let modeBadge: String?
+
+    public init(
+        id: UUID = UUID(),
+        role: Role,
+        text: String,
+        timestamp: Date = Date(),
+        modeBadge: String? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.timestamp = timestamp
+        self.modeBadge = modeBadge
+    }
+}
+
+/// Deterministic state machine for interruptible continuous voice conversations.
+/// Supports instant barge-in (interrupting TTS or an in-flight model call),
+/// automatic turn-taking when `continuousListening` is enabled, and generation
+/// tokens to drop stale results from cancelled turns.
+public struct VoiceTurnEngine: Sendable {
+    public private(set) var phase: VoicePhase = .idle {
+        didSet {
+            if phase == .idle { isVoiceTurn = false }
+        }
+    }
+    public private(set) var isVoiceTurn = false
+    public private(set) var continuousListening: Bool
+    public private(set) var liveTranscript: String = ""
+    public private(set) var previousExchange: PairingExchange?
+    public private(set) var activeGeneration: UInt64 = 0
+    public private(set) var messages: [ChatMessage] = []
+
+    public enum Action: Equatable, Sendable {
+        case startListening
+        case stopListening
+        case stopSpeaking
+        case cancelInFlightRequest
+        case submitPrompt(text: String, previous: PairingExchange?, generation: UInt64)
+        case speak(text: String, generation: UInt64)
+    }
+
+    public init(continuousListening: Bool = true) {
+        self.continuousListening = continuousListening
+    }
+
+    public mutating func setContinuousListening(_ enabled: Bool) {
+        continuousListening = enabled
+    }
+
+    public mutating func clearConversation() -> [Action] {
+        let actions = stopAll()
+        previousExchange = nil
+        messages.removeAll()
+        liveTranscript = ""
+        return actions
+    }
+
+    /// Starts listening or interrupts current speech/thinking immediately (barge-in).
+    public mutating func startOrInterrupt() -> [Action] {
+        isVoiceTurn = true
+        var actions: [Action] = []
+        switch phase {
+        case .speaking:
+            activeGeneration &+= 1
+            actions.append(.stopSpeaking)
+            phase = .listening
+            liveTranscript = ""
+            actions.append(.startListening)
+        case .thinking:
+            activeGeneration &+= 1
+            actions.append(.cancelInFlightRequest)
+            phase = .listening
+            liveTranscript = ""
+            actions.append(.startListening)
+        case .listening:
+            // Already listening; treat tap as finishing utterance if we have transcript, otherwise stop.
+            if !liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return finishUtterance(liveTranscript)
+            } else {
+                phase = .idle
+                actions.append(.stopListening)
+            }
+        case .idle, .reviewing, .running, .waitingPC:
+            activeGeneration &+= 1
+            phase = .listening
+            liveTranscript = ""
+            actions.append(.startListening)
+        }
+        return actions
+    }
+
+    /// Barge-in triggered while TTS is speaking (e.g., user starts speaking or taps mic).
+    public mutating func bargeIn() -> [Action] {
+        guard phase == .speaking || phase == .thinking else {
+            return startOrInterrupt()
+        }
+        return startOrInterrupt()
+    }
+
+    /// Stops all voice activity immediately and returns to idle.
+    public mutating func stopAll() -> [Action] {
+        activeGeneration &+= 1
+        var actions: [Action] = []
+        switch phase {
+        case .listening:
+            actions.append(.stopListening)
+        case .thinking:
+            actions.append(.cancelInFlightRequest)
+        case .speaking:
+            actions.append(.stopSpeaking)
+        case .idle, .reviewing, .running, .waitingPC:
+            break
+        }
+        phase = .idle
+        liveTranscript = ""
+        return actions
+    }
+
+    public mutating func updatePartialTranscript(_ text: String) {
+        guard phase == .listening else { return }
+        liveTranscript = text
+    }
+
+    public mutating func submitTyped(_ text: String, modeBadge: String? = nil) -> [Action] {
+        isVoiceTurn = false
+        return finishUtterance(text, modeBadge: modeBadge)
+    }
+
+    /// Finalizes a spoken or typed user utterance and dispatches it to the assistant backend.
+    public mutating func finishUtterance(_ rawText: String, modeBadge: String? = nil) -> [Action] {
+        let input = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = PhoneAction.editableRequest(input, spoken: isVoiceTurn)
+        var actions: [Action] = []
+        if phase == .listening {
+            actions.append(.stopListening)
+        } else if phase == .speaking {
+            actions.append(.stopSpeaking)
+        } else if phase == .thinking {
+            actions.append(.cancelInFlightRequest)
+        }
+        liveTranscript = ""
+        guard !trimmed.isEmpty else {
+            phase = .idle
+            return actions
+        }
+
+        activeGeneration &+= 1
+        let gen = activeGeneration
+        phase = .thinking
+        messages.append(ChatMessage(role: .user, text: trimmed, modeBadge: modeBadge))
+        actions.append(.submitPrompt(text: trimmed, previous: previousExchange, generation: gen))
+        return actions
+    }
+
+    /// Hand off to an explicit review button without carrying local requests into model history.
+    public mutating func awaitLocalReview() {
+        phase = .idle
+        liveTranscript = ""
+    }
+
+    /// Called when the assistant backend returns an answer. Drops stale responses if interrupted.
+    public mutating func receiveAnswer(
+        _ answer: String,
+        forQuestion question: String,
+        generation: UInt64,
+        speakReplies: Bool,
+        modeBadge: String? = nil
+    ) -> [Action] {
+        guard generation == activeGeneration, phase == .thinking else {
+            return []
+        }
+        let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            phase = .idle
+            return []
+        }
+        previousExchange = PairingExchange(question: question, answer: trimmed)
+        messages.append(ChatMessage(role: .assistant, text: trimmed, modeBadge: modeBadge))
+
+        if speakReplies {
+            phase = .speaking
+            return [.speak(text: trimmed, generation: generation)]
+        } else if continuousListening && isVoiceTurn {
+            phase = .listening
+            liveTranscript = ""
+            return [.startListening]
+        } else {
+            phase = .idle
+            return []
+        }
+    }
+
+    /// Called when TTS finishes speaking naturally (not interrupted).
+    public mutating func didFinishSpeaking(generation: UInt64) -> [Action] {
+        guard generation == activeGeneration, phase == .speaking else {
+            return []
+        }
+        if continuousListening && isVoiceTurn {
+            phase = .listening
+            liveTranscript = ""
+            return [.startListening]
+        } else {
+            phase = .idle
+            return []
+        }
+    }
+
+    /// Called when the backend fails. Records a system error message and returns to idle.
+    public mutating func receiveError(_ message: String, generation: UInt64) {
+        guard generation == activeGeneration else { return }
+        phase = .idle
+        liveTranscript = ""
+        messages.append(ChatMessage(role: .system, text: message))
+    }
+
+    public mutating func setExternalPhase(_ newPhase: VoicePhase) {
+        phase = newPhase
+    }
+}

@@ -1,0 +1,355 @@
+@preconcurrency import AVFoundation
+import BlinkDiveMobileCore
+import Speech
+import UIKit
+import os
+
+@MainActor
+final class SpeechController: NSObject, ObservableObject {
+    @Published private(set) var normalizedAudioLevel: CGFloat = 0
+    @Published private(set) var preparation: String?
+    var onPartialTranscript: ((String) -> Void)?
+    var onFinalUtterance: ((String) -> Void)?
+    var onSpokenStop: (() -> Void)?
+    var onFinishedSpeaking: ((UInt64) -> Void)?
+    var onFailure: ((String) -> Void)?
+    var onListening: (() -> Void)?
+
+    private lazy var audioEngine = AVAudioEngine()
+    private lazy var synthesizer: AVSpeechSynthesizer = {
+        let voice = AVSpeechSynthesizer()
+        voice.delegate = self
+        return voice
+    }()
+    private var audioSessionActive = false
+    private var spokenTurn: (utterance: AVSpeechUtterance, generation: UInt64)?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var listeningTask: Task<Void, Never>?
+    private var finishStream: (() -> Void)?
+    private var speechTurn = SpokenRequest()
+    private var silenceTask: Task<Void, Never>?
+    private var latestCommandText = ""
+    private var sessionID = UUID()
+    private var hasTap = false
+    private var locale = Locale.current
+    // Keep a single audio route for a hands-free task. No samples go to the
+    // recognizer while the assistant thinks or speaks.
+    private typealias Consumer = (AVAudioPCMBuffer) -> Void
+    private let receiver = OSAllocatedUnfairLock<Consumer?>(uncheckedState: nil)
+    var hasActiveInput: Bool { hasTap && audioEngine.isRunning }
+    var onInterruption: (() -> Void)?
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(interrupted),
+            name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(interrupted),
+            name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(routeChanged),
+            name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    @objc nonisolated private func routeChanged(_ notice: Notification) {
+        let reason = notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+        if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { interrupted() }
+    }
+
+    @objc nonisolated private func interrupted() {
+        Task { @MainActor [weak self] in
+            guard let self, self.audioSessionActive else { return }
+            self.onInterruption?()
+        }
+    }
+
+    func startListening(locale: Locale) {
+        stopSpeaking()
+        stopListening(keepingInput: hasActiveInput)
+        self.locale = locale
+        speechTurn = SpokenRequest()
+        preparation = "Preparing microphone…"
+        let id = sessionID
+        listeningTask = Task {
+            guard await AVAudioApplication.requestRecordPermission() else {
+                fail("Allow microphone access in Settings to use voice.", id: id)
+                return
+            }
+            guard id == sessionID else { return }
+            do {
+                if #available(iOS 26.0, *), SpeechTranscriber.isAvailable,
+                   let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+                    try Task.checkCancellation()
+                    do {
+                        try await transcribe(locale: supported, id: id)
+                        return
+                    } catch {
+                        // Only fall back before capturing. Never submit a partial turn on failure.
+                        guard id == sessionID else { return }
+                        if preparation == nil || UIApplication.shared.applicationState != .active { throw error }
+                        finishStream?()
+                        finishStream = nil
+                    }
+                }
+                try Task.checkCancellation()
+                try await startDictation(locale: locale, id: id)
+            } catch {
+                fail(error.localizedDescription, id: id)
+            }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func transcribe(locale: Locale, id: UUID) async throws {
+        let module = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+        if let install = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+            try Task.checkCancellation()
+            preparation = "Downloading Apple speech model…"
+            try await install.downloadAndInstall()
+        }
+        try Task.checkCancellation()
+        preparation = "Preparing voice…"
+        let input = try microphoneFormat()
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module], considering: input),
+              let converter = AVAudioConverter(from: input, to: format) else {
+            throw VoiceError.unsupported
+        }
+        try Task.checkCancellation()
+        let analyzer = SpeechAnalyzer(modules: [module])
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(64))
+        finishStream = {
+            continuation.finish()
+            Task { await analyzer.cancelAndFinishNow() }
+        }
+        try await analyzer.start(inputSequence: stream)
+        try Task.checkCancellation()
+        try capture(format: input, id: id) { buffer in
+            let frames = ceil(Double(buffer.frameLength) * format.sampleRate / input.sampleRate)
+            guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else {
+                return false
+            }
+            var supplied = false
+            var error: NSError?
+            let status = converter.convert(to: output, error: &error) { _, status in
+                if supplied {
+                    status.pointee = .noDataNow
+                    return nil
+                }
+                supplied = true
+                status.pointee = .haveData
+                return buffer
+            }
+            guard status != .error else { return false }
+            if output.frameLength > 0 {
+                if case .dropped = continuation.yield(AnalyzerInput(buffer: output)) { return false }
+            }
+            return true
+        }
+        var finalized = ""
+        for try await result in module.results {
+            guard sessionID == id else { return }
+            let transcript = finalized + String(result.text.characters)
+            if result.isFinal { finalized = transcript }
+            handleTranscript(transcript, isFinal: false)
+        }
+        fail("Voice input ended. Tap the microphone to try again.", id: id)
+    }
+
+    private func startDictation(locale: Locale, id: UUID) async throws {
+        guard let recognizer = SFSpeechRecognizer(locale: locale),
+              recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
+            throw VoiceError.unsupported
+        }
+        let status = await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+        try Task.checkCancellation()
+        guard status == .authorized else {
+            fail("Allow Speech Recognition in Settings to use voice.", id: id)
+            return
+        }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = true
+        finishStream = { request.endAudio() }
+        try capture(format: microphoneFormat(), id: id) { buffer in
+            request.append(buffer)
+            return true
+        }
+        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            Task { @MainActor in
+                guard let self, self.sessionID == id else { return }
+                if let error {
+                    self.fail(error.localizedDescription, id: id)
+                } else if let result {
+                    self.handleTranscript(result.bestTranscription.formattedString, isFinal: result.isFinal)
+                }
+            }
+        }
+    }
+
+    private func microphoneFormat() throws -> AVAudioFormat {
+        if hasActiveInput { return audioEngine.inputNode.outputFormat(forBus: 0) }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try session.setActive(true)
+        audioSessionActive = true
+        let format = audioEngine.inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceError.noAudio }
+        return format
+    }
+
+    private func capture(format: AVAudioFormat, id: UUID, consume: @escaping (AVAudioPCMBuffer) -> Bool) throws {
+        let node = audioEngine.inputNode
+        guard node.outputFormat(forBus: 0) == format else { throw VoiceError.noAudio }
+        let process: Consumer = { [weak self] buffer in
+            let valid = consume(buffer)
+            let level = Self.computeLevel(buffer: buffer)
+            Task { @MainActor in
+                guard let self, id == self.sessionID else { return }
+                guard valid else {
+                    self.fail(VoiceError.noAudio.localizedDescription, id: id)
+                    return
+                }
+                self.normalizedAudioLevel = level
+            }
+        }
+        receiver.withLockUnchecked { $0 = process }
+        if !hasTap {
+            let receiver = self.receiver
+            node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                let consume = receiver.withLockUnchecked { $0 }
+                consume?(buffer)
+            }
+            hasTap = true
+            audioEngine.prepare()
+            try audioEngine.start()
+        }
+        preparation = nil
+        onListening?()
+    }
+
+    private func fail(_ message: String, id: UUID) {
+        guard id == sessionID else { return }
+        stopListening()
+        onFailure?(message)
+    }
+
+    func stopListening(keepingInput: Bool = false) {
+        receiver.withLockUnchecked { $0 = nil }
+        sessionID = UUID()
+        preparation = nil
+        silenceTask?.cancel()
+        listeningTask?.cancel()
+        listeningTask = nil
+        if hasTap && !keepingInput {
+            audioEngine.stop()
+            audioEngine.inputNode.removeTap(onBus: 0)
+            hasTap = false
+        }
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        finishStream?()
+        finishStream = nil
+        normalizedAudioLevel = 0
+        latestCommandText = ""
+        deactivateAudioSessionIfIdle()
+    }
+
+    func speak(_ text: String, generation: UInt64) {
+        stopSpeaking()
+        if !hasActiveInput {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try? session.setActive(true)
+            audioSessionActive = true
+        }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: locale.identifier.replacingOccurrences(of: "_", with: "-"))
+        spokenTurn = (utterance, generation)
+        synthesizer.speak(utterance)
+    }
+
+    func stopSpeaking() {
+        guard spokenTurn != nil else { return }
+        spokenTurn = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        deactivateAudioSessionIfIdle()
+    }
+
+    private func deactivateAudioSessionIfIdle() {
+        guard audioSessionActive, !hasTap, spokenTurn == nil else { return }
+        audioSessionActive = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func handleTranscript(_ transcript: String, isFinal: Bool) {
+        if !isFinal && transcript == latestCommandText { return }
+        silenceTask?.cancel()
+        switch speechTurn.receive(transcript) {
+        case .stop:
+            stopListening()
+            onSpokenStop?()
+        case .waiting:
+            latestCommandText = ""
+            onPartialTranscript?("")
+            if isFinal { fail("Try saying the full request again.", id: sessionID) }
+        case .command(let revised):
+            latestCommandText = revised
+            onPartialTranscript?(revised)
+            if isFinal {
+                commitCurrentUtterance()
+            } else {
+                let delay = SpokenRequest.pause(after: revised)
+                silenceTask = Task {
+                    try? await Task.sleep(for: delay)
+                    if !Task.isCancelled { commitCurrentUtterance() }
+                }
+            }
+        }
+    }
+
+    private func commitCurrentUtterance() {
+        onFinalUtterance?(latestCommandText)
+    }
+
+    nonisolated private static func computeLevel(buffer: AVAudioPCMBuffer) -> CGFloat {
+        guard let channelData = buffer.floatChannelData?[0] else { return 0 }
+        let frameLength = Int(buffer.frameLength)
+        guard frameLength > 0 else { return 0 }
+        var sum: Float = 0
+        for i in 0..<frameLength {
+            let sample = channelData[i]
+            sum += sample * sample
+        }
+        let rms = sqrt(sum / Float(frameLength))
+        let scaled = min(max(CGFloat(rms) * 8.0, 0), 1)
+        return scaled
+    }
+}
+
+extension SpeechController: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            guard let self, self.spokenTurn?.utterance === utterance else { return }
+            self.onInterruption?()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            guard let self, let turn = self.spokenTurn, turn.utterance === utterance else { return }
+            self.spokenTurn = nil
+            self.deactivateAudioSessionIfIdle()
+            self.onFinishedSpeaking?(turn.generation)
+        }
+    }
+}
+
+private enum VoiceError: LocalizedError {
+    case unsupported, noAudio
+    var errorDescription: String? {
+        switch self {
+        case .unsupported: return "On-device speech is unavailable for this language. Try typing instead."
+        case .noAudio: return "Check your microphone and try again."
+        }
+    }
+}

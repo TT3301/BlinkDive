@@ -1,0 +1,159 @@
+import ActivityKit
+import BlinkDiveMobileCore
+import SwiftUI
+import WidgetKit
+
+@available(iOS 17.0, *)
+struct BlinkDiveLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: BlinkDiveActivityAttributes.self) { context in
+            lockScreenView(context: context)
+                .widgetURL(destination(for: context.state.phase))
+                .activityBackgroundTint(Color(.systemBackground).opacity(0.92))
+                .activitySystemActionForegroundColor(.primary)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    HStack(spacing: 6) {
+                        Image(systemName: iconName(for: context.state.phase))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(tintColor(for: context.state.phase))
+                        Text(context.state.headline)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(context.state.connectionLabel)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(context.state.detail)
+                            .privacySensitive()
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+
+                        if context.state.totalSteps > 0 {
+                            ProgressView(
+                                value: Double(context.state.stepIndex),
+                                total: Double(max(context.state.totalSteps, 1))
+                            )
+                            .tint(tintColor(for: context.state.phase))
+                        }
+
+                        HStack(spacing: 10) {
+                            Link(destination: destination(for: context.state.phase)) {
+                                Label(context.state.openLabel ?? "Open", systemImage: "arrow.up.right")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(tintColor(for: context.state.phase).opacity(0.2), in: Capsule())
+                            }
+
+                            Button(intent: StopTaskIntent(activityID: context.activityID)) {
+                                Label(context.state.stopLabel ?? "Stop", systemImage: "stop.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.red)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Color.red.opacity(0.16), in: Capsule())
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            } compactLeading: {
+                Image(systemName: iconName(for: context.state.phase))
+                    .foregroundStyle(tintColor(for: context.state.phase))
+            } compactTrailing: {
+                if context.state.totalSteps > 0 {
+                    Text("\(context.state.stepIndex)/\(context.state.totalSteps)")
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                } else {
+                    Text(context.state.headline)
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .foregroundStyle(tintColor(for: context.state.phase))
+                }
+            } minimal: {
+                Image(systemName: iconName(for: context.state.phase))
+                    .foregroundStyle(tintColor(for: context.state.phase))
+            }
+            .widgetURL(destination(for: context.state.phase))
+        }
+    }
+
+    @ViewBuilder
+    private func lockScreenView(context: ActivityViewContext<BlinkDiveActivityAttributes>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: iconName(for: context.state.phase))
+                    .foregroundStyle(tintColor(for: context.state.phase))
+                Text(context.state.headline)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(context.state.connectionLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Text(context.state.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .privacySensitive()
+                Spacer()
+                Button(intent: StopTaskIntent(activityID: context.activityID)) {
+                    Label(context.state.stopLabel ?? "Stop", systemImage: "stop.fill")
+                }
+                .tint(.red)
+            }
+
+            if context.state.totalSteps > 0 {
+                HStack {
+                    ProgressView(
+                        value: Double(context.state.stepIndex),
+                        total: Double(max(context.state.totalSteps, 1))
+                    )
+                    .tint(tintColor(for: context.state.phase))
+                    Text("\(context.state.stepIndex)/\(context.state.totalSteps)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(14)
+    }
+
+    private func destination(for phase: VoicePhase) -> URL {
+        URL(string: phase == .waitingPC ? "blinkdive://desktop" : "blinkdive://task")!
+    }
+
+    private func iconName(for phase: VoicePhase) -> String {
+        switch phase {
+        case .listening: return "waveform"
+        case .thinking: return "sparkles"
+        case .speaking: return "speaker.wave.2.fill"
+        case .reviewing: return "checkmark.shield.fill"
+        case .running: return "safari.fill"
+        case .waitingPC: return "desktopcomputer"
+        case .idle: return "mic.fill"
+        }
+    }
+
+    private func tintColor(for phase: VoicePhase) -> Color {
+        switch phase {
+        case .listening: return .red
+        case .thinking: return .indigo
+        case .speaking: return .orange
+        case .reviewing: return .blue
+        case .running: return .green
+        case .waitingPC: return .purple
+        case .idle: return .blue
+        }
+    }
+}
