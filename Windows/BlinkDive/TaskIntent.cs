@@ -9,16 +9,17 @@ internal sealed class TaskIntent(string pattern, params string[] names)
     private const string Last = " (?:my |the )?last (?:edit|change|action)";
     private static readonly TaskIntent[] Intents =
     [
-        new(View + "(?:sent(?: mail| emails?| messages?| items| folder)?|what I sent)",
-            "SENT", "SENT MAIL", "SENT ITEMS", "SENT MESSAGES"),
-        new(View + "(?:inbox|incoming (?:mail|emails?|messages?))", "INBOX"),
-        new(View + "drafts", "DRAFTS"),
+        Destination(["SENT", "SENT MAIL", "SENT ITEMS", "SENT EMAIL", "SENT EMAILS",
+            "SENT MESSAGE", "SENT MESSAGES", "SENT FOLDER"], "what I sent"),
+        Destination(["INBOX", "INCOMING MAIL", "INCOMING EMAIL", "INCOMING EMAILS",
+            "INCOMING MESSAGE", "INCOMING MESSAGES"]),
+        Destination(["DRAFTS"]),
         new("(?:start|write|compose) (?:a |an )?(?:new )?(?:email|message)", "COMPOSE", "NEW MESSAGE", "NEW EMAIL", "NEW MAIL"),
         new("archive (?:this|the current) (?:email|message)|" +
             "keep (?:this|the) (?:email|message) but remove it from (?:my |the )?inbox", "ARCHIVE"),
-        new(View + "(?:downloads(?: folder)?|downloaded files|saved files from the web|files downloaded from the web)",
-            "DOWNLOADS"),
-        new(View + "(?:saved )?bookmarks", "BOOKMARKS"),
+        Destination(["DOWNLOADS", "DOWNLOADS FOLDER", "DOWNLOADED FILES"],
+            "saved files from the web", "files downloaded from the web"),
+        Destination(["BOOKMARKS", "SAVED BOOKMARKS"]),
         new("(?:make (?:a )?(?:paper|hard) copy|print(?: (?:this|the current) (?:file|document|page))?)", "PRINT"),
         new("undo(?: that| this)?|(?:undo|reverse)" + Last, "UNDO"),
         new("redo(?: that| this)?|redo" + Last, "REDO"),
@@ -32,6 +33,12 @@ internal sealed class TaskIntent(string pattern, params string[] names)
 
     private readonly Regex request = new($"^(?:please[, ]+)?(?:{pattern})$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static TaskIntent Destination(string[] labels, params string[] paraphrases)
+    {
+        var alternatives = labels.Concat(paraphrases).Select(Regex.Escape);
+        return new TaskIntent(View + "(?:" + string.Join("|", alternatives) + ")", labels);
+    }
 
     public static TaskIntent? Parse(string goal)
     {

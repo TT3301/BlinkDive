@@ -69,6 +69,16 @@ public class ModelTests
     }
 
     [Fact]
+    public void OneButtonNavigationAcceptsTheNamedFolderAndChecksForCompetingAliases()
+    {
+        var emails = Button("Sent Emails");
+        const string goal = "Show sent emails";
+        Assert.Equal(emails.Name, Review.LocalPlan(goal, [emails], singleButton: true)?.Text);
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan(goal, [emails, Button("Sent", 80)], singleButton: true));
+        Assert.Equal("Incoming Mail", Review.LocalPlan("Read incoming mail", [Button("Incoming Mail")], singleButton: true)?.Text);
+    }
+
+    [Fact]
     public void SingleButtonModeWontGuessAnOppositeWhenTheDestinationIsMissing()
     {
         List<Target> labels = [Button("Send"), Button("Compose", 80)];
