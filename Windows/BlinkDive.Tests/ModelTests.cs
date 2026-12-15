@@ -31,6 +31,12 @@ public class ModelTests
     [InlineData("Make a copy of this file", "Duplicate", "Copy")]
     [InlineData("Go to the next page", "Next page", "Print preview")]
     [InlineData("Go back", "Go Back", "Forward")]
+    [InlineData("Could you please restore what I just undid?", "Redo", "Undo")]
+    [InlineData("Would you turn my mic back on?", "Unmute microphone", "Mute")]
+    [InlineData("Turn off the microphone", "Mute mic", "Unmute")]
+    [InlineData("Can you make the song pause?", "Pause", "Stop")]
+    [InlineData("Go back one page", "Back", "Next")]
+    [InlineData("Give me another copy of the current file", "Duplicate", "Copy")]
     public void TaskIntentKeepsTheVisibleLabelAndRequiresReview(string goal, string name, string distractor)
     {
         var task = Command.Parse("Task " + goal);
@@ -64,6 +70,8 @@ public class ModelTests
     [InlineData("Open my recent files", "Back", "Recent", "Recent documents")]
     [InlineData("Show my contacts", "Save as", "Contacts", "Address book")]
     [InlineData("Change application settings", "Inbox settings", "Settings", "Preferences")]
+    [InlineData("Can you turn my microphone back on?", "Mute", "Unmute", "Unmute mic")]
+    [InlineData("Restore what I undid", "Undo", "Redo", "Redo…")]
     public void SingleControlTasksRejectMissingAndCompetingTargets(string goal, string wrong, string first, string second)
     {
         var distractor = Button(wrong);
@@ -117,6 +125,17 @@ public class ModelTests
         Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Show my sent mail", labels, singleButton: true));
         Assert.Null(Review.LocalPlan("Show my sent mail", labels));
         Assert.Null(Review.LocalPlan("Email a copy to Pat", labels, singleButton: true));
+    }
+
+    [Fact]
+    public void ModelSelectionsNeedEvidenceForThemeAndEditDirection()
+    {
+        string[] labels = ["Light mode", "Dark mode", "Undo", "Redo"];
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Turn on the flashlight", labels, "Light mode"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Show my previous tab", labels, "Undo"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Undo my typing", labels, "Redo"));
+        Assert.Equal("Dark mode", ChatModel.ButtonPlan("Choose a darker theme", labels, "Dark mode").Text);
+        Assert.Equal("Undo", ChatModel.ButtonPlan("Undo my typing", labels, "Undo").Text);
     }
 
     [Fact]

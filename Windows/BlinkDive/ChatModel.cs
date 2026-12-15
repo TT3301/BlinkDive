@@ -53,14 +53,22 @@ internal sealed class ChatModel : TextModel
         if (!labels.Contains(name))
             throw new InvalidOperationException("No matching button. Try the visible label.");
         var request = Regex.Replace(Target.ActionKey(goal), @"^PLEASE[, ]+", "");
-        if (Regex.IsMatch(request, @"^(?:DO NOT|DON['’]T|NEVER)\b"))
+        if (Regex.IsMatch(request, @"\b(?:DO NOT|DON['’]T|NEVER)\b"))
             throw new InvalidOperationException("Specify the action you want to take.");
+        var action = Target.ActionKey(name);
         // A generic history or status page can refer to a different subject.
         var status = Regex.Match(request, @"^(?:CHECK|SHOW(?: ME)?|VIEW|OPEN|SEE) (?:MY |THE )?([A-Z]+ STATUS)$");
-        var action = Target.ActionKey(name);
         if (status.Success && action != request &&
             Regex.Replace(action, @"^(?:CHECK|SHOW|VIEW|OPEN|SEE) ", "") != status.Groups[1].Value)
             throw new InvalidOperationException("No matching button. Try the visible label.");
+        if (action is "LIGHT MODE" or "DARK MODE")
+        {
+            var shade = action == "LIGHT MODE" ? "LIGHT" : "DARK";
+            if (!Regex.IsMatch(request, $@"\b{shade}(?:ER)?\b"))
+                throw new InvalidOperationException("Check the theme. Specify the exact button label.");
+        }
+        if (action is "UNDO" or "REDO" && !Regex.IsMatch(request, $@"\b{action}\b"))
+            throw new InvalidOperationException("Check the edit. Specify the exact button label.");
         // A small model can choose Send for an unrelated request, even with NONE available.
         if (Regex.IsMatch(action, @"^(?:SEND|DELETE)\b") && !MatchesAction(goal, labels, name, action))
             throw new InvalidOperationException("Check the action. Specify the exact button label.");
