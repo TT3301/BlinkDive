@@ -1,0 +1,288 @@
+{"suite":"before","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":null,"ms":49.0,"status":"No match. Try the full visible label."}
+{"suite":"before","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":null,"ms":38.0,"status":"No match. Try the full visible label."}
+{"suite":"before","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":null,"ms":33.0,"status":"No match. Try the full visible label."}
+{"suite":"before","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":null,"ms":32.0,"status":"No match. Try the full visible label."}
+{"suite":"before","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":null,"ms":26.0,"status":"No match. Try the full visible label."}
+{"suite":"before","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":null,"ms":7.0,"status":"No match. Try the full visible label."}
+{"suite":"before","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":null,"ms":11.0,"status":"No match. Try the full visible label."}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":35.4716,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":29.3688,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":46.0795,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":29.4717,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":24.7469,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":10.3432,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":13.3757,"status":"Visual STOP"}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":34.1886,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":29.7907,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":35.7767,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":29.1498,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":28.3542,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":9.2614,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":13.5918,"status":"Visual STOP"}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":34.547,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":30.2663,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":37.2024,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":31.3335,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":26.0447,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":8.8985,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":13.3528,"status":"Visual STOP"}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":36.0676,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":30.4159,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":36.5565,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":29.0274,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":26.6437,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":8.7891,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":12.9064,"status":"Visual STOP"}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":33.4921,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":29.1909,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":39.0214,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":28.1557,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":25.4889,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":8.8859,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":12.7786,"status":"Visual STOP"}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":36.677,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":33.3414,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":43.0606,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":29.1084,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":25.6865,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":9.4121,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":13.6509,"status":"Visual STOP"}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":34.1671,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":32.0589,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":39.0421,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":30.2682,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":25.69,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":8.8578,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":13.3994,"status":"Visual STOP"}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":34.1854,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":29.5218,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":37.2231,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":29.7667,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":24.4924,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":8.6498,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":12.7189,"status":"Visual STOP"}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":34.7616,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":31.0937,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":36.2167,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":27.5934,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":25.5758,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":8.2985,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":12.55,"status":"Visual STOP"}
+{"suite":"in_memory","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":33.8205,"status":"OCR Start listening"}
+{"suite":"in_memory","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,229.0],"ms":30.3097,"status":"OCR Permissions"}
+{"suite":"in_memory","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":37.8256,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"in_memory","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":31.3789,"status":"OCR Get a key 7"}
+{"suite":"in_memory","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":27.1446,"status":"OCR Skip for now"}
+{"suite":"in_memory","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":8.6033,"status":"Visual SETTINGS"}
+{"suite":"in_memory","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":12.9105,"status":"Visual STOP"}
+{"suite":"foreground","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":75.7414,"status":"OCR Start listening"}
+{"suite":"foreground","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,228.0],"ms":54.6295,"status":"OCR Permissions"}
+{"suite":"foreground","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":73.9734,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"foreground","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":63.9859,"status":"OCR Get a key 7"}
+{"suite":"foreground","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":83.6302,"status":"OCR Skip for now"}
+{"suite":"foreground","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":30.6226,"status":"Visual SETTINGS"}
+{"suite":"foreground","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":37.2529,"status":"Visual STOP"}
+{"suite":"foreground","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":69.8421,"status":"OCR Start listening"}
+{"suite":"foreground","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,228.0],"ms":59.4071,"status":"OCR Permissions"}
+{"suite":"foreground","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":59.1238,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"foreground","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":51.2986,"status":"OCR Get a key 7"}
+{"suite":"foreground","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":45.2039,"status":"OCR Skip for now"}
+{"suite":"foreground","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":28.6645,"status":"Visual SETTINGS"}
+{"suite":"foreground","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":35.6355,"status":"Visual STOP"}
+{"suite":"foreground","screen":"permissions","query":"Start listening button","box":[644,1039,884,1115],"point":[764.0,1078.0],"ms":72.6296,"status":"OCR Start listening"}
+{"suite":"foreground","screen":"connect","query":"Permissions tab","box":[348,196,613,262],"point":[481.0,228.0],"ms":55.717,"status":"OCR Permissions"}
+{"suite":"foreground","screen":"preferences","query":"Slower mouse movement checkbox","box":[844,664,877,697],"point":[861.0,681.0],"ms":60.2807,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"foreground","screen":"gemini","query":"Get a key link","box":[750,463,884,490],"point":[817.0,478.0],"ms":50.226,"status":"OCR Get a key 7"}
+{"suite":"foreground","screen":"openrouter","query":"Skip for now button","box":[100,922,275,957],"point":[186.0,942.0],"ms":49.5174,"status":"OCR Skip for now"}
+{"suite":"foreground","screen":"command","query":"Settings sliders icon","box":[768,67,800,98],"point":[784.0,82.0],"ms":33.817,"status":"Visual SETTINGS"}
+{"suite":"foreground","screen":"listening","query":"Stop button with the square icon","box":[750,49,818,116],"point":[784.0,82.0],"ms":35.5311,"status":"Visual STOP"}
+{"suite":"native","screen":"windows-confirm-light","query":"Confirm button","box":[320.0,20.0,402.0,58.0],"point":[360.5,39.0],"ms":83.4536,"status":"OCR Confirm"}
+{"suite":"native","screen":"windows-confirm-light","query":"Stop icon","box":[407.0,20.0,443.0,58.0],"point":[424.5,38.5],"ms":15.7135,"status":"Visual STOP"}
+{"suite":"absent","screen":"windows-confirm-light","query":"Sliders icon","box":null,"point":null,"ms":4.77,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"windows-confirm-light","query":"Cancel button","box":null,"point":null,"ms":45.5733,"status":"No match. Try the full visible label."}
+{"suite":"native","screen":"windows-confirm-dark","query":"Confirm button","box":[320.0,20.0,402.0,58.0],"point":[360.5,35.0],"ms":3.0487,"status":"OCR Confirm"}
+{"suite":"native","screen":"windows-confirm-dark","query":"Stop icon","box":[407.0,20.0,443.0,58.0],"point":[424.5,38.5],"ms":3.4247,"status":"Visual STOP"}
+{"suite":"absent","screen":"windows-confirm-dark","query":"Sliders icon","box":null,"point":null,"ms":3.8975,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"windows-confirm-dark","query":"Cancel button","box":null,"point":null,"ms":10.4908,"status":"No match. Try the full visible label."}
+{"suite":"native","screen":"windows-listening-light","query":"Stop icon","box":[271.0,69.0,302.0,98.0],"point":[287.0,83.0],"ms":3.653,"status":"Visual STOP"}
+{"suite":"absent","screen":"windows-listening-light","query":"Sliders icon","box":null,"point":null,"ms":4.0018,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"windows-listening-light","query":"Cancel button","box":null,"point":null,"ms":11.0589,"status":"No match. Try the full visible label."}
+{"suite":"native","screen":"windows-listening-dark","query":"Stop icon","box":[271.0,69.0,302.0,98.0],"point":[287.0,83.0],"ms":3.6217,"status":"Visual STOP"}
+{"suite":"absent","screen":"windows-listening-dark","query":"Sliders icon","box":null,"point":null,"ms":3.887,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"windows-listening-dark","query":"Cancel button","box":null,"point":null,"ms":2.9095,"status":"No match. Try the full visible label."}
+{"suite":"other","screen":"studio","query":"Continue button","box":[710.4,855.1,892.8,955.7],"point":[796.5,892.5],"ms":25.5694,"status":"OCR Continue"}
+{"suite":"other","screen":"studio","query":"Preferences tab","box":[624.0,160.96,873.6,291.74],"point":[745.5,229.0],"ms":25.1284,"status":"OCR Preferences"}
+{"suite":"absent","screen":"studio","query":"Stop icon","box":null,"point":null,"ms":36.8828,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"studio","query":"Sliders icon","box":null,"point":null,"ms":35.107,"status":"No match. Try the full visible label."}
+{"suite":"other","screen":"vercel","query":"Continue button","box":[418.1,598.4,525.45,668.8],"point":[471.5,636.0],"ms":20.9299,"status":"OCR Continue"}
+{"suite":"other","screen":"vercel","query":"Preferences tab","box":[367.25,112.64,514.15,204.16000000000003],"point":[439.0,133.5],"ms":21.2877,"status":"OCR Preferences"}
+{"suite":"absent","screen":"vercel","query":"Stop icon","box":null,"point":null,"ms":24.6859,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"vercel","query":"Sliders icon","box":null,"point":null,"ms":24.8383,"status":"No match. Try the full visible label."}
+{"suite":"other","screen":"openrouter-neon","query":"Continue button","box":[417.36,521.05,524.52,582.3499999999999],"point":[470.5,544.5],"ms":15.2922,"status":"OCR Continue"}
+{"suite":"other","screen":"openrouter-neon","query":"Preferences tab","box":[366.6,98.08,513.24,177.76999999999998],"point":[438.5,133.0],"ms":14.6391,"status":"OCR Preferences"}
+{"suite":"absent","screen":"openrouter-neon","query":"Stop icon","box":null,"point":null,"ms":17.8107,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"openrouter-neon","query":"Sliders icon","box":null,"point":null,"ms":18.8645,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"permissions","query":"Stop icon","box":null,"point":null,"ms":44.3019,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"permissions","query":"Sliders icon","box":null,"point":null,"ms":51.6344,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"permissions","query":"Refresh settings checkbox","box":null,"point":null,"ms":34.9667,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"permissions","query":"Settings button","box":null,"point":null,"ms":33.1975,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"connect","query":"Stop icon","box":null,"point":null,"ms":40.5008,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"connect","query":"Sliders icon","box":null,"point":null,"ms":41.6561,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"connect","query":"Refresh settings checkbox","box":null,"point":null,"ms":29.5319,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"connect","query":"Settings button","box":null,"point":null,"ms":31.9968,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"gemini","query":"Stop icon","box":null,"point":null,"ms":38.9911,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"gemini","query":"Sliders icon","box":null,"point":null,"ms":39.1127,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"gemini","query":"Refresh settings checkbox","box":null,"point":null,"ms":36.3275,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"gemini","query":"Settings button","box":null,"point":null,"ms":28.1526,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"openrouter","query":"Stop icon","box":null,"point":null,"ms":34.9257,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"openrouter","query":"Sliders icon","box":null,"point":null,"ms":38.1138,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"openrouter","query":"Refresh settings checkbox","box":null,"point":null,"ms":25.0041,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"openrouter","query":"Settings button","box":null,"point":null,"ms":24.7732,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"preferences","query":"Stop icon","box":null,"point":null,"ms":34.6659,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"preferences","query":"Sliders icon","box":null,"point":null,"ms":58.284,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"preferences","query":"Refresh settings checkbox","box":null,"point":null,"ms":24.7467,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"preferences","query":"Settings button","box":null,"point":null,"ms":25.5962,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"command","query":"Stop icon","box":null,"point":null,"ms":9.0802,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"command","query":"Refresh settings checkbox","box":null,"point":null,"ms":6.2089,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"command","query":"Settings button","box":null,"point":null,"ms":6.1036,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"listening","query":"Refresh settings checkbox","box":null,"point":null,"ms":9.9432,"status":"No match. Try the full visible label."}
+{"suite":"absent","screen":"listening","query":"Settings button","box":null,"point":null,"ms":9.3643,"status":"No match. Try the full visible label."}
+{"suite":"scale","screen":"permissions@0.5","query":"Start listening button","box":[322.0,519.5,442.0,557.5],"point":[381.75,539.0],"ms":63.2829,"status":"OCR Start listening"}
+{"suite":"scale","screen":"connect@0.5","query":"Permissions tab","box":[174.0,98.0,306.5,131.0],"point":[240.5,114.5],"ms":21.7518,"status":"OCR Permissions"}
+{"suite":"scale","screen":"preferences@0.5","query":"Slower mouse movement checkbox","box":[422.0,332.0,438.5,348.5],"point":[430.5,340.5],"ms":20.6914,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"scale","screen":"gemini@0.5","query":"Get a key link","box":[375.0,231.5,442.0,245.0],"point":[402.5,239.0],"ms":16.2392,"status":"OCR Get a key"}
+{"suite":"scale","screen":"openrouter@0.5","query":"Skip for now button","box":[50.0,461.0,137.5,478.5],"point":[93.5,471.0],"ms":15.0336,"status":"OCR Skip for now"}
+{"suite":"scale","screen":"command@0.5","query":"Settings sliders icon","box":[384.0,33.5,400.0,49.0],"point":[392.0,41.0],"ms":5.8156,"status":"Visual SETTINGS"}
+{"suite":"scale","screen":"listening@0.5","query":"Stop button with the square icon","box":[375.0,24.5,409.0,58.0],"point":[392.0,41.0],"ms":7.7524,"status":"Visual STOP"}
+{"suite":"scale","screen":"permissions@0.75","query":"Start listening button","box":[483.0,779.25,663.0,836.25],"point":[572.5,808.5],"ms":24.9745,"status":"OCR Start listening"}
+{"suite":"scale","screen":"connect@0.75","query":"Permissions tab","box":[261.0,147.0,459.75,196.5],"point":[360.5,171.5],"ms":21.3647,"status":"OCR Permissions"}
+{"suite":"scale","screen":"preferences@0.75","query":"Slower mouse movement checkbox","box":[633.0,498.0,657.75,522.75],"point":[646.0,510.0],"ms":25.0952,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"scale","screen":"gemini@0.75","query":"Get a key link","box":[562.5,347.25,663.0,367.5],"point":[604.0,359.0],"ms":21.4959,"status":"OCR Get a key"}
+{"suite":"scale","screen":"openrouter@0.75","query":"Skip for now button","box":[75.0,691.5,206.25,717.75],"point":[140.0,706.0],"ms":31.4894,"status":"OCR Skip for now"}
+{"suite":"scale","screen":"command@0.75","query":"Settings sliders icon","box":[576.0,50.25,600.0,73.5],"point":[588.0,61.5],"ms":9.6961,"status":"Visual SETTINGS"}
+{"suite":"scale","screen":"listening@0.75","query":"Stop button with the square icon","box":[562.5,36.75,613.5,87.0],"point":[588.0,61.5],"ms":14.4316,"status":"Visual STOP"}
+{"suite":"scale","screen":"permissions@1.25","query":"Start listening button","box":[805.0,1298.75,1105.0,1393.75],"point":[955.0,1348.0],"ms":46.0285,"status":"OCR Start listening"}
+{"suite":"scale","screen":"connect@1.25","query":"Permissions tab","box":[435.0,245.0,766.25,327.5],"point":[600.5,286.0],"ms":40.7788,"status":"OCR Permissions"}
+{"suite":"scale","screen":"preferences@1.25","query":"Slower mouse movement checkbox","box":[1055.0,830.0,1096.25,871.25],"point":[1076.5,850.5],"ms":48.8162,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"scale","screen":"gemini@1.25","query":"Get a key link","box":[937.5,578.75,1105.0,612.5],"point":[1021.5,597.5],"ms":37.6486,"status":"OCR Get a key n"}
+{"suite":"scale","screen":"openrouter@1.25","query":"Skip for now button","box":[125.0,1152.5,343.75,1196.25],"point":[232.5,1177.0],"ms":34.933,"status":"OCR Skip for now"}
+{"suite":"scale","screen":"command@1.25","query":"Settings sliders icon","box":[960.0,83.75,1000.0,122.5],"point":[980.0,102.5],"ms":11.6784,"status":"Visual SETTINGS"}
+{"suite":"scale","screen":"listening@1.25","query":"Stop button with the square icon","box":[937.5,61.25,1022.5,145.0],"point":[980.0,102.0],"ms":17.7616,"status":"Visual STOP"}
+{"suite":"scale","screen":"permissions@1.5","query":"Start listening button","box":[966.0,1558.5,1326.0,1672.5],"point":[1145.5,1617.5],"ms":61.4256,"status":"OCR Start listening"}
+{"suite":"scale","screen":"connect@1.5","query":"Permissions tab","box":[522.0,294.0,919.5,393.0],"point":[720.5,342.5],"ms":54.813,"status":"OCR Permissions"}
+{"suite":"scale","screen":"preferences@1.5","query":"Slower mouse movement checkbox","box":[1266.0,996.0,1315.5,1045.5],"point":[1291.0,1021.0],"ms":67.8148,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"scale","screen":"gemini@1.5","query":"Get a key link","box":[1125.0,694.5,1326.0,735.0],"point":[1207.5,717.5],"ms":52.1348,"status":"OCR Get a key"}
+{"suite":"scale","screen":"openrouter@1.5","query":"Skip for now button","box":[150.0,1383.0,412.5,1435.5],"point":[279.5,1412.5],"ms":43.0754,"status":"OCR Skip for now"}
+{"suite":"scale","screen":"command@1.5","query":"Settings sliders icon","box":[1152.0,100.5,1200.0,147.0],"point":[1176.0,122.5],"ms":16.6654,"status":"Visual SETTINGS"}
+{"suite":"scale","screen":"listening@1.5","query":"Stop button with the square icon","box":[1125.0,73.5,1227.0,174.0],"point":[1176.0,122.5],"ms":23.5138,"status":"Visual STOP"}
+{"suite":"scale","screen":"permissions@2","query":"Start listening button","box":[1288.0,2078.0,1768.0,2230.0],"point":[1527.5,2156.5],"ms":87.6184,"status":"OCR Start listening"}
+{"suite":"scale","screen":"connect@2","query":"Permissions tab","box":[696.0,392.0,1226.0,524.0],"point":[960.5,457.0],"ms":96.6304,"status":"OCR Permissions"}
+{"suite":"scale","screen":"preferences@2","query":"Slower mouse movement checkbox","box":[1688.0,1328.0,1754.0,1394.0],"point":[1721.5,1361.5],"ms":111.43,"status":"Visual SLOWER MOUSE MOVEMENT"}
+{"suite":"scale","screen":"gemini@2","query":"Get a key link","box":[1500.0,926.0,1768.0,980.0],"point":[1609.5,956.0],"ms":77.4689,"status":"OCR Get a key"}
+{"suite":"scale","screen":"openrouter@2","query":"Skip for now button","box":[200.0,1844.0,550.0,1914.0],"point":[372.0,1883.0],"ms":71.7616,"status":"OCR Skip for now"}
+{"suite":"scale","screen":"command@2","query":"Settings sliders icon","box":[1536.0,134.0,1600.0,196.0],"point":[1567.5,163.5],"ms":27.9618,"status":"Visual SETTINGS"}
+{"suite":"scale","screen":"listening@2","query":"Stop button with the square icon","box":[1500.0,98.0,1636.0,232.0],"point":[1567.5,163.5],"ms":39.283,"status":"Visual STOP"}
+{"suite":"extra-present","screen":"languages","query":"Connection tab","box":[80.0,190.0,348.0,262.0],"point":[214.5,229.0],"ms":109.2392,"status":"OCR Connection"}
+{"suite":"extra-present","screen":"languages","query":"Permissions tab","box":[348.0,190.0,613.0,262.0],"point":[480.5,228.5],"ms":34.815,"status":"OCR Permissions"}
+{"suite":"extra-present","screen":"languages","query":"Preferences tab","box":[613.0,190.0,883.0,262.0],"point":[745.5,229.0],"ms":35.3721,"status":"OCR Preferences"}
+{"suite":"extra-present","screen":"languages","query":"Skip for now button","box":[95.0,1130.0,281.0,1196.0],"point":[186.5,1168.5],"ms":34.6683,"status":"OCR Skip for now"}
+{"suite":"extra-present","screen":"languages","query":"Continue button","box":[708.0,1098.0,884.0,1218.0],"point":[796.5,1166.5],"ms":34.8959,"status":"OCR Continue"}
+{"suite":"extra-absent","screen":"languages","query":"Stop icon","box":null,"point":null,"ms":55.5439,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"languages","query":"Sliders icon","box":null,"point":null,"ms":47.2899,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"languages","query":"Settings button","box":null,"point":null,"ms":34.2421,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"languages","query":"Continue checkbox","box":null,"point":null,"ms":47.4497,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"languages","query":"Connection settings tab","box":null,"point":null,"ms":33.7794,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"languages","query":"Get a key link","box":null,"point":null,"ms":33.8155,"status":"No match. Try the full visible label."}
+{"suite":"extra-present","screen":"minicpm","query":"Connection tab","box":[80.0,190.0,348.0,262.0],"point":[214.5,229.0],"ms":29.4279,"status":"OCR Connection"}
+{"suite":"extra-present","screen":"minicpm","query":"Permissions tab","box":[348.0,190.0,613.0,262.0],"point":[480.5,229.0],"ms":30.0076,"status":"OCR Permissions"}
+{"suite":"extra-present","screen":"minicpm","query":"Preferences tab","box":[613.0,190.0,883.0,262.0],"point":[745.5,229.0],"ms":32.0269,"status":"OCR Preferences"}
+{"suite":"extra-present","screen":"minicpm","query":"Skip for now button","box":[95.0,898.0,281.0,964.0],"point":[186.5,933.5],"ms":29.02,"status":"OCR Skip for now"}
+{"suite":"extra-present","screen":"minicpm","query":"Continue button","box":[708.0,894.0,884.0,1014.0],"point":[796.5,931.5],"ms":30.179,"status":"OCR Continue"}
+{"suite":"extra-present","screen":"minicpm","query":"Local setup guide link","box":[75.0,490.0,305.0,538.0],"point":[188.5,517.5],"ms":29.5888,"status":"OCR Local setup guide n"}
+{"suite":"extra-present","screen":"minicpm","query":"Refresh button","box":[792.0,440.0,887.0,483.0],"point":[841.0,464.0],"ms":28.846,"status":"OCR Refresh"}
+{"suite":"extra-absent","screen":"minicpm","query":"Stop icon","box":null,"point":null,"ms":39.8686,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"minicpm","query":"Sliders icon","box":null,"point":null,"ms":40.9022,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"minicpm","query":"Settings button","box":null,"point":null,"ms":30.0608,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"minicpm","query":"Continue checkbox","box":null,"point":null,"ms":39.9355,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"minicpm","query":"Connection settings tab","box":null,"point":null,"ms":29.2272,"status":"No match. Try the full visible label."}
+{"suite":"extra-absent","screen":"minicpm","query":"Get a key link","box":null,"point":null,"ms":29.9436,"status":"No match. Try the full visible label."}
+{"suite":"winforms-present","screen":"Playback-100","query":"Show captions checkbox","box":[28.0,95.0,46.0,135.0],"point":[34.0,114.0],"ms":9.1141,"status":"Visual SHOW CAPTIONS"}
+{"suite":"winforms-present","screen":"Playback-100","query":"Learn more link","box":[390.0,97.0,525.0,131.0],"point":[433.5,108.5],"ms":6.5703,"status":"OCR Learn more"}
+{"suite":"winforms-present","screen":"Playback-100","query":"Restore defaults button","box":[33.0,290.0,233.0,338.0],"point":[133.0,313.0],"ms":5.9174,"status":"OCR Restore defaults"}
+{"suite":"winforms-present","screen":"Playback-100","query":"Apply button","box":[355.0,290.0,485.0,338.0],"point":[421.0,315.0],"ms":5.8638,"status":"OCR Apply"}
+{"suite":"winforms-present","screen":"Playback-100","query":"Close button","box":[500.0,290.0,630.0,338.0],"point":[565.5,313.0],"ms":5.987,"status":"OCR Close"}
+{"suite":"winforms-absent","screen":"Playback-100","query":"Stop icon","box":null,"point":null,"ms":8.6454,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-100","query":"Sliders icon","box":null,"point":null,"ms":8.1829,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-100","query":"Cancel button","box":null,"point":null,"ms":51.6122,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-100","query":"Show subtitles checkbox","box":null,"point":null,"ms":5.9857,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-100","query":"Defaults button","box":null,"point":null,"ms":25.1626,"status":"No match. Try the full visible label."}
+{"suite":"winforms-present","screen":"Playback-125","query":"Show captions checkbox","box":[35.0,119.0,53.0,169.0],"point":[41.0,143.0],"ms":11.0871,"status":"Visual SHOW CAPTIONS"}
+{"suite":"winforms-present","screen":"Playback-125","query":"Learn more link","box":[488.0,121.0,657.0,163.0],"point":[541.5,136.0],"ms":8.05,"status":"OCR Learn more"}
+{"suite":"winforms-present","screen":"Playback-125","query":"Restore defaults button","box":[41.0,362.0,291.0,422.0],"point":[167.0,392.5],"ms":7.9278,"status":"OCR Restore defaults"}
+{"suite":"winforms-present","screen":"Playback-125","query":"Apply button","box":[444.0,362.0,606.0,422.0],"point":[525.0,395.0],"ms":8.3565,"status":"OCR Apply"}
+{"suite":"winforms-present","screen":"Playback-125","query":"Close button","box":[625.0,362.0,787.0,422.0],"point":[706.5,392.5],"ms":8.8143,"status":"OCR Close"}
+{"suite":"winforms-absent","screen":"Playback-125","query":"Stop icon","box":null,"point":null,"ms":11.6029,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-125","query":"Sliders icon","box":null,"point":null,"ms":11.6039,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-125","query":"Cancel button","box":null,"point":null,"ms":8.4297,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-125","query":"Show subtitles checkbox","box":null,"point":null,"ms":8.3805,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-125","query":"Defaults button","box":null,"point":null,"ms":8.3507,"status":"No match. Try the full visible label."}
+{"suite":"winforms-present","screen":"Playback-150","query":"Show captions checkbox","box":[42.0,142.0,60.0,202.0],"point":[48.0,171.0],"ms":16.3154,"status":"Visual SHOW CAPTIONS"}
+{"suite":"winforms-present","screen":"Playback-150","query":"Learn more link","box":[585.0,146.0,787.0,197.0],"point":[650.0,163.5],"ms":11.4082,"status":"OCR Learn more"}
+{"suite":"winforms-present","screen":"Playback-150","query":"Restore defaults button","box":[50.0,435.0,350.0,507.0],"point":[201.5,470.0],"ms":10.7986,"status":"OCR Restore defaults"}
+{"suite":"winforms-present","screen":"Playback-150","query":"Apply button","box":[532.0,435.0,727.0,507.0],"point":[630.0,473.0],"ms":10.6565,"status":"OCR Apply"}
+{"suite":"winforms-present","screen":"Playback-150","query":"Close button","box":[750.0,435.0,945.0,507.0],"point":[847.0,470.0],"ms":10.859,"status":"OCR Close"}
+{"suite":"winforms-absent","screen":"Playback-150","query":"Stop icon","box":null,"point":null,"ms":15.2049,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-150","query":"Sliders icon","box":null,"point":null,"ms":15.8799,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-150","query":"Cancel button","box":null,"point":null,"ms":10.4512,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-150","query":"Show subtitles checkbox","box":null,"point":null,"ms":10.419,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-150","query":"Defaults button","box":null,"point":null,"ms":10.4746,"status":"No match. Try the full visible label."}
+{"suite":"winforms-present","screen":"Playback-200","query":"Show captions checkbox","box":[56.0,190.0,74.0,270.0],"point":[62.0,229.0],"ms":44.2492,"status":"Visual SHOW CAPTIONS"}
+{"suite":"winforms-present","screen":"Playback-200","query":"Learn more link","box":[780.0,194.0,1050.0,262.0],"point":[861.5,214.5],"ms":35.2693,"status":"OCR Learn more"}
+{"suite":"winforms-present","screen":"Playback-200","query":"Restore defaults button","box":[66.0,580.0,466.0,676.0],"point":[273.0,638.0],"ms":38.4423,"status":"OCR Restore defaults"}
+{"suite":"winforms-present","screen":"Playback-200","query":"Apply button","box":[710.0,580.0,970.0,676.0],"point":[846.0,627.5],"ms":36.7762,"status":"OCR Apply"}
+{"suite":"winforms-present","screen":"Playback-200","query":"Close button","box":[1000.0,580.0,1260.0,676.0],"point":[1136.0,617.5],"ms":37.1007,"status":"OCR Close"}
+{"suite":"winforms-absent","screen":"Playback-200","query":"Stop icon","box":null,"point":null,"ms":50.0055,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-200","query":"Sliders icon","box":null,"point":null,"ms":44.742,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-200","query":"Cancel button","box":null,"point":null,"ms":34.915,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-200","query":"Show subtitles checkbox","box":null,"point":null,"ms":34.9524,"status":"No match. Try the full visible label."}
+{"suite":"winforms-absent","screen":"Playback-200","query":"Defaults button","box":null,"point":null,"ms":35.4872,"status":"No match. Try the full visible label."}
+{"suite":"printer-present","screen":"Printer-100","query":"Print in color checkbox","box":[112.0,165.0,130.0,205.0],"point":[118.0,184.0],"ms":89.0975,"status":"Visual PRINT IN COLOR"}
+{"suite":"printer-present","screen":"Printer-100","query":"View help link","box":[455.0,167.0,590.0,201.0],"point":[493.5,176.0],"ms":9.8465,"status":"OCR View help"}
+{"suite":"printer-present","screen":"Printer-100","query":"Page setup button","box":[220.0,260.0,420.0,308.0],"point":[320.5,284.5],"ms":5.7973,"status":"OCR Page setup"}
+{"suite":"printer-present","screen":"Printer-100","query":"Print button","box":[55.0,260.0,185.0,308.0],"point":[122.0,283.0],"ms":6.652,"status":"OCR print"}
+{"suite":"printer-present","screen":"Printer-100","query":"Dismiss button","box":[454.0,260.0,584.0,308.0],"point":[520.5,283.0],"ms":5.759,"status":"OCR Dismiss"}
+{"suite":"printer-absent","screen":"Printer-100","query":"Stop icon","box":null,"point":null,"ms":8.411,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-100","query":"Sliders icon","box":null,"point":null,"ms":8.6858,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-100","query":"Cancel button","box":null,"point":null,"ms":50.5098,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-100","query":"Print on both sides checkbox","box":null,"point":null,"ms":5.8005,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-100","query":"Defaults button","box":null,"point":null,"ms":25.485,"status":"No match. Try the full visible label."}
+{"suite":"printer-present","screen":"Printer-125","query":"Print in color checkbox","box":[140.0,206.0,158.0,256.0],"point":[146.0,230.0],"ms":11.4785,"status":"Visual PRINT IN COLOR"}
+{"suite":"printer-present","screen":"Printer-125","query":"View help link","box":[569.0,209.0,738.0,251.0],"point":[614.5,221.0],"ms":8.0601,"status":"OCR View help"}
+{"suite":"printer-present","screen":"Printer-125","query":"Page setup button","box":[275.0,325.0,525.0,385.0],"point":[400.0,355.5],"ms":7.5216,"status":"OCR Page setup"}
+{"suite":"printer-present","screen":"Printer-125","query":"Print button","box":[69.0,325.0,231.0,385.0],"point":[151.0,353.5],"ms":7.4887,"status":"OCR print"}
+{"suite":"printer-present","screen":"Printer-125","query":"Dismiss button","box":[568.0,325.0,730.0,385.0],"point":[648.5,353.5],"ms":7.456,"status":"OCR Dismiss"}
+{"suite":"printer-absent","screen":"Printer-125","query":"Stop icon","box":null,"point":null,"ms":12.7822,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-125","query":"Sliders icon","box":null,"point":null,"ms":11.3221,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-125","query":"Cancel button","box":null,"point":null,"ms":7.6568,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-125","query":"Print on both sides checkbox","box":null,"point":null,"ms":7.6879,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-125","query":"Defaults button","box":null,"point":null,"ms":8.2249,"status":"No match. Try the full visible label."}
+{"suite":"printer-present","screen":"Printer-150","query":"Print in color checkbox","box":[168.0,248.0,186.0,308.0],"point":[174.0,277.0],"ms":14.7455,"status":"Visual PRINT IN COLOR"}
+{"suite":"printer-present","screen":"Printer-150","query":"View help link","box":[682.0,250.0,884.0,301.0],"point":[737.0,265.5],"ms":9.5444,"status":"OCR View help"}
+{"suite":"printer-present","screen":"Printer-150","query":"Page setup button","box":[330.0,390.0,630.0,462.0],"point":[481.0,427.0],"ms":9.5667,"status":"OCR Page setup"}
+{"suite":"printer-present","screen":"Printer-150","query":"Print button","box":[82.0,390.0,277.0,462.0],"point":[181.5,424.5],"ms":9.9573,"status":"OCR print"}
+{"suite":"printer-present","screen":"Printer-150","query":"Dismiss button","box":[681.0,390.0,876.0,462.0],"point":[780.0,424.5],"ms":9.3464,"status":"OCR Dismiss"}
+{"suite":"printer-absent","screen":"Printer-150","query":"Stop icon","box":null,"point":null,"ms":13.8804,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-150","query":"Sliders icon","box":null,"point":null,"ms":14.3339,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-150","query":"Cancel button","box":null,"point":null,"ms":9.701,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-150","query":"Print on both sides checkbox","box":null,"point":null,"ms":9.3608,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-150","query":"Defaults button","box":null,"point":null,"ms":9.3993,"status":"No match. Try the full visible label."}
+{"suite":"printer-present","screen":"Printer-200","query":"Print in color checkbox","box":[224.0,330.0,242.0,410.0],"point":[230.0,369.0],"ms":24.2149,"status":"Visual PRINT IN COLOR"}
+{"suite":"printer-present","screen":"Printer-200","query":"View help link","box":[910.0,334.0,1180.0,402.0],"point":[983.5,354.0],"ms":15.2756,"status":"OCR View help"}
+{"suite":"printer-present","screen":"Printer-200","query":"Page setup button","box":[440.0,520.0,840.0,616.0],"point":[641.0,568.5],"ms":15.7279,"status":"OCR Page setup"}
+{"suite":"printer-present","screen":"Printer-200","query":"Print button","box":[110.0,520.0,370.0,616.0],"point":[241.0,565.5],"ms":15.1595,"status":"OCR print"}
+{"suite":"printer-present","screen":"Printer-200","query":"Dismiss button","box":[908.0,520.0,1168.0,616.0],"point":[1038.5,565.5],"ms":15.6637,"status":"OCR Dismiss"}
+{"suite":"printer-absent","screen":"Printer-200","query":"Stop icon","box":null,"point":null,"ms":25.8937,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-200","query":"Sliders icon","box":null,"point":null,"ms":23.6188,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-200","query":"Cancel button","box":null,"point":null,"ms":15.6074,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-200","query":"Print on both sides checkbox","box":null,"point":null,"ms":15.3975,"status":"No match. Try the full visible label."}
+{"suite":"printer-absent","screen":"Printer-200","query":"Defaults button","box":null,"point":null,"ms":15.8604,"status":"No match. Try the full visible label."}
