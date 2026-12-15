@@ -199,7 +199,13 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (!Visible(point) || !Native.GetCursorPos(out var cursor) || cursor.X != (int)point.X || cursor.Y != (int)point.Y)
             throw new InvalidOperationException("Pointer moved. Stopped.");
         if (scroll != null) Native.Send(Native.Input.Mouse(0x800, scroll == "up" ? 600 : -600));
-        else Native.Send(Native.Input.Mouse(2), Native.Input.Mouse(4));
+        else
+        {
+            token.ThrowIfCancellationRequested();
+            Native.Send(Native.Input.Mouse(2));
+            try { await Task.Delay(6, token); }
+            finally { Native.Send(Native.Input.Mouse(4)); }
+        }
     }
 }
 

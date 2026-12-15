@@ -3,15 +3,23 @@ import AVFoundation
 import DiveCore
 import Speech
 
+private final class EarTap: @unchecked Sendable {
+    let lock = NSLock()
+    var request: SFSpeechAudioBufferRecognitionRequest?
+}
+
 @MainActor
 final class Dictation {
     private let engine = AVAudioEngine()
+    private let tap = EarTap()
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
     private var hasTap = false
     private var session = UUID()
+    private var utterance = UUID()
+    private var continuous = false
     private(set) var pause = SpeechPause()
+    var onLevel: ((Float, TimeInterval) -> Void)?
 
     enum Failure: LocalizedError {
         case permission, offline, input
@@ -24,17 +32,28 @@ final class Dictation {
         }
     }
 
-    // End the input stream without cancelling the pending final transcription.
-    func finishAudio() {
-        if engine.isRunning { engine.stop() }
-        if hasTap { engine.inputNode.removeTap(onBus: 0) }
-        hasTap = false
+    // End one recognition pass. The audio tap stays installed for the next one.
+    func finishUtterance() {
+        utterance = UUID()
+        recognition?.cancel()
+        recognition = nil
+        tap.lock.lock()
+        let request = tap.request
+        tap.request = nil
+        tap.lock.unlock()
         request?.endAudio()
-        request = nil
     }
 
-    func start(update: @escaping (String, Bool, Bool) -> Void, failure: @escaping (String) -> Void) async throws {
+    func renew(update: @escaping (String, Bool, Bool) -> Void, failure: @escaping (String) -> Void) throws {
+        guard continuous, hasTap, engine.isRunning, recognizer != nil else { throw Failure.input }
+        finishUtterance()
+        try listen(update: update, failure: failure)
+    }
+
+    func start(continuous live: Bool = false, update: @escaping (String, Bool, Bool) -> Void,
+               failure: @escaping (String) -> Void) async throws {
         stop()
+        continuous = live
         pause = SpeechPause()
         let id = session
         let allowed = await AVCaptureDevice.requestAccess(for: .audio)
@@ -54,16 +73,14 @@ final class Dictation {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else { throw Failure.input }
-        let stream = SFSpeechAudioBufferRecognitionRequest()
-        stream.requiresOnDeviceRecognition = true
-        stream.shouldReportPartialResults = true
-        stream.contextualStrings = ["Ask", "Follow up", "Point to", "Click", "Scroll down", "Scroll up"]
-
         recognizer = speechRecognizer
-        request = stream
+        let ear = tap
         do {
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-                stream.append(buffer)
+                ear.lock.lock()
+                let request = ear.request
+                ear.lock.unlock()
+                request?.append(buffer)
                 guard let samples = buffer.floatChannelData, buffer.frameLength > 0 else { return }
                 var level: Float = 0
                 for channel in 0..<Int(buffer.format.channelCount) {
@@ -75,30 +92,11 @@ final class Dictation {
                 Task { @MainActor [level] in
                     guard let self, self.session == id else { return }
                     self.pause.sample(rms: level, at: time)
+                    self.onLevel?(level, time)
                 }
             }
             hasTap = true
-            recognition = speechRecognizer.recognitionTask(with: stream) { [weak self] result, error in
-                let words = result?.bestTranscription.formattedString
-                let final = result?.isFinal ?? false
-                let failed = error != nil
-                let needsReview = final && SpeechTurn.requiresReview(words ?? "",
-                    confidences: result?.bestTranscription.segments.map(\.confidence) ?? [],
-                    alternatives: result?.transcriptions.dropFirst().map(\.formattedString) ?? [])
-                Task { @MainActor in
-                    guard let self, self.session == id else { return }
-                    if failed && !final {
-                        self.stop()
-                        failure("Dictation stopped. Try speaking again.")
-                    } else if let words {
-                        if final { self.stop() }
-                        update(words, final, needsReview)
-                    } else if final {
-                        self.stop()
-                        failure("No speech detected. Try again.")
-                    }
-                }
-            }
+            try listen(update: update, failure: failure)
             engine.prepare()
             try engine.start()
         } catch {
@@ -109,14 +107,59 @@ final class Dictation {
 
     func stop() {
         session = UUID()
+        utterance = UUID()
+        continuous = false
         if engine.isRunning { engine.stop() }
         if hasTap { engine.inputNode.removeTap(onBus: 0) }
         hasTap = false
         engine.reset()
+        tap.lock.lock()
+        let request = tap.request
+        tap.request = nil
+        tap.lock.unlock()
         request?.endAudio()
         recognition?.cancel()
-        request = nil
         recognition = nil
         recognizer = nil
+    }
+
+    private func listen(update: @escaping (String, Bool, Bool) -> Void,
+                        failure: @escaping (String) -> Void) throws {
+        guard let recognizer else { throw Failure.input }
+        let id = session
+        let turn = UUID()
+        utterance = turn
+        let stream = SFSpeechAudioBufferRecognitionRequest()
+        stream.requiresOnDeviceRecognition = true
+        stream.shouldReportPartialResults = true
+        stream.contextualStrings = ["Ask", "Follow up", "Point to", "Click", "Scroll down", "Scroll up"]
+        tap.lock.lock()
+        tap.request = stream
+        tap.lock.unlock()
+        recognition = recognizer.recognitionTask(with: stream) { [weak self] result, error in
+            let words = result?.bestTranscription.formattedString
+            let final = result?.isFinal ?? false
+            let failed = error != nil
+            let needsReview = final && SpeechTurn.requiresReview(words ?? "",
+                confidences: result?.bestTranscription.segments.map(\.confidence) ?? [],
+                alternatives: result?.transcriptions.dropFirst().map(\.formattedString) ?? [])
+            Task { @MainActor in
+                guard let self, self.session == id, self.utterance == turn else { return }
+                if failed && !final {
+                    if self.continuous { self.finishUtterance() }
+                    else { self.stop() }
+                    failure("Dictation stopped. Try speaking again.")
+                } else if let words {
+                    if final {
+                        if self.continuous { self.finishUtterance() }
+                        else { self.stop() }
+                    }
+                    update(words, final, needsReview)
+                } else if final {
+                    self.stop()
+                    failure("No speech detected. Try again.")
+                }
+            }
+        }
     }
 }

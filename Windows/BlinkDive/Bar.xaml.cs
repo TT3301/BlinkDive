@@ -38,6 +38,10 @@ public partial class Bar : Window
     private Review? review;
     private SpeechRecognitionEngine? listener;
     private SpeechSynthesizer? speaker;
+    private readonly LiveGate barge = new();
+    private SpeechTurn? earTurn;
+    private bool backgroundEar;
+    private bool heardWords;
     private Exchange? previous;
     private nint handle;
     private Rect? highlighted;
@@ -357,6 +361,9 @@ public partial class Bar : Window
             old.RecognizeAsyncCancel();
             old.Dispose();
         }
+        backgroundEar = false;
+        earTurn = null;
+        barge.Reset();
         speaker?.Dispose();
         speaker = null;
         if (executing)
@@ -497,7 +504,8 @@ public partial class Bar : Window
 
     private async void Preview(object sender, RoutedEventArgs e)
     {
-        if (executing || review != null || listener != null || running != null || string.IsNullOrWhiteSpace(Input.Text)) return;
+        if (executing || review != null || running != null || string.IsNullOrWhiteSpace(Input.Text)) return;
+        if (listener != null && !backgroundEar) return;
         Cancel(outcome: null);
         CloseSettings();
         using var work = new CancellationTokenSource();
@@ -571,7 +579,7 @@ public partial class Bar : Window
                 settings.Reveal(InlineConfirm.IsVisible ? InlineConfirm : Details);
             }
         }
-        catch (Exception error) { if (running == work) Cancel(Describe(error), CommandStatus.Failed); }
+        catch (Exception error) { EndRun(work, error); }
     }
 
     private void SpeakAnswer(string answer)
@@ -613,13 +621,32 @@ public partial class Bar : Window
             await RestoreTargetAsync(proposal.Window, work.Token);
             await RunProposalAsync(proposal, work);
         }
-        catch (Exception error) { if (running == work) Cancel(Describe(error), CommandStatus.Failed); }
+        catch (Exception error) { EndRun(work, error); }
+    }
+
+    private void EndRun(CancellationTokenSource work, Exception error)
+    {
+        if (running != work) return;
+        if (barge.Held && error is OperationCanceledException)
+        {
+            running = null;
+            executing = false;
+            review = null;
+            Highlight(null);
+            Report("Paused. Check the words, then press Enter.");
+            return;
+        }
+        Cancel(Describe(error), CommandStatus.Failed);
     }
 
     private async Task RunProposalAsync(Review proposal, CancellationTokenSource work)
     {
         try
         {
+            heardWords = false;
+            barge.BeginCommand(proposal.Window.Handle.ToInt64(), 1, 1, "desktop");
+            proposal.AllowDispatch = () => barge.AllowsDispatch;
+            StartLiveEar();
             if (phoneReceipt != null) phoneReceipt.Status = CommandStatus.Running;
             var activity = proposal.Command.Kind switch
             {
@@ -640,10 +667,79 @@ public partial class Bar : Window
             if (running == work)
             {
                 Fill("");
-                Cancel(result, CommandStatus.Completed);
+                Native.UnregisterHotKey(handle, 2);
+                running = null;
+                executing = false;
+                review = null;
+                Highlight(null);
+                barge.Suspend();
+                FinishPhoneCommand(CommandStatus.Completed);
+                Report(result);
             }
         }
         finally { tray.Text = $"BlinkDive   ·   {shortcut}"; }
+    }
+
+    private void HoldForSpeech()
+    {
+        if (!executing) return;
+        if (!barge.Held) barge.Activity(LiveGate.Source.User);
+        speaker?.SpeakAsyncCancel();
+        if (!heardWords) Fill("");
+        running?.Cancel();
+    }
+
+    // One recognizer stays up for the whole desktop run. A second tap is not installed.
+    private void StartLiveEar()
+    {
+        if (listener != null) return;
+        SpeechRecognitionEngine? engine = null;
+        try
+        {
+            engine = new SpeechRecognitionEngine(System.Globalization.CultureInfo.GetCultureInfo("en-US"));
+            engine.SetInputToDefaultAudioDevice();
+            SpeechTurn.Configure(engine, []);
+            var turn = new SpeechTurn();
+            earTurn = turn;
+            engine.AudioLevelUpdated += (_, args) => Dispatcher.InvokeAsync(() =>
+            {
+                if (listener != engine || !executing) return;
+                if (barge.SamplePercent(args.AudioLevel) == LiveGate.Sample.Onset) HoldForSpeech();
+            });
+            engine.SpeechHypothesized += (_, args) => Dispatcher.InvokeAsync(() =>
+            {
+                if (listener != engine) return;
+                Hear(turn, args.Result?.Text, args.Result?.Confidence ?? 0);
+            });
+            engine.SpeechRecognized += (_, args) => Dispatcher.InvokeAsync(() =>
+            {
+                if (listener != engine) return;
+                Hear(turn, args.Result?.Text, args.Result?.Confidence ?? 0);
+            });
+            engine.RecognizeAsync(RecognizeMode.Multiple);
+            listener = engine;
+            backgroundEar = true;
+            engine = null;
+        }
+        catch (Exception)
+        {
+            engine?.Dispose();
+        }
+    }
+
+    private void Hear(SpeechTurn turn, string? text, float confidence)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        try
+        {
+            var command = turn.Receive(text);
+            if (command?.Kind == Operation.Stop) { Cancel("Stopped."); return; }
+            if (command == null) return;
+            heardWords = true;
+            Fill(text, requireReview: executing || SpeechTurn.RequiresReview(confidence));
+        }
+        catch (InvalidOperationException) { }
+        if (executing) HoldForSpeech();
     }
 
     private async Task RestoreTargetAsync(FrontWindow window, CancellationToken token)

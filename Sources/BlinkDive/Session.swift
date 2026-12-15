@@ -41,6 +41,9 @@ final class Session: ObservableObject {
     private var awaitingFinal: Task<Void, Never>?
 
     private let speech = Dictation()
+    private var live = LiveGate()
+    private var liveAudio = false
+    private var earTurn = 0
     private var turn = SpeechTurn()
     private var control = Control()
     private var work: Task<Void, Never>?
@@ -120,8 +123,10 @@ final class Session: ObservableObject {
             completion?(message, false)
         }
         let spoken = voiceCommand
-        stop(message)
-        if spoken { speak(reply ?? message) }
+        let keepEar = liveAudio
+        stop(message, tearDownAudio: !keepEar)
+        if keepEar { reopenEar() }
+        if spoken, !keepEar { speak(reply ?? message) }
     }
 
     private func ask(_ question: String, followUp: Bool) {
@@ -194,7 +199,7 @@ final class Session: ObservableObject {
         speechTiming = nil
     }
 
-    func stop(_ message: String = "Stopped") {
+    func stop(_ message: String = "Stopped", tearDownAudio: Bool = true) {
         silenceReply()
         voiceCommand = false
         control.interrupt()
@@ -203,7 +208,22 @@ final class Session: ObservableObject {
         timeout?.cancel()
         timeout = nil
         review = nil
-        finishVoice()
+        if tearDownAudio {
+            liveAudio = false
+            live.reset()
+            finishVoice()
+        } else {
+            silence?.cancel()
+            silence = nil
+            awaitingFinal?.cancel()
+            awaitingFinal = nil
+            speech.finishUtterance()
+            live.suspend()
+            turn = SpeechTurn()
+            voiceLabels = nil
+            spokenClick = nil
+            speechTiming = nil
+        }
         editedPreview = nil
         readingPreview = false
         recognition = Desktop.Recognition()
@@ -266,7 +286,10 @@ final class Session: ObservableObject {
         voiceWork = Task {
             do {
                 try Task.checkCancellation()
-                try await speech.start { [weak self] words, final, needsReview in
+                speech.onLevel = { [weak self] rms, time in
+                    self?.noteLevel(rms, at: time)
+                }
+                try await speech.start(continuous: true) { [weak self] words, final, needsReview in
                     guard let self, self.voiceTicket == ticket else { return }
                     self.receiveSpeech(words, final: final, needsReview: needsReview)
                 } failure: { [weak self] message in
@@ -274,6 +297,7 @@ final class Session: ObservableObject {
                     self.stop(message)
                 }
                 guard ticket == voiceTicket, !Task.isCancelled else { return }
+                liveAudio = true
                 status = "Listening…"
                 // A question needs only the microphone. Never attach a desktop
                 // action to a window that appeared halfway through dictation.
@@ -281,10 +305,13 @@ final class Session: ObservableObject {
                 target = turn.asking ? nil : window
                 let deadline = now + 30
                 var previewAvailable = true
-                while now < deadline {
+                while ticket == voiceTicket, !Task.isCancelled {
+                    if now >= deadline, !busy, !tracking, !live.held {
+                        stop("Microphone timed out.")
+                        return
+                    }
                     try Task.checkCancellation()
-                    guard ticket == voiceTicket else { return }
-                    guard let window, previewAvailable, !busy, !turn.asking else {
+                    guard let window, previewAvailable, !busy, !turn.asking, !live.held, !tracking else {
                         try await Task.sleep(for: .milliseconds(140))
                         continue
                     }
@@ -309,7 +336,6 @@ final class Session: ObservableObject {
                     let intervalMs = text.isEmpty ? 350 : 140
                     try await Task.sleep(for: .milliseconds(intervalMs))
                 }
-                if ticket == voiceTicket, !Task.isCancelled { stop("Microphone timed out.") }
             } catch {
                 if ticket == voiceTicket, !Task.isCancelled { stop(error.localizedDescription) }
             }
@@ -329,6 +355,12 @@ final class Session: ObservableObject {
         if turn.asking {
             target = nil
             voiceLabels = nil
+        }
+        // Speech during a run invalidates the action that was already authorized.
+        // The new words stay in the field. Return starts a fresh preview.
+        if liveAudio, busy || tracking || live.held {
+            holdSpoken(update)
+            return
         }
         // An early confirmation authorizes only this transcript. Keep listening
         // during the fresh read, but never transfer approval to a revision.
@@ -470,6 +502,7 @@ final class Session: ObservableObject {
 
     private func submit(final: Bool) {
         if busy {
+            if liveAudio || live.held { return }
             if listening { finishVoice() }
             return
         }
@@ -488,6 +521,8 @@ final class Session: ObservableObject {
             return
         }
         let intent = Intent.parse(text)
+        let keepEar = liveAudio && intent != .stop &&
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let previous = target
         let prepared = spokenClick
         let voiceRecognition = listening ? recognition : nil
@@ -495,7 +530,8 @@ final class Session: ObservableObject {
         let previewStart = review
         let fromMicrophone = listening || transcriptNeedsReview
         let complete = !transcriptNeedsReview && (!listening || final)
-        stop()
+        stop(tearDownAudio: !keepEar)
+        if keepEar { reopenEar() }
         guard intent != .stop, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if case .ask(let question, let followUp) = intent {
             voiceCommand = true
@@ -556,6 +592,11 @@ final class Session: ObservableObject {
     private func observe(_ intent: Intent, in window: DiveCore.Window, complete: Bool) {
         let submitted = Timings()
         let ticket = control.ticket
+        if liveAudio {
+            earTurn += 1
+            live.beginCommand(window: UInt64(window.id), turn: earTurn,
+                              revision: proposalRevision, request: "desktop-\(earTurn)")
+        }
         busy = true
         status = "Reading the current window…"
         work = Task {
@@ -729,7 +770,64 @@ final class Session: ObservableObject {
         return labels
     }
 
+    private func noteLevel(_ rms: Float, at time: TimeInterval) {
+        guard liveAudio, live.armed, busy || tracking else { return }
+        guard live.sample(rms: rms, at: time) == .onset else { return }
+        pauseWork(status: "Paused.")
+    }
+
+    private func holdSpoken(_ update: SpeechTurn.Update) {
+        switch update {
+        case .stop:
+            stop()
+        case .waiting:
+            pauseWork(status: "Paused.")
+        case .command(let command):
+            pauseWork(status: "Paused. Check the words, then press Return.")
+            text = command
+        }
+    }
+
+    // Drop the authorized action. A sequence must not stay in the field, or
+    // Return would press those buttons again. Spoken words are restored by the caller.
+    private func pauseWork(status message: String) {
+        guard busy || tracking || live.held || live.armed else { return }
+        if !live.held { _ = live.activity(.user) }
+        silenceReply()
+        work?.cancel()
+        control.interrupt()
+        proposal = nil
+        review = nil
+        spokenClick = nil
+        setHighlight(nil, force: true)
+        buttonSequence = nil
+        workflow = nil
+        follow = nil
+        visualTarget?.stop()
+        visualTarget = nil
+        tracking = false
+        busy = false
+        text = ""
+        status = message
+        showPanel(true)
+    }
+
+    private func reopenEar() {
+        guard liveAudio else { return }
+        do {
+            try speech.renew { [weak self] words, final, needsReview in
+                guard let self, self.liveAudio else { return }
+                self.receiveSpeech(words, final: final, needsReview: needsReview)
+            } failure: { [weak self] message in
+                self?.stop(message)
+            }
+        } catch {
+            // The tap still reports level when recognition cannot restart.
+        }
+    }
+
     private func send(_ action: Action, in window: DiveCore.Window) async throws {
+        guard live.allowsDispatch else { throw CancellationError() }
         try Task.checkCancellation()
         if case .click(let label) = action {
             highlight(label, in: window)
@@ -771,6 +869,11 @@ final class Session: ObservableObject {
         work = Task {
             do {
                 try Task.checkCancellation()
+                if (liveAudio || live.armed) && !live.held {
+                    earTurn += 1
+                    live.beginCommand(window: UInt64(window.id), turn: earTurn,
+                                      revision: proposalRevision, request: "desktop-\(earTurn)")
+                }
                 var labels = [DiveCore.Label]()
                 let tracker = CommandLine.arguments.contains("--snapshots") ? nil : visualTarget
                 defer { tracker?.stop() }
@@ -789,7 +892,7 @@ final class Session: ObservableObject {
                 } else if case .click = pending {
                     labels = try await read(window)
                 }
-                guard ticket == control.ticket, !Task.isCancelled else { return }
+                guard ticket == control.ticket, !Task.isCancelled, live.allowsDispatch else { return }
                 let current = try Desktop.current(streamBadge: streamBadge)
                 guard let action = control.take(ticket: ticket, in: current, labels: labels, now: now,
                                                 buttonSequence: buttonSequence)
@@ -797,7 +900,7 @@ final class Session: ObservableObject {
                 // `control.take` advances `control.ticket` on consumption; track the
                 // post-take ticket so a later `stop()` still blocks stale completions.
                 activeTicket = control.ticket
-                if listening { finishVoice() }
+                if listening, !liveAudio { finishVoice() }
                 validation.record("revalidation")
                 let outcome: String
                 if let follow, case .click(let first) = action {
