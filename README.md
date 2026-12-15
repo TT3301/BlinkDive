@@ -5,14 +5,15 @@
 <h1 align="center">BlinkDive</h1>
 
 <p align="center">
-  <strong>Control your Mac with a sentence.</strong><br>
+  <strong>Control your desktop with a sentence.</strong><br>
   Speak or type in English. Review the highlighted target and confirm.
 </p>
 
 <p align="center">
-  <a href="https://github.com/byte271/BlinkDive/releases/tag/v0.4.2"><strong>Download</strong></a> ·
-  <a href="#build-from-source">Build</a> ·
-  <a href="#commands">Commands</a> ·
+  <a href="https://github.com/byte271/BlinkDive/releases/tag/v0.4.2"><strong>Download&nbsp;for&nbsp;Mac</strong></a> &ensp;
+  <a href="Windows/README.md">Windows&nbsp;preview</a> &ensp;
+  <a href="#build-from-source">Build</a> &thinsp;
+  <a href="#commands">Commands</a> &thinsp;
   <a href="docs/Models.md">Models</a>
   &thinsp; <a href="https://linux.do/"><img src="docs/media/linux-do.svg" align="absmiddle" width="90" height="32" alt="LINUX DO community"></a>
 </p>
@@ -28,7 +29,9 @@
   <a href="#blue-square-demo">Try it</a>
 </p>
 
-**BlinkDive** is a native menu bar app for macOS 14 and later. It reads the front window through Accessibility and recognizes missing labels on device. Direct commands work offline. Connect a model for planning, questions and spoken replies.
+**BlinkDive** runs in the macOS menu bar or the Windows system tray. It reads the front window and recognizes missing labels on device. Direct commands work offline. Connect a model for planning, questions and spoken replies.
+
+On Windows 10 (2004+) and Windows 11 x64, the [Windows preview](Windows/README.md) uses your local Codex CLI login for optional model features. It also accepts questions and desktop requests from a paired iPhone. The instructions below cover macOS 14 and later.
 
 ## Get started
 

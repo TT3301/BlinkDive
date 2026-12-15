@@ -2,3 +2,6 @@
 .swiftpm/
 .DS_Store
 dist/
+Windows/**/bin/
+Windows/**/obj/
+Windows/.vs/
