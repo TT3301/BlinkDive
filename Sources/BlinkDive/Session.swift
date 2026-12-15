@@ -35,6 +35,7 @@ final class Session: ObservableObject {
     }
     private var previousExchange: Planner.Exchange?
     private var voiceCommand = false
+    private var finalSpeech = false
 
     private let speech = Dictation()
     private var turn = SpeechTurn()
@@ -268,6 +269,9 @@ final class Session: ObservableObject {
     }
 
     private func receiveSpeech(_ words: String, final: Bool) {
+        // Only a synchronous submission from the final callback may run hands-free.
+        finalSpeech = final
+        defer { finalSpeech = false }
         let received = Timings()
         silence?.cancel()
         let update = turn.receive(words)
@@ -305,7 +309,7 @@ final class Session: ObservableObject {
             text = command
             status = "Listening…"
             previewSpeech()
-            if final { submit(finalSpeech: true); return }
+            if final { submit(); return }
             let ticket = control.ticket
             silence = Task {
                 try? await Task.sleep(for: .milliseconds(1400))
@@ -361,10 +365,6 @@ final class Session: ObservableObject {
     }
 
     func submit() {
-        submit(finalSpeech: false)
-    }
-
-    private func submit(finalSpeech: Bool) {
         if busy {
             if listening { finishVoice() }
             return
