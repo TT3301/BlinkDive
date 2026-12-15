@@ -240,6 +240,8 @@ public partial class Bar : Window
             return;
         }
         if (Input.Text.Length == 0) requireInputReview = false;
+        // A local edit replaces the offered command. Retain the user's new text.
+        FinishPhoneCommand(CommandStatus.Cancelled);
         Cancel();
         CloseSettings();
     }
@@ -331,7 +333,11 @@ public partial class Bar : Window
 
     private void Cancel(string message = "", CommandStatus? outcome = CommandStatus.Cancelled)
     {
-        if (outcome.HasValue) FinishPhoneCommand(outcome.Value);
+        if (outcome.HasValue && phoneReceipt != null)
+        {
+            FinishPhoneCommand(outcome.Value);
+            Fill("");
+        }
         bool reposition = executing || highlighted != null;
         var work = running;
         running = null;
