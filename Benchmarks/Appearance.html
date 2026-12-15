@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Appearance test</title>
+<style>
+body { font: 17px system-ui; margin: 0; color: #16253e; background: #eef2f6 }
+main { max-width: 480px; margin: 18vh auto 0; padding: 32px; border-radius: 20px;
+       background: white; box-shadow: 0 8px 48px #16253e10 }
+h1 { font-size: 28px; margin: 0 0 24px }
+section { min-height: 90px; display: flex; gap: 28px; align-items: center }
+button { background: #186356; border: none; color: white; font: inherit; font-weight: 600;
+         border-radius: 10px; padding: 15px 24px; cursor: pointer }
+output { display: block; border-top: 1px solid #98a8bb; margin-top: 18px; padding-top: 18px;
+         font-size: 14px; font-variant-numeric: tabular-nums }
+body.dark { background: #101927; color: #edf2fd }
+.dark main { background: #1d304c }
+</style>
+<main>
+    <h1>Appearance</h1>
+    <section><button>Settings</button></section>
+    <output>No clicks</output>
+</main>
+<script>
+"use strict";
+const controls = document.querySelector("section");
+const log = document.querySelector("output");
+const clicks = [];
+document.addEventListener("click", event => {
+    if (!event.isTrusted) return;
+    const action = event.target.closest("button")?.textContent;
+    clicks.push(action || "Miss");
+    log.textContent = clicks.length + " received · " + clicks.join(" → ");
+    if (action === "Settings") {
+        controls.textContent = "Loading…";
+        setTimeout(() => {
+            controls.replaceChildren(...["Light", "Dark"].map(name => {
+                const button = document.createElement("button");
+                button.textContent = name;
+                return button;
+            }));
+        }, location.hash === "#slow" ? 2600 : 120);
+    } else if (action) {
+        document.body.className = action.toLowerCase();
+        controls.textContent = action + " mode enabled";
+    }
+});
+</script>
+</html>

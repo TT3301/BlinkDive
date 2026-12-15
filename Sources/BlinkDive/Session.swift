@@ -1,0 +1,675 @@
+import AppKit
+import DiveCore
+
+@MainActor
+final class Session: ObservableObject {
+    @Published private(set) var text = ""
+    @Published private(set) var status = ""
+    @Published private(set) var tracking = false
+    @Published private var voiceTicket: Int?
+    var listening: Bool { voiceTicket != nil }
+    @Published private(set) var proposal: String? {
+        didSet { proposalRevision += 1 }
+    }
+    private(set) var proposalRevision = 0
+    @Published private(set) var busy = false
+    @Published private(set) var speaking = false
+    var active: Bool { busy || listening || proposal != nil || speaking }
+
+    var mark: (CGRect?) -> Void = { _ in }
+    var playReply: ((String, @escaping () -> Void) -> Void)?
+    var stopPlayback: () -> Void = {}
+    var repliesEnabled = true {
+        didSet { if !repliesEnabled { silenceReply() } }
+    }
+    var avoid: (CGRect) -> Void = { _ in }
+    var showPanel: (Bool) -> Void = { _ in }
+
+    private var workflow: Workflow?
+    private var follow: Follow?
+    private var visualTarget: VisualTarget?
+    private var streamBadge: DiveCore.Window?
+    private var startingStream = false
+    var planner = ModelSettings.restored() {
+        didSet { previousExchange = nil }
+    }
+    private var previousExchange: Planner.Exchange?
+    private var voiceCommand = false
+
+    private let speech = Dictation()
+    private var turn = SpeechTurn()
+    private var control = Control()
+    private var work: Task<Void, Never>?
+    private var voiceWork: Task<Void, Never>?
+    private var silence: Task<Void, Never>?
+    private var timeout: Task<Void, Never>?
+    private var review: Timings?
+    private var voiceLabels: [DiveCore.Label]?
+    private var recognition = Desktop.Recognition()
+    private var readingPreview = false
+    private var editedPreview: (window: DiveCore.Window, reader: Desktop.Recognition, expires: TimeInterval)?
+    private var spokenClick: (label: DiveCore.Label, goal: String)?
+    private var speechTiming: Timings?
+    private var target: DiveCore.Window?
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    func edit(_ value: String) {
+        var preview = editedPreview
+        if let target, readingPreview || (proposal != nil && !busy), !listening, follow == nil {
+            preview = (target, recognition, now + 5)
+        }
+        stop("")
+        text = value
+        // Preserve only the OCR reader during a short correction. Each edit
+        // invalidates the old proposal and cannot extend the original deadline.
+        guard let preview, preview.expires > now else { return }
+        editedPreview = preview
+        let remaining = preview.expires - now
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(remaining))
+            if !Task.isCancelled { self?.editedPreview = nil }
+        }
+    }
+
+    func dismiss() {
+        previousExchange = nil
+        stop("")
+    }
+
+    private func silenceReply() {
+        if speaking { stopPlayback() }
+        speaking = false
+    }
+
+    private func speak(_ message: String) {
+        guard repliesEnabled, !listening, let playReply else { return }
+        silenceReply()
+        speaking = true
+        playReply(message) { [weak self] in self?.speaking = false }
+    }
+
+    private func finish(_ message: String, reply: String? = nil) {
+        let spoken = voiceCommand
+        stop(message)
+        if spoken { speak(reply ?? message) }
+    }
+
+    private func ask(_ question: String, followUp: Bool) {
+        let previous = followUp ? previousExchange : nil
+        if !followUp { previousExchange = nil }
+        guard !followUp || previous != nil else {
+            finish("Ask a question first.")
+            return
+        }
+        guard let planner else { finish(WorkflowError.noPlanner.localizedDescription); return }
+        let ticket = control.ticket
+        busy = true
+        status = "Thinking…"
+        work = Task {
+            do {
+                let timing = Timings()
+                let exchange = try await planner.answer(question, previous: previous) { Timings.recordUsage($0) }
+                guard ticket == control.ticket, !Task.isCancelled else { return }
+                timing.record("answer_ready")
+                previousExchange = exchange
+                finish(exchange.answer)
+            } catch {
+                guard ticket == control.ticket, !Task.isCancelled else { return }
+                let message = error is Planner.AnswerError || error is WorkflowError
+                    ? error.localizedDescription : "I couldn't reach the model. Please try again."
+                finish(message)
+            }
+        }
+    }
+
+    func testModel() {
+        dismiss()
+        guard let planner else { stop(WorkflowError.noPlanner.localizedDescription); return }
+        let ticket = control.ticket
+        busy = true
+        status = "Testing \(planner.model) with sample labels…"
+        work = Task {
+            do {
+                let samples = ["New Document", "Open", "Export"].map {
+                    DiveCore.Label($0, .zero, actionRole: "AXButton")
+                }
+                let reply = try await planner.plan(goal: "Start a blank document", labels: samples, mode: .target) {
+                    Timings.recordUsage($0)
+                }
+                guard ticket == control.ticket else { return }
+                switch reply {
+                case .propose(let plan) where plan.clicks.first == "New Document":
+                    stop("Connected. The model chose New Document.")
+                case .propose: stop("Connected. The model chose a different target.")
+                case .ask: stop("Connected. The model asked for clarification.")
+                }
+            } catch {
+                if ticket == control.ticket { stop(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func finishVoice() {
+        voiceTicket = nil
+        voiceWork?.cancel()
+        voiceWork = nil
+        silence?.cancel()
+        speech.stop()
+        turn = SpeechTurn()
+        voiceLabels = nil
+        spokenClick = nil
+        speechTiming = nil
+    }
+
+    func stop(_ message: String = "Stopped") {
+        silenceReply()
+        voiceCommand = false
+        control.interrupt()
+        work?.cancel()
+        timeout?.cancel()
+        review = nil
+        finishVoice()
+        editedPreview = nil
+        readingPreview = false
+        recognition = Desktop.Recognition()
+        mark(nil)
+        target = nil
+        proposal = nil
+        workflow = nil
+        follow = nil
+        visualTarget = nil
+        streamBadge = nil
+        startingStream = false
+        tracking = false
+        busy = false
+        status = message
+        showPanel(true)
+    }
+
+    // A switch away and back can finish between two window samples. Use the
+    // event's PID even if the original application is already in front again.
+    func applicationChanged(pid: Int32, active: Bool) {
+        guard let target else { return }
+        if (target.pid == pid) != active {
+            Timings.event("foreground_lost")
+            stop("Window changed. Try again.")
+        }
+    }
+
+    func trackWindow() {
+        guard let target else { return }
+        do { try checkWindow(target) }
+        catch { stop("Window changed. Try again.") }
+    }
+
+    private func checkWindow(_ window: DiveCore.Window) throws {
+        let front = try Desktop.current(streamBadge: streamBadge)
+        if front == window { return }
+        // A badge may appear anytime from startCapture through the first
+        // fresh capture. Pin it once while the original AX window has focus.
+        guard startingStream, streamBadge == nil, front.resemblesCaptureBadge(on: window),
+              try Desktop.current(streamBadge: front) == window else { throw WorkflowError.expired }
+        streamBadge = front
+    }
+
+    func toggleVoice() {
+        if listening { submit(); return }
+        stop("Preparing microphone…")
+        voiceCommand = true
+        text = ""
+        let ticket = control.ticket
+        voiceTicket = ticket
+        voiceWork = Task {
+            do {
+                try Task.checkCancellation()
+                try await speech.start { [weak self] words, final in
+                    guard let self, self.voiceTicket == ticket else { return }
+                    self.receiveSpeech(words, final: final)
+                } failure: { [weak self] message in
+                    guard let self, self.voiceTicket == ticket else { return }
+                    self.stop(message)
+                }
+                guard ticket == voiceTicket else { return }
+                status = "Listening…"
+                // A question needs only the microphone. Never attach a desktop
+                // action to a window that appeared halfway through dictation.
+                let window = try? Desktop.current()
+                target = turn.asking ? nil : window
+                let deadline = now + 30
+                var previewAvailable = true
+                while now < deadline {
+                    guard let window, previewAvailable, !busy, !turn.asking else {
+                        try await Task.sleep(for: .milliseconds(140))
+                        continue
+                    }
+                    let labels = try? await Desktop.labels(in: window, recognition: recognition) { accessible in
+                        // Bootstrap only the first preview. Later reads retain
+                        // the merged view until a new full sample is ready.
+                        guard self.voiceLabels == nil, self.voiceTicket == ticket, !self.busy, !self.turn.asking,
+                              (try? Desktop.current()) == window else { return }
+                        self.voiceLabels = accessible
+                        self.previewSpeech()
+                    }
+                    guard ticket == voiceTicket else { return }
+                    if turn.asking { continue }
+                    guard try Desktop.current() == window else { stop("Window changed."); return }
+                    // If preview sampling fails, withdraw any early proposal.
+                    // Desktop commands will need a full read on submission.
+                    previewAvailable = labels != nil
+                    voiceLabels = labels
+                    if !busy { previewSpeech() }
+                    try await Task.sleep(for: .milliseconds(140))
+                }
+                if ticket == voiceTicket { stop("Microphone timed out.") }
+            } catch {
+                if ticket == voiceTicket { stop(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func receiveSpeech(_ words: String, final: Bool) {
+        let received = Timings()
+        silence?.cancel()
+        let update = turn.receive(words)
+        if turn.asking {
+            target = nil
+            voiceLabels = nil
+        }
+        // An early confirmation authorizes only this transcript. Keep listening
+        // during the fresh read, but never transfer approval to a revision.
+        if busy {
+            if update == .command(text) {
+                if final { finishVoice() }
+                return
+            }
+            work?.cancel()
+            control.interrupt()
+            busy = false
+            spokenClick = nil
+        }
+        switch update {
+        case .stop:
+            text = ""
+            stop()
+        case .waiting:
+            text = ""
+            spokenClick = nil
+            proposal = nil
+            review = nil
+            speechTiming = nil
+            mark(nil)
+            if final { finish("Could you say that again?") }
+            else { status = "Listening…" }
+        case .command(let command):
+            if command != text { speechTiming = received }
+            text = command
+            status = "Listening…"
+            previewSpeech()
+            if final { submit(); return }
+            let ticket = control.ticket
+            silence = Task {
+                try? await Task.sleep(for: .milliseconds(1400))
+                guard !Task.isCancelled, self.control.ticket == ticket else { return }
+                self.submit()
+            }
+        }
+    }
+
+    private func previewSpeech() {
+        mark(nil)
+        let previous = spokenClick
+        spokenClick = nil
+        defer {
+            if previous?.label != spokenClick?.label || previous?.goal != spokenClick?.goal {
+                proposal = spokenClick.map { Action.click($0.label).description }
+                review = spokenClick == nil ? nil : Timings()
+            }
+        }
+        guard !text.isEmpty, let target, let voiceLabels else { return }
+        switch Intent.parse(text) {
+        case .point, .click, .task:
+            switch TargetPreview.resolve(text, in: voiceLabels) {
+            case .highlight(let label): highlight(label, in: target)
+            case .click(let label, let goal):
+                highlight(label, in: target)
+                if let goal, label.actionRole != nil {
+                    spokenClick = (label, goal)
+                    speechTiming?.record("speech_preview")
+                    speechTiming = nil
+                }
+            case .unmatched:
+                if case .click(let query) = Intent.parse(text),
+                   case .found(let partial) = LabelIndex(voiceLabels).match(query, allowSubstring: true) {
+                    highlight(partial, in: target)
+                }
+            default: break
+            }
+        case .sequence(let command):
+            if let first = try? Workflow.parse(command).resolve(in: voiceLabels) {
+                highlight(first, in: target)
+            }
+        case .follow(let query, _):
+            if case .found(let label) = LabelIndex(voiceLabels).match(query, allowSubstring: true) {
+                highlight(label, in: target)
+            }
+        default: break
+        }
+    }
+
+    private func highlight(_ label: DiveCore.Label, in window: DiveCore.Window) {
+        mark(label.rect.offsetBy(dx: window.bounds.minX, dy: window.bounds.minY))
+    }
+
+    func submit() {
+        if listening && busy { finishVoice(); return }
+        let intent = Intent.parse(text)
+        let previous = target
+        let prepared = spokenClick
+        let voiceRecognition = listening ? recognition : nil
+        let correction = editedPreview
+        let previewStart = review
+        let fromMicrophone = listening
+        stop()
+        guard intent != .stop, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if case .ask(let question, let followUp) = intent {
+            voiceCommand = true
+            ask(question, followUp: followUp)
+            return
+        }
+        previousExchange = nil
+        voiceCommand = fromMicrophone
+        guard !fromMicrophone || previous != nil else {
+            finish("Open a window before giving a desktop command.")
+            return
+        }
+        do {
+            let window = try Desktop.current()
+            guard previous == nil || previous == window else { stop("Window changed."); return }
+            if let voiceRecognition, previous == window { recognition = voiceRecognition }
+            if let correction, correction.window == window, now < correction.expires {
+                recognition = correction.reader
+            }
+            target = window
+            // Reuse the local preview. Confirm still reads the window from
+            // scratch and resolves the original goal before sending a click.
+            if let prepared, previous == window {
+                stage(.click(prepared.label), in: window, ticket: control.ticket,
+                      localGoal: prepared.goal, previewStart: previewStart)
+                return
+            }
+            observe(intent, in: window)
+        } catch { stop(error.localizedDescription) }
+    }
+
+    private func stage(_ action: Action, in window: DiveCore.Window, ticket: Int,
+                       localGoal: String?, modelGoal: String? = nil, previewStart: Timings? = nil) {
+        guard control.stage(action, in: window, ticket: ticket, now: now,
+                            localGoal: localGoal, modelGoal: modelGoal) else { return }
+        if case .click(let label) = action { highlight(label, in: window) }
+        proposal = follow?.summary ?? workflow?.summary ?? action.description
+        review = previewStart ?? Timings()
+        busy = false
+        status = "Review the action"
+        expire(ticket, after: 12)
+        if voiceCommand {
+            speak(workflow == nil ? "Ready. Confirm to proceed." : "Review the steps, then confirm.")
+        }
+    }
+
+    private func observe(_ intent: Intent, in window: DiveCore.Window) {
+        let submitted = Timings()
+        let ticket = control.ticket
+        busy = true
+        status = "Reading the current window…"
+        work = Task {
+            do {
+                try Task.checkCancellation()
+                let action: Action
+                var localGoal: String?
+                var modelGoal: String?
+                switch intent {
+                case .type(let value):
+                    guard !value.isEmpty, value.utf16.count <= 128,
+                          value.rangeOfCharacter(from: .controlCharacters) == nil
+                    else { stop("Use 1–128 characters on one line."); return }
+                    action = .type(value)
+                case .scrollDown: action = .scroll(up: false)
+                case .scrollUp: action = .scroll(up: true)
+                case .stop, .ask: stop(); return
+                case .follow(let query, let seconds):
+                    if let detector = SquareDetector(query: query) {
+                        let tracker = try await VisualTarget(detector, in: window)
+                        try Task.checkCancellation()
+                        visualTarget = tracker
+                    }
+                    let labels = try await readControls(window)
+                    switch LabelIndex(labels).match(query, allowSubstring: false) {
+                    case .missing: throw WorkflowError.missing
+                    case .ambiguous: throw WorkflowError.ambiguous
+                    case .found(let label):
+                        guard visualTarget != nil || label.actionRole != nil else { throw WorkflowError.missing }
+                        follow = try Follow(initial: label, seconds: seconds)
+                        action = .click(label)
+                    }
+                case .sequence(let command):
+                    let plan = try Workflow.parse(command)
+                    let labels = try await readForPreview(window, ticket: ticket, submitted: submitted) {
+                        try? plan.resolve(in: $0)
+                    }
+                    action = .click(try plan.resolve(in: labels))
+                    workflow = plan
+                case .task, .point, .click:
+                    let labels = try await readForPreview(window, ticket: ticket, submitted: submitted) { accessible in
+                        switch TargetPreview.resolve(self.text, in: accessible) {
+                        case .highlight(let label), .click(let label, _): return label
+                        default: return nil
+                        }
+                    }
+                    switch TargetPreview.resolve(text, in: labels) {
+                    case .click(let label, let goal):
+                        localGoal = goal
+                        action = .click(label)
+                    case .highlight(let label):
+                        highlight(label, in: window)
+                        submitted.record("highlight")
+                        status = "Found “\(label.text)”"
+                        busy = false
+                        expire(ticket, after: 5)
+                        if voiceCommand { speak("I highlighted it.") }
+                        return
+                    case .alreadySet: finish("Already set as requested."); return
+                    case .unknownState: finish("Could not read the checkbox state."); return
+                    case .ambiguous: throw WorkflowError.ambiguous
+                    case .missing: throw WorkflowError.missing
+                    case .unmatched(let goal, let explicitTask):
+                        mark(nil)
+                        guard explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
+                            throw WorkflowError.missing
+                        }
+                        let mode: Planner.Mode = explicitTask ? .workflow : .target
+                        if mode == .target { modelGoal = goal }
+                        guard let planned = try await plan(goal, in: labels, mode: mode) else { return }
+                        action = planned
+                    }
+                }
+                try Task.checkCancellation()
+                guard try Desktop.current() == window else { stop("Window changed."); return }
+                stage(action, in: window, ticket: ticket, localGoal: localGoal, modelGoal: modelGoal)
+                submitted.record("preview")
+            } catch {
+                if control.ticket == ticket {
+                    finish(error.localizedDescription, reply: error is WorkflowError
+                           ? error.localizedDescription : "I couldn't prepare that action.")
+                }
+            }
+        }
+    }
+
+    private func plan(_ goal: String, in labels: [DiveCore.Label], mode: Planner.Mode) async throws -> Action? {
+        try Task.checkCancellation()
+        guard let planner else { throw WorkflowError.noPlanner }
+        status = "Planning with \(planner.model)…"
+        let timing = Timings()
+        let reply: Planner.Decision
+        do {
+            defer { timing.record("planning") }
+            reply = try await planner.plan(goal: goal, labels: labels, mode: mode) { Timings.recordUsage($0) }
+        }
+        try Task.checkCancellation()
+        switch reply {
+        case .ask(let question): finish(question); return nil
+        case .propose(let plan):
+            let label = try plan.resolve(in: labels)
+            workflow = plan
+            return .click(label)
+        }
+    }
+
+    private func expire(_ ticket: Int, after seconds: Int) {
+        timeout = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, ticket == control.ticket else { return }
+            stop("Preview expired.")
+        }
+    }
+
+    // Partial observations can draw the ring. Only the merged read can stage the action.
+    private func readForPreview(_ window: DiveCore.Window, ticket: Int, submitted: Timings,
+                                resolve: @escaping ([DiveCore.Label]) -> DiveCore.Label?) async throws -> [DiveCore.Label] {
+        // A correction can arrive while OCR is still running. Only the
+        // current revision may end the sharing window for this preview.
+        readingPreview = true
+        defer { if control.ticket == ticket { readingPreview = false } }
+        return try await read(window) { accessible in
+            guard self.control.ticket == ticket, !Task.isCancelled,
+                  let label = resolve(accessible), (try? Desktop.current()) == window else { return }
+            self.highlight(label, in: window)
+            submitted.record("early_highlight")
+        }
+    }
+
+    private func read(_ window: DiveCore.Window,
+                      onAccessibility: (([DiveCore.Label]) -> Void)? = nil) async throws -> [DiveCore.Label] {
+        try Task.checkCancellation()
+        let labels = try await Desktop.labels(in: window, recognition: recognition, onAccessibility: onAccessibility)
+        try Task.checkCancellation()
+        guard try Desktop.current() == window else { throw WorkflowError.expired }
+        return labels
+    }
+
+    private func readControls(_ window: DiveCore.Window) async throws -> [DiveCore.Label] {
+        try Task.checkCancellation()
+        let labels: [DiveCore.Label]
+        if let visualTarget {
+            labels = try await visualTarget.read()
+        } else {
+            let timing = Timings()
+            labels = try await Desktop.controls(in: window)
+            timing.record("controls")
+        }
+        try Task.checkCancellation()
+        try checkWindow(window)
+        return labels
+    }
+
+    private func send(_ action: Action, in window: DiveCore.Window) async throws {
+        try Task.checkCancellation()
+        if case .click(let label) = action {
+            avoid(label.rect.offsetBy(dx: window.bounds.minX, dy: window.bounds.minY))
+            let timing = Timings()
+            try await Desktop.perform(action, in: window, streamBadge: streamBadge)
+            timing.record("click_dispatch")
+            try Task.checkCancellation()
+            return
+        }
+        showPanel(false)
+        defer { showPanel(true) }
+        try await Desktop.perform(action, in: window)
+        try Task.checkCancellation()
+    }
+
+    func confirm(revision: Int) {
+        // A correction may replace the visible target during a button press.
+        guard revision == proposalRevision, proposal != nil else { return }
+        if let prepared = spokenClick, let window = target {
+            silence?.cancel()
+            guard control.stage(.click(prepared.label), in: window, ticket: control.ticket,
+                                now: now, localGoal: prepared.goal) else { return }
+        }
+        guard let window = target, let pending = control.pending, proposal != nil else { return }
+        previousExchange = nil
+        silenceReply()
+        review?.record("confirmation_wait")
+        review = nil
+        let validation = Timings()
+        proposal = nil
+        busy = true
+        mark(nil)
+        timeout?.cancel()
+        let ticket = control.ticket
+        status = "Checking target…"
+        work = Task {
+            do {
+                try Task.checkCancellation()
+                var labels = [DiveCore.Label]()
+                let tracker = CommandLine.arguments.contains("--snapshots") ? nil : visualTarget
+                defer { tracker?.stop() }
+                if follow != nil {
+                    if let tracker {
+                        guard try Desktop.current() == window else { throw WorkflowError.expired }
+                        startingStream = true
+                        try await tracker.start()
+                        try Task.checkCancellation()
+                        try checkWindow(window)
+                    }
+                    labels = try await readControls(window)
+                    startingStream = false
+                } else if case .click = pending {
+                    labels = try await read(window)
+                }
+                guard ticket == control.ticket else { return }
+                let current = try Desktop.current(streamBadge: streamBadge)
+                guard let action = control.take(ticket: ticket, in: current, labels: labels, now: now)
+                else { finish("Preview changed or expired. Try again."); return }
+                if listening { finishVoice() }
+                validation.record("revalidation")
+                let outcome: String
+                if let follow, case .click(let first) = action {
+                    tracking = true
+                    let sent = try await follow.run(
+                        first: first,
+                        observe: { try await self.readControls(window) },
+                        click: { try await self.send(.click($0), in: window) },
+                        progress: { count in
+                            self.status = count == 1 ? "1 click sent" : "\(count) clicks sent"
+                        },
+                        lookForChange: tracker.map { capture in
+                            { try await capture.next() }
+                        }
+                    )
+                    outcome = "Sent \(sent) clicks."
+                } else if let workflow, case .click(let first) = action {
+                    var sent = 0
+                    outcome = try await workflow.run(
+                        first: first, initial: labels,
+                        observe: { try await self.read(window) },
+                        click: { label in
+                            try await self.send(.click(label), in: window)
+                            sent += 1
+                            self.text = workflow.remainingCommand(after: sent) ?? ""
+                        },
+                        progress: { self.status = $0 }
+                    )
+                    if workflow.evidence != nil { validation.record("workflow_verified") }
+                } else {
+                    try await send(action, in: window)
+                    outcome = "Action sent."
+                }
+                try Task.checkCancellation()
+                finish(outcome, reply: workflow?.evidence == nil ? outcome : "I verified the result.")
+            } catch {
+                if !Task.isCancelled { finish(error.localizedDescription, reply: "I stopped. Please check the window.") }
+            }
+        }
+    }
+}

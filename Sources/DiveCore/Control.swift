@@ -1,0 +1,90 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+public struct Window: Equatable, Sendable {
+    public let pid: Int32
+    public let id: UInt32
+    public let bounds: CGRect
+
+    public init(pid: Int32, id: UInt32, bounds: CGRect) {
+        self.pid = pid
+        self.id = id
+        self.bounds = bounds
+    }
+
+    /// ScreenCaptureKit can add a small badge inside the window's top left corner.
+    /// Geometry alone is insufficient. The caller also verifies order and AX focus.
+    public func resemblesCaptureBadge(on target: Window) -> Bool {
+        pid == target.pid && id != target.id && target.bounds.contains(bounds) &&
+            bounds.minX - target.bounds.minX <= 16 && bounds.minY - target.bounds.minY <= 16 &&
+            (40...120).contains(bounds.width) && (16...32).contains(bounds.height)
+    }
+}
+
+public enum Action: Equatable, Sendable {
+    case click(Label)
+    case scroll(up: Bool)
+    case type(String)
+
+    public var description: String {
+        switch self {
+        case .click(let label): return "Click “\(label.text)”"
+        case .scroll(let up): return up ? "Scroll up" : "Scroll down"
+        case .type(let value): return "Type “\(value)”"
+        }
+    }
+}
+
+/// Owned by the main actor. Async vision and speech results must carry their ticket.
+public struct Control {
+    public private(set) var ticket = 0
+    public private(set) var pending: Action?
+    private var window: Window?
+    private var localGoal: String?
+    private var modelGoal: String?
+    private var deadline: TimeInterval = 0
+
+    public init() {}
+
+    @discardableResult
+    public mutating func interrupt() -> Int {
+        ticket += 1
+        pending = nil
+        window = nil
+        localGoal = nil
+        modelGoal = nil
+        return ticket
+    }
+
+    @discardableResult
+    public mutating func stage(_ action: Action, in window: Window, ticket: Int, now: TimeInterval,
+                               localGoal: String? = nil, modelGoal: String? = nil) -> Bool {
+        guard ticket == self.ticket, pending == nil else { return false }
+        pending = action
+        self.window = window
+        self.localGoal = localGoal
+        self.modelGoal = modelGoal
+        deadline = now + 12
+        return true
+    }
+
+    /// One shot even when validation fails. A late callback must never consume a newer proposal.
+    public mutating func take(ticket: Int, in current: Window, labels: [Label], now: TimeInterval) -> Action? {
+        guard self.ticket == ticket, let action = pending else { return nil }
+        defer { interrupt() }
+        guard current == window, now <= deadline else { return nil }
+        if case .click(let old) = action {
+            let match = localGoal.map { LocalGoal.resolve($0, in: labels) }
+                ?? LabelIndex(labels).match(old.text, allowSubstring: false)
+            guard case .found(let fresh) = match, normalize(old.text) == normalize(fresh.text),
+                  old.sameLocation(as: fresh), old.isChecked == fresh.isChecked,
+                  !fresh.hasCompetingControl(in: labels)
+            else { return nil }
+            if let modelGoal, !Planner.supportsTarget(fresh, goal: modelGoal, in: labels) { return nil }
+            return .click(fresh)
+        }
+        return action
+    }
+}

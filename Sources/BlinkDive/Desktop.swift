@@ -1,0 +1,563 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import CryptoKit
+import DiveCore
+import ScreenCaptureKit
+import Vision
+
+@MainActor
+enum Desktop {
+    private enum Failure: LocalizedError {
+        case noWindow
+        case windowChanged
+        case windowUnavailable
+        case screenPermission
+        case accessibilityPermission
+        case captureFailed
+        case recognitionFailed
+        case targetNotVisible
+        case invalidText
+        case noEditableFocus
+
+        var errorDescription: String? {
+            switch self {
+            case .noWindow:
+                return "No visible external application window is available."
+            case .windowChanged:
+                return "The target window changed. Try again."
+            case .windowUnavailable:
+                return "The target window is no longer visible."
+            case .screenPermission:
+                return "Allow BlinkDive to record this screen in System Settings, then try again."
+            case .accessibilityPermission:
+                return "Allow BlinkDive to control this Mac in Accessibility settings, then try again."
+            case .captureFailed:
+                return "The window could not be captured."
+            case .recognitionFailed:
+                return "Visible text could not be recognized."
+            case .targetNotVisible:
+                return "The target is covered or no longer visible."
+            case .invalidText:
+                return "Use 1–128 plain characters on one line."
+            case .noEditableFocus:
+                return "Keep focus in a non-secure editable text control in the target window."
+            }
+        }
+    }
+
+    private static var requestedScreenPermission = false
+    private static var requestedAccessibilityPermission = false
+
+    static func current(streamBadge: DiveCore.Window? = nil) throws -> DiveCore.Window {
+        let ownPID = Int32(ProcessInfo.processInfo.processIdentifier)
+        guard let frontmost = NSWorkspace.shared.frontmostApplication else { throw Failure.noWindow }
+        let pid = frontmost.processIdentifier
+        guard pid != ownPID else { throw Failure.noWindow }
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let entries = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            throw Failure.noWindow
+        }
+        var skippedBadge = false
+        for entry in entries {
+            guard number(entry[kCGWindowOwnerPID as String])?.int32Value == pid,
+                  let id = number(entry[kCGWindowNumber as String])?.uint32Value,
+                  number(entry[kCGWindowLayer as String])?.int32Value == 0,
+                  (number(entry[kCGWindowAlpha as String])?.doubleValue ?? 1) > 0,
+                  let boundsDictionary = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDictionary),
+                  bounds.width >= 8, bounds.height >= 8
+            else { continue }
+            let window = DiveCore.Window(pid: pid, id: id, bounds: bounds)
+            if !skippedBadge, window == streamBadge {
+                skippedBadge = true
+                continue
+            }
+            if skippedBadge {
+                let app = AXUIElementCreateApplication(pid)
+                guard let focused = copyElementAttribute(app, kAXFocusedWindowAttribute),
+                      let target = axWindow(for: window), CFEqual(focused, target)
+                else { throw Failure.windowChanged }
+            }
+            return window
+        }
+        throw Failure.noWindow
+    }
+
+    static func labels(in window: DiveCore.Window, recognition: Recognition = Recognition(),
+                       onAccessibility: (([DiveCore.Label]) -> Void)? = nil) async throws -> [DiveCore.Label] {
+        let timing = Timings()
+        try validate(window)
+        async let accessible = Task.detached(priority: .userInitiated) {
+            axLabels(in: window)
+        }.value
+        guard CGPreflightScreenCaptureAccess() else {
+            requestScreenPermissionOnce()
+            let fallback = await accessible
+            guard !fallback.isEmpty else { throw Failure.screenPermission }
+            return DiveCore.Label.merge([], fallback)
+        }
+        async let recognized = recognition.read(try await capture(window), in: window)
+        let labels = await accessible
+        timing.record("accessibility")
+        try Task.checkCancellation()
+        if !labels.isEmpty, let onAccessibility {
+            onAccessibility(DiveCore.Label.merge([], labels))
+        }
+        let merged = DiveCore.Label.merge(try await recognized, labels)
+        try Task.checkCancellation()
+        timing.record("labels")
+        return merged
+    }
+
+    static func controls(in window: DiveCore.Window) async throws -> [DiveCore.Label] {
+        try validate(window)
+        try ensureAccessibility()
+        return await Task.detached(priority: .userInitiated) {
+            axLabels(in: window, controlsOnly: true).filter { $0.actionRole != nil }
+        }.value
+    }
+
+    static func perform(_ action: DiveCore.Action, in window: DiveCore.Window,
+                        streamBadge: DiveCore.Window? = nil) async throws {
+        try Task.checkCancellation()
+        try validate(window, streamBadge: streamBadge)
+        try ensureAccessibility()
+        switch action {
+        case .click(let label):
+            try await click(label, in: window, streamBadge: streamBadge)
+        case .scroll(let up):
+            try scroll(up: up, in: window)
+        case .type(let text):
+            try await type(text, in: window)
+        }
+    }
+
+    private static func validate(_ window: DiveCore.Window, streamBadge: DiveCore.Window? = nil) throws {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
+              try current(streamBadge: streamBadge) == window
+        else { throw Failure.windowChanged }
+    }
+
+    private static func number(_ value: Any?) -> NSNumber? {
+        value as? NSNumber
+    }
+
+    private static func requestScreenPermissionOnce() {
+        guard !requestedScreenPermission else { return }
+        requestedScreenPermission = true
+        _ = CGRequestScreenCaptureAccess()
+    }
+
+    private static func ensureAccessibility() throws {
+        guard !AXIsProcessTrusted() else { return }
+        if !requestedAccessibilityPermission {
+            requestedAccessibilityPermission = true
+            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
+            _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        }
+        throw Failure.accessibilityPermission
+    }
+
+    private static func capture(_ window: DiveCore.Window) async throws -> CGImage {
+        guard let content = try? await SCShareableContent.current,
+              let scWindow = content.windows.first(where: {
+                  $0.windowID == window.id && $0.owningApplication?.processID == window.pid
+              })
+        else { throw Failure.windowUnavailable }
+        let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+        let configuration = SCStreamConfiguration()
+        let pointScale = max(CGFloat(filter.pointPixelScale), 1)
+        var width = max(1, Int((window.bounds.width * pointScale).rounded()))
+        var height = max(1, Int((window.bounds.height * pointScale).rounded()))
+        let longest = max(width, height)
+        if longest > 4096 {
+            let factor = 4096.0 / Double(longest)
+            width = max(1, Int((Double(width) * factor).rounded()))
+            height = max(1, Int((Double(height) * factor).rounded()))
+        }
+        configuration.width = width
+        configuration.height = height
+        configuration.scalesToFit = true
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.captureResolution = .best
+        do {
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        } catch {
+            throw Failure.captureFailed
+        }
+    }
+
+    // Dictation and short preview edits may share recognition for identical
+    // frames. Each read still takes a fresh Accessibility snapshot and image.
+    actor Recognition {
+        private struct Frame: Equatable {
+            let window: DiveCore.Window
+            let width, height, stride, bitsPerComponent, bitsPerPixel: Int
+            let bitmap: CGBitmapInfo
+            let colorSpace: CGColorSpace
+            let digest: SHA256.Digest
+
+            init?(_ image: CGImage, in window: DiveCore.Window) {
+                guard !image.isMask, image.decode == nil, let space = image.colorSpace,
+                      let bytes = image.dataProvider?.data,
+                      CFDataGetLength(bytes) == image.bytesPerRow * image.height else { return nil }
+                self.window = window
+                width = image.width
+                height = image.height
+                stride = image.bytesPerRow
+                bitsPerComponent = image.bitsPerComponent
+                bitsPerPixel = image.bitsPerPixel
+                bitmap = image.bitmapInfo
+                colorSpace = space
+                digest = SHA256.hash(data: bytes as Data)
+            }
+        }
+
+        private var last: (frame: Frame, result: Task<[DiveCore.Label], Error>)?
+
+        func read(_ image: CGImage, in window: DiveCore.Window) async throws -> [DiveCore.Label] {
+            try Task.checkCancellation()
+            let timing = Timings()
+            guard let frame = Frame(image, in: window) else {
+                return try await Desktop.recognize(image, windowSize: window.bounds.size)
+            }
+            try Task.checkCancellation()
+            if let last, last.frame == frame {
+                timing.record("ocr_reuse")
+                return try await last.result.value
+            }
+            let result = Task { try await Desktop.recognize(image, windowSize: window.bounds.size) }
+            last = (frame, result)
+            do {
+                return try await result.value
+            } catch {
+                if last?.result == result { last = nil }
+                throw error
+            }
+        }
+    }
+
+    private static func recognize(_ image: CGImage, windowSize: CGSize) async throws -> [DiveCore.Label] {
+        do {
+            return try await Task.detached(priority: .userInitiated) {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.recognitionLanguages = ["en-US"]
+                request.usesLanguageCorrection = true
+                request.minimumTextHeight = 0.008
+                let handler = VNImageRequestHandler(cgImage: image, options: [:])
+                let timing = Timings()
+                try handler.perform([request])
+                timing.record("ocr")
+                return (request.results ?? []).compactMap { observation in
+                    guard let candidate = observation.topCandidates(1).first else { return nil }
+                    let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty, text.count <= 120 else { return nil }
+                    let box = observation.boundingBox
+                    let rect = CGRect(x: box.minX * windowSize.width,
+                                      y: (1 - box.maxY) * windowSize.height,
+                                      width: box.width * windowSize.width,
+                                      height: box.height * windowSize.height)
+                    guard rect.width >= 2, rect.height >= 2,
+                          rect.intersects(CGRect(origin: .zero, size: windowSize))
+                    else { return nil }
+                    return DiveCore.Label(text, rect)
+                }
+            }.value
+        } catch {
+            throw Failure.recognitionFailed
+        }
+    }
+
+    nonisolated private static func axLabels(in window: DiveCore.Window,
+                                             controlsOnly: Bool = false) -> [DiveCore.Label] {
+        guard AXIsProcessTrusted(), let target = axWindow(for: window) else { return [] }
+        var labels = [DiveCore.Label]()
+        var budget = 1600
+        collectAXLabels(target, window: window, controlsOnly: controlsOnly,
+                        depth: 0, budget: &budget, labels: &labels)
+        return labels
+    }
+
+    nonisolated private static func axWindow(for window: DiveCore.Window) -> AXUIElement? {
+        let application = AXUIElementCreateApplication(window.pid)
+        guard let windows: [AXUIElement] = copyAttribute(application, kAXWindowsAttribute) else { return nil }
+        return windows.first { element in
+            guard let position: CGPoint = copyValueAttribute(element, kAXPositionAttribute),
+                  let size: CGSize = copyValueAttribute(element, kAXSizeAttribute)
+            else { return false }
+            return abs(position.x - window.bounds.minX) < 2 &&
+                abs(position.y - window.bounds.minY) < 2 &&
+                abs(size.width - window.bounds.width) < 2 &&
+                abs(size.height - window.bounds.height) < 2
+        }
+    }
+
+    nonisolated private static func collectAXLabels(_ element: AXUIElement,
+                                                    window: DiveCore.Window, controlsOnly: Bool, depth: Int,
+                                                    budget: inout Int, labels: inout [DiveCore.Label]) {
+        guard depth <= 13, budget > 0, labels.count < 700 else { return }
+        budget -= 1
+        let actionRoles: Set<String> = [
+            "AXButton", "AXLink", "AXRadioButton", "AXCheckBox",
+            "AXMenuButton", "AXPopUpButton", "AXTab"
+        ]
+        let textRoles: Set<String> = ["AXStaticText", "AXTextField", "AXTextArea"]
+        // Named tracking needs only controls. Keep walking children of every role.
+        if let role: String = copyAttribute(element, kAXRoleAttribute),
+           actionRoles.contains(role) || (!controlsOnly && textRoles.contains(role)),
+           let position: CGPoint = copyValueAttribute(element, kAXPositionAttribute),
+           let size: CGSize = copyValueAttribute(element, kAXSizeAttribute),
+           size.width >= 2, size.height >= 2 {
+            let screenRect = CGRect(origin: position, size: size)
+            let visible = screenRect.intersection(window.bounds)
+            if !visible.isNull, visible.width >= 2, visible.height >= 2 {
+                let subrole: String? = copyAttribute(element, kAXSubroleAttribute)
+                let secure = role == "AXSecureTextField" || subrole == "AXSecureTextField"
+                let center = CGPoint(x: visible.midX, y: visible.midY)
+                if !secure, hitElement(at: center).map({ isSameOrDescendant($0, of: element) }) == true {
+                    let search = role == kAXTextFieldRole && isSearchField(element, subrole: subrole)
+                    if let text = search ? "Search" : labelText(element) {
+                        let enabled = boolAttribute(element, kAXEnabledAttribute) == true
+                        let actionRole = (actionRoles.contains(role) || search) && enabled ? role : nil
+                        let focused = search ? boolAttribute(element, kAXFocusedAttribute) : nil
+                        let local = visible.offsetBy(dx: -window.bounds.minX, dy: -window.bounds.minY)
+                        let supportsCheck = actionRole == "AXCheckBox" || actionRole == "AXRadioButton"
+                        let checked = supportsCheck && !controlsOnly ? checkState(element) : nil
+                        labels.append(DiveCore.Label(text, local, actionRole: actionRole, isChecked: checked,
+                                                     isStaticText: role == "AXStaticText", isFocused: focused))
+                    }
+                }
+            }
+        }
+        let visibleChildren: [AXUIElement]? = copyAttribute(element, kAXVisibleChildrenAttribute)
+        let children: [AXUIElement]? = visibleChildren ?? copyAttribute(element, kAXChildrenAttribute)
+        guard let children else { return }
+        for child in children where budget > 0 && labels.count < 700 {
+            collectAXLabels(child, window: window, controlsOnly: controlsOnly,
+                            depth: depth + 1, budget: &budget, labels: &labels)
+        }
+    }
+
+    nonisolated private static func checkState(_ element: AXUIElement) -> Bool? {
+        guard let value: NSNumber = copyAttribute(element, kAXValueAttribute),
+              value == 0 || value == 1 else { return nil }
+        return value.boolValue
+    }
+
+    nonisolated private static func isSearchField(_ element: AXUIElement, subrole: String?) -> Bool {
+        if subrole == kAXSearchFieldSubrole { return true }
+        // Never infer a field's purpose from the text someone typed into it.
+        for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute] {
+            if let name: String = copyAttribute(element, key),
+               ["search", "searchbox", "searchbar", "searchfield"].contains(normalize(name)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    nonisolated private static func labelText(_ element: AXUIElement) -> String? {
+        for key in [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute] {
+            guard let value: String = copyAttribute(element, key) else { continue }
+            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty && text.count <= 120 { return text }
+        }
+        return nil
+    }
+
+    nonisolated private static func copyAttribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value as? T
+    }
+
+    nonisolated private static func copyElementAttribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+              let object = value, CFGetTypeID(object) == AXUIElementGetTypeID()
+        else { return nil }
+        return unsafeBitCast(object, to: AXUIElement.self)
+    }
+
+    nonisolated private static func copyValueAttribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+              let object = value, CFGetTypeID(object) == AXValueGetTypeID()
+        else { return nil }
+        let axValue = unsafeBitCast(object, to: AXValue.self)
+        if T.self == CGPoint.self {
+            var point = CGPoint.zero
+            guard AXValueGetType(axValue) == .cgPoint, AXValueGetValue(axValue, .cgPoint, &point) else { return nil }
+            return point as? T
+        }
+        if T.self == CGSize.self {
+            var size = CGSize.zero
+            guard AXValueGetType(axValue) == .cgSize, AXValueGetValue(axValue, .cgSize, &size) else { return nil }
+            return size as? T
+        }
+        if T.self == CGRect.self {
+            var rect = CGRect.zero
+            guard AXValueGetType(axValue) == .cgRect, AXValueGetValue(axValue, .cgRect, &rect) else { return nil }
+            return rect as? T
+        }
+        return nil
+    }
+
+    nonisolated private static func boolAttribute(_ element: AXUIElement, _ name: String) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+              let object = value else { return nil }
+        if let bool = object as? Bool { return bool }
+        return (object as? NSNumber)?.boolValue
+    }
+
+    private static func click(_ label: DiveCore.Label, in window: DiveCore.Window,
+                              streamBadge: DiveCore.Window?) async throws {
+        let center = CGPoint(x: window.bounds.minX + label.rect.midX,
+                             y: window.bounds.minY + label.rect.midY)
+        guard streamBadge?.bounds.contains(center) != true else { throw Failure.targetNotVisible }
+        try ensureActionPoint(center, in: window)
+        let source = CGEventSource(stateID: .combinedSessionState)
+        guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: center, mouseButton: .left),
+              let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: center, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: center, mouseButton: .left)
+        else { throw Failure.targetNotVisible }
+        move.post(tap: .cghidEventTap)
+        try await Task.sleep(for: .milliseconds(4))
+        try validate(window, streamBadge: streamBadge)
+        try ensureActionPoint(center, in: window)
+        try Task.checkCancellation()
+        down.post(tap: .cghidEventTap)
+        let pressed = ProcessInfo.processInfo.systemUptime
+        // Once the button is down, always release it, including on cancellation.
+        await pause(6)
+        up.post(tap: .cghidEventTap)
+        let released = ProcessInfo.processInfo.systemUptime
+        Timings.event("mouse_down", at: pressed)
+        Timings.event("mouse_up", at: released)
+        try Task.checkCancellation()
+    }
+
+    private static func scroll(up: Bool, in window: DiveCore.Window) throws {
+        let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+        try ensureActionPoint(center, in: window)
+        let source = CGEventSource(stateID: .combinedSessionState)
+        let amount: Int32 = up ? 5 : -5
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1,
+                                  wheel1: amount, wheel2: 0, wheel3: 0)
+        else { throw Failure.targetNotVisible }
+        event.location = center
+        event.post(tap: .cghidEventTap)
+    }
+
+    private static func type(_ text: String, in window: DiveCore.Window) async throws {
+        guard !text.isEmpty, text.utf16.count <= 128,
+              text.rangeOfCharacter(from: .controlCharacters) == nil
+        else { throw Failure.invalidText }
+        guard let initial = focusedEditableControl(in: window.pid),
+              elementVisible(initial, in: window)
+        else { throw Failure.noEditableFocus }
+        let source = CGEventSource(stateID: .combinedSessionState)
+        for character in text {
+            try Task.checkCancellation()
+            try validate(window)
+            guard let focused = focusedEditableControl(in: window.pid),
+                  CFEqual(focused, initial), elementVisible(focused, in: window)
+            else { throw Failure.noEditableFocus }
+            let units = Array(character.utf16)
+            guard units.count <= 20,
+                  let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+            else { throw Failure.invalidText }
+            units.withUnsafeBufferPointer { buffer in
+                down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: buffer.baseAddress)
+                up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: buffer.baseAddress)
+            }
+            down.post(tap: .cghidEventTap)
+            await pause(5)
+            up.post(tap: .cghidEventTap)
+            await pause(2)
+        }
+    }
+
+    private static func pause(_ milliseconds: UInt64) async {
+        try? await Task.sleep(for: .milliseconds(milliseconds))
+    }
+
+    private static func focusedEditableControl(in pid: Int32) -> AXUIElement? {
+        let system = AXUIElementCreateSystemWide()
+        var object: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &object) == .success,
+              let value = object, CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        let focused = unsafeBitCast(value, to: AXUIElement.self)
+        var focusedPID = pid_t()
+        guard AXUIElementGetPid(focused, &focusedPID) == .success, focusedPID == pid,
+              let role: String = copyAttribute(focused, kAXRoleAttribute),
+              ["AXTextField", "AXTextArea", "AXComboBox"].contains(role),
+              (copyAttribute(focused, kAXSubroleAttribute) as String?) != "AXSecureTextField"
+        else { return nil }
+        var settable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(focused, kAXValueAttribute as CFString, &settable) == .success,
+              settable.boolValue
+        else { return nil }
+        return focused
+    }
+
+    private static func elementVisible(_ element: AXUIElement, in window: DiveCore.Window) -> Bool {
+        guard let position: CGPoint = copyValueAttribute(element, kAXPositionAttribute),
+              let size: CGSize = copyValueAttribute(element, kAXSizeAttribute)
+        else { return false }
+        let visible = CGRect(origin: position, size: size).intersection(window.bounds)
+        guard !visible.isNull, visible.width >= 2, visible.height >= 2 else { return false }
+        let center = CGPoint(x: visible.midX, y: visible.midY)
+        return hitElement(at: center).map { isSameOrDescendant($0, of: element) } == true
+    }
+
+    private static func ensureActionPoint(_ point: CGPoint, in window: DiveCore.Window) throws {
+        guard window.bounds.contains(point), isOnScreen(point),
+              pointVisible(point, in: window)
+        else { throw Failure.targetNotVisible }
+    }
+
+    private static func pointVisible(_ point: CGPoint, in window: DiveCore.Window) -> Bool {
+        guard let hit = hitElement(at: point), let target = axWindow(for: window) else { return false }
+        var hitPID = pid_t()
+        guard AXUIElementGetPid(hit, &hitPID) == .success, hitPID == window.pid else { return false }
+        if let owner = copyElementAttribute(hit, kAXWindowAttribute) {
+            return CFEqual(owner, target)
+        }
+        return isSameOrDescendant(hit, of: target)
+    }
+
+    nonisolated private static func hitElement(at point: CGPoint) -> AXUIElement? {
+        let system = AXUIElementCreateSystemWide()
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success else { return nil }
+        return hit
+    }
+
+    nonisolated private static func isSameOrDescendant(_ element: AXUIElement, of ancestor: AXUIElement) -> Bool {
+        var current: AXUIElement? = element
+        for _ in 0..<16 {
+            guard let element = current else { return false }
+            if CFEqual(element, ancestor) { return true }
+            current = copyElementAttribute(element, kAXParentAttribute)
+        }
+        return false
+    }
+
+    private static func isOnScreen(_ point: CGPoint) -> Bool {
+        guard let primary = NSScreen.screens.first else { return false }
+        return NSScreen.screens.contains { screen in
+            let quartz = CGRect(x: screen.frame.minX,
+                                y: primary.frame.height - screen.frame.maxY,
+                                width: screen.frame.width,
+                                height: screen.frame.height)
+            return quartz.contains(point)
+        }
+    }
+}

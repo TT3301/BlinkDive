@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlinkDive reaction test</title>
+<style>
+* { box-sizing: border-box }
+body { background: #f5f7fa; color: #11223a; margin: 0; padding: 24px; font: 16px system-ui }
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px }
+h1 { font-size: 21px; font-weight: 600 }
+#arena { position: relative; height: calc(100vh - 128px); background: white; border: 1px solid #cad3df }
+button, a { font: inherit }
+button { width: 86px; height: 86px; position: absolute; border: none; border-radius: 8px;
+         background: #1854d4; color: white; font-weight: 600; cursor: pointer }
+output { font-variant-numeric: tabular-nums }
+a { color: #1854d4 }
+canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) }
+</style>
+<header>
+<h1>Reaction test</h1>
+<output id="status">The first click starts a 60-second run.</output>
+<a id="download" hidden download="reaction.json">Save results</a>
+</header>
+<main id="arena"><canvas id="board" hidden></canvas><button id="target" hidden>Target</button></main>
+<script>
+"use strict";
+const arena = document.querySelector("#arena");
+const target = document.querySelector("#target");
+const statusLine = document.querySelector("#status");
+const download = document.querySelector("#download");
+const visual = location.hash === "#visual";
+const board = document.querySelector("#board");
+const context = board.getContext("2d");
+const cell = Math.min(46, Math.floor(Math.min(arena.clientWidth, arena.clientHeight) / 16));
+if (visual) {
+    board.hidden = false;
+    board.width = board.height = 16 * cell;
+}
+const samples = [];
+let misses = 0;
+let position = -1;
+let shownAt;
+let start;
+let end;
+let finished = false;
+const columns = visual ? 16 : Math.floor(arena.clientWidth / 100);
+const rows = visual ? 16 : Math.floor(arena.clientHeight / 100);
+const total = columns * rows;
+
+function showNext() {
+    if (finished) return;
+    let index;
+    do {
+        index = Math.floor(Math.random() * total);
+    } while (index === position);
+    position = index;
+    if (visual) {
+        context.fillStyle = "#596274";
+        context.fillRect(0, 0, board.width, board.height);
+        for (let i = 0; i < total; i++) {
+            context.fillStyle = i === position ? "#359cf4" : "#151e2c";
+            context.fillRect(i % columns * cell, Math.floor(i / columns) * cell, cell - 1, cell - 1);
+        }
+    } else {
+        target.style.left = (100 * (index % columns) + 7) + "px";
+        target.style.top = (100 * Math.floor(index / columns) + 7) + "px";
+        target.hidden = false;
+    }
+    shownAt = performance.now();
+}
+
+function finish(reason) {
+    if (finished) return;
+    finished = true;
+    target.hidden = true;
+    board.hidden = true;
+    const latencies = samples.map(sample => sample.ms).sort((a, b) => a - b);
+    const hits = samples.length;
+    const mean = hits ? latencies.reduce((sum, n) => sum + n, 0) / hits : null;
+    const percentile = p => hits ? latencies[Math.ceil(p * hits) - 1] : null;
+    const summary = { visual, cell, reason, hits, misses, mean, median: percentile(0.5), p95: percentile(0.95),
+        durationMs: Math.min(performance.now() - start, 60000), columns, rows, samples };
+    const timing = hits ? " · Mean " + mean.toFixed(1) + " ms · p95 " + summary.p95.toFixed(1) + " ms" : "";
+    statusLine.textContent = reason + " · " + hits + " hits · " + misses + " misses" + timing;
+    download.href = URL.createObjectURL(new Blob([JSON.stringify(summary)], {type: "application/json"}));
+    download.hidden = false;
+}
+
+document.addEventListener("click", event => {
+    if (!event.isTrusted || !event.detail || finished) return;
+    const now = performance.now();
+    if (start !== undefined && now >= end) return finish("Complete");
+    const correct = visual
+        ? event.target === board && Math.floor(event.offsetX / cell) === position % columns
+            && Math.floor(event.offsetY / cell) === Math.floor(position / columns)
+            && event.offsetX % cell < cell - 1 && event.offsetY % cell < cell - 1
+        : event.target === target;
+    if (!correct || shownAt === undefined) {
+        if (start !== undefined) misses++;
+        return;
+    }
+    if (start === undefined) {
+        start = now;
+        end = now + 60000;
+        statusLine.textContent = "Running";
+        setTimeout(() => finish("Complete"), 60000);
+    } else {
+        samples.push({position, shown: shownAt - start, received: now - start, ms: now - shownAt});
+    }
+    shownAt = undefined;
+    requestAnimationFrame(showNext);
+}, true);
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden && start !== undefined) finish("Interrupted");
+});
+window.addEventListener("resize", () => {
+    if (start !== undefined) finish("Resized");
+    else location.reload();
+});
+if (total >= 2 && (!visual || cell >= 16)) requestAnimationFrame(showNext);
+else statusLine.textContent = "Enlarge the window to begin.";
+</script>
+</html>

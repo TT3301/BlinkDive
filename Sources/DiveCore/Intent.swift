@@ -1,0 +1,194 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+public enum Intent: Equatable {
+    case stop, scrollDown, scrollUp
+    case point(String), click(String), type(String), task(String), sequence(String)
+    case ask(String, followUp: Bool)
+    case follow(String, seconds: Int)
+
+    public static func requestText(_ utterance: String) -> String {
+        let text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.replacingOccurrences(
+            of: #"(?i)^(?:(?:can|could|would) you\s+|i (?:want|need|would like) to\s+|i['’]d like to\s+)?(?:please[,\s]+)?"#,
+            with: "", options: .regularExpression)
+    }
+
+    public static func parse(_ utterance: String) -> Intent {
+        let text = requestText(utterance)
+        let key = normalize(text)
+        if ["stop", "cancel"].contains(key) { return .stop }
+        if key == "scrolldown" { return .scrollDown }
+        if key == "scrollup" { return .scrollUp }
+
+        if text.lowercased().hasPrefix("type ") { return .type(String(text.dropFirst(5))) }
+        if text.range(of: #"(?i)\b(?:actually|i mean)[, ]+(?:stop|cancel)[.!?]*$"#,
+                      options: .regularExpression) != nil { return .stop }
+        if text.lowercased().hasPrefix("task ") { return .task(String(text.dropFirst(5))) }
+        if text.lowercased().hasPrefix("follow "),
+           text.range(of: #"(?i)^follow up[,:]"#, options: .regularExpression) == nil,
+           let range = text.range(of: #"(?i) for ([1-9]|[1-5][0-9]|60) seconds?\.?$"#, options: .regularExpression),
+           let duration = Int(text[range].split(separator: " ")[1]) {
+            let label = text[..<range.lowerBound].dropFirst(7).trimmingCharacters(in: .whitespaces)
+            guard !normalize(label).isEmpty, label.count <= 120,
+                  label.rangeOfCharacter(from: .controlCharacters) == nil else { return .stop }
+            return .follow(label, seconds: duration)
+        }
+        // Keep command words inside a question out of the action parser.
+        if let prefix = text.range(of: #"(?i)^(?:ask|follow[ -]up)(?:[,:]\s*|\s+|$)"#,
+                                   options: .regularExpression) {
+            return .ask(String(text[prefix.upperBound...]), followUp: text.lowercased().hasPrefix("follow"))
+        }
+        if text.range(of: #"(?i)\s+then\s+"#, options: .regularExpression) != nil {
+            return .sequence(text)
+        }
+        if let replacement = correctedTarget(text), !replacement.isEmpty {
+            return parse(replacement)
+        }
+        for (prefix, makeIntent) in prefixes where text.lowercased().hasPrefix(prefix) {
+            let value = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+            return makeIntent(value)
+        }
+        return .point(text)
+    }
+
+    private static let correction = try! NSRegularExpression(pattern: #"(?i)\b(?:actually|i mean)\b[\s,.:;…—–-]*"#)
+
+    static func corrections(in text: String) -> [Range<String.Index>] {
+        let matches = correction.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        return matches.compactMap { Range($0.range, in: text) }
+    }
+
+    // Preserve the latest verb as well as the label. Both the local resolver
+    // and a fallback model must see only the revised request.
+    static func correctedTarget(_ text: String) -> String? {
+        guard let change = corrections(in: text).last,
+              let (prefix, _) = prefixes.first(where: { text.lowercased().hasPrefix($0.0) }) else { return nil }
+        let replacement = requestText(String(text[change.upperBound...]))
+        let key = normalize(replacement)
+        if key.isEmpty || ["stop", "cancel", "scrollup", "scrolldown"].contains(key) ||
+            prefixes.contains(where: { replacement.lowercased().hasPrefix($0.0) }) {
+            return replacement
+        }
+        return prefix + replacement
+    }
+
+    static let prefixes: [(String, (String) -> Intent)] = [
+        ("click on ", Intent.click), ("click ", Intent.click),
+        ("open ", Intent.click), ("select ", Intent.click), ("choose ", Intent.click),
+        ("press ", Intent.click), ("go to ", Intent.click), ("switch to ", Intent.click),
+        ("view ", Intent.click), ("navigate to ", Intent.click), ("visit ", Intent.click),
+        ("take me to ", Intent.click), ("bring up ", Intent.click),
+        ("go back to ", Intent.click), ("return to ", Intent.click),
+        ("show me ", Intent.point), ("where is ", Intent.point),
+        ("point to ", Intent.point), ("find ", Intent.point)
+    ]
+}
+
+public func normalize(_ text: String) -> String {
+    let folded = text.folding(options: [.caseInsensitive, .widthInsensitive],
+                              locale: Locale(identifier: "en_US_POSIX"))
+    let trimmed = folded.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,‘’“”\""))
+    return trimmed.filter { !$0.isWhitespace }
+}
+
+public struct Label: Equatable, Sendable {
+    public let text: String
+    public let actionRole: String?
+    public let isChecked: Bool?
+    public let isFocused: Bool?
+    public let isStaticText: Bool
+    /// Window-local coordinates, in points, with a top-left origin.
+    public let rect: CGRect
+    // OCR can narrow the highlight, but the entire control still receives clicks.
+    private var controlBounds: CGRect?
+
+    public init(_ text: String, _ rect: CGRect, actionRole: String? = nil, isChecked: Bool? = nil,
+                isStaticText: Bool = false, isFocused: Bool? = nil) {
+        self.text = text
+        self.rect = rect
+        self.actionRole = actionRole
+        self.isChecked = isChecked
+        self.isFocused = isFocused
+        self.isStaticText = isStaticText
+    }
+
+    func sameLocation(as other: Label) -> Bool {
+        actionRole == other.actionRole &&
+            rect.contains(CGPoint(x: other.rect.midX, y: other.rect.midY)) &&
+            other.rect.contains(CGPoint(x: rect.midX, y: rect.midY))
+    }
+
+    func hasCompetingControl(in labels: [Label]) -> Bool {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        return labels.contains { other in
+            other.actionRole != nil && (other.controlBounds ?? other.rect).contains(center) && other != self
+        }
+    }
+
+    /// Preserve distinct locations. Use the control's spelling and the OCR text box when both agree.
+    public static func merge(_ recognized: [Label], _ accessible: [Label]) -> [Label] {
+        var locations = [String: [Int]]()
+        var result = [Label]()
+        for label in recognized + accessible {
+            let key = normalize(label.text)
+            guard !key.isEmpty else { continue }
+            if let index = locations[key]?.first(where: { label.canMerge(with: result[$0]) }) {
+                if let role = label.actionRole, result[index].actionRole == nil {
+                    let original = result[index]
+                    result[index] = Label(label.text, original.rect, actionRole: role,
+                                          isChecked: label.isChecked, isFocused: label.isFocused)
+                    if label.rect != original.rect { result[index].controlBounds = label.rect }
+                } else if label.isStaticText, result[index].actionRole == nil {
+                    result[index] = label
+                }
+                continue
+            }
+            locations[key, default: []].append(result.count)
+            result.append(label)
+        }
+        return result
+    }
+
+    private func canMerge(with other: Label) -> Bool {
+        if actionRole != nil {
+            guard other.actionRole == nil else { return false }
+            return rect.contains(CGPoint(x: other.rect.midX, y: other.rect.midY))
+        }
+        return overlaps(other.rect)
+    }
+
+    private func overlaps(_ other: CGRect) -> Bool {
+        let shared = rect.intersection(other)
+        guard !shared.isNull else { return false }
+        let smaller = min(rect.width * rect.height, other.width * other.height)
+        return shared.width * shared.height > 0.15 * max(smaller, 1) ||
+            other.contains(CGPoint(x: rect.midX, y: rect.midY)) ||
+            rect.contains(CGPoint(x: other.midX, y: other.midY))
+    }
+}
+
+public struct LabelIndex {
+    private let entries: [(key: String, label: Label)]
+
+    public init(_ labels: [Label]) {
+        entries = labels.map { (normalize($0.text), $0) }
+    }
+
+    public enum Match: Equatable {
+        case missing, ambiguous, found(Label)
+    }
+
+    public func match(_ text: String, allowSubstring: Bool) -> Match {
+        let query = normalize(text)
+        guard !query.isEmpty else { return .missing }
+        var candidates = entries.filter { $0.key == query }
+        if candidates.isEmpty && allowSubstring {
+            candidates = entries.filter { $0.key.contains(query) }
+        }
+        guard let first = candidates.first else { return .missing }
+        return candidates.count == 1 ? .found(first.label) : .ambiguous
+    }
+}
