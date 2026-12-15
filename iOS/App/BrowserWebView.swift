@@ -156,6 +156,12 @@ final class BrowserController: NSObject, ObservableObject {
         }
     }
 
+    // Rejected addresses and provisional failures leave the last document in place.
+    private var canReturnToLoadedPage: Bool {
+        guard loadError != nil, let webView, let item = webView.backForwardList.currentItem else { return false }
+        return item.url == webView.url && item.url.absoluteString != currentURLString
+    }
+
     private func failNavigation(_ error: Error) {
         let failure = error as NSError
         if let url = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
@@ -163,7 +169,7 @@ final class BrowserController: NSObject, ObservableObject {
             currentURLString = url.absoluteString
         }
         loadError = error.localizedDescription
-        canGoBack = webView?.canGoBack == true
+        canGoBack = canReturnToLoadedPage || webView?.canGoBack == true
         finishNavigation(.failure(error))
     }
 
@@ -228,7 +234,13 @@ final class BrowserController: NSObject, ObservableObject {
     }
 
     func goBack() {
-        guard let webView, let item = webView.backForwardList.backItem else { return }
+        guard let webView else { return }
+        if canReturnToLoadedPage {
+            loadError = nil
+            didLoadPage(webView)
+            return
+        }
+        guard let item = webView.backForwardList.backItem else { return }
         currentURLString = item.url.absoluteString
         beginNavigation(webView.goBack(), target: item.url)
     }
