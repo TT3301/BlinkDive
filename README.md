@@ -10,16 +10,24 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/byte271/BlinkDive/releases/tag/v0.4.2"><strong>Download</strong></a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="#commands">Commands</a> ·
   <a href="docs/Models.md">Models</a>
 </p>
 
-BlinkDive is a native Swift menu bar app for macOS 14 and later. It reads controls through Accessibility and uses on-device text recognition to fill in missing labels. Direct commands work offline. You can connect a model for planning, questions and spoken answers.
+[![BlinkDive previews a two-step command, selects Settings and Dark, and verifies the result in the sample window.](docs/media/preview.gif)](https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlinkDive.mp4)
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlinkDive.mp4"><strong>Watch the demo</strong></a> ·
+  <a href="#run-a-sequence">Try it yourself</a>
+</p>
+
+**BlinkDive** is a native menu bar app for macOS 14 and later. It reads the front window through Accessibility and recognizes missing labels on device. Direct commands work offline. Connect a model for planning, questions and spoken replies.
 
 ## Try it in one window
 
-[Build and open BlinkDive](#build-from-source) on your Mac.
+Download the [Apple silicon preview](https://github.com/byte271/BlinkDive/releases/tag/v0.4.2), unzip it and move BlinkDive to Applications. This preview is ad hoc signed and has no Apple notarization. If macOS blocks it, [build locally](#build-from-source).
 
 1. Launch BlinkDive and bring a window with a **Settings** button to the front. The [Appearance example](Benchmarks/Appearance.html) works in a browser after you download the source.
 2. Choose **Show BlinkDive** from the bird icon in the menu bar. Type `Find Settings` and press <kbd>Return</kbd>. A ring marks the match for five seconds.
@@ -27,9 +35,12 @@ BlinkDive is a native Swift menu bar app for macOS 14 and later. It reads contro
 
 When prompted, open **System Settings → Privacy & Security**. Accessibility lets BlinkDive inspect and operate controls. Screen Recording lets it recognize text in the target window. Reopen the app if macOS asks.
 
-| Show or hide the bar | Start dictation | Confirm a preview | Stop |
-| :---: | :---: | :---: | :---: |
-| <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd> | <kbd>⌘</kbd> <kbd>D</kbd> | <kbd>⌘</kbd> <kbd>Return</kbd> | <kbd>Esc</kbd> |
+| Shortcut | Action |
+| --- | --- |
+| <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd> | Show or hide the bar |
+| <kbd>⌘</kbd> <kbd>D</kbd> | Start dictation |
+| <kbd>⌘</kbd> <kbd>Return</kbd> | Confirm a preview |
+| <kbd>Esc</kbd> | Stop |
 
 ## Commands
 
@@ -48,11 +59,11 @@ Use the full visible label for text recognized only by OCR, such as `Click Expor
 
 ### Run a sequence
 
-Open or reload the [Appearance example](Benchmarks/Appearance.html) in a browser and enter this command.
+Open or reload the [Appearance example](Benchmarks/Appearance.html) in a browser and enter the command from the demo.
 
 > Click Settings then click Dark then verify Dark mode enabled
 
-Review the sequence and confirm once. BlinkDive clicks **Settings**, waits for **Dark** to appear, clicks it and checks for **Dark mode enabled**. The page log should show exactly two clicks. This example changes the sample page's theme.
+Review the sequence and confirm once. BlinkDive clicks **Settings**, waits for **Dark** to appear, clicks it and checks for **Dark mode enabled**. The sample page switches to its dark theme and logs `2 received · Settings → Dark`.
 
 - **Before the first click**, BlinkDive rechecks the window, target and position. Click previews expire after 12 seconds.
 - **Between clicks**, the next label must appear in the same window and hold its position across two readings. An ambiguous, already visible or missing next step stops the sequence.
@@ -82,11 +93,11 @@ The compact bar shows the click count. Use the pencil to stop and edit, the micr
 
 Choose **Model Settings…** in the menu bar. Enter the protocol, full endpoint, model ID and any required key. Use **Test Model with Sample Labels** to check the connection with three sample labels.
 
-| Mode | Example | Sent to the configured provider |
-| --- | --- | --- |
-| Question | `Ask how do I export a PDF?` | The question only. Answers cannot run actions. |
-| Follow-up | `Follow up, how do I do that in Pages?` | The question and one previous exchange. |
-| Planning | `Task change the theme to dark` | An unresolved goal and window text labels. Screenshots stay on the Mac. |
+| Example | Sent to the configured provider |
+| --- | --- |
+| `Ask how do I export a PDF?` | The question only. Answers cannot run actions. |
+| `Follow up, how do I do that in Pages?` | The question and one previous exchange. |
+| `Task change the theme to dark` | An unresolved goal and window text labels. Screenshots stay on the Mac. |
 
 Start a new question, hide the panel, change models or submit a desktop command to clear the previous exchange. Press <kbd>⌘</kbd> <kbd>D</kbd> to interrupt a spoken answer and start dictating.
 
