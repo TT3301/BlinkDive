@@ -268,14 +268,17 @@ private struct SettingsView: View {
                 Text(api.title).tag(api)
             }
         }
-        .onChange(of: selectedAPI) { _, newValue in
+        .onChange(of: selectedAPI) { oldValue, newValue in
             endpoint = newValue.defaultEndpoint
+            if newValue == .jev { modelName = "jev-1.14.0" }
+            else if oldValue == .jev { modelName = "" }
             apiKey = ""
             planUnmatched = false
         }
 
         TextField("Endpoint", text: $endpoint)
             .textFieldStyle(.roundedBorder)
+            .disabled(selectedAPI == .jev)
             .onChange(of: endpoint) { _, _ in
                 apiKey = ""
                 planUnmatched = false
@@ -285,7 +288,8 @@ private struct SettingsView: View {
             .textFieldStyle(.roundedBorder)
 
         SecureField(
-            requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional)",
+            selectedAPI == .jev ? "TypeSafe API key" :
+                (requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional)"),
             text: $apiKey
         )
         .textFieldStyle(.roundedBorder)
@@ -351,6 +355,11 @@ private struct SettingsView: View {
         let name = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         let reuseKey = requiresKey && apiKey.isEmpty && address == ModelSettings.savedEndpoint(defaults)
+        if selectedAPI == .jev && apiKey.isEmpty && !reuseKey {
+            feedbackIsError = true
+            feedbackMessage = "Enter your TypeSafe API key."
+            return
+        }
         do {
             let planner: Planner
             if reuseKey {

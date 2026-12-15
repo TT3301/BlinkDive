@@ -154,7 +154,7 @@ Choose **Settings…** from the menu bar icon or press **⌘,** in the command b
 
 Start a new question, hide the panel, change models or submit a desktop command to clear the previous exchange. Press <kbd>⌘</kbd> <kbd>D</kbd> to interrupt a spoken answer and start dictating.
 
-BlinkDive supports Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, Ollama and a custom JSON adapter. [Configure endpoints, automatic planning and custom runtimes →](docs/Models.md)
+BlinkDive supports Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, Ollama and a custom JSON adapter. TypeSafe Jev can select one visible control for review. [Configure endpoints, automatic planning and custom runtimes →](docs/Models.md)
 
 ## Build from source
 

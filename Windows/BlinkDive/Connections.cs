@@ -45,6 +45,17 @@ public partial class Bar
             }
             catch (InvalidOperationException error) { Report(error.Message); }
         };
+        var jevKey = Environment.GetEnvironmentVariable("TYPESAFE_API_KEY");
+        settings.UseJev.IsEnabled = JevModel.ValidKey(jevKey);
+        settings.JevStatus.Text = settings.UseJev.IsEnabled
+            ? "Jev selects one visible control for Task requests."
+            : "Set TYPESAFE_API_KEY and reopen BlinkDive to use Jev for single-control tasks.";
+        settings.UseJev.Click += (_, _) =>
+        {
+            Cancel();
+            Connected(new JevModel(jevKey!));
+            Report("Jev ready for single-control tasks.");
+        };
         UpdateTrayIcon();
     }
 
@@ -121,7 +132,7 @@ public partial class Bar
         }
         settings.Connect.IsEnabled = !register;
         settings.AddCodex.IsEnabled = register;
-        settings.UseApi.IsEnabled = false;
+        settings.Alternative.IsEnabled = false;
         var button = register ? settings.AddCodex : settings.Connect;
         var original = button.Content;
         button.Content = "Cancel";
@@ -154,7 +165,7 @@ public partial class Bar
             if (running == work) running = null;
             if (button.Content as string == "Cancel") button.Content = original;
             settings.Connect.IsEnabled = settings.AddCodex.IsEnabled = true;
-            settings.UseApi.IsEnabled = settings.SingleButton.IsEnabled;
+            settings.Alternative.IsEnabled = true;
         }
     }
 

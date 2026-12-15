@@ -2,16 +2,25 @@
 
 Open **Settings…** from the menu bar icon or press **⌘,** in the command bar. Select the protocol, enter the full POST endpoint and model ID, then apply. Use the exact ID from the server, including any provider prefix. Earlier local port settings load as Chat Completions. Select **Test Model with Sample Labels** to try a synthetic request for a blank document. This sends three sample labels and reports the selection without reading a window or clicking.
 
-| Protocol | Example endpoint | Optional key header |
+| Protocol | Example endpoint | Key header |
 | --- | --- | --- |
 | Chat Completions | `http://127.0.0.1:11434/v1/chat/completions` | Bearer |
 | OpenAI Responses | `https://api.openai.com/v1/responses` | Bearer |
 | Anthropic Messages | `https://api.anthropic.com/v1/messages` | x-api-key |
 | Gemini generateContent | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | x-goog-api-key |
 | Ollama Chat | `http://127.0.0.1:11434/api/chat` | Bearer |
+| TypeSafe Jev (one control) | `https://api.typesafe.ai/v1/systemone` | Bearer (required) |
 | Custom JSON adapter | `http://127.0.0.1:8080/plan` | Bearer |
 
 For a hosted Chat Completions endpoint, use a full URL such as `https://api.commandcode.ai/provider/v1/chat/completions`. Use HTTPS for remote servers. HTTP is available on loopback. Enter the Gemini model ID without the `models/` prefix and keep the literal `{model}` in the endpoint. The endpoint is saved in preferences and must omit credentials, queries and fragments. Enter the key separately each time you launch or reapply settings. **Disconnect** clears the configuration. Changing the protocol or editing the endpoint clears the key field and turns off automatic planning.
+
+## TypeSafe Jev
+
+On macOS, select **TypeSafe Jev (one control)**, enter a TypeSafe API key and apply. The default model is `jev-1.14.0`. Select **Test Model with Sample Labels** to check the connection with a synthetic goal. On Windows, follow the [Jev setup instructions](../Windows/README.md#typesafe-jev).
+
+Try `Task Start a blank document` in a window containing **New Document**. If local matching needs help, BlinkDive sends the goal as `state` and visible control names as options in one [System One Choice question](https://docs.typesafe.ai/primitives/choice). The endpoint is fixed. Screenshots and microphone audio stay out of the request.
+
+Jev can propose one control for review. A “none” selection or a selected probability of 50% or less stops the task. BlinkDive maps the option ID back to the original label and applies local checks before preview. The threshold is a client policy. Use a conversational model for **Ask**, follow-ups or multi-step planning.
 
 ## Desktop planning
 

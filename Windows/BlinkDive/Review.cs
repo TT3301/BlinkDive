@@ -20,7 +20,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         var labels = await window.ObserveAsync(command, token);
         if (command.Kind == Operation.Task)
         {
-            var local = LocalPlan(command.Text, labels, model is ChatModel { SingleButton: true });
+            var local = LocalPlan(command.Text, labels, model?.SingleButton == true);
             if (local != null) return new(local, window, First(local, labels), null);
             if (model == null) throw new InvalidOperationException("Connect a model to plan this task.");
             // Only actionable names go to the model. Never include pixels or edit values.

@@ -620,7 +620,7 @@ final class Session: ObservableObject {
                               explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
                             throw WorkflowError.missing
                         }
-                        let mode: Planner.Mode = explicitTask ? .workflow : .target
+                        let mode: Planner.Mode = explicitTask && planner?.api != .jev ? .workflow : .target
                         usedModel = true
                         if mode == .target { modelGoal = goal }
                         guard let planned = try await plan(goal, in: labels, mode: mode) else { return }

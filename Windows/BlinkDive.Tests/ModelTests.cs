@@ -188,7 +188,7 @@ public class ModelTests
     public void RejectsUnsupportedEndpoints(string url) =>
         Assert.Throws<InvalidOperationException>(() => new ChatModel(url, "test", true));
 
-    private sealed class Replay(ModelReply reply) : ModelClient
+    private sealed class Replay(ModelReply reply) : TextModel
     {
         public override string Name => "Replay";
 

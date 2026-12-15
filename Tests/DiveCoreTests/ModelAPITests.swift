@@ -60,7 +60,7 @@ final class ModelAPITests: XCTestCase {
             let model = api == .gemini ? "my-model.1" : "foo/bar:free"
             let key = UUID().uuidString
             let planner = try Planner(model: model, api: api, endpoint: api.defaultEndpoint, apiKey: key)
-            let request = try planner.request(goal: "Start", labels: [button])
+            let request = try planner.request(goal: "Start a blank document", labels: [button])
             let header: String
             switch api {
             case .messages: header = "x-api-key"
@@ -74,6 +74,72 @@ final class ModelAPITests: XCTestCase {
             let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
             if api != .gemini { XCTAssertEqual(object["model"] as? String, model) }
         }
+    }
+
+    func testJevUsesTypedControlOptionsAndRejectsQuestions() throws {
+        let key = UUID().uuidString
+        let endpoint = ModelAPI.jev.defaultEndpoint
+        let planner = try Planner(model: "jev-1.14.0", api: .jev, endpoint: endpoint, apiKey: key)
+        let goal = "Start a blank document"
+        let cancel = Label("Cancel", button.rect.offsetBy(dx: 120, dy: 0), actionRole: "AXButton")
+        let request = try planner.request(goal: goal, labels: [cancel, button])
+        XCTAssertEqual(request.url?.absoluteString, "https://api.typesafe.ai/v1/systemone")
+        XCTAssertEqual(request.httpMethod, "POST")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["state"] as? String, goal)
+        XCTAssertNil(body["messages"])
+        let questions = try XCTUnwrap(body["questions"] as? [String: [String: Any]])
+        let target = try XCTUnwrap(questions["target"])
+        XCTAssertEqual(target["type"] as? String, "choice")
+        let criteria = try XCTUnwrap(target["criteria"] as? [String: String])
+        XCTAssertEqual(criteria["c0"], button.text)
+        XCTAssertNotNil(criteria["none"])
+        XCTAssertEqual(criteria.count, 2)
+        XCTAssertThrowsError(try planner.questionRequest("Hello", previous: nil))
+        XCTAssertThrowsError(try Planner(model: "jev-latest", api: .jev, endpoint: endpoint))
+        XCTAssertThrowsError(try Planner(model: "jev-latest", api: .jev, endpoint: "https://example.org", apiKey: key))
+    }
+
+    func testJevReservesAnAbstentionSlotWithoutDroppingTheLastControl() throws {
+        let planner = try Planner(model: "jev-latest", api: .jev, endpoint: ModelAPI.jev.defaultEndpoint,
+                                  apiKey: UUID().uuidString)
+        let goal = "Start a blank document"
+        let labels = (1...254).map {
+            Label("Print \($0)", button.rect.offsetBy(dx: 120, dy: CGFloat($0 * 40)), actionRole: "AXButton")
+        } + [button]
+        let request = try planner.request(goal: goal, labels: labels)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let questions = try XCTUnwrap(body["questions"] as? [String: [String: Any]])
+        let criteria = try XCTUnwrap(questions["target"]?["criteria"] as? [String: String])
+        XCTAssertEqual(criteria.count, 2)
+        XCTAssertEqual(criteria["c0"], button.text)
+        let data = Data(#"{"answers":{"target":{"type":"choice","choice":"c0","confidence":1,"probabilities":{"c0":1,"none":0}}}}"#.utf8)
+        XCTAssertEqual(try Planner.decode(data, labels: labels, api: .jev, goal: goal),
+                       .propose(try Workflow(clicks: [button.text])))
+    }
+
+    func testJevValidatesChoiceAndReusesLocalEvidence() throws {
+        let goal = "Start a blank document"
+        let other = Label("Print", button.rect.offsetBy(dx: 120, dy: 0), actionRole: "AXButton")
+        func decode(_ choice: String, _ p: Double, _ q: Double, _ type: String = "choice") throws -> Planner.Decision {
+            let answer: [String: Any] = ["choice": choice, "type": type, "confidence": 0.8,
+                                         "probabilities": ["c0": p, "c1": q, "none": 1 - p - q]]
+            let data = try JSONSerialization.data(withJSONObject: ["answers": ["target": answer]])
+            return try Planner.decode(data, labels: [button, other], api: .jev, goal: goal)
+        }
+        XCTAssertEqual(try decode("c0", 0.75, 0.125), .propose(try Workflow(clicks: [button.text])))
+        XCTAssertEqual(try decode("none", 0, 0), .ask("Which control do you mean?"))
+        XCTAssertEqual(try decode("c0", 0.5, 0.5), .ask("Which control do you mean?"))
+        XCTAssertThrowsError(try decode("c1", 0, 1))
+        XCTAssertThrowsError(try decode("c2", 1, 0))
+        XCTAssertThrowsError(try decode("c0", 1, 0, "score"))
+        XCTAssertThrowsError(try decode("c0", -1, 0))
+        XCTAssertThrowsError(try decode("c0", 0, 1))
+        XCTAssertThrowsError(try Planner.decode(Data("{}".utf8), labels: [button], api: .jev, goal: goal))
+        let usage = Planner.Usage(response: Data(#"{"usage":{"input_tokens":357,"output_tokens":38}}"#.utf8), api: .jev)
+        XCTAssertEqual(usage.prompt, 357)
+        XCTAssertEqual(usage.completion, 38)
+        XCTAssertNil(usage.cached)
     }
 
     func testEndpointValidation() {

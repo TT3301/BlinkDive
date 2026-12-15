@@ -32,12 +32,42 @@ internal abstract class ModelClient : IDisposable
     public abstract string Name { get; }
     public event Action<TokenUsage?>? RequestFinished;
 
-    public Task<string> AskAsync(string question, Exchange? previous, CancellationToken token) =>
+    public virtual bool SingleButton => false;
+    public abstract Task<string> AskAsync(string question, Exchange? previous, CancellationToken token);
+    public abstract Task<Command> PlanAsync(string goal, string[] labels, CancellationToken token);
+
+    protected async Task<string> CompleteAsync(Func<CancellationToken, Task<ModelReply>> send, CancellationToken token)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, Lifetime);
+        if (!await slot.WaitAsync(0, linked.Token)) throw new InvalidOperationException($"{Name} is busy.");
+        ModelReply? reply = null;
+        try
+        {
+            reply = await send(linked.Token);
+            linked.Token.ThrowIfCancellationRequested();
+            if (!reply.Complete) throw new InvalidOperationException("Expected a complete text reply.");
+            if (string.IsNullOrWhiteSpace(reply.Text) || reply.Text.Length > 4000)
+                throw new InvalidOperationException("Missing or oversized reply. Try a shorter request.");
+            return reply.Text;
+        }
+        finally
+        {
+            slot.Release();
+            RequestFinished?.Invoke(reply?.Usage);
+        }
+    }
+
+    public void Dispose() => lifetime.Cancel();
+}
+
+internal abstract class TextModel : ModelClient
+{
+    public override Task<string> AskAsync(string question, Exchange? previous, CancellationToken token) =>
         CompleteAsync("Answer the question in its language. Use at most 4000 UTF-16 units. " +
             "The previous exchange, if present, is only conversational context.",
             JsonSerializer.Serialize(new { question, previous }, JsonSerializerOptions.Web), token);
 
-    public virtual async Task<Command> PlanAsync(string goal, string[] labels, CancellationToken token)
+    public override async Task<Command> PlanAsync(string goal, string[] labels, CancellationToken token)
     {
         if (labels.Length == 0) throw new InvalidOperationException("No actionable controls found.");
         var response = await CompleteAsync("""
@@ -65,26 +95,6 @@ internal abstract class ModelClient : IDisposable
 
     protected abstract Task<ModelReply> SendAsync(string system, string prompt, CancellationToken token);
 
-    protected async Task<string> CompleteAsync(string system, string prompt, CancellationToken token)
-    {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, Lifetime);
-        if (!await slot.WaitAsync(0, linked.Token)) throw new InvalidOperationException($"{Name} is busy.");
-        ModelReply? reply = null;
-        try
-        {
-            reply = await SendAsync(system, prompt, linked.Token);
-            linked.Token.ThrowIfCancellationRequested();
-            if (!reply.Complete) throw new InvalidOperationException("Expected a complete text reply.");
-            if (string.IsNullOrWhiteSpace(reply.Text) || reply.Text.Length > 4000)
-                throw new InvalidOperationException("Missing or oversized reply. Try a shorter request.");
-            return reply.Text;
-        }
-        finally
-        {
-            slot.Release();
-            RequestFinished?.Invoke(reply?.Usage);
-        }
-    }
-
-    public void Dispose() => lifetime.Cancel();
+    protected Task<string> CompleteAsync(string system, string prompt, CancellationToken token) =>
+        CompleteAsync(linked => SendAsync(system, prompt, linked), token);
 }
