@@ -45,10 +45,7 @@ struct BlinkDiveLiveActivity: Widget {
 
                         HStack(spacing: 10) {
                             Link(destination: URL(string: "blinkdive://voice")!) {
-                                Label(
-                                    context.state.phase == .speaking ? "Interrupt" : "Talk",
-                                    systemImage: context.state.phase == .speaking ? "hand.raised.fill" : "mic.fill"
-                                )
+                                Label("Open", systemImage: "arrow.up.right")
                                 .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)

@@ -195,7 +195,6 @@ final class AppState: ObservableObject {
         switch url.host?.lowercased() {
         case "voice":
             selectedTab = .talk
-            toggleOrInterruptVoice()
         case "stop":
             stopAllVoiceAndActions()
         case "browser":
