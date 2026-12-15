@@ -643,7 +643,15 @@ final class Session: ObservableObject {
         timeout = Task {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, ticket == control.ticket else { return }
+            // Expire the action, but allow Return to request a fresh review
+            // of the same uncertain transcript in its original window.
+            let retryWindow = transcriptNeedsReview && voiceCommand && proposal != nil ? target : nil
             stop("Preview expired.")
+            if let retryWindow {
+                target = retryWindow
+                voiceCommand = true
+                trackWindow()
+            }
         }
     }
 
