@@ -20,6 +20,17 @@ public class ModelTests
     [InlineData("Archive this email", "Archive", "Delete")]
     [InlineData("Copy this to the clipboard", "Copy", "Paste")]
     [InlineData("Make this page bigger", "Zoom In", "Zoom Out")]
+    [InlineData("Reapply the edit I undid", "Redo", "Undo")]
+    [InlineData("Undo mute", "Unmute", "Mute")]
+    [InlineData("Stop playback temporarily", "Pause", "Stop")]
+    [InlineData("Make this window fill the screen", "Maximize", "Zoom In")]
+    [InlineData("Show my recently opened documents", "Recent Files", "Back")]
+    [InlineData("View my contacts", "Address Book", "Add contact")]
+    [InlineData("See my upcoming meetings", "Calendar", "New meeting")]
+    [InlineData("Change the app preferences", "Settings", "Compose settings")]
+    [InlineData("Make a copy of this file", "Duplicate", "Copy")]
+    [InlineData("Go to the next page", "Next page", "Print preview")]
+    [InlineData("Go back", "Go Back", "Forward")]
     public void TaskIntentKeepsTheVisibleLabelAndRequiresReview(string goal, string name, string distractor)
     {
         var task = Command.Parse("Task " + goal);
@@ -39,8 +50,29 @@ public class ModelTests
     [InlineData("Type show sent mail")]
     [InlineData("Show sent mail then click Send")]
     [InlineData("Reverse")]
+    [InlineData("Do not unmute")]
+    [InlineData("Mute everyone except me")]
+    [InlineData("Select everything except the last item")]
+    [InlineData("Pause the music then play the next song")]
+    [InlineData("Make a copy of the document and email it")]
     public void PartialOrCompoundGoalsStayWithThePlanner(string goal) =>
-        Assert.Null(Review.LocalPlan(goal, [Button("Sent"), Button("Back", 80)]));
+        Assert.Null(Review.LocalPlan(goal, [Button("Sent"), Button("Back", 80)], singleButton: true));
+
+    [Theory]
+    [InlineData("Reverse the mute", "Mute", "Unmute", "Unmute audio")]
+    [InlineData("Pause music", "Stop", "Pause", "Pause playback")]
+    [InlineData("Open my recent files", "Back", "Recent", "Recent documents")]
+    [InlineData("Show my contacts", "Save as", "Contacts", "Address book")]
+    [InlineData("Change application settings", "Inbox settings", "Settings", "Preferences")]
+    public void SingleControlTasksRejectMissingAndCompetingTargets(string goal, string wrong, string first, string second)
+    {
+        var distractor = Button(wrong);
+        var target = Button(first, 80);
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan(goal, [distractor], singleButton: true));
+        var plan = Review.LocalPlan(goal, [distractor, target], singleButton: true)!;
+        Assert.Equal(first, plan.Text);
+        Assert.Throws<InvalidOperationException>(() => Review.First(plan, [distractor, target, Button(second, 160)]));
+    }
 
     [Fact]
     public void RecheckAllIntentAlternativesAfterPreview()
