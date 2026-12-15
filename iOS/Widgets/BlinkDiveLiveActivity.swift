@@ -8,7 +8,7 @@ struct BlinkDiveLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: BlinkDiveActivityAttributes.self) { context in
             lockScreenView(context: context)
-                .widgetURL(URL(string: "blinkdive://task")!)
+                .widgetURL(destination(for: context.state.phase))
                 .activityBackgroundTint(Color(.systemBackground).opacity(0.92))
                 .activitySystemActionForegroundColor(.primary)
         } dynamicIsland: { context in
@@ -46,7 +46,7 @@ struct BlinkDiveLiveActivity: Widget {
                         }
 
                         HStack(spacing: 10) {
-                            Link(destination: URL(string: "blinkdive://task")!) {
+                            Link(destination: destination(for: context.state.phase)) {
                                 Label(context.state.openLabel ?? "Open", systemImage: "arrow.up.right")
                                 .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
@@ -83,7 +83,7 @@ struct BlinkDiveLiveActivity: Widget {
                 Image(systemName: iconName(for: context.state.phase))
                     .foregroundStyle(tintColor(for: context.state.phase))
             }
-            .widgetURL(URL(string: "blinkdive://task")!)
+            .widgetURL(destination(for: context.state.phase))
         }
     }
 
@@ -127,6 +127,10 @@ struct BlinkDiveLiveActivity: Widget {
             }
         }
         .padding(14)
+    }
+
+    private func destination(for phase: VoicePhase) -> URL {
+        URL(string: phase == .waitingPC ? "blinkdive://desktop" : "blinkdive://task")!
     }
 
     private func iconName(for phase: VoicePhase) -> String {
