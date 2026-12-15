@@ -12,15 +12,16 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
 
     public static Command Parse(string input)
     {
-        string text = Regex.Replace(input.Trim(), @"^(?:please[,\s]+)", "", Options);
+        string text = Regex.Replace(input.TrimStart(), @"^(?:please[,\s]+)", "", Options);
         if (text.Length == 0 || text.Length > 2000 || text.Any(char.IsControl))
             throw new InvalidOperationException("Enter one line of up to 2,000 characters.");
-        if (Regex.IsMatch(text, @"^(?:cancel|stop)[.!]?$", Options)) return new(Operation.Stop, "");
         if (text.StartsWith("type ", StringComparison.OrdinalIgnoreCase))
         {
-            if (text.Length > 133) throw new InvalidOperationException("Type up to 128 characters.");
+            if (text.Length is <= 5 or > 133) throw new InvalidOperationException("Type 1 to 128 characters.");
             return new(Operation.Type, text[5..]);
         }
+        text = text.TrimEnd();
+        if (Regex.IsMatch(text, @"^(?:cancel|stop)[.!]?$", Options)) return new(Operation.Stop, "");
         if (text.StartsWith("ask ", StringComparison.OrdinalIgnoreCase)) return new(Operation.Ask, text[4..]);
         var followUp = Regex.Match(text, @"^follow[ -]up[,:]?\s+(.+)$", Options);
         if (followUp.Success) return new(Operation.FollowUp, followUp.Groups[1].Value);

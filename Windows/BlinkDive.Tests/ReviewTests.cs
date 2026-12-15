@@ -13,6 +13,9 @@ public class ReviewTests
         Assert.Equal(new Command(Operation.Click, "Print"), Command.Parse("Click Save, actually click Print"));
         Assert.Equal(new Command(Operation.Click, "Print"), Command.Parse("Click Save I mean Print"));
         Assert.Equal("Save then Print", Command.Parse("Type Save then Print").Text);
+        Assert.Equal(" hello  ", Command.Parse("Please type  hello  ").Text);
+        Assert.Equal(" ", Command.Parse("Type  ").Text);
+        Assert.Throws<InvalidOperationException>(() => Command.Parse("Type "));
         Assert.Equal(Operation.FollowUp, Command.Parse("Follow up what changed?").Kind);
         Assert.Equal(60, Command.Parse("Follow blue square for 60 seconds").Seconds);
     }
