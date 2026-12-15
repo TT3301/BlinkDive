@@ -316,6 +316,7 @@ public partial class Bar : Window
             if (review == null)
             {
                 await Task.Delay(5000, token);
+                Fill("");
                 Cancel();
             }
             else
@@ -347,7 +348,11 @@ public partial class Bar : Window
                 string text = "BlinkDive   ·   " + message;
                 if (running == work) tray.Text = text[..Math.Min(60, text.Length)];
             }, work.Token);
-            if (running == work) Cancel(result);
+            if (running == work)
+            {
+                Fill("");
+                Cancel(result);
+            }
         }
         catch (Exception error) { if (running == work) Cancel(Describe(error)); }
         finally { tray.Text = $"BlinkDive   ·   {shortcut}"; }
