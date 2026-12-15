@@ -38,9 +38,13 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>BlinkDive connects to your paired computer over your local network to send your requests.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>BlinkDive uses the microphone for interruptible continuous voice conversations.</string>
+	<string>Start a voice task to speak to BlinkDive, even on the Home Screen. Tap Stop to turn off the microphone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>BlinkDive uses Apple’s on-device speech recognition to turn your voice into text.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

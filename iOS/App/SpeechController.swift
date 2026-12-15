@@ -1,6 +1,8 @@
 @preconcurrency import AVFoundation
 import BlinkDiveMobileCore
 import Speech
+import UIKit
+import os
 
 @MainActor
 final class SpeechController: NSObject, ObservableObject {
@@ -29,10 +31,40 @@ final class SpeechController: NSObject, ObservableObject {
     private var latestCommandText = ""
     private var sessionID = UUID()
     private var hasTap = false
+    private var locale = Locale.current
+    // Keep a single audio route for a hands-free task. No samples go to the
+    // recognizer while the assistant thinks or speaks.
+    private typealias Consumer = (AVAudioPCMBuffer) -> Void
+    private let receiver = OSAllocatedUnfairLock<Consumer?>(uncheckedState: nil)
+    var hasActiveInput: Bool { hasTap && audioEngine.isRunning }
+    var onInterruption: (() -> Void)?
 
-    func startListening() {
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(interrupted),
+            name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(interrupted),
+            name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(routeChanged),
+            name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    @objc nonisolated private func routeChanged(_ notice: Notification) {
+        let reason = notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+        if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { interrupted() }
+    }
+
+    @objc nonisolated private func interrupted() {
+        Task { @MainActor [weak self] in
+            guard let self, self.audioSessionActive else { return }
+            self.onInterruption?()
+        }
+    }
+
+    func startListening(locale: Locale) {
         stopSpeaking()
-        stopListening()
+        stopListening(keepingInput: hasActiveInput)
+        self.locale = locale
         speechTurn = SpokenRequest()
         preparation = "Preparing microphone…"
         let id = sessionID
@@ -42,7 +74,6 @@ final class SpeechController: NSObject, ObservableObject {
                 return
             }
             guard id == sessionID else { return }
-            let locale = Locale.current
             do {
                 if #available(iOS 26.0, *), SpeechTranscriber.isAvailable,
                    let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
@@ -53,7 +84,7 @@ final class SpeechController: NSObject, ObservableObject {
                     } catch {
                         // Only fall back before capturing. Never submit a partial turn on failure.
                         guard id == sessionID else { return }
-                        if hasTap { throw error }
+                        if preparation == nil || UIApplication.shared.applicationState != .active { throw error }
                         finishStream?()
                         finishStream = nil
                     }
@@ -156,6 +187,7 @@ final class SpeechController: NSObject, ObservableObject {
     }
 
     private func microphoneFormat() throws -> AVAudioFormat {
+        if hasActiveInput { return audioEngine.inputNode.outputFormat(forBus: 0) }
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setActive(true)
@@ -168,7 +200,7 @@ final class SpeechController: NSObject, ObservableObject {
     private func capture(format: AVAudioFormat, id: UUID, consume: @escaping (AVAudioPCMBuffer) -> Bool) throws {
         let node = audioEngine.inputNode
         guard node.outputFormat(forBus: 0) == format else { throw VoiceError.noAudio }
-        node.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        let process: Consumer = { [weak self] buffer in
             let valid = consume(buffer)
             let level = Self.computeLevel(buffer: buffer)
             Task { @MainActor in
@@ -180,9 +212,17 @@ final class SpeechController: NSObject, ObservableObject {
                 self.normalizedAudioLevel = level
             }
         }
-        hasTap = true
-        audioEngine.prepare()
-        try audioEngine.start()
+        receiver.withLockUnchecked { $0 = process }
+        if !hasTap {
+            let receiver = self.receiver
+            node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                let consume = receiver.withLockUnchecked { $0 }
+                consume?(buffer)
+            }
+            hasTap = true
+            audioEngine.prepare()
+            try audioEngine.start()
+        }
         preparation = nil
         onListening?()
     }
@@ -193,13 +233,14 @@ final class SpeechController: NSObject, ObservableObject {
         onFailure?(message)
     }
 
-    func stopListening() {
+    func stopListening(keepingInput: Bool = false) {
+        receiver.withLockUnchecked { $0 = nil }
         sessionID = UUID()
         preparation = nil
         silenceTask?.cancel()
         listeningTask?.cancel()
         listeningTask = nil
-        if hasTap {
+        if hasTap && !keepingInput {
             audioEngine.stop()
             audioEngine.inputNode.removeTap(onBus: 0)
             hasTap = false
@@ -214,14 +255,15 @@ final class SpeechController: NSObject, ObservableObject {
     }
 
     func speak(_ text: String, generation: UInt64) {
-        stopListening()
         stopSpeaking()
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? session.setActive(true)
-        audioSessionActive = true
+        if !hasActiveInput {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try? session.setActive(true)
+            audioSessionActive = true
+        }
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: Locale.preferredLanguages.first ?? "en-US")
+        utterance.voice = AVSpeechSynthesisVoice(language: locale.identifier.replacingOccurrences(of: "_", with: "-"))
         spokenTurn = (utterance, generation)
         synthesizer.speak(utterance)
     }
@@ -266,7 +308,6 @@ final class SpeechController: NSObject, ObservableObject {
     }
 
     private func commitCurrentUtterance() {
-        // The voice engine stops the tap as its first action on submission.
         onFinalUtterance?(latestCommandText)
     }
 
@@ -286,6 +327,13 @@ final class SpeechController: NSObject, ObservableObject {
 }
 
 extension SpeechController: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            guard let self, self.spokenTurn?.utterance === utterance else { return }
+            self.onInterruption?()
+        }
+    }
+
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
             guard let self, let turn = self.spokenTurn, turn.utterance === utterance else { return }

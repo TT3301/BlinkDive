@@ -15,6 +15,7 @@ targets:
     platform: iOS
     deploymentTarget: "17.0"
     sources:
+      - path: Shared
       - path: App
         excludes:
           - Info.plist
@@ -39,6 +40,7 @@ targets:
     platform: iOS
     deploymentTarget: "17.0"
     sources:
+      - path: Shared
       - path: Widgets
         excludes:
           - Info.plist
@@ -47,6 +49,7 @@ targets:
         INFOPLIST_FILE: Widgets/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.byte271.blinkdive.ios.widgets
         PRODUCT_NAME: BlinkDiveWidgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO

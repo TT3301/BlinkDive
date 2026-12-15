@@ -7,15 +7,25 @@ struct SettingsView: View {
     @State private var testStatus: String?
     @State private var isTesting: Bool = false
 
+    @AppStorage("blinkdive.appearance") private var appearance = Appearance.system
     @State private var scanning = false
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("Appearance", selection: $appearance) {
+                        Text("Follow System").tag(Appearance.system)
+                        Text("Light").tag(Appearance.light)
+                        Text("Dark").tag(Appearance.dark)
+                    }
+                    LanguagePicker()
+                    NavigationLink("Signing & renewal") { RenewalView() }
+                }
                 Section("Assistant") {
                     Picker("Assistant", selection: $appState.connectionMode) {
                         ForEach(ConnectionMode.allCases, id: \.self) { mode in
-                            Text(mode.title).tag(mode)
+                            Text(LocalizedStringKey(mode.title)).tag(mode)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -56,6 +66,7 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .preferredColorScheme(appearance.scheme)
             .sheet(isPresented: $scanning) { QRScannerSheet() }
         }
     }

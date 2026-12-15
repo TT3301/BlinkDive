@@ -8,7 +8,7 @@ public enum PhoneAction: Equatable, Sendable {
 
     public init?(_ request: String, spoken: Bool = false) {
         let input = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isShortcut = input.lowercased().hasPrefix("run shortcut ") || input.hasPrefix("运行快捷指令")
+        let isShortcut = input.lowercased().hasPrefix("run shortcut ") || input.hasPrefix("运行快捷指令") || input.hasPrefix("執行捷徑")
         let text = isShortcut && !spoken ? input : input.trimmingCharacters(in: CharacterSet(charactersIn: ".。!?！？"))
         let lower = text.lowercased()
         func argument(after prefix: String, before suffix: String = "") -> String? {
@@ -18,11 +18,11 @@ public enum PhoneAction: Equatable, Sendable {
             return value.isEmpty ? nil : value
         }
 
-        if let place = argument(after: "find ", before: " in maps") ?? argument(after: "地图搜索") {
+        if let place = argument(after: "find ", before: " in maps") ?? argument(after: "地图搜索") ?? argument(after: "地圖搜尋") {
             self = .maps(place)
-        } else if let query = argument(after: "search for ") ?? argument(after: "搜索") {
+        } else if let query = argument(after: "search for ") ?? argument(after: "搜索") ?? argument(after: "搜尋") {
             self = .search(query)
-        } else if let name = argument(after: "run shortcut ") ?? argument(after: "运行快捷指令") {
+        } else if let name = argument(after: "run shortcut ") ?? argument(after: "运行快捷指令") ?? argument(after: "執行捷徑") {
             self = .shortcut(name)
         } else {
             return nil

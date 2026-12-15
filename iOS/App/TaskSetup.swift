@@ -1,0 +1,156 @@
+import ActivityKit
+import AVFoundation
+import BlinkDiveMobileCore
+import Speech
+import SwiftUI
+
+struct TaskSetup: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.dismiss) private var dismiss
+    @State private var mic = AVAudioApplication.shared.recordPermission
+    @State private var speech = SpeechCheck.checking
+    @State private var activities = ActivityAuthorizationInfo().areActivitiesEnabled
+    @State private var settings = false
+
+    private var inBrowser: Bool { app.selectedTab == .browser }
+
+    private enum SpeechCheck {
+        case checking, ready, download, permission, blocked, unavailable
+
+        var label: LocalizedStringKey {
+            switch self {
+            case .checking: "Checking…"
+            case .ready: "Ready"
+            case .download: "Download on start"
+            case .permission: "Ask on start"
+            case .blocked: "Off"
+            case .unavailable: "Unavailable"
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LanguagePicker()
+                    LabeledContent("Microphone") {
+                        switch mic {
+                        case .denied: Text("Off")
+                        case .granted: Text("Ready")
+                        default: Text("Ask on start")
+                        }
+                    }
+                    LabeledContent("On-device speech") { Text(speech.label) }
+                    if speech == .unavailable {
+                        Text("Try another language or type your request.").font(.subheadline)
+                    }
+                    LabeledContent("Live Activities") { Text(activities ? "On" : "Off") }
+                    if mic == .denied || speech == .blocked || !activities {
+                        Link("Open iPhone Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
+                    }
+                } footer: {
+                    if inBrowser {
+                        Text("Keep this page open while you speak. Check the steps before you run them.")
+                    } else {
+                        Text("Once you see Listening, swipe up to go Home. The mic stays on during the task. Tap Stop in BlinkDive or the Live Activity to end it.")
+                    }
+                }
+                Section {
+                    if !inBrowser { Label("Maps, web searches and Shortcuts", systemImage: "iphone") }
+                    Label("Review steps in the browser", systemImage: "safari")
+                } header: {
+                    Text("On this iPhone")
+                } footer: {
+                    if inBrowser {
+                        Text("For custom steps, your assistant receives the page title, address and visible control labels.")
+                    } else {
+                        Text("Install each shortcut in Shortcuts first. You confirm before opening another app. iOS limits taps to pages in this browser.")
+                    }
+                }
+                Section {
+                    switch app.connectionMode {
+                    case .onDevice:
+                        LabeledContent("Apple Intelligence") { Text(app.onDeviceAvailable ? "Ready" : "Unavailable") }
+                    case .directAPI:
+                        LabeledContent("API") { Text(app.isReadyForQuestions ? "Configured" : "Setup needed") }
+                    case .pairedPC:
+                        LabeledContent("Computer") { Text(app.isPaired ? "Connected" : "Offline") }
+                    }
+                    Button("Assistant settings") { settings = true }
+                } header: {
+                    Text("For questions")
+                } footer: {
+                    if app.connectionMode == .directAPI && app.directAPIKey.isEmpty {
+                        Text("Check the connection in Settings if your provider needs an API key.")
+                    } else if !inBrowser && !app.isReadyForQuestions {
+                        Text("You can still use the phone commands above.")
+                    }
+                }
+            }
+            .navigationTitle("Voice task")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Cancel") { dismiss() } }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    app.startVoiceTask(inBrowser: inBrowser)
+                } label: {
+                    Label("Start listening", systemImage: "mic.fill")
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(mic == .denied || [.checking, .unavailable, .blocked].contains(speech))
+                .padding()
+                .background(.bar)
+            }
+            .sheet(isPresented: $settings) { SettingsView() }
+            .task(id: app.voiceLocale.identifier) { await refresh() }
+            .onChange(of: scene) { _, phase in
+                if phase == .active { Task { await refresh() } }
+            }
+        }
+    }
+
+    private func refresh() async {
+        mic = AVAudioApplication.shared.recordPermission
+        activities = ActivityAuthorizationInfo().areActivitiesEnabled
+        speech = .checking
+        let locale = app.voiceLocale
+        let result = await checkSpeech(locale)
+        if !Task.isCancelled, locale == app.voiceLocale { speech = result }
+    }
+
+    private func checkSpeech(_ locale: Locale) async -> SpeechCheck {
+        if #available(iOS 26.0, *), SpeechTranscriber.isAvailable,
+           let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+            let module = SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
+            switch await AssetInventory.status(forModules: [module]) {
+            case .installed: return .ready
+            case .supported, .downloading: return .download
+            default: break
+            }
+        }
+        guard let recognizer = SFSpeechRecognizer(locale: locale),
+              recognizer.supportsOnDeviceRecognition else { return .unavailable }
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: return recognizer.isAvailable ? .ready : .unavailable
+        case .notDetermined: return .permission
+        default: return .blocked
+        }
+    }
+}
+
+struct LanguagePicker: View {
+    @EnvironmentObject private var app: AppState
+
+    var body: some View {
+        Picker("Language", selection: $app.language) {
+            Text("Follow System").tag(AppLanguage.system)
+            Text("English").tag(AppLanguage.english)
+            Text("简体中文").tag(AppLanguage.simplified)
+            Text("繁體中文").tag(AppLanguage.traditional)
+        }
+    }
+}

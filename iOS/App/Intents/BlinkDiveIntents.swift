@@ -43,14 +43,14 @@ struct SendDesktopCommandIntent: AppIntent {
 struct OpenBlinkDiveVoiceIntent: AppIntent {
     static var title: LocalizedStringResource = "Talk to BlinkDive"
     static var description = IntentDescription(
-        "Open BlinkDive directly into continuous, interruptible voice conversation mode."
+        "Open voice task setup in BlinkDive."
     )
     static var openAppWhenRun: Bool = true
 
     @MainActor
     func perform() async throws -> some IntentResult {
         AppState.shared.selectedTab = .talk
-        AppState.shared.toggleOrInterruptVoice()
+        AppState.shared.showTaskSetup = true
         return .result()
     }
 }

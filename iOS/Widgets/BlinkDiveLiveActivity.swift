@@ -8,6 +8,7 @@ struct BlinkDiveLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: BlinkDiveActivityAttributes.self) { context in
             lockScreenView(context: context)
+                .widgetURL(URL(string: "blinkdive://task")!)
                 .activityBackgroundTint(Color(.systemBackground).opacity(0.92))
                 .activitySystemActionForegroundColor(.primary)
         } dynamicIsland: { context in
@@ -31,6 +32,7 @@ struct BlinkDiveLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(context.state.detail)
+                            .privacySensitive()
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -44,16 +46,16 @@ struct BlinkDiveLiveActivity: Widget {
                         }
 
                         HStack(spacing: 10) {
-                            Link(destination: URL(string: "blinkdive://voice")!) {
-                                Label("Open", systemImage: "arrow.up.right")
+                            Link(destination: URL(string: "blinkdive://task")!) {
+                                Label(context.state.openLabel ?? "Open", systemImage: "arrow.up.right")
                                 .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                                 .background(tintColor(for: context.state.phase).opacity(0.2), in: Capsule())
                             }
 
-                            Link(destination: URL(string: "blinkdive://stop")!) {
-                                Label("Stop", systemImage: "stop.fill")
+                            Button(intent: StopTaskIntent(activityID: context.activityID)) {
+                                Label(context.state.stopLabel ?? "Stop", systemImage: "stop.fill")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.red)
                                     .frame(maxWidth: .infinity)
@@ -72,15 +74,16 @@ struct BlinkDiveLiveActivity: Widget {
                     Text("\(context.state.stepIndex)/\(context.state.totalSteps)")
                         .font(.caption2.monospacedDigit().weight(.semibold))
                 } else {
-                    Text(shortTag(for: context.state.phase))
+                    Text(context.state.headline)
                         .font(.caption2.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.7)
                         .foregroundStyle(tintColor(for: context.state.phase))
                 }
             } minimal: {
                 Image(systemName: iconName(for: context.state.phase))
                     .foregroundStyle(tintColor(for: context.state.phase))
             }
-            .widgetURL(URL(string: "blinkdive://voice")!)
+            .widgetURL(URL(string: "blinkdive://task")!)
         }
     }
 
@@ -97,11 +100,18 @@ struct BlinkDiveLiveActivity: Widget {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Text(context.state.detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .privacySensitive()
+            HStack {
+                Text(context.state.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .privacySensitive()
+                Spacer()
+                Button(intent: StopTaskIntent(activityID: context.activityID)) {
+                    Label(context.state.stopLabel ?? "Stop", systemImage: "stop.fill")
+                }
+                .tint(.red)
+            }
 
             if context.state.totalSteps > 0 {
                 HStack {
@@ -140,18 +150,6 @@ struct BlinkDiveLiveActivity: Widget {
         case .running: return .green
         case .waitingPC: return .purple
         case .idle: return .blue
-        }
-    }
-
-    private func shortTag(for phase: VoicePhase) -> String {
-        switch phase {
-        case .listening: return "Live"
-        case .thinking: return "..."
-        case .speaking: return "Speak"
-        case .reviewing: return "Review"
-        case .running: return "Run"
-        case .waitingPC: return "PC"
-        case .idle: return "Idle"
         }
     }
 }

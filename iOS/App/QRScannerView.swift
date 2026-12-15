@@ -52,8 +52,8 @@ struct QRScannerSheet: View {
                     .accessibilityHidden(true)
 
                     VStack(spacing: 10) {
-                        Text(title).font(.title.bold())
-                        Text(detail).foregroundStyle(.secondary)
+                        Text(LocalizedStringKey(title)).font(.title.bold())
+                        Text(LocalizedStringKey(detail)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .multilineTextAlignment(.center)

@@ -40,7 +40,21 @@ struct BrowserControlView: View {
                 }
 
                 if appState.pendingBrowserPlan == nil && !browserController.currentURLString.isEmpty {
-                    goalComposer
+                    if appState.voiceTaskActive {
+                        HStack {
+                            if appState.voiceEngine.liveTranscript.isEmpty {
+                                Text("Voice task")
+                            } else {
+                                Text(appState.voiceEngine.liveTranscript).lineLimit(2)
+                            }
+                            Spacer()
+                            Button("Stop") { appState.stopAllVoiceAndActions() }
+                                .frame(minHeight: 44)
+                        }
+                        .padding(.horizontal)
+                    } else {
+                        goalComposer
+                    }
                 }
             }
             .navigationTitle("Browser")
@@ -124,7 +138,7 @@ struct BrowserControlView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text(plan.summary)
+            Text(appState.localized(plan.summary))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
@@ -136,7 +150,7 @@ struct BrowserControlView: View {
                             .foregroundStyle(.white)
                             .frame(width: 18, height: 18)
                             .background(Color.blue, in: Circle())
-                        Text(step.humanDescription)
+                        Text(appState.localized(step.humanDescription))
                             .font(.footnote)
                             .foregroundStyle(.primary)
                     }
@@ -219,6 +233,14 @@ struct BrowserControlView: View {
                 .submitLabel(.go)
                 .onSubmit { appState.planBrowserGoal() }
                 .disabled(appState.isPlanningBrowser || browserController.isLoading)
+
+            Button {
+                appState.showTaskSetup = true
+            } label: {
+                Image(systemName: "mic.fill").frame(width: 44, height: 44)
+            }
+            .disabled(browserController.isLoading || appState.isPlanningBrowser)
+            .accessibilityLabel("Speak a browser request")
 
             Button {
                 appState.planBrowserGoal()

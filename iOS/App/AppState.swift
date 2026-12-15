@@ -35,6 +35,30 @@ final class AppState: ObservableObject {
     @Published var selectedTab: AppTab = .talk
     @Published var showSettings: Bool = false
     @Published var showQRScanner = false
+    @Published var showTaskSetup = false
+    private(set) var isListeningForBrowser = false
+    @Published private(set) var voiceTaskActive = false
+    @Published var language = AppLanguage(rawValue: UserDefaults.standard.string(forKey: "blinkdive.language") ?? "") ?? .system {
+        didSet {
+            guard language != oldValue else { return }
+            UserDefaults.standard.set(language.rawValue, forKey: "blinkdive.language")
+            releasePreparedSession()
+            if voiceTaskActive { stopAllVoiceAndActions() }
+        }
+    }
+    var voiceLocale: Locale { language.locale() }
+    func localized(_ key: String) -> String {
+        let language = voiceLocale.language
+        guard language.languageCode?.identifier == "zh" else { return key }
+        let code = language.script?.identifier == "Hant" ? "zh-Hant" : "zh-Hans"
+        guard let url = Bundle.main.url(forResource: code, withExtension: "lproj"),
+              let bundle = Bundle(url: url) else { return key }
+        return bundle.localizedString(forKey: key, value: key, table: nil)
+    }
+
+    private var assistantPrompt: String {
+        DirectAPIConfig.defaultSystemPrompt + " " + language.replyInstruction
+    }
     @Published var draft = ""
     @Published private(set) var phoneAction: PhoneAction?
     @Published var skills = UserDefaults.standard.stringArray(forKey: "blinkdive.skills") ?? [] {
@@ -53,7 +77,7 @@ final class AppState: ObservableObject {
 
     func openPhoneAction() {
         guard let action = phoneAction, let url = action.url else { return }
-        phoneAction = nil
+        dismissPhoneAction()
         switch action {
         case .search:
             cancelPendingBrowserPlan()
@@ -70,6 +94,7 @@ final class AppState: ObservableObject {
 
     func dismissPhoneAction() {
         phoneAction = nil
+        liveActivity.end()
     }
 
     // MARK: - Pairing
@@ -195,7 +220,7 @@ final class AppState: ObservableObject {
         case .onDevice:
             return onDeviceAvailable
         case .directAPI:
-            return (try? directConfig.validatedURL()) != nil && (try? directConfig.validatedModel()) != nil
+            return (try? DirectOpenAIClient(config: directConfig, apiKey: directAPIKey)) != nil
         }
     }
 
@@ -206,8 +231,8 @@ final class AppState: ObservableObject {
         switch url.host?.lowercased() {
         case "voice":
             selectedTab = .talk
-        case "stop":
-            stopAllVoiceAndActions()
+        case "task":
+            selectedTab = isListeningForBrowser || pendingBrowserPlan != nil || isPlanningBrowser ? .browser : .talk
         case "browser":
             selectedTab = .browser
         case "desktop":
@@ -260,7 +285,7 @@ final class AppState: ObservableObject {
         offline = false
         pairingStatusBanner = reason
         if connectionMode == .pairedPC { connectionMode = .onDevice }
-        liveActivity.end()
+        if !voiceTaskActive { liveActivity.end() }
         if selectedTab == .desktop { selectedTab = .talk }
         desktopCommandText = ""
         desktopHistory.removeAll()
@@ -274,19 +299,41 @@ final class AppState: ObservableObject {
 
     // MARK: - Voice & Chat
 
+    func enterBackground() {
+        if voiceTaskActive && !isListeningForBrowser && speechController.hasActiveInput { return }
+        if isExecutingBrowser || (phoneAction == nil && pendingBrowserPlan == nil) { stopAllVoiceAndActions() }
+    }
+
+    func startVoiceTask(inBrowser: Bool) {
+        guard UIApplication.shared.applicationState == .active, !voiceTaskActive else { return }
+        showTaskSetup = false
+        selectedTab = inBrowser ? .browser : .talk
+        isListeningForBrowser = inBrowser
+        cancelPendingBrowserPlan()
+        voiceTaskActive = true
+        toggleOrInterruptVoice()
+    }
+
     func toggleOrInterruptVoice() {
+        if !voiceTaskActive {
+            showTaskSetup = true
+            return
+        }
         phoneAction = nil
         runVoiceActions(voiceEngine.startOrInterrupt())
     }
 
     func stopAllVoiceAndActions() {
+        phoneAction = nil
         let actions = voiceEngine.stopAll()
         runVoiceActions(actions)
         cancelPendingBrowserPlan()
     }
 
     func sendTypedMessage(_ text: String) {
-        let actions = voiceEngine.submitTyped(text, modeBadge: connectionBadgeTitle)
+        finishVoiceTask()
+        if phoneAction != nil { dismissPhoneAction() }
+        let actions = voiceEngine.submitTyped(text, modeBadge: localized(connectionBadgeTitle))
         runVoiceActions(actions)
     }
 
@@ -297,24 +344,46 @@ final class AppState: ObservableObject {
         liveActivity.end()
     }
 
+    private func finishVoiceTask() {
+        guard voiceTaskActive else { return }
+        voiceTaskActive = false
+        isListeningForBrowser = false
+        speechController.stopListening()
+        liveActivity.end()
+    }
+
     private func wireSpeechCallbacks(_ speechController: SpeechController) {
+        speechController.onInterruption = { [weak self] in
+            self?.stopAllVoiceAndActions()
+        }
         speechController.onListening = { [weak self] in
             self?.syncLiveActivity(headline: "Listening", detail: "Speak now")
         }
         speechController.onFailure = { [weak self] message in
             guard let self else { return }
-            self.voiceEngine.receiveError(message, generation: self.voiceEngine.activeGeneration)
+            if self.isListeningForBrowser {
+                self.browserErrorMessage = self.localized(message)
+                self.runVoiceActions(self.voiceEngine.stopAll())
+                return
+            }
+            self.finishVoiceTask()
+            self.voiceEngine.receiveError(self.localized(message), generation: self.voiceEngine.activeGeneration)
             self.liveActivity.end()
         }
         speechController.onPartialTranscript = { [weak self] transcript in
             guard let self else { return }
             guard transcript != self.voiceEngine.liveTranscript else { return }
             self.voiceEngine.updatePartialTranscript(transcript)
-            self.syncLiveActivity(headline: "Listening", detail: transcript.isEmpty ? "Speak now..." : transcript)
         }
         speechController.onFinalUtterance = { [weak self] text in
             guard let self else { return }
-            let actions = self.voiceEngine.finishUtterance(text, modeBadge: self.connectionBadgeTitle)
+            if self.isListeningForBrowser {
+                self.runVoiceActions(self.voiceEngine.stopAll())
+                self.browserGoalText = text
+                self.planBrowserGoal()
+                return
+            }
+            let actions = self.voiceEngine.finishUtterance(text, modeBadge: self.localized(self.connectionBadgeTitle))
             self.runVoiceActions(actions)
         }
         speechController.onSpokenStop = { [weak self] in
@@ -331,10 +400,10 @@ final class AppState: ObservableObject {
         for action in actions {
             switch action {
             case .startListening:
-                speechController.startListening()
+                speechController.startListening(locale: voiceLocale)
                 prepareForQuestion()
             case .stopListening:
-                speechController.stopListening()
+                speechController.stopListening(keepingInput: voiceTaskActive && voiceEngine.phase == .thinking)
             case .stopSpeaking:
                 speechController.stopSpeaking()
             case .cancelInFlightRequest:
@@ -345,9 +414,13 @@ final class AppState: ObservableObject {
                 phoneAction = PhoneAction(text, spoken: voiceEngine.isVoiceTurn)
                 if phoneAction != nil {
                     voiceEngine.awaitLocalReview()
+                    voiceTaskActive = false
+                    speechController.stopListening()
+                    syncLiveActivity(phaseOverride: .reviewing, headline: "Ready to review",
+                                     detail: "Open BlinkDive to confirm.", requiresApproval: true)
                     continue
                 }
-                if voiceEngine.isVoiceTurn { syncLiveActivity(headline: "Thinking", detail: text) }
+                if voiceEngine.isVoiceTurn { syncLiveActivity(headline: "Thinking", detail: "Working on your request") }
                 inFlightTask?.cancel()
                 inFlightTask = Task { [weak self] in
                     guard let self else { return }
@@ -369,17 +442,19 @@ final class AppState: ObservableObject {
                     } catch {
                         guard !Task.isCancelled, generation == self.voiceEngine.activeGeneration else { return }
                         self.partialAnswer = ""
-                        self.voiceEngine.receiveError(error.localizedDescription, generation: generation)
+                        self.finishVoiceTask()
+                        self.voiceEngine.receiveError(self.localized(error.localizedDescription), generation: generation)
                         self.liveActivity.end()
                     }
                 }
             case .speak(let text, let generation):
-                syncLiveActivity(headline: "Speaking", detail: text)
+                syncLiveActivity(headline: "Speaking", detail: "Tap Stop to end the task.")
                 speechController.speak(text, generation: generation)
             }
         }
-        if voiceEngine.phase == .idle && pendingBrowserPlan == nil {
-            liveActivity.end()
+        if voiceEngine.phase == .idle {
+            finishVoiceTask()
+            if phoneAction == nil && pendingBrowserPlan == nil { liveActivity.end() }
         }
     }
 
@@ -388,7 +463,7 @@ final class AppState: ObservableObject {
     func prepareForQuestion() {
         guard #available(iOS 26.0, *), connectionMode == .onDevice, preparedSession == nil,
               onDeviceAvailable else { return }
-        let session = LanguageModelSession(instructions: DirectAPIConfig.defaultSystemPrompt)
+        let session = LanguageModelSession(instructions: assistantPrompt)
         preparedSession = session
         session.prewarm()
     }
@@ -421,7 +496,7 @@ final class AppState: ObservableObject {
                 throw OnDeviceError.unavailable
             }
             let session = preparedSession as? LanguageModelSession
-                ?? LanguageModelSession(instructions: DirectAPIConfig.defaultSystemPrompt)
+                ?? LanguageModelSession(instructions: assistantPrompt)
             preparedSession = nil
             let context = previous.map { "Previous question: \($0.question)\nReply: \($0.answer)\n" } ?? ""
             guard let onPartial else {
@@ -440,7 +515,7 @@ final class AppState: ObservableObject {
             return answer
         case .directAPI:
             let client = try DirectOpenAIClient(config: directConfig, apiKey: directAPIKey)
-            return try await client.ask(question: question, previous: previous, onPartial: onPartial)
+            return try await client.ask(question: question, previous: previous, systemOverride: assistantPrompt, onPartial: onPartial)
         }
     }
 
@@ -468,7 +543,8 @@ final class AppState: ObservableObject {
 
     func planBrowserGoal() {
         let goal = browserGoalText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !goal.isEmpty, !isPlanningBrowser, !isExecutingBrowser, pendingBrowserPlan == nil else { return }
+        guard !voiceTaskActive, !goal.isEmpty, !isPlanningBrowser, !isExecutingBrowser, pendingBrowserPlan == nil else { return }
+        if phoneAction != nil { dismissPhoneAction() }
         browserPlanTask?.cancel()
         browserExecutionTask?.cancel()
         browserErrorMessage = nil
@@ -501,7 +577,7 @@ final class AppState: ObservableObject {
                 }
                 if let question = plan.question {
                     browserStatusMessage = question
-                    syncLiveActivity(headline: "Needs clarification", detail: question)
+                    liveActivity.end()
                     return
                 }
                 let highlightIDs = plan.steps.compactMap(\.targetElementID)
@@ -560,7 +636,7 @@ final class AppState: ObservableObject {
                 }
                 syncLiveActivity(
                     phaseOverride: .running,
-                    headline: "Running step \(index + 1) of \(plan.steps.count)",
+                    headline: "Running",
                     detail: step.humanDescription,
                     stepIndex: index + 1,
                     totalSteps: plan.steps.count,
@@ -617,6 +693,7 @@ final class AppState: ObservableObject {
         }
 
         isSendingDesktopCommand = true
+        if voiceTaskActive { stopAllVoiceAndActions() }
         syncLiveActivity(
             phaseOverride: .waitingPC,
             headline: "Sending to PC",
@@ -662,9 +739,11 @@ final class AppState: ObservableObject {
     ) {
         liveActivity.update(
             phase: phaseOverride ?? voiceEngine.phase,
-            headline: headline,
-            detail: detail,
-            connectionLabel: connectionBadgeTitle,
+            headline: localized(headline),
+            detail: phaseOverride == .waitingPC ? localized("Confirm on PC") : localized(detail),
+            connectionLabel: localized(connectionBadgeTitle),
+            openLabel: localized("Open"),
+            stopLabel: localized("Stop"),
             stepIndex: stepIndex,
             totalSteps: totalSteps,
             requiresApproval: requiresApproval

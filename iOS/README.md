@@ -4,15 +4,25 @@ Open **BlinkDive.xcodeproj** in Xcode 26 or newer, select **BlinkDiveiOS** and r
 
 ## Try it
 
-- Tap the microphone or type “Find coffee in Maps”, “Search for live music tonight” or “Run shortcut Home”. Review the destination before opening it. Home should match the name of a shortcut on your phone.
+- Choose **Start a task** to check microphone access, speech downloads, Live Activities and your assistant. Grant access when prompted. You can also type “Find coffee in Maps”, “Search for live music tonight” or “Run shortcut Home”. Review the destination before opening it. Home should match the name of a shortcut on your phone.
 - Hold a request in Talk and choose **Save as Skill**. Tap the bookmark to run it again or swipe to delete.
-- In Browser, open a site and try “Scroll down”, “Go back” or “Read page”. Review the steps before tapping **Run**. Other requests use the selected assistant, which receives the page title, address and visible control descriptions. Browser actions are limited to the page inside BlinkDive.
+- In Browser, open a site and use its microphone or type “Scroll down”, “Go back” or “Read page”. Review the steps before tapping **Run**. Other requests use the selected assistant, which receives the page title, address and visible control descriptions. Browser actions are limited to the page inside BlinkDive.
 
 ## Voice and answers
 
+Settings offers system, light and dark appearances. Language follows the system or uses English, Simplified Chinese or Traditional Chinese for the interface, speech and local or API replies.
+
 Apple transcribes speech on the device. The first use may download a language model. Voice availability depends on your device and language. Tap the microphone to interrupt a reply or **Stop** to end the conversation.
 
-On supported iPhones with Apple Intelligence enabled, iOS 26 can answer questions locally. You can also choose an OpenAI-compatible HTTPS endpoint in Settings. Talk shows replies as they arrive from Apple Intelligence or a streaming Chat Completions endpoint. The API key stays in Keychain. Web search uses DuckDuckGo.
+Once Talk shows **Listening**, swipe Home to keep the voice session active. The microphone stays active until Stop, interruption, an error, review or the end of a single turn. During an answer, incoming audio is discarded. Use the Live Activity to stop the task or reopen BlinkDive for approval. Browser dictation and execution require the foreground. iOS controls background availability and access to other apps.
+
+On supported iPhones with Apple Intelligence enabled, iOS 26 can answer questions locally. You can also choose an OpenAI-compatible HTTPS endpoint in Settings. Talk shows replies as they arrive from Apple Intelligence or a streaming Chat Completions endpoint. API keys are stored per HTTPS host and port in Keychain. Re-enter a key saved by an older build. Web search uses DuckDuckGo.
+
+## Signing and renewal
+
+**Settings → Signing & renewal** displays the embedded provisioning profile expiration when available. The Shortcuts action **Get BlinkDive Profile Expiration** returns that date. Check the installer for current validity, especially when a new profile was installed separately.
+
+For an existing SideStore installation, sign in through SideStore and verify that it manages BlinkDive. Create a shortcut to connect its local VPN, wait for the connection and run the installer’s **Refresh All Apps** action. Run it manually, verify the result in SideStore and schedule it daily in Shortcuts. This refreshes all apps managed by SideStore. The app can launch the named shortcut. Signing and initial installer setup belong to the installer. Xcode installs require rebuilding in Xcode.
 
 ## Optional Windows connection
 

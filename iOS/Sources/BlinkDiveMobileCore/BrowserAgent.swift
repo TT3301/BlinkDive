@@ -167,11 +167,13 @@ public enum BrowserPlanError: LocalizedError, Equatable, Sendable {
 public enum BrowserAgentPlanner {
     public static func localPlan(for goal: String) -> BrowserActionPlan? {
         let action: BrowserAction
-        switch goal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "scroll down", "向下滚动": action = .scroll(direction: .down)
-        case "scroll up", "向上滚动": action = .scroll(direction: .up)
+        let command = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".。!！"))
+        switch command.lowercased() {
+        case "scroll down", "向下滚动", "向下捲動": action = .scroll(direction: .down)
+        case "scroll up", "向上滚动", "向上捲動": action = .scroll(direction: .up)
         case "go back", "返回": action = .back
-        case "read page", "读取页面": action = .extractText
+        case "read page", "读取页面", "讀取頁面": action = .extractText
         default: return nil
         }
         return BrowserActionPlan(summary: "On this page", steps: [action])

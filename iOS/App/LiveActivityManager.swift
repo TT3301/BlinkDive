@@ -5,28 +5,32 @@ import Foundation
 @MainActor
 final class LiveActivityManager: ObservableObject {
     @Published private(set) var isActive: Bool = false
-    private var nextTranscriptUpdate = ContinuousClock.now
+    var currentID: String? { currentActivity?.id }
     private var currentActivity: Activity<BlinkDiveActivityAttributes>?
+
+    init() {
+        for activity in Activity<BlinkDiveActivityAttributes>.activities {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
 
     func update(
         phase: VoicePhase,
         headline: String,
         detail: String,
         connectionLabel: String,
+        openLabel: String,
+        stopLabel: String,
         stepIndex: Int = 0,
         totalSteps: Int = 0,
         requiresApproval: Bool = false
     ) {
-        if phase == .listening, currentActivity != nil {
-            guard ContinuousClock.now >= nextTranscriptUpdate else { return }
-            nextTranscriptUpdate = .now + .milliseconds(300)
-        }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             isActive = false
             return
         }
 
-        let state = BlinkDiveActivityAttributes.ContentState(
+        var state = BlinkDiveActivityAttributes.ContentState(
             phase: phase,
             headline: headline,
             detail: detail,
@@ -36,6 +40,8 @@ final class LiveActivityManager: ObservableObject {
             requiresApproval: requiresApproval
         )
 
+        state.stopLabel = stopLabel
+        state.openLabel = openLabel
         if let activity = currentActivity {
             Task {
                 await activity.update(ActivityContent(state: state, staleDate: nil))

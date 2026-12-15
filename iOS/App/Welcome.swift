@@ -8,7 +8,7 @@ struct Welcome: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private let pages = [
+    private let pages: [(LocalizedStringKey, LocalizedStringKey)] = [
         ("Give your thumbs\na break.", "Tap the mic and say “Find coffee in Maps.”"),
         ("You get the\nlast tap.", "Check what BlinkDive’s about to do on a page. Tap Run when it looks right."),
         ("Typed that\none before?", "Hold a message to save it. Next time, pick it from Skills.")
@@ -58,7 +58,7 @@ struct Welcome: View {
                 HStack {
                     HStack(spacing: 6) {
                         ForEach(pages.indices, id: \.self) { index in
-                            Capsule().fill((compact ? Color.black : Color.white).opacity(page == index ? 1 : 0.58))
+                            Capsule().fill((compact ? Color.primary : Color.white).opacity(page == index ? 1 : 0.58))
                                 .frame(width: page == index ? 26 : 8, height: 8)
                         }
                     }
@@ -75,6 +75,7 @@ struct Welcome: View {
                             .padding(.horizontal, 26)
                             .frame(minHeight: 52)
                             .background(.white, in: Capsule())
+                            .foregroundStyle(.black)
                     }
                 }
             }
@@ -89,7 +90,7 @@ struct Welcome: View {
                     .ignoresSafeArea()
                     .overlay {
                         if compact {
-                            Color.white.opacity(0.8).ignoresSafeArea()
+                            Color(.systemBackground).opacity(0.8).ignoresSafeArea()
                         }
                     }
             }
@@ -110,7 +111,6 @@ struct Welcome: View {
                     }
             )
         }
-        .preferredColorScheme(.light)
     }
 
     private func move(_ step: Int) {
@@ -119,10 +119,11 @@ struct Welcome: View {
     }
 }
 
-private struct Shore: View {
+struct Shore: View {
     let page: Int
     let paused: Bool
     @State private var drift = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { proxy in
@@ -139,6 +140,16 @@ private struct Shore: View {
                 .overlay {
                     LinearGradient(colors: [sky, .clear], startPoint: .top, endPoint: .center)
                         .animation(paused ? nil : .easeInOut(duration: 0.65), value: page)
+                }
+                .overlay {
+                    if scheme == .dark {
+                        LinearGradient(stops: [
+                            .init(color: Color(red: 0.012, green: 0.035, blue: 0.10).opacity(0.94), location: 0),
+                            .init(color: Color(red: 0.04, green: 0.09, blue: 0.21).opacity(0.77), location: 0.36),
+                            .init(color: Color.indigo.opacity(0.19), location: 0.47),
+                            .init(color: Color.black.opacity(0.7), location: 1)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
                 }
                 .clipped()
                 .onAppear {

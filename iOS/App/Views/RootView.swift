@@ -1,7 +1,20 @@
 import BlinkDiveMobileCore
 import SwiftUI
 
+enum Appearance: String {
+    case system, light, dark
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
 struct RootView: View {
+    @AppStorage("blinkdive.appearance") private var appearance = Appearance.system
     @EnvironmentObject private var appState: AppState
 
     @AppStorage("blinkdive.welcomed") private var welcomed = false
@@ -18,11 +31,18 @@ struct RootView: View {
                 }
             }
         }
+        .preferredColorScheme(appearance.scheme)
+        .environment(\.locale, appState.voiceLocale)
+        .onChange(of: appState.selectedTab) { previous, current in
+            if previous == .browser, current != .browser, appState.isListeningForBrowser {
+                appState.stopAllVoiceAndActions()
+            }
+        }
         .onChange(of: scene) { _, phase in
             if phase == .active { Task { await appState.refreshConnection() } }
             if phase == .background {
                 appState.releasePreparedSession()
-                appState.stopAllVoiceAndActions()
+                appState.enterBackground()
             }
         }
     }
@@ -48,6 +68,7 @@ struct RootView: View {
             }
         }
         .tint(Color.accentColor)
+        .sheet(isPresented: $appState.showTaskSetup) { TaskSetup() }
         .sheet(isPresented: $appState.showSettings) {
             SettingsView()
                 .environmentObject(appState)

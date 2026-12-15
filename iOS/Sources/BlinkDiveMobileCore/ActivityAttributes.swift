@@ -7,6 +7,8 @@ import ActivityKit
 @available(iOS 17.0, *)
 public struct BlinkDiveActivityAttributes: ActivityAttributes {
     public struct ContentState: Codable, Hashable, Sendable {
+        public var openLabel: String?
+        public var stopLabel: String?
         public var phase: VoicePhase
         public var headline: String
         public var detail: String

@@ -27,6 +27,13 @@
 		E1D600A81E4964D935278514 /* SpeechController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4730A6204AAE1EFAE20011E3 /* SpeechController.swift */; };
 		ECE64997050F67E5D02A2F94 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0D153F1033653D461F01C26B /* Assets.xcassets */; };
 		FB7731ED96534399AE94EB90 /* BrowserControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E315712ED0BB37074DAA4B5C /* BrowserControlView.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB011 /* StopTaskIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB012 /* StopTaskIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB021 /* TaskSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB020 /* TaskSetup.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB031 /* Renewal.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB030 /* Renewal.swift */; };
+		BBBBBBBBBBBBBBBBBBBBB041 /* VoiceHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB040 /* VoiceHome.swift */; };
+		BB1800000000000000000000 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = BB1700000000000000000000 /* Localizable.xcstrings */; };
+		BB1800000000000000000001 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = BB1700000000000000000001 /* InfoPlist.xcstrings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -74,6 +81,12 @@
 		E315712ED0BB37074DAA4B5C /* BrowserControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserControlView.swift; sourceTree = "<group>"; };
 		FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
+		BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/StopTaskIntent.swift; sourceTree = "<group>"; };
+		BBBBBBBBBBBBBBBBBBBBB020 /* TaskSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/TaskSetup.swift; sourceTree = "<group>"; };
+		BBBBBBBBBBBBBBBBBBBBB030 /* Renewal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/Renewal.swift; sourceTree = "<group>"; };
+		BBBBBBBBBBBBBBBBBBBBB040 /* VoiceHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/VoiceHome.swift; sourceTree = "<group>"; };
+		BB1700000000000000000000 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = App/Localizable.xcstrings; sourceTree = "<group>"; };
+		BB1700000000000000000001 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = App/InfoPlist.xcstrings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -108,6 +121,12 @@
 		5711BA611CF60E3887780667 = {
 			isa = PBXGroup;
 			children = (
+				BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */,
+				BBBBBBBBBBBBBBBBBBBBB020 /* TaskSetup.swift */,
+				BBBBBBBBBBBBBBBBBBBBB030 /* Renewal.swift */,
+				BBBBBBBBBBBBBBBBBBBBB040 /* VoiceHome.swift */,
+				BB1700000000000000000000 /* Localizable.xcstrings */,
+				BB1700000000000000000001 /* InfoPlist.xcstrings */,
 				8803F3A44951558677968A30 /* App */,
 				FF2EC8FA38F26DC0EA086C25 /* Packages */,
 				4EC16EE22BF1C022CC73F975 /* Widgets */,
@@ -237,6 +256,8 @@
 			knownRegions = (
 				Base,
 				en,
+				"zh-Hans",
+				"zh-Hant",
 			);
 			mainGroup = 5711BA611CF60E3887780667;
 			minimizedProjectReferenceProxies = 1;
@@ -259,6 +280,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BB1800000000000000000000 /* Localizable.xcstrings in Resources */,
+				BB1800000000000000000001 /* InfoPlist.xcstrings in Resources */,
 				ECE64997050F67E5D02A2F94 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -289,6 +312,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BBBBBBBBBBBBBBBBBBBBB011 /* StopTaskIntent.swift in Sources */,
+				BBBBBBBBBBBBBBBBBBBBB021 /* TaskSetup.swift in Sources */,
+				BBBBBBBBBBBBBBBBBBBBB031 /* Renewal.swift in Sources */,
+				BBBBBBBBBBBBBBBBBBBBB041 /* VoiceHome.swift in Sources */,
 				AD7D1E1EF871AE58F6DA99F3 /* AppState.swift in Sources */,
 				AAAAAAAAAAAAAAAAAAAAAA01 /* Welcome.swift in Sources */,
 				25E8B2F18E253C367C84701E /* BlinkDiveApp.swift in Sources */,
@@ -310,6 +337,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BBBBBBBBBBBBBBBBBBBBB012 /* StopTaskIntent.swift in Sources */,
 				1A8185727E4043142FF96047 /* BlinkDiveLiveActivity.swift in Sources */,
 				531A221737C8F3D4E01DC38B /* BlinkDiveWidgetsBundle.swift in Sources */,
 			);
@@ -422,6 +450,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios.widgets;
 				PRODUCT_NAME = BlinkDiveWidgets;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.9;
@@ -469,6 +498,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios.widgets;
 				PRODUCT_NAME = BlinkDiveWidgets;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.9;

@@ -10,13 +10,18 @@ struct TalkView: View {
 
     private var draft: String { app.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var height
+    private var compact: Bool { typeSize.isAccessibilitySize || height == .compact }
+    private var atShore: Bool { app.voiceEngine.messages.isEmpty }
+
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         if app.voiceEngine.messages.isEmpty {
-                            suggestions
+                            VoiceHome(speech: app.speechController)
                         } else {
                             ForEach(app.voiceEngine.messages) { message in
                                 MessageBubble(message: message)
@@ -45,7 +50,7 @@ struct TalkView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text(action.value).font(.headline)
                                 HStack {
-                                    Button(action.title) { app.openPhoneAction() }
+                                    Button(LocalizedStringKey(action.title)) { app.openPhoneAction() }
                                         .buttonStyle(.borderedProminent)
                                     Button("Cancel") { app.dismissPhoneAction() }
                                 }
@@ -71,11 +76,34 @@ struct TalkView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    if atShore && !app.voiceTaskActive && !typing && !compact { suggestions }
+                    composer
+                }
+            }
+            .background {
+                Shore(page: app.voiceTaskActive ? 0 : 2, paused: reduceMotion || !atShore)
+                    .ignoresSafeArea()
+                    .overlay {
+                        if !atShore || compact {
+                            Color(.systemBackground).opacity(0.83).ignoresSafeArea()
+                        }
+                    }
+            }
+            .toolbarBackground(.hidden, for: .navigationBar)
             .navigationTitle("BlinkDive")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { ConnectionStatusPill() }
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 5) {
+                        Image("Bird").renderingMode(.template)
+                            .resizable().scaledToFit().frame(width: 24)
+                        Text("BlinkDive").font(.headline)
+                    }
+                    .foregroundStyle(.primary)
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if !app.voiceEngine.messages.isEmpty {
                         Button("New Chat", systemImage: "square.and.pencil") {
@@ -94,16 +122,8 @@ struct TalkView: View {
     }
 
     private var suggestions: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Image("Bird")
-                .renderingMode(.template)
-                .resizable().scaledToFit().frame(width: 54)
-                .accessibilityHidden(true)
-            Text("What’s first?")
-                .font(.largeTitle.bold())
-                .tracking(-0.9)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 0) {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
                 ForEach(app.skills.prefix(3), id: \.self) { text in
                     suggestion(text, icon: "bookmark.fill")
                 }
@@ -111,18 +131,19 @@ struct TalkView: View {
                     suggestion(example.text, icon: example.icon)
                 }
             }
+            .padding(.horizontal, 18)
         }
-        .padding(.top, 36)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .scrollIndicators(.hidden)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var examples: [(text: String, icon: String)] {
         var prompts = [
-            ("Find coffee in Maps", "map"),
-            ("Search for live music tonight", "safari")
+            (app.localized("Find coffee in Maps"), "map"),
+            (app.localized("Search for live music tonight"), "safari")
         ]
         if app.isReadyForQuestions {
-            prompts.append(("What can I cook with eggs and rice?", "sun.max"))
+            prompts.append((app.localized("What can I cook with eggs and rice?"), "sun.max"))
         }
         let unused = prompts.filter { !app.skills.contains($0.0) }
         return Array(unused.prefix(max(0, 3 - app.skills.count)))
@@ -135,10 +156,11 @@ struct TalkView: View {
             HStack(spacing: 14) {
                 Image(systemName: icon).frame(width: 24).foregroundStyle(.secondary)
                 Text(text).lineLimit(2).multilineTextAlignment(.leading)
-                Spacer()
-                Image(systemName: "arrow.up.right").font(.footnote).foregroundStyle(.secondary)
             }
-            .padding(.vertical, 14)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 46)
+            .background(.regularMaterial, in: Capsule())
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -184,7 +206,9 @@ struct TalkView: View {
     private var composer: some View {
         VStack(spacing: 10) {
             if app.voiceEngine.phase != .idle {
-                VoiceStatus(speech: app.speechController, engine: app.voiceEngine)
+                VoiceStatus(speech: app.speechController, engine: app.voiceEngine, atShore: atShore)
+                    .padding(.horizontal, 16)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
             }
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("Ask BlinkDive", text: $app.draft, axis: .vertical)
@@ -221,7 +245,7 @@ struct TalkView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background { if !atShore { Rectangle().fill(.bar) } }
     }
 
     private func submit(_ request: String) {
@@ -234,6 +258,7 @@ private struct VoiceStatus: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject var speech: SpeechController
     let engine: VoiceTurnEngine
+    let atShore: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -242,8 +267,15 @@ private struct VoiceStatus: View {
                 Image(systemName: "waveform")
                     .foregroundStyle(.red)
                     .scaleEffect(reduceMotion ? 1 : 1 + speech.normalizedAudioLevel * 0.4)
-                Text(speech.preparation ?? (engine.liveTranscript.isEmpty ? "Listening…" : engine.liveTranscript))
-                    .lineLimit(3)
+                if atShore {
+                    Text("Voice task")
+                } else if let preparation = speech.preparation {
+                    Text(LocalizedStringKey(preparation))
+                } else if engine.liveTranscript.isEmpty {
+                    Text("Listening…")
+                } else {
+                    Text(engine.liveTranscript).lineLimit(3)
+                }
             } else {
                 if app.partialAnswer.isEmpty {
                     Text(engine.phase == .speaking ? "Speaking…" : "Thinking…")
