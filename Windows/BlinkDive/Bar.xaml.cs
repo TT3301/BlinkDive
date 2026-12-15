@@ -367,6 +367,11 @@ public partial class Bar : Window
             var recognizer = preparing!;
             recognizer.SetInputToDefaultAudioDevice();
             var turn = new SpeechTurn();
+            string? rejected = null;
+            recognizer.SpeechRecognitionRejected += (_, args) => Dispatcher.InvokeAsync(() =>
+            {
+                if (listener == recognizer) rejected = args.Result?.Text;
+            });
             recognizer.AudioLevelUpdated += (_, args) => Dispatcher.InvokeAsync(() =>
             {
                 if (listener == recognizer) Live.Sample(args.AudioLevel);
@@ -394,16 +399,29 @@ public partial class Bar : Window
             recognizer.RecognizeCompleted += (_, args) => Dispatcher.InvokeAsync(() =>
             {
                 if (listener != recognizer) return;
-                var result = args.Error == null && !args.Cancelled ? args.Result : null;
+                var completed = args.Error == null && !args.Cancelled;
+                var result = completed ? args.Result : null;
+                var lastPartial = Input.Text;
                 Cancel();
                 Fill("");
-                if (result == null) { Report("No speech recognized. Try again."); return; }
                 try
                 {
+                    if (result == null)
+                    {
+                        var suggestion = completed && target?.CurrentOrPanel(handle) == true
+                            ? turn.ReviewSuggestion(rejected, lastPartial, labels) : null;
+                        if (suggestion == null) { Report("No speech recognized. Try again."); return; }
+                        Fill(suggestion, requireReview: true);
+                        Report("Possible match. Check the words, then press Enter to preview.");
+                        return;
+                    }
                     var command = turn.Receive(result.Text);
                     if (command == null) { Report("Please repeat the corrected command."); return; }
                     if (command.Kind == Operation.Stop) { Report("Stopped."); return; }
-                    Fill(result.Text, requireReview: SpeechTurn.RequiresReview(result.Confidence));
+                    var needsReview = SpeechTurn.RequiresReview(result.Confidence,
+                        result.Words.Select(word => word.Confidence), result.Text,
+                        result.Alternates.Select(other => other.Text));
+                    Fill(result.Text, requireReview: needsReview);
                     if (requireInputReview)
                     {
                         Report("Check the transcript, then press Enter to preview.");

@@ -21,6 +21,17 @@ public struct SpeechTurn {
 
     public init() {}
 
+    public static func numbers(in text: String) -> [Substring] {
+        text.split(whereSeparator: { !$0.isNumber })
+    }
+
+    public static func requiresReview(_ transcript: String, confidences: [Float],
+                                      alternatives: [String]) -> Bool {
+        guard !confidences.isEmpty, confidences.allSatisfy({ (0.4...1).contains($0) }) else { return true }
+        let expected = numbers(in: transcript)
+        return alternatives.contains { numbers(in: $0) != expected }
+    }
+
     /// Compare two commands while ignoring recognizer-only casing and trailing
     /// punctuation tweaks (for example "click save" vs "Click Save.").
     /// Literal `type` commands remain exact.

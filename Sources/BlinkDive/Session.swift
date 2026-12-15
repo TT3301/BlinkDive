@@ -36,7 +36,7 @@ final class Session: ObservableObject {
     }
     private var previousExchange: Planner.Exchange?
     private var voiceCommand = false
-    private var finalSpeech = false
+    private var transcriptNeedsReview = false
     private var awaitingFinal: Task<Void, Never>?
 
     private let speech = Dictation()
@@ -64,6 +64,7 @@ final class Session: ObservableObject {
             preview = (target, recognition, now + 5)
         }
         stop("")
+        if text != value { transcriptNeedsReview = false }
         text = value
         // Preserve only the OCR reader during a short correction. Each edit
         // invalidates the old proposal and cannot extend the original deadline.
@@ -252,15 +253,16 @@ final class Session: ObservableObject {
         if listening { submit(); return }
         stop("Preparing microphone…")
         voiceCommand = true
+        transcriptNeedsReview = true
         text = ""
         let ticket = control.ticket
         voiceTicket = ticket
         voiceWork = Task {
             do {
                 try Task.checkCancellation()
-                try await speech.start { [weak self] words, final in
+                try await speech.start { [weak self] words, final, needsReview in
                     guard let self, self.voiceTicket == ticket else { return }
-                    self.receiveSpeech(words, final: final)
+                    self.receiveSpeech(words, final: final, needsReview: needsReview)
                 } failure: { [weak self] message in
                     guard let self, self.voiceTicket == ticket else { return }
                     self.stop(message)
@@ -308,14 +310,12 @@ final class Session: ObservableObject {
         }
     }
 
-    private func receiveSpeech(_ words: String, final: Bool) {
+    private func receiveSpeech(_ words: String, final: Bool, needsReview: Bool) {
         // Only a synchronous submission from the final callback may run hands-free.
         if final {
             awaitingFinal?.cancel()
             awaitingFinal = nil
         }
-        finalSpeech = final
-        defer { finalSpeech = false }
         let received = Timings()
         silence?.cancel()
         silence = nil
@@ -360,7 +360,21 @@ final class Session: ObservableObject {
             if !equivalent || spokenClick == nil {
                 previewSpeech()
             }
-            if final { submit(); return }
+            if final {
+                transcriptNeedsReview = needsReview
+                if needsReview {
+                    // End capture and discard the partial preview, keeping the
+                    // original window under observation until Return or an edit.
+                    finishVoice()
+                    proposal = nil
+                    review = nil
+                    setHighlight(nil)
+                    status = "Check the words, then press Return to submit."
+                } else {
+                    submit(final: true)
+                }
+                return
+            }
             // Transcript updates may stall while the user is still speaking.
             // Only end the audio stream on explicit submission in hands-free mode.
             guard AppPreferencesStore().confirmBeforeRunning else { return }
@@ -368,10 +382,14 @@ final class Session: ObservableObject {
             let currentVoiceTicket = voiceTicket
             silence = Task {
                 try? await Task.sleep(for: .milliseconds(1400))
-                guard !Task.isCancelled,
-                      self.control.ticket == ticket,
-                      self.voiceTicket == currentVoiceTicket else { return }
-                self.submit()
+                while !Task.isCancelled, self.control.ticket == ticket,
+                      self.voiceTicket == currentVoiceTicket {
+                    if self.speech.pause.isQuiet(at: self.now) {
+                        self.submit()
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
             }
         }
     }
@@ -435,12 +453,22 @@ final class Session: ObservableObject {
     }
 
     func submit() {
+        // Return finishes dictation, but only Confirm can consume a staged action.
+        guard listening || proposal == nil else { return }
+        if transcriptNeedsReview && !voiceCommand {
+            status = "Dictation stopped. Edit the command or speak again."
+            return
+        }
+        submit(final: false)
+    }
+
+    private func submit(final: Bool) {
         if busy {
             if listening { finishVoice() }
             return
         }
         let preferences = AppPreferencesStore()
-        if let ticket = voiceTicket, !finalSpeech, !preferences.confirmBeforeRunning {
+        if let ticket = voiceTicket, !final {
             guard awaitingFinal == nil else { return }
             guard !text.isEmpty else { stop(); return }
             silence?.cancel()
@@ -459,8 +487,8 @@ final class Session: ObservableObject {
         let voiceRecognition = listening ? recognition : nil
         let correction = editedPreview
         let previewStart = review
-        let fromMicrophone = listening
-        let complete = !listening || finalSpeech
+        let fromMicrophone = listening || transcriptNeedsReview
+        let complete = !transcriptNeedsReview && (!listening || final)
         stop()
         guard intent != .stop, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if case .ask(let question, let followUp) = intent {
@@ -504,7 +532,11 @@ final class Session: ObservableObject {
         proposal = follow?.summary ?? workflow?.summary ?? action.description
         review = previewStart ?? Timings()
         busy = false
-        if runDirectly {
+        var needsNumberCheck = false
+        if voiceCommand, case .click(let label) = action, case .click(let query) = Intent.parse(text) {
+            needsNumberCheck = SpeechTurn.numbers(in: query) != SpeechTurn.numbers(in: label.text)
+        }
+        if runDirectly && !needsNumberCheck {
             confirm(revision: proposalRevision)
             return
         }
@@ -635,7 +667,15 @@ final class Session: ObservableObject {
         timeout = Task {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, ticket == control.ticket else { return }
+            // Expire the action, but allow Return to request a fresh review
+            // of the same uncertain transcript in its original window.
+            let retryWindow = transcriptNeedsReview && voiceCommand && proposal != nil ? target : nil
             stop("Preview expired.")
+            if let retryWindow {
+                target = retryWindow
+                voiceCommand = true
+                trackWindow()
+            }
         }
     }
 
