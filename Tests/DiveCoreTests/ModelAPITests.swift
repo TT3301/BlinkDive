@@ -100,6 +100,24 @@ final class ModelAPITests: XCTestCase {
         XCTAssertThrowsError(try Planner(model: "jev-latest", api: .jev, endpoint: "https://example.org", apiKey: key))
     }
 
+    func testJevReservesAnAbstentionSlotWithoutDroppingTheLastControl() throws {
+        let planner = try Planner(model: "jev-latest", api: .jev, endpoint: ModelAPI.jev.defaultEndpoint,
+                                  apiKey: UUID().uuidString)
+        let goal = "Start a blank document"
+        let labels = (1...254).map {
+            Label("Print \($0)", button.rect.offsetBy(dx: 120, dy: CGFloat($0 * 40)), actionRole: "AXButton")
+        } + [button]
+        let request = try planner.request(goal: goal, labels: labels)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let questions = try XCTUnwrap(body["questions"] as? [String: [String: Any]])
+        let criteria = try XCTUnwrap(questions["target"]?["criteria"] as? [String: String])
+        XCTAssertEqual(criteria.count, 2)
+        XCTAssertEqual(criteria["c0"], button.text)
+        let data = Data(#"{"answers":{"target":{"type":"choice","choice":"c0","confidence":1,"probabilities":{"c0":1,"none":0}}}}"#.utf8)
+        XCTAssertEqual(try Planner.decode(data, labels: labels, api: .jev, goal: goal),
+                       .propose(try Workflow(clicks: [button.text])))
+    }
+
     func testJevValidatesChoiceAndReusesLocalEvidence() throws {
         let goal = "Start a blank document"
         let other = Label("Print", button.rect.offsetBy(dx: 120, dy: 0), actionRole: "AXButton")

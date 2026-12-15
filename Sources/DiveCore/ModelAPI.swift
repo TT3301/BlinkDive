@@ -90,7 +90,7 @@ public enum ModelAPI: String, CaseIterable, Sendable {
         return request
     }
 
-    func reply(_ data: Data, candidates: [String] = []) throws -> Data {
+    func reply(_ data: Data, candidates: [String] = [], goal: String = "") throws -> Data {
         typealias Object = [String: Any]
         guard let envelope = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
         else { throw WorkflowError.invalid }
@@ -136,7 +136,7 @@ public enum ModelAPI: String, CaseIterable, Sendable {
             }
             text = (json["message"] as? Object)?["content"] as? String
         case .jev:
-            return try JevChoice.reply(data, candidates: candidates)
+            return try JevChoice.reply(data, candidates: candidates, goal: goal)
         case .adapter:
             return data
         }

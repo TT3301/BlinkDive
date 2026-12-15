@@ -310,7 +310,7 @@ public struct Planner: Sendable {
                        mode: Mode = .workflow, goal: String = "") throws -> Decision {
         let mode: Mode = api == .jev ? .target : mode
         let candidates = api == .jev ? labels.filter(selectable).map(\.text) : []
-        let content = try api.reply(data, candidates: candidates)
+        let content = try api.reply(data, candidates: candidates, goal: goal)
         guard let value = try? JSONSerialization.jsonObject(with: content, options: .fragmentsAllowed)
         else { throw WorkflowError.invalid }
         var reply: [String: Any]

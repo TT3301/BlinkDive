@@ -17,13 +17,20 @@ enum JevChoice {
     }
 
     // Keep arbitrary labels (including "none") out of the option IDs.
-    private static func options(_ labels: [String]) -> [String: String] {
-        Dictionary(uniqueKeysWithValues: labels.enumerated().map { ("c\($0.offset)", $0.element) })
+    private static func options(_ labels: [String], goal: String) throws -> [String: String] {
+        // Reserve one of the 255 Choice slots for abstention. Only remove
+        // labels that would fail the planner's evidence check on the full list.
+        let evidence = TargetEvidence(goal: goal)
+        let eligible = labels.count <= 254 ? labels : labels.filter {
+            evidence.supports(label: $0, alternatives: labels)
+        }
+        guard (1...254).contains(eligible.count) else { throw WorkflowError.ambiguous }
+        return Dictionary(uniqueKeysWithValues: eligible.enumerated().map { ("c\($0.offset)", $0.element) })
     }
 
     static func body(model: String, input: String) throws -> [String: Any] {
         let screen = try JSONDecoder().decode(Observation.self, from: Data(input.utf8))
-        var criteria = options(screen.labels)
+        var criteria = try options(screen.labels, goal: screen.goal)
         criteria["none"] = "No unique match, unclear request or multiple steps required"
         let target: [String: Any] = [
             "type": "choice",
@@ -33,8 +40,8 @@ enum JevChoice {
         return ["model": model, "state": screen.goal, "questions": ["target": target]]
     }
 
-    static func reply(_ data: Data, candidates: [String]) throws -> Data {
-        let labels = options(candidates)
+    static func reply(_ data: Data, candidates: [String], goal: String) throws -> Data {
+        let labels = try options(candidates, goal: goal)
         guard let response = try? JSONDecoder().decode(Response.self, from: data),
               response.answers.count == 1, let answer = response.answers["target"],
               answer.type == "choice", (0...1).contains(answer.confidence),
