@@ -132,6 +132,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         marker.sizingOptions = []
         ring.contentView = marker
         session.mark = { [weak self] in self?.mark($0) }
+        session.avoid = { [weak self] box in
+            guard let primary = NSScreen.screens.first else { return }
+            self?.moveAway(from: CGRect(x: box.minX, y: primary.frame.maxY - box.maxY,
+                                        width: box.width, height: box.height))
+        }
         session.showPanel = { [weak self] visible in
             guard let self else { return }
             if visible {

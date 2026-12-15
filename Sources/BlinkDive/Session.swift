@@ -22,6 +22,7 @@ final class Session: ObservableObject {
     var repliesEnabled = true {
         didSet { if !repliesEnabled { silenceReply() } }
     }
+    var avoid: (CGRect) -> Void = { _ in }
     var showPanel: (Bool) -> Void = { _ in }
 
     private var workflow: Workflow?
@@ -728,6 +729,7 @@ final class Session: ObservableObject {
         try Task.checkCancellation()
         if case .click(let label) = action {
             highlight(label, in: window)
+            avoid(screenRect(for: label, in: window))
             let timing = Timings()
             try await Desktop.perform(action, in: window, streamBadge: streamBadge)
             timing.record("click_dispatch")
