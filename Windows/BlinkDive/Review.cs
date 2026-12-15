@@ -49,18 +49,18 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             return null;
         }
         if (direct.Kind != Operation.Click || direct.Steps != null) return null;
+        var phrase = Target.Key(direct.Text);
         var target = Target.Resolve(direct.Text, labels);
-        if (target == null && direct.Text.EndsWith(" button", StringComparison.OrdinalIgnoreCase))
+        if (target == null && phrase.EndsWith(" BUTTON", StringComparison.Ordinal))
         {
             // Require the full role-qualified phrase and a unique literal step.
-            target = Target.Resolve(direct.Text, labels, literal: false);
+            target = Target.Resolve(phrase, labels, literal: false);
             if (target?.Role != "Button" ||
-                !(direct.Text.Equals($"{target.Name} button", StringComparison.OrdinalIgnoreCase) ||
-                  direct.Text.Equals($"the {target.Name} button", StringComparison.OrdinalIgnoreCase)) ||
+                !(phrase == Target.Key($"{target.Name} button") ||
+                  phrase == Target.Key($"the {target.Name} button")) ||
                 Target.Resolve(target.Name, labels) != target) return null;
         }
-        else if (target == null || !Actionable(target) ||
-                 !target.Name.Equals(direct.Text, StringComparison.OrdinalIgnoreCase)) return null;
+        else if (target == null || !Actionable(target)) return null;
         return Command.Sequence([target.Name], null);
     }
 

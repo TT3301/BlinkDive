@@ -26,6 +26,7 @@ public class ModelTests
         const string goal = "Click the Settings button";
         Assert.Equal("Settings", Review.LocalPlan(goal, [button])?.Text);
         Assert.Equal("Settings", Review.LocalPlan("Open Settings button", [button])?.Text);
+        Assert.Equal("Settings", Review.LocalPlan(goal + ".", [button])?.Text);
         Assert.Null(Review.LocalPlan(goal, [link]));
         Assert.Null(Review.LocalPlan("Click Set button", [button]));
         Assert.Null(Review.LocalPlan("Click the Settings button then click Dark", [button]));
