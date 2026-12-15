@@ -12,7 +12,7 @@ struct RootView: View {
                 }
                 .tag(AppTab.talk)
 
-            BrowserControlView()
+            BrowserControlView(browserController: appState.browserController)
                 .tabItem {
                     Label("Browser", systemImage: "safari.fill")
                 }

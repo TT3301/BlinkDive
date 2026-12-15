@@ -3,6 +3,7 @@ import SwiftUI
 
 struct BrowserControlView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject var browserController: BrowserController
     @State private var urlDraft: String = "https://example.com"
     @State private var sensitiveConfirmed: Bool = false
 
@@ -13,7 +14,7 @@ struct BrowserControlView: View {
                 Divider()
 
                 ZStack(alignment: .bottom) {
-                    BrowserWebView(controller: appState.browserController)
+                    BrowserWebView(controller: browserController)
                         .ignoresSafeArea(.keyboard, edges: .bottom)
 
                     if let plan = appState.pendingBrowserPlan {
@@ -38,12 +39,15 @@ struct BrowserControlView: View {
                     ConnectionStatusPill()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Text("\(appState.browserController.elements.count) controls")
+                    Text("\(browserController.elements.count) controls")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
-            .onChange(of: appState.browserController.currentURLString) { _, newValue in
+            .onAppear {
+                urlDraft = browserController.currentURLString
+            }
+            .onChange(of: browserController.currentURLString) { _, newValue in
                 urlDraft = newValue
             }
             .onChange(of: appState.pendingBrowserPlan) { _, _ in
@@ -55,12 +59,12 @@ struct BrowserControlView: View {
     private var addressBar: some View {
         HStack(spacing: 8) {
             Button {
-                appState.browserController.goBack()
+                browserController.goBack()
             } label: {
                 Image(systemName: "chevron.left")
                     .frame(width: 28, height: 28)
             }
-            .disabled(!appState.browserController.canGoBack)
+            .disabled(!browserController.canGoBack)
 
             TextField("Enter URL or search", text: $urlDraft)
                 .font(.subheadline)
@@ -72,13 +76,13 @@ struct BrowserControlView: View {
                 .padding(.vertical, 7)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .onSubmit {
-                    appState.browserController.load(urlString: urlDraft)
+                    browserController.load(urlString: urlDraft)
                 }
 
             Button {
-                appState.browserController.reload()
+                browserController.reload()
             } label: {
-                if appState.browserController.isLoading {
+                if browserController.isLoading {
                     ProgressView()
                         .controlSize(.small)
                 } else {
