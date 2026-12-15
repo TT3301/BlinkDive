@@ -53,6 +53,8 @@ final class Session: ObservableObject {
     private var spokenClick: (label: DiveCore.Label, goal: String)?
     private var speechTiming: Timings?
     private var target: DiveCore.Window?
+    private var highlightedRect: CGRect?
+    private var playbackGeneration = 0
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func edit(_ value: String) {
@@ -79,6 +81,7 @@ final class Session: ObservableObject {
     }
 
     private func silenceReply() {
+        playbackGeneration += 1
         if speaking { stopPlayback() }
         speaking = false
     }
@@ -86,8 +89,12 @@ final class Session: ObservableObject {
     private func speak(_ message: String) {
         guard repliesEnabled, !listening, let playReply else { return }
         silenceReply()
+        let generation = playbackGeneration
         speaking = true
-        playReply(message) { [weak self] in self?.speaking = false }
+        playReply(message) { [weak self] in
+            guard let self, self.playbackGeneration == generation else { return }
+            self.speaking = false
+        }
     }
 
     private func finish(_ message: String, reply: String? = nil) {
@@ -138,7 +145,7 @@ final class Session: ObservableObject {
                 let reply = try await planner.plan(goal: "Start a blank document", labels: samples, mode: .target) {
                     Timings.recordUsage($0)
                 }
-                guard ticket == control.ticket else { return }
+                guard ticket == control.ticket, !Task.isCancelled else { return }
                 switch reply {
                 case .propose(let plan) where plan.clicks.first == "New Document":
                     stop("Connected. The model chose New Document.")
@@ -146,7 +153,7 @@ final class Session: ObservableObject {
                 case .ask: stop("Connected. The model asked for clarification.")
                 }
             } catch {
-                if ticket == control.ticket { stop(error.localizedDescription) }
+                if ticket == control.ticket, !Task.isCancelled { stop(error.localizedDescription) }
             }
         }
     }
@@ -158,6 +165,7 @@ final class Session: ObservableObject {
         voiceWork?.cancel()
         voiceWork = nil
         silence?.cancel()
+        silence = nil
         speech.stop()
         turn = SpeechTurn()
         voiceLabels = nil
@@ -170,13 +178,15 @@ final class Session: ObservableObject {
         voiceCommand = false
         control.interrupt()
         work?.cancel()
+        work = nil
         timeout?.cancel()
+        timeout = nil
         review = nil
         finishVoice()
         editedPreview = nil
         readingPreview = false
         recognition = Desktop.Recognition()
-        mark(nil)
+        setHighlight(nil, force: true)
         target = nil
         proposal = nil
         workflow = nil
@@ -233,7 +243,7 @@ final class Session: ObservableObject {
                     guard let self, self.voiceTicket == ticket else { return }
                     self.stop(message)
                 }
-                guard ticket == voiceTicket else { return }
+                guard ticket == voiceTicket, !Task.isCancelled else { return }
                 status = "Listening…"
                 // A question needs only the microphone. Never attach a desktop
                 // action to a window that appeared halfway through dictation.
@@ -242,6 +252,8 @@ final class Session: ObservableObject {
                 let deadline = now + 30
                 var previewAvailable = true
                 while now < deadline {
+                    try Task.checkCancellation()
+                    guard ticket == voiceTicket else { return }
                     guard let window, previewAvailable, !busy, !turn.asking else {
                         try await Task.sleep(for: .milliseconds(140))
                         continue
@@ -254,7 +266,7 @@ final class Session: ObservableObject {
                         self.voiceLabels = accessible
                         self.previewSpeech()
                     }
-                    guard ticket == voiceTicket else { return }
+                    guard ticket == voiceTicket, !Task.isCancelled else { return }
                     if turn.asking { continue }
                     guard try Desktop.current() == window else { stop("Window changed."); return }
                     // If preview sampling fails, withdraw any early proposal.
@@ -262,11 +274,14 @@ final class Session: ObservableObject {
                     previewAvailable = labels != nil
                     voiceLabels = labels
                     if !busy { previewSpeech() }
-                    try await Task.sleep(for: .milliseconds(140))
+                    // Poll more gently while waiting for the user's first words
+                    // to reduce ScreenCaptureKit/OCR contention with dictation.
+                    let intervalMs = text.isEmpty ? 350 : 140
+                    try await Task.sleep(for: .milliseconds(intervalMs))
                 }
-                if ticket == voiceTicket { stop("Microphone timed out.") }
+                if ticket == voiceTicket, !Task.isCancelled { stop("Microphone timed out.") }
             } catch {
-                if ticket == voiceTicket { stop(error.localizedDescription) }
+                if ticket == voiceTicket, !Task.isCancelled { stop(error.localizedDescription) }
             }
         }
     }
@@ -281,6 +296,7 @@ final class Session: ObservableObject {
         defer { finalSpeech = false }
         let received = Timings()
         silence?.cancel()
+        silence = nil
         let update = turn.receive(words)
         if turn.asking {
             target = nil
@@ -288,12 +304,15 @@ final class Session: ObservableObject {
         }
         // An early confirmation authorizes only this transcript. Keep listening
         // during the fresh read, but never transfer approval to a revision.
+        // Ignore recognizer-only casing or trailing-punctuation tweaks.
         if busy {
-            if update == .command(text) {
+            if case .command(let revised) = update,
+               SpeechTurn.isEquivalentCommand(revised, text) {
                 if final { finishVoice() }
                 return
             }
             work?.cancel()
+            work = nil
             control.interrupt()
             busy = false
             spokenClick = nil
@@ -308,70 +327,89 @@ final class Session: ObservableObject {
             proposal = nil
             review = nil
             speechTiming = nil
-            mark(nil)
+            setHighlight(nil)
             if final { finish("Could you say that again?") }
             else { status = "Listening…" }
         case .command(let command):
-            if command != text { speechTiming = received }
+            let equivalent = SpeechTurn.isEquivalentCommand(command, text)
+            if !equivalent { speechTiming = received }
             text = command
             status = "Listening…"
-            previewSpeech()
+            if !equivalent || spokenClick == nil {
+                previewSpeech()
+            }
             if final { submit(); return }
             // Transcript updates may stall while the user is still speaking.
             // Only end the audio stream on explicit submission in hands-free mode.
             guard AppPreferencesStore().confirmBeforeRunning else { return }
             let ticket = control.ticket
+            let currentVoiceTicket = voiceTicket
             silence = Task {
                 try? await Task.sleep(for: .milliseconds(1400))
-                guard !Task.isCancelled, self.control.ticket == ticket else { return }
+                guard !Task.isCancelled,
+                      self.control.ticket == ticket,
+                      self.voiceTicket == currentVoiceTicket else { return }
                 self.submit()
             }
         }
     }
 
     private func previewSpeech() {
-        mark(nil)
         let previous = spokenClick
         spokenClick = nil
+        var nextHighlight: CGRect?
         defer {
+            setHighlight(nextHighlight)
             if previous?.label != spokenClick?.label || previous?.goal != spokenClick?.goal {
                 proposal = spokenClick.map { Action.click($0.label).description }
                 review = spokenClick == nil ? nil : Timings()
             }
         }
         guard !text.isEmpty, let target, let voiceLabels else { return }
-        switch Intent.parse(text) {
+        let intent = Intent.parse(text)
+        switch intent {
         case .point, .click, .task:
             switch TargetPreview.resolve(text, in: voiceLabels) {
-            case .highlight(let label): highlight(label, in: target)
+            case .highlight(let label):
+                nextHighlight = screenRect(for: label, in: target)
             case .click(let label, let goal):
-                highlight(label, in: target)
+                nextHighlight = screenRect(for: label, in: target)
                 if let goal, label.actionRole != nil {
                     spokenClick = (label, goal)
                     speechTiming?.record("speech_preview")
                     speechTiming = nil
                 }
             case .unmatched:
-                if case .click(let query) = Intent.parse(text),
+                if case .click(let query) = intent,
                    case .found(let partial) = LabelIndex(voiceLabels).match(query, allowSubstring: true) {
-                    highlight(partial, in: target)
+                    nextHighlight = screenRect(for: partial, in: target)
                 }
             default: break
             }
         case .sequence(let command):
             if let first = try? Workflow.parse(command).resolve(in: voiceLabels) {
-                highlight(first, in: target)
+                nextHighlight = screenRect(for: first, in: target)
             }
         case .follow(let query, _):
             if case .found(let label) = LabelIndex(voiceLabels).match(query, allowSubstring: true) {
-                highlight(label, in: target)
+                nextHighlight = screenRect(for: label, in: target)
             }
         default: break
         }
     }
 
+    private func screenRect(for label: DiveCore.Label, in window: DiveCore.Window) -> CGRect {
+        label.rect.offsetBy(dx: window.bounds.minX, dy: window.bounds.minY)
+    }
+
+    private func setHighlight(_ rect: CGRect?, force: Bool = false) {
+        guard force || rect != highlightedRect else { return }
+        highlightedRect = rect
+        mark(rect)
+    }
+
     private func highlight(_ label: DiveCore.Label, in window: DiveCore.Window) {
-        mark(label.rect.offsetBy(dx: window.bounds.minX, dy: window.bounds.minY))
+        setHighlight(screenRect(for: label, in: window))
     }
 
     func submit() {
@@ -522,7 +560,7 @@ final class Session: ObservableObject {
                     case .ambiguous: throw WorkflowError.ambiguous
                     case .missing: throw WorkflowError.missing
                     case .unmatched(let goal, let explicitTask):
-                        mark(nil)
+                        setHighlight(nil)
                         guard explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
                             throw WorkflowError.missing
                         }
@@ -541,7 +579,7 @@ final class Session: ObservableObject {
                       runDirectly: runDirectly)
                 submitted.record("preview")
             } catch {
-                if control.ticket == ticket {
+                if control.ticket == ticket, !Task.isCancelled {
                     finish(error.localizedDescription, reply: error is WorkflowError
                            ? error.localizedDescription : "I couldn't prepare that action.")
                 }
@@ -637,6 +675,7 @@ final class Session: ObservableObject {
         guard revision == proposalRevision, proposal != nil else { return }
         if let prepared = spokenClick, let window = target {
             silence?.cancel()
+            silence = nil
             guard control.stage(.click(prepared.label), in: window, ticket: control.ticket,
                                 now: now, localGoal: prepared.goal) else { return }
         }
@@ -648,9 +687,11 @@ final class Session: ObservableObject {
         let validation = Timings()
         proposal = nil
         busy = true
-        mark(nil)
+        setHighlight(nil)
         timeout?.cancel()
+        timeout = nil
         let ticket = control.ticket
+        var activeTicket = ticket
         status = "Checking target…"
         work = Task {
             do {
@@ -671,10 +712,13 @@ final class Session: ObservableObject {
                 } else if case .click = pending {
                     labels = try await read(window)
                 }
-                guard ticket == control.ticket else { return }
+                guard ticket == control.ticket, !Task.isCancelled else { return }
                 let current = try Desktop.current(streamBadge: streamBadge)
                 guard let action = control.take(ticket: ticket, in: current, labels: labels, now: now)
                 else { finish("Preview changed or expired. Try again."); return }
+                // `control.take` advances `control.ticket` on consumption; track the
+                // post-take ticket so a later `stop()` still blocks stale completions.
+                activeTicket = control.ticket
                 if listening { finishVoice() }
                 validation.record("revalidation")
                 let outcome: String
@@ -709,10 +753,12 @@ final class Session: ObservableObject {
                     try await send(action, in: window)
                     outcome = "Action sent."
                 }
-                try Task.checkCancellation()
+                guard control.ticket == activeTicket, !Task.isCancelled else { return }
                 finish(outcome, reply: workflow?.evidence == nil ? outcome : "I verified the result.")
             } catch {
-                if !Task.isCancelled { finish(error.localizedDescription, reply: "I stopped. Please check the window.") }
+                if control.ticket == activeTicket, !Task.isCancelled {
+                    finish(error.localizedDescription, reply: "I stopped. Please check the window.")
+                }
             }
         }
     }

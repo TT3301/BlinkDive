@@ -184,6 +184,61 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(plain.receive("Save, actually, Print"), .waiting)
     }
 
+    func testChainedVerbCorrectionsAndQuestionSwitchInSpeechTurn() {
+        var turn = SpeechTurn()
+        XCTAssertEqual(
+            turn.receive("Click Save actually find Print I mean Export"),
+            .command("find Export")
+        )
+        XCTAssertEqual(
+            Intent.parse("Click Save actually find Print I mean Export"),
+            .point("Export")
+        )
+        XCTAssertEqual(
+            turn.receive("Click Save actually find Print"),
+            .waiting
+        )
+
+        var askTurn = SpeechTurn()
+        XCTAssertEqual(askTurn.receive("Click Save"), .command("Click Save"))
+        XCTAssertEqual(
+            askTurn.receive("Click Save actually ask what time is it"),
+            .command("ask what time is it")
+        )
+        XCTAssertTrue(askTurn.asking)
+        XCTAssertEqual(
+            askTurn.receive("Click Save actually ask what time is it I mean what date is it"),
+            .command("ask what date is it")
+        )
+        XCTAssertEqual(askTurn.receive("Click Save"), .waiting)
+
+        XCTAssertEqual(
+            Intent.parse("Click Save actually ask how to click Save then click Print"),
+            .ask("how to click Save then click Print", followUp: false)
+        )
+    }
+
+    func testQuestionPreservesWordsThatSoundLikeCorrections() {
+        for question in ["Ask why is this actually necessary?", "Follow up: what do I mean by this?"] {
+            var turn = SpeechTurn()
+            XCTAssertEqual(turn.receive(question), .command(question))
+            XCTAssertEqual(turn.receive("Click Save"), .waiting)
+        }
+    }
+
+    func testEquivalentCommandIgnoresPunctuationAndCaseButKeepsTypeLiteral() {
+        XCTAssertTrue(SpeechTurn.isEquivalentCommand("click save", "Click Save."))
+        XCTAssertTrue(SpeechTurn.isEquivalentCommand("Ask what time", "ask what time?"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("click save", "click cancel"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("click save", "find save"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("Click Subscribe", "Open Subscribe"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("Click Project 12", "Click Project 1 2"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("Click Send", "Click Send,"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("Type hello", "Type hello "))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("Type hello", "Type hello."))
+        XCTAssertTrue(SpeechTurn.isEquivalentCommand("Type hello ", "Type hello "))
+    }
+
     func testRevisionDuringObservation() {
         var control = Control()
         let first = control.interrupt()

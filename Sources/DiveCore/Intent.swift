@@ -42,6 +42,11 @@ public enum Intent: Equatable {
             return .ask(String(text[prefix.upperBound...]), followUp: text.lowercased().hasPrefix("follow"))
         }
         if text.range(of: #"(?i)\s+then\s+"#, options: .regularExpression) != nil {
+            if let replacement = correctedTarget(text),
+               replacement.range(of: #"(?i)^(?:ask|follow[ -]up)(?:[,:]\s*|\s+|$)"#,
+                                 options: .regularExpression) != nil {
+                return parse(replacement)
+            }
             return .sequence(text)
         }
         if let replacement = correctedTarget(text), !replacement.isEmpty {
@@ -61,15 +66,35 @@ public enum Intent: Equatable {
         return matches.compactMap { Range($0.range, in: text) }
     }
 
+    static func latestPrefix(before changes: [Range<String.Index>], in text: String) -> String? {
+        let separators = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        var start = text.startIndex
+        var activePrefix: String?
+        for marker in changes {
+            let segment = requestText(String(text[start..<marker.lowerBound].trimmingCharacters(in: separators)))
+            if segment.range(of: #"(?i)^(?:ask|follow[ -]up)(?:[,:]\s*|\s+|$)"#,
+                             options: .regularExpression) != nil {
+                activePrefix = segment.lowercased().hasPrefix("follow") ? "follow up " : "ask "
+            } else if let (prefix, _) = prefixes.first(where: { segment.lowercased().hasPrefix($0.0) }) {
+                activePrefix = prefix
+            }
+            start = marker.upperBound
+        }
+        return activePrefix
+    }
+
     // Preserve the latest verb as well as the label. Both the local resolver
     // and a fallback model must see only the revised request.
     static func correctedTarget(_ text: String) -> String? {
-        guard let change = corrections(in: text).last,
-              let (prefix, _) = prefixes.first(where: { text.lowercased().hasPrefix($0.0) }) else { return nil }
+        let changes = corrections(in: text)
+        guard let change = changes.last,
+              let prefix = latestPrefix(before: changes, in: text) else { return nil }
         let replacement = requestText(String(text[change.upperBound...]))
         let key = normalize(replacement)
         if key.isEmpty || ["stop", "cancel", "scrollup", "scrolldown"].contains(key) ||
-            prefixes.contains(where: { replacement.lowercased().hasPrefix($0.0) }) {
+            prefixes.contains(where: { replacement.lowercased().hasPrefix($0.0) }) ||
+            replacement.range(of: #"(?i)^(?:ask|follow[ -]up)(?:[,:]\s*|\s+|$)"#,
+                              options: .regularExpression) != nil {
             return replacement
         }
         return prefix + replacement

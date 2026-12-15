@@ -4,6 +4,7 @@ import Speech
 @MainActor
 final class Dictation {
     private let engine = AVAudioEngine()
+    private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var hasTap = false
@@ -33,15 +34,18 @@ final class Dictation {
         stop()
         let id = session
         let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+        try Task.checkCancellation()
         guard id == session else { throw CancellationError() }
         guard allowed else { throw Failure.permission }
         let status = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
+        try Task.checkCancellation()
         guard id == session else { throw CancellationError() }
         guard status == .authorized else { throw Failure.permission }
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-              recognizer.supportsOnDeviceRecognition else { throw Failure.offline }
+        guard let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+              speechRecognizer.isAvailable,
+              speechRecognizer.supportsOnDeviceRecognition else { throw Failure.offline }
 
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -50,22 +54,38 @@ final class Dictation {
         stream.requiresOnDeviceRecognition = true
         stream.shouldReportPartialResults = true
         stream.contextualStrings = ["Ask", "Follow up", "Point to", "Click", "Scroll down", "Scroll up"]
+
+        recognizer = speechRecognizer
         request = stream
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            stream.append(buffer)
-        }
-        hasTap = true
-        recognition = recognizer.recognitionTask(with: stream) { [weak self] result, error in
-            let words = result?.bestTranscription.formattedString
-            let final = result?.isFinal ?? false
-            Task { @MainActor in
-                guard self?.session == id else { return }
-                if let words { update(words, final) }
-                else if let error { failure(error.localizedDescription) }
+        do {
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                stream.append(buffer)
             }
+            hasTap = true
+            recognition = speechRecognizer.recognitionTask(with: stream) { [weak self] result, error in
+                let words = result?.bestTranscription.formattedString
+                let final = result?.isFinal ?? false
+                let failed = error != nil
+                Task { @MainActor in
+                    guard let self, self.session == id else { return }
+                    if failed && !final {
+                        self.stop()
+                        failure("Dictation stopped. Try speaking again.")
+                    } else if let words {
+                        if final { self.stop() }
+                        update(words, final)
+                    } else if final {
+                        self.stop()
+                        failure("No speech detected. Try again.")
+                    }
+                }
+            }
+            engine.prepare()
+            try engine.start()
+        } catch {
+            stop()
+            throw Failure.input
         }
-        engine.prepare()
-        try engine.start()
     }
 
     func stop() {
@@ -73,9 +93,11 @@ final class Dictation {
         if engine.isRunning { engine.stop() }
         if hasTap { engine.inputNode.removeTap(onBus: 0) }
         hasTap = false
+        engine.reset()
         request?.endAudio()
         recognition?.cancel()
         request = nil
         recognition = nil
+        recognizer = nil
     }
 }
