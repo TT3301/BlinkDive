@@ -140,6 +140,7 @@ private struct SettingsView: View {
     @State private var apiKey = ""
     @State private var planUnmatched: Bool
     @State private var requiresKey: Bool
+    @State private var codexTask: Task<Void, Never>?
     @State private var feedbackMessage = ""
     @State private var feedbackIsError = false
 
@@ -193,32 +194,27 @@ private struct SettingsView: View {
             }
 
             Section("Model") {
-                Picker("Protocol", selection: $selectedAPI) {
-                    ForEach(ModelAPI.allCases, id: \.self) { api in
-                        Text(api.title).tag(api)
+                HStack {
+                    if codexTask != nil {
+                        Button("Cancel") { codexTask?.cancel() }
+                    } else {
+                        if session.planner == nil {
+                            Button("Connect Codex") { startCodex(register: false) }
+                        }
+                        Button("Add to Codex") { startCodex(register: true) }
+                            .help("Let Codex request desktop actions through BlinkDive.")
                     }
                 }
-                .onChange(of: selectedAPI) { _, newValue in
-                    endpoint = newValue.defaultEndpoint
-                    apiKey = ""
-                    planUnmatched = false
-                }
-
-                TextField("Endpoint", text: $endpoint)
-                    .textFieldStyle(.roundedBorder)
-                    .onChange(of: endpoint) { _, _ in
-                        apiKey = ""
-                        planUnmatched = false
+                if let planner = session.planner, planner.usesCodex {
+                    Picker("Codex model", selection: Binding(
+                        get: { planner.model },
+                        set: { selectCodexModel($0) }
+                    )) {
+                        ForEach(session.codexModels, id: \.self) { Text($0).tag($0) }
                     }
-
-                TextField("Model ID", text: $modelName)
-                    .textFieldStyle(.roundedBorder)
-
-                SecureField(
-                    requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional)",
-                    text: $apiKey
-                )
-                .textFieldStyle(.roundedBorder)
+                } else {
+                    apiFields
+                }
 
                 Toggle("Send unmatched commands to the model", isOn: $planUnmatched)
 
@@ -227,8 +223,10 @@ private struct SettingsView: View {
                     .foregroundStyle(.secondary)
 
                 HStack(spacing: 10) {
-                    Button("Apply") { applyModelSettings() }
-                        .buttonStyle(.borderedProminent)
+                    if session.planner?.usesCodex != true {
+                        Button("Apply") { applyModelSettings() }
+                            .buttonStyle(.borderedProminent)
+                    }
                     Button("Test Model") {
                         onTestModel()
                     }
@@ -237,6 +235,7 @@ private struct SettingsView: View {
                     Spacer()
                     Button("Disconnect", role: .destructive) { disableModelSettings() }
                 }
+                .disabled(codexTask != nil)
                 .padding(.top, 4)
 
                 if !feedbackMessage.isEmpty {
@@ -248,12 +247,91 @@ private struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onDisappear { codexTask?.cancel() }
+        .onChange(of: planUnmatched) { _, enabled in
+            if session.planner?.usesCodex == true {
+                defaults.set(enabled, forKey: "PlanUnmatchedRequests")
+            }
+        }
         .padding(.top, 20)
         .padding(.bottom, 4)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: feedbackMessage)
     }
 
+    @ViewBuilder private var apiFields: some View {
+        Picker("Protocol", selection: $selectedAPI) {
+            ForEach(ModelAPI.allCases, id: \.self) { api in
+                Text(api.title).tag(api)
+            }
+        }
+        .onChange(of: selectedAPI) { _, newValue in
+            endpoint = newValue.defaultEndpoint
+            apiKey = ""
+            planUnmatched = false
+        }
+
+        TextField("Endpoint", text: $endpoint)
+            .textFieldStyle(.roundedBorder)
+            .onChange(of: endpoint) { _, _ in
+                apiKey = ""
+                planUnmatched = false
+            }
+
+        TextField("Model ID", text: $modelName)
+            .textFieldStyle(.roundedBorder)
+
+        SecureField(
+            requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional)",
+            text: $apiKey
+        )
+        .textFieldStyle(.roundedBorder)
+    }
+
+    private func startCodex(register: Bool) {
+        feedbackIsError = false
+        feedbackMessage = register ? "Adding BlinkDive to Codex…" : "Connecting to Codex…"
+        codexTask = Task { @MainActor in
+            defer { codexTask = nil }
+            do {
+                let cli = try CodexCLI()
+                if register {
+                    guard let app = Bundle.main.executableURL else { throw CocoaError(.fileNoSuchFile) }
+                    try await cli.register(app: app)
+                    try Task.checkCancellation()
+                    feedbackMessage = "Added to Codex. Start a new Codex session."
+                } else {
+                    let models = try await cli.connect { feedbackMessage = "Sign in to Codex in your browser." }
+                    try Task.checkCancellation()
+                    apiKey = ""
+                    planUnmatched = false
+                    defaults.set(false, forKey: "PlanUnmatchedRequests")
+                    session.stop("")
+                    session.codexModels = models
+                    session.planner = Planner(codex: cli)
+                    feedbackMessage = "Codex connected."
+                }
+            } catch {
+                feedbackIsError = !Task.isCancelled
+                feedbackMessage = Task.isCancelled ? "Cancelled." : error.localizedDescription
+            }
+        }
+    }
+
+    private func selectCodexModel(_ name: String) {
+        do {
+            let cli = try CodexCLI()
+            session.stop("")
+            session.planner = Planner(codex: cli, model: name)
+            feedbackIsError = false
+            feedbackMessage = "Ready to use \(name)."
+        } catch {
+            feedbackIsError = true
+            feedbackMessage = error.localizedDescription
+        }
+    }
+
     private var hasUnappliedModelChanges: Bool {
+        if session.planner?.usesCodex == true { return false }
         let savedAPI = ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? "") ?? .chat
         let savedEndpoint = ModelSettings.savedEndpoint(defaults)
         let savedModel = defaults.string(forKey: "PlannerModel") ?? ""
@@ -309,6 +387,7 @@ private struct SettingsView: View {
         modelName = ""
         planUnmatched = false
         requiresKey = false
+        session.codexModels = []
         session.planner = nil
         session.stop("Model disconnected.")
         feedbackIsError = false

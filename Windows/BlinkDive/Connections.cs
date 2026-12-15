@@ -19,6 +19,7 @@ public partial class Bar
     private void SetupPreferences()
     {
         settings.Connect.Click += ToggleCodex;
+        settings.AddCodex.Click += ToggleCodex;
         settings.Models.SelectionChanged += SelectModel;
         settings.Pair.Click += TogglePhone;
         settings.Interfaces.SelectionChanged += ChangeAddress;
@@ -106,34 +107,53 @@ public partial class Bar
 
     private async void ToggleCodex(object sender, RoutedEventArgs e)
     {
-        Cancel();
-        if (model != null)
+        bool register = sender == settings.AddCodex;
+        if (running != null)
+        {
+            Cancel("Cancelled.");
+            return;
+        }
+        if (!register && model != null)
         {
             Disconnect();
             Report("Model disconnected.");
             return;
         }
-        settings.Connect.IsEnabled = false;
+        settings.Connect.IsEnabled = !register;
+        settings.AddCodex.IsEnabled = register;
         settings.UseApi.IsEnabled = false;
-        Report("Connecting to Codex…");
+        var button = register ? settings.AddCodex : settings.Connect;
+        var original = button.Content;
+        button.Content = "Cancel";
+        Report(register ? "Adding BlinkDive to Codex…" : "Connecting to Codex…");
         using var work = new CancellationTokenSource();
         running = work;
+        Codex? client = null;
         try
         {
-            var client = new Codex(Codex.Locate());
-            var catalog = await client.ConnectAsync(work.Token);
+            client = new Codex(Codex.Locate());
+            if (register)
+            {
+                await client.RegisterAsync(Environment.ProcessPath!, work.Token);
+                work.Token.ThrowIfCancellationRequested();
+                Report("Added to Codex. Start a new Codex session.");
+                return;
+            }
+            var catalog = await client.ConnectAsync(work.Token, () => Report("Sign in to Codex in your browser."));
             work.Token.ThrowIfCancellationRequested();
             Connected(client);
             settings.Models.ItemsSource = catalog;
             settings.Models.SelectedIndex = 0;
             settings.Models.Visibility = Visibility.Visible;
-            running = null;
             Report("Codex connected.");
         }
-        catch (Exception error) { if (running == work) Cancel(Describe(error)); }
+        catch (Exception error) { if (running == work) Report(Describe(error)); }
         finally
         {
-            settings.Connect.IsEnabled = true;
+            if (client != model) client?.Dispose();
+            if (running == work) running = null;
+            if (button.Content as string == "Cancel") button.Content = original;
+            settings.Connect.IsEnabled = settings.AddCodex.IsEnabled = true;
             settings.UseApi.IsEnabled = settings.SingleButton.IsEnabled;
         }
     }

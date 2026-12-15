@@ -30,18 +30,42 @@ internal sealed class Codex(string executable) : ModelClient
                 }
             }
         }
-        throw new InvalidOperationException("Install Codex CLI on PATH, run codex login and restart BlinkDive.");
+        throw new InvalidOperationException("Install Codex CLI on PATH and restart BlinkDive.");
     }
 
-    public async Task<string[]> ConnectAsync(CancellationToken token)
+    public async Task<string[]> ConnectAsync(CancellationToken token, Action? signingIn = null)
     {
-        await RunAsync(["login", "status"], null, token);
-        string catalog = await RunAsync(["debug", "models", "--bundled"], null, token);
-        using var document = JsonDocument.Parse(catalog);
-        return document.RootElement.GetProperty("models").EnumerateArray()
-            .Where(m => m.GetProperty("visibility").GetString() == "list")
-            .Select(m => m.GetProperty("slug").GetString()!).Prepend(Model).Distinct().ToArray();
+        try { await RunAsync(["login", "status"], null, token); }
+        catch (CliFailure) when (signingIn != null)
+        {
+            token.ThrowIfCancellationRequested();
+            signingIn();
+            await RunAsync(["login"], null, token, 180);
+            await RunAsync(["login", "status"], null, token);
+        }
+
+        // Bundled model discovery is optional on older CLI versions.
+        try
+        {
+            string catalog = await RunAsync(["debug", "models", "--bundled"], null, token);
+            using var document = JsonDocument.Parse(catalog);
+            return document.RootElement.GetProperty("models").EnumerateArray()
+                .Where(m => m.GetProperty("visibility").GetString() == "list")
+                .Select(m => m.GetProperty("slug").GetString()!).Prepend(Model).Distinct().ToArray();
+        }
+        catch (Exception error) when (error is InvalidOperationException or JsonException or KeyNotFoundException)
+        {
+            return [Model];
+        }
     }
+
+    public async Task RegisterAsync(string app, CancellationToken token)
+    {
+        await RunAsync(["mcp", "add", "blinkdive", "--", app, "--mcp"], null, token);
+    }
+
+    private sealed class CliFailure() : InvalidOperationException(
+        "Check your Codex login, model access and CLI version.");
 
     protected override async Task<ModelReply> SendAsync(string system, string prompt, CancellationToken token)
     {
@@ -92,10 +116,10 @@ internal sealed class Codex(string executable) : ModelClient
         return new(answer, usage);
     }
 
-    private async Task<string> RunAsync(IEnumerable<string> args, string? input, CancellationToken token)
+    private async Task<string> RunAsync(IEnumerable<string> args, string? input, CancellationToken token, int? seconds = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, Lifetime);
-        timeout.CancelAfter(TimeSpan.FromSeconds(input == null ? 15 : 75));
+        timeout.CancelAfter(TimeSpan.FromSeconds(seconds ?? (input == null ? 15 : 75)));
         var directory = Directory.CreateTempSubdirectory("BlinkDive-");
         try
         {
@@ -122,7 +146,7 @@ internal sealed class Codex(string executable) : ModelClient
             await process.WaitForExitAsync(timeout.Token);
             await errors;
             if (process.ExitCode != 0)
-                throw new InvalidOperationException("Check codex login, model access and your Codex CLI version.");
+                throw new CliFailure();
             return await output;
         }
         finally

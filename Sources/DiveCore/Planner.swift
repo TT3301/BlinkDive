@@ -11,6 +11,18 @@ public struct Planner: Sendable {
     private let endpoint: String
     private let apiKey: String
     private let transport: PlannerTransport
+    private var codex: CodexCLI?
+    public var usesCodex: Bool { codex != nil }
+
+    public init(codex: CodexCLI, model: String = CodexCLI.defaultModel) {
+        self.model = model
+        self.codex = codex
+        port = 0
+        api = .adapter
+        endpoint = ""
+        apiKey = ""
+        transport = PlannerTransport(onTiming: nil)
+    }
 
     public init(model: String, port: UInt16) {
         self.model = model
@@ -39,7 +51,7 @@ public struct Planner: Sendable {
     /// Reuse the active connection only for edits to the model at the same endpoint.
     public func updatingModel(_ name: String, api: ModelAPI, endpoint: String,
                               onTiming: (@Sendable (NetworkTiming) -> Void)? = nil) throws -> Planner {
-        guard api == self.api, endpoint == self.endpoint else { throw WorkflowError.endpoint }
+        guard !usesCodex, api == self.api, endpoint == self.endpoint else { throw WorkflowError.endpoint }
         return try Planner(model: name, api: api, endpoint: endpoint, apiKey: apiKey, onTiming: onTiming)
     }
 
@@ -151,8 +163,22 @@ public struct Planner: Sendable {
             label: label.text, alternatives: labels.filter(selectable).map(\.text))
     }
 
+    private struct Prompt {
+        let instruction: String
+        let input: String
+    }
+
+    private func request(_ prompt: Prompt) throws -> URLRequest {
+        try api.request(url: api.url(endpoint: endpoint, model: model), model: model,
+                        apiKey: apiKey, instruction: prompt.instruction, input: prompt.input)
+    }
+
     func request(goal: String, labels: [Label], mode: Mode = .workflow) throws -> URLRequest {
-        guard !model.isEmpty, port != 0 else { throw WorkflowError.noPlanner }
+        try request(planPrompt(goal: goal, labels: labels, mode: mode))
+    }
+
+    private func planPrompt(goal: String, labels: [Label], mode: Mode) throws -> Prompt {
+        guard !model.isEmpty, usesCodex || port != 0 else { throw WorkflowError.noPlanner }
         guard !TargetEvidence.requiresPrivateInput(goal) else { throw WorkflowError.privateInput }
         let instruction: String
         let candidates: [Label]
@@ -189,15 +215,14 @@ public struct Planner: Sendable {
             """
         }
         let input = try Self.observation(goal: goal, labels: candidates)
-        return try api.request(url: api.url(endpoint: endpoint, model: model), model: model,
-                               apiKey: apiKey, instruction: instruction, input: input)
+        return Prompt(instruction: instruction, input: input)
     }
 
     public func plan(goal: String, labels: [Label], mode: Mode = .workflow,
                      onUsage: (@Sendable (Usage) -> Void)? = nil) async throws -> Decision {
         try Task.checkCancellation()
-        let request = try request(goal: goal, labels: labels, mode: mode)
-        let data = try await send(request, onUsage: onUsage)
+        let prompt = try planPrompt(goal: goal, labels: labels, mode: mode)
+        let data = try await send(prompt, onUsage: onUsage)
         return try Self.decode(data, labels: labels, api: api, mode: mode, goal: goal)
     }
 
@@ -218,11 +243,15 @@ public struct Planner: Sendable {
     }
 
     func questionRequest(_ question: String, previous: Exchange?) throws -> URLRequest {
+        try request(questionPrompt(question, previous: previous))
+    }
+
+    private func questionPrompt(_ question: String, previous: Exchange?) throws -> Prompt {
         struct Input: Encodable {
             let question: String
             let previous: Exchange?
         }
-        guard !model.isEmpty, port != 0 else { throw WorkflowError.noPlanner }
+        guard !model.isEmpty, usesCodex || port != 0 else { throw WorkflowError.noPlanner }
         guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, question.count <= 500,
               question.rangeOfCharacter(from: .controlCharacters) == nil else { throw AnswerError.question }
         guard !TargetEvidence.requiresPrivateInput(question) else { throw WorkflowError.privateInput }
@@ -232,15 +261,14 @@ public struct Planner: Sendable {
         Return only JSON {"answer":"..."} with plain text under 400 characters.
         """
         let data = try JSONEncoder().encode(Input(question: question, previous: previous))
-        return try api.request(url: api.url(endpoint: endpoint, model: model), model: model,
-                               apiKey: apiKey, instruction: instruction, input: String(decoding: data, as: UTF8.self))
+        return Prompt(instruction: instruction, input: String(decoding: data, as: UTF8.self))
     }
 
     public func answer(_ question: String, previous: Exchange? = nil,
                        onUsage: (@Sendable (Usage) -> Void)? = nil) async throws -> Exchange {
         try Task.checkCancellation()
-        let request = try questionRequest(question, previous: previous)
-        let data = try await send(request, onUsage: onUsage)
+        let prompt = try questionPrompt(question, previous: previous)
+        let data = try await send(prompt, onUsage: onUsage)
         return Exchange(question: question, answer: try decodeAnswer(data))
     }
 
@@ -256,12 +284,18 @@ public struct Planner: Sendable {
         return answer
     }
 
-    private func send(_ request: URLRequest, onUsage: (@Sendable (Usage) -> Void)?) async throws -> Data {
+    private func send(_ prompt: Prompt, onUsage: (@Sendable (Usage) -> Void)?) async throws -> Data {
         try Task.checkCancellation()
         var body: Data?
         // Include requests with invalid plans, HTTP errors and transport failures.
         defer { onUsage?(Usage(response: body, api: api)) }
-        let (data, response) = try await transport.session.data(for: request)
+        if let codex {
+            let data = try await codex.complete(model: model, instruction: prompt.instruction, input: prompt.input)
+            body = data
+            try Task.checkCancellation()
+            return data
+        }
+        let (data, response) = try await transport.session.data(for: request(prompt))
         body = data
         try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0

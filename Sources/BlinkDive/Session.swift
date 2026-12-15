@@ -30,7 +30,8 @@ final class Session: ObservableObject {
     private var visualTarget: VisualTarget?
     private var streamBadge: DiveCore.Window?
     private var startingStream = false
-    var planner = ModelSettings.restored() {
+    @Published var codexModels: [String] = []
+    @Published var planner = ModelSettings.restored() {
         didSet { previousExchange = nil }
     }
     private var previousExchange: Planner.Exchange?
