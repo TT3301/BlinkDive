@@ -701,7 +701,9 @@ final class AppState: ObservableObject {
                     plan = try BrowserAgentPlanner.parseAndValidate(rawResponse: response, elements: snapshot.elements)
                 }
                 if let question = plan.question {
-                    let request = clarification.map { $0.question + "\n" + goal } ?? goal
+                    let request = clarification.map {
+                        "\($0.question)\nAssistant: \($0.answer)\nUser: \(goal)"
+                    } ?? goal
                     guard request.utf16.count <= PairingPayload.maxAskQuestionUTF16 else {
                         throw BrowserPlanError.goalTooLong
                     }
