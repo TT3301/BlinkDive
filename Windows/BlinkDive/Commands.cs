@@ -123,9 +123,17 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
         Id == other.Id && Math.Abs(Box.Left - other.Box.Left) <= 3 && Math.Abs(Box.Top - other.Box.Top) <= 3 &&
         Math.Abs(Box.Right - other.Box.Right) <= 3 && Math.Abs(Box.Bottom - other.Box.Bottom) <= 3;
 
+    internal static (string Name, string? Side) SplitPosition(string query)
+    {
+        var position = Regex.Match(query, @"^(.+) (?:on the |at the )(left|right|top|bottom)$", RegexOptions.IgnoreCase);
+        return position.Success
+            ? (position.Groups[1].Value, position.Groups[2].Value.ToLowerInvariant())
+            : (query, null);
+    }
+
     public static Target? Resolve(string query, IReadOnlyList<Target> labels, bool find = false, bool literal = true)
     {
-        var choices = labels.AsEnumerable();
+        var choices = find ? labels.AsEnumerable() : labels.Where(t => t.Role != "Visual");
         string name = query;
         string? side = null;
         var toggle = Regex.Match(query, "^turn (on|off) (.+)$", RegexOptions.IgnoreCase);
@@ -137,18 +145,21 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
                 name = toggle.Groups[2].Value;
                 choices = choices.Where(t => t.Role == "CheckBox");
             }
-            var position = Regex.Match(name, @"^(.+) (?:on the |at the )(left|right|top|bottom)$", RegexOptions.IgnoreCase);
-            if (position.Success)
+            (name, side) = SplitPosition(name);
+            if (find && FindHint.Parse(name) is { } hint)
             {
-                side = position.Groups[2].Value.ToLowerInvariant();
-                name = position.Groups[1].Value;
+                name = hint.Label;
+                choices = choices.Where(hint.Accepts);
             }
-            var role = Regex.Match(name, @"^(?:focus )?(?:the )?(.+) (button|field)$", RegexOptions.IgnoreCase);
-            if (role.Success)
+            else
             {
-                name = role.Groups[1].Value;
-                string required = role.Groups[2].Value.Equals("button", StringComparison.OrdinalIgnoreCase) ? "Button" : "Edit";
-                choices = choices.Where(t => t.Role == required);
+                var role = Regex.Match(name, @"^(?:focus )?(?:the )?(.+) (button|field)$", RegexOptions.IgnoreCase);
+                if (role.Success)
+                {
+                    name = role.Groups[1].Value;
+                    string required = role.Groups[2].Value.Equals("button", StringComparison.OrdinalIgnoreCase) ? "Button" : "Edit";
+                    choices = choices.Where(t => t.Role == required);
+                }
             }
         }
         var key = Key(name);
