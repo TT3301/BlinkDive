@@ -13,7 +13,7 @@ public partial class Bar : Window
     [STAThread]
     public static void Main(string[] args)
     {
-        if (args is ["--mcp"]) { CodexTools.Run(); return; }
+        if (args is ["--mcp", ..]) { CodexTools.Run(); return; }
         using var single = new Mutex(true, @"Local\BlinkDive.Windows", out bool first);
         if (!first) return;
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };

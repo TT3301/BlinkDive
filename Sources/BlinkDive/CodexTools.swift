@@ -11,6 +11,7 @@ final class CodexTools {
     private var pendingID: AnyHashable?
 
     func start() {
+        signal(SIGPIPE, SIG_IGN)
         DispatchQueue.global().async {
             while let line = readLine() {
                 DispatchQueue.main.sync { self.receive(Data(line.utf8)) }
@@ -25,7 +26,12 @@ final class CodexTools {
     private func write(_ body: Object) {
         guard var data = try? JSONSerialization.data(withJSONObject: body) else { return }
         data.append(10)
-        try? FileHandle.standardOutput.write(contentsOf: data)
+        do {
+            try FileHandle.standardOutput.write(contentsOf: data)
+        } catch {
+            review?.cancel()
+            NSApp.terminate(nil)
+        }
     }
 
     private func reply(_ id: Any, _ result: Object) {
@@ -40,23 +46,34 @@ final class CodexTools {
         reply(id, ["content": [["type": "text", "text": text]], "isError": failed])
     }
 
+    private func requestID(_ value: Any?) -> AnyHashable? {
+        if let string = value as? String { return string }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number as? Int
+    }
+
     private func receive(_ data: Data) {
-        guard let message = try? JSONSerialization.jsonObject(with: data) as? Object else {
+        guard let json = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) else {
             error(NSNull(), -32700, "Parse error")
             return
         }
-        guard message["jsonrpc"] as? String == "2.0", let method = message["method"] as? String else {
+        guard let message = json as? Object, message["jsonrpc"] as? String == "2.0",
+              let method = message["method"] as? String else {
             error(NSNull(), -32600, "Invalid request")
             return
         }
         let params = message["params"] as? Object ?? [:]
         guard let id = message["id"] else {
             if method == "notifications/cancelled", let pendingID,
-               params["requestId"] as? AnyHashable == pendingID { review?.cancel() }
+               requestID(params["requestId"]) == pendingID { review?.cancel() }
             return
         }
-        guard id is String || id is Int else {
+        guard let validID = requestID(id) else {
             error(NSNull(), -32600, "Invalid request ID")
+            return
+        }
+        if message["params"] != nil && !(message["params"] is Object) {
+            error(id, -32602, "Expected an object for params")
             return
         }
         switch method {
@@ -93,7 +110,7 @@ final class CodexTools {
             case .click, .scrollUp, .scrollDown, .type, .sequence: break
             default: result(id, "Use Click, Scroll or Type.", failed: true); return
             }
-            pendingID = id as? AnyHashable
+            pendingID = validID
             let controller = CodexReview()
             review = controller
             controller.present(command) { [weak self] text, failed in

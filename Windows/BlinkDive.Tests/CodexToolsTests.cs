@@ -43,6 +43,14 @@ public class CodexToolsTests
             Assert.True(ask.GetProperty("result").GetProperty("isError").GetBoolean());
             var malformed = await Request("{");
             Assert.Equal(-32700, malformed.GetProperty("error").GetProperty("code").GetInt32());
+            var invalidString = await Request("""{"jsonrpc":"2.0","id":6,"method":"\ud800"}""");
+            Assert.Equal(-32600, invalidString.GetProperty("error").GetProperty("code").GetInt32());
+            var invalidId = await Request("""{"jsonrpc":"2.0","id":1.5,"method":"ping"}""");
+            Assert.Equal(-32600, invalidId.GetProperty("error").GetProperty("code").GetInt32());
+            var invalidParams = await Request("""{"jsonrpc":"2.0","id":7,"method":"ping","params":false}""");
+            Assert.Equal(-32602, invalidParams.GetProperty("error").GetProperty("code").GetInt32());
+            var unsupported = await Request("""{"jsonrpc":"2.0","id":8,"method":"unknown"}""");
+            Assert.Equal(-32601, unsupported.GetProperty("error").GetProperty("code").GetInt32());
             var ping = await Request("""{"jsonrpc":"2.0","id":5,"method":"ping"}""");
             Assert.Equal(5, ping.GetProperty("id").GetInt32());
             server.StandardInput.Close();

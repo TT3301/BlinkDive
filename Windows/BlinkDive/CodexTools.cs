@@ -27,6 +27,8 @@ internal sealed class CodexTools
                         server.Receive(message.RootElement);
                     }
                     catch (JsonException) { server.Error(null, -32700, "Parse error"); }
+                    // JsonDocument defers validation of escaped UTF-16 until string access.
+                    catch (InvalidOperationException) { server.Error(null, -32600, "Invalid request"); }
                 }
             }
             catch (IOException) { /* Codex closed the pipe. */ }
@@ -82,9 +84,14 @@ internal sealed class CodexTools
                 JsonElement.DeepEquals(requestId, pendingId)) pending.Cancel();
             return;
         }
-        if (id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
+        if (id.ValueKind != JsonValueKind.String && !(id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out _)))
         {
             Error(null, -32600, "Invalid request ID");
+            return;
+        }
+        if (parameters.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object))
+        {
+            Error(id, -32602, "Expected an object for params");
             return;
         }
 
