@@ -12,7 +12,7 @@ final class ModelSettings: NSObject, NSTextFieldDelegate {
 
     private var selected: ModelAPI { ModelAPI.allCases[api.indexOfSelectedItem] }
 
-    private static let preferenceKeys = [
+    static let preferenceKeys = [
         "PlannerModel", "PlannerAPI", "PlannerEndpoint", "PlannerPort",
         "PlannerRequiresKey", "PlanUnmatchedRequests"
     ]

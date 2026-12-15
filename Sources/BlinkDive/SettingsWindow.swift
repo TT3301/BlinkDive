@@ -220,7 +220,8 @@ private struct SettingsView: View {
                     Button("Test Model") {
                         onTestModel()
                     }
-                    .disabled(session.planner == nil)
+                    .disabled(session.planner == nil || hasUnappliedModelChanges)
+                    .help(hasUnappliedModelChanges ? "Apply model changes before testing" : "Test the active model planner")
                     Spacer()
                     Button("Disable Planner", role: .destructive) { disableModelSettings() }
                 }
@@ -237,6 +238,18 @@ private struct SettingsView: View {
         .formStyle(.grouped)
         .padding(.vertical, 4)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: feedbackMessage)
+    }
+
+    private var hasUnappliedModelChanges: Bool {
+        let savedAPI = ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? "") ?? .chat
+        let savedEndpoint = ModelSettings.savedEndpoint(defaults)
+        let savedModel = defaults.string(forKey: "PlannerModel") ?? ""
+        let savedAuto = defaults.bool(forKey: "PlanUnmatchedRequests")
+        return selectedAPI != savedAPI ||
+            endpoint.trimmingCharacters(in: .whitespacesAndNewlines) != savedEndpoint ||
+            modelName.trimmingCharacters(in: .whitespacesAndNewlines) != savedModel ||
+            planUnmatched != savedAuto ||
+            !apiKey.isEmpty
     }
 
     private func applyModelSettings() {
@@ -263,6 +276,7 @@ private struct SettingsView: View {
             defaults.set(!apiKey.isEmpty, forKey: "PlannerRequiresKey")
             defaults.set(planUnmatched, forKey: "PlanUnmatchedRequests")
             requiresKey = !apiKey.isEmpty
+            apiKey = ""
             session.planner = planner
             session.stop("Ready to use \(name).")
             feedbackIsError = false
@@ -274,16 +288,18 @@ private struct SettingsView: View {
     }
 
     private func disableModelSettings() {
-        defaults.removeObject(forKey: "PlannerModel")
-        defaults.removeObject(forKey: "PlannerRequiresKey")
-        defaults.set(false, forKey: "PlanUnmatchedRequests")
+        for key in ModelSettings.preferenceKeys {
+            defaults.removeObject(forKey: key)
+        }
+        selectedAPI = .chat
+        endpoint = ModelAPI.chat.defaultEndpoint
         apiKey = ""
         modelName = ""
         planUnmatched = false
         requiresKey = false
         session.planner = nil
-        session.stop("Model planner disabled.")
+        session.stop("Planner disabled.")
         feedbackIsError = false
-        feedbackMessage = "Model planner disabled."
+        feedbackMessage = "Planner disabled."
     }
 }
