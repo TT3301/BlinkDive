@@ -47,6 +47,7 @@ public class BridgeTests
         var command = new { command = "Click Save" };
         var unauthorized = await client.PostAsJsonAsync("/v1/desktop", command);
         Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        Assert.True(unauthorized.Headers.ConnectionClose);
         Assert.Null(offer);
         client.DefaultRequestHeaders.Authorization = new("Bearer", token);
         var question = new { question = "中文", previous = new { question = "First?", answer = "Hi " } };

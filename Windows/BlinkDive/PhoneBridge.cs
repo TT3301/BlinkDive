@@ -60,8 +60,13 @@ internal sealed class PhoneBridge : IAsyncDisposable
         builder.WebHost.UseKestrel(options =>
         {
             options.Limits.MaxRequestBodySize = 64 * 1024;
-            options.Limits.MaxConcurrentConnections = 8;
-            options.Listen(host, 0, listener => listener.UseHttps(certificate));
+            options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
+            options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(15);
+            options.Listen(host, 0, listener => listener.UseHttps(https =>
+            {
+                https.ServerCertificate = certificate;
+                https.HandshakeTimeout = TimeSpan.FromSeconds(10);
+            }));
         });
         app = builder.Build();
         app.Run(async context =>
@@ -74,7 +79,10 @@ internal sealed class PhoneBridge : IAsyncDisposable
                 if (!req.IsHttps || !Private(context.Connection.RemoteIpAddress) || lifetime.IsCancellationRequested || Expired ||
                     !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes("Bearer " + token),
                         Encoding.UTF8.GetBytes(req.Headers.Authorization.ToString())))
+                {
+                    if (req.Protocol == "HTTP/1.1") context.Response.Headers.Connection = "close";
                     return Error(401, "Scan the code again.");
+                }
                 if (!HttpMethods.IsPost(req.Method) || !req.HasJsonContentType())
                     return Error(400, "Expected a JSON POST.");
                 using var work = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.Token);
