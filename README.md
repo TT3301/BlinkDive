@@ -16,7 +16,10 @@
   <a href="#commands">Commands</a> &thinsp;
   <a href="docs/benchmarks/">Benchmarks</a> &thinsp;
   <a href="docs/Models.md">Models</a>
-  &thinsp; <a href="https://linux.do/"><img src="docs/media/linux-do.svg" align="absmiddle" width="90" height="32" alt="LINUX DO community"></a>
+</p>
+
+<p align="center">
+&thinsp; <a href="https://linux.do/"><img src="docs/media/linux-do.svg" align="absmiddle" width="90" height="32" alt="LINUX DO community"></a>
 </p>
 
 <picture>
