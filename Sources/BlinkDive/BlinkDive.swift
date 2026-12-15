@@ -118,11 +118,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.openSettings()
                 return nil
             }
-            guard self.panel.isKeyWindow else { return event }
             if self.isShortcut(event) {
-                self.hide()
+                if self.panel.isVisible { self.hide() } else { self.show() }
                 return nil
             }
+            guard self.panel.isKeyWindow else { return event }
             if event.keyCode == 53 {
                 if self.session.active {
                     self.stop()
