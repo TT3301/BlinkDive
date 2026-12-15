@@ -53,7 +53,8 @@ final class SpeechController: NSObject, ObservableObject {
         return true
     }
 
-    func startListening(localeIdentifier: String = Locale.current.identifier) {
+    @discardableResult
+    func startListening(localeIdentifier: String = Locale.current.identifier) -> Bool {
         stopSpeaking()
         stopListeningInternal()
 
@@ -61,7 +62,7 @@ final class SpeechController: NSObject, ObservableObject {
             ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
               recognizer.isAvailable else {
             permissionError = "Speech recognizer is temporarily unavailable."
-            return
+            return false
         }
 
         do {
@@ -70,7 +71,7 @@ final class SpeechController: NSObject, ObservableObject {
             try session.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
             permissionError = "Audio session failed: \(error.localizedDescription)"
-            return
+            return false
         }
 
         speechTurn = SpeechTurn()
@@ -102,7 +103,7 @@ final class SpeechController: NSObject, ObservableObject {
         } catch {
             permissionError = "Could not start microphone: \(error.localizedDescription)"
             stopListeningInternal()
-            return
+            return false
         }
 
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -117,6 +118,7 @@ final class SpeechController: NSObject, ObservableObject {
                 }
             }
         }
+        return true
     }
 
     func stopListening() {
@@ -148,6 +150,12 @@ final class SpeechController: NSObject, ObservableObject {
         if synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }
+        deactivateAudioSessionIfIdle()
+    }
+
+    private func deactivateAudioSessionIfIdle() {
+        guard !isListening && !synthesizer.isSpeaking else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func handleTranscript(_ transcript: String, isFinal: Bool) {
@@ -158,6 +166,9 @@ final class SpeechController: NSObject, ObservableObject {
             onSpokenStop?()
             return
         case .waiting:
+            latestCommandText = ""
+            silenceTimer?.invalidate()
+            silenceTimer = nil
             onPartialTranscript?(transcript)
         case .command(let revised):
             latestCommandText = revised
@@ -221,6 +232,7 @@ extension SpeechController: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            self.deactivateAudioSessionIfIdle()
             self.onFinishedSpeaking?(self.speakingGeneration)
         }
     }

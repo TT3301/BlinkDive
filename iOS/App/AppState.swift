@@ -238,8 +238,13 @@ final class AppState: ObservableObject {
         for action in actions {
             switch action {
             case .startListening:
-                speechController.startListening()
-                syncLiveActivity(headline: "Listening", detail: "Speak or tap to interrupt")
+                if speechController.startListening() {
+                    syncLiveActivity(headline: "Listening", detail: "Speak or tap to interrupt")
+                } else {
+                    let message = speechController.permissionError ?? "Could not start microphone."
+                    voiceEngine.receiveError(message, generation: voiceEngine.activeGeneration)
+                    liveActivity.end()
+                }
             case .stopListening:
                 speechController.stopListening()
             case .stopSpeaking:
