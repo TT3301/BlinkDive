@@ -10,24 +10,18 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/byte271/BlinkDive/releases/tag/v0.4.2"><strong>Download</strong></a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="#commands">Commands</a> ·
   <a href="docs/Models.md">Models</a>
 </p>
 
-[![BlinkDive previews a two-step command, selects Settings and Dark, and verifies the result in the sample window.](docs/media/preview.gif)](https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlinkDive.mp4)
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlinkDive.mp4"><strong>Watch the demo</strong></a> ·
-  <a href="#run-a-sequence">Try it yourself</a>
-</p>
+![BlinkDive selects Settings and Dark, then verifies the result.](docs/media/preview.gif)
 
 **BlinkDive** is a native menu bar app for macOS 14 and later. It reads the front window through Accessibility and recognizes missing labels on device. Direct commands work offline. Connect a model for planning, questions and spoken replies.
 
 ## Try it in one window
 
-Download the [Apple silicon preview](https://github.com/byte271/BlinkDive/releases/tag/v0.4.2), unzip it and move BlinkDive to Applications. This preview is ad hoc signed and has no Apple notarization. If macOS blocks it, [build locally](#build-from-source).
+[Build and open BlinkDive](#build-from-source) on your Mac.
 
 1. Launch BlinkDive and bring a window with a **Settings** button to the front. The [Appearance example](Benchmarks/Appearance.html) works in a browser after you download the source.
 2. Choose **Show BlinkDive** from the bird icon in the menu bar. Type `Find Settings` and press <kbd>Return</kbd>. A ring marks the match for five seconds.
