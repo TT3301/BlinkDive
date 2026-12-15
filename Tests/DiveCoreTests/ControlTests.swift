@@ -17,6 +17,7 @@ final class ControlTests: XCTestCase {
                        .click(button, goal: "Click the search button"))
         XCTAssertEqual(TargetPreview.resolve("Click search", in: screen), .ambiguous)
         XCTAssertEqual(TargetPreview.resolve(goal, in: [focused, button]), .alreadySet)
+        XCTAssertEqual(TargetPreview.resolve("Click Search field", in: [focused, button]), .alreadySet)
         XCTAssertEqual(LocalGoal.evaluate("Click the search bar", in: [button]), .missing)
         XCTAssertEqual(LocalGoal.evaluate("Press the Search button", in: [field]), .missing)
         XCTAssertEqual(LocalGoal.evaluate(goal, in: [field, focused]), .ambiguous)

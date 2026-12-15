@@ -578,7 +578,7 @@ final class Session: ObservableObject {
                         expire(ticket, after: 5)
                         if voiceCommand { speak("I highlighted it.") }
                         return
-                    case .alreadySet: finish("Already set as requested."); return
+                    case .alreadySet: finish("Already set as requested.", succeeded: true); return
                     case .unknownState: finish("Could not read the checkbox state."); return
                     case .ambiguous: throw WorkflowError.ambiguous
                     case .missing: throw WorkflowError.missing
