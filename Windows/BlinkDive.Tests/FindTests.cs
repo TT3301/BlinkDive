@@ -106,6 +106,8 @@ public class FindTests
         var caption = separate with { Name = "Show captions" };
         Assert.Equal(expected, Assert.Single(VisualHints.Locate(frame, [caption], hint, default)));
         Assert.Empty(VisualHints.Locate(frame, [line, caption], hint, default));
+        var unrelated = line with { Name = "A Show captions", Box = new Rect(-254, 90, 120, 16) };
+        Assert.Equal(expected, Assert.Single(VisualHints.Locate(frame, [unrelated, caption], hint, default)));
     }
 
     [Fact]

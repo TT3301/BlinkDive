@@ -14,21 +14,10 @@ internal sealed class VisualHints(Vision.Frame frame)
         FindHint hint, CancellationToken token)
     {
         var detector = new VisualHints(frame);
-        Target? caption = null;
-        bool includesBox = false;
         if (hint.Shape == Glyph.CheckBox)
         {
-            foreach (var text in labels)
-            {
-                var key = Target.Key(text.Name);
-                // OCR sometimes reads the outline as a one-character first word.
-                bool prefixed = key.Length == hint.Label.Length + 2 && key[1] == ' ' && key[2..] == hint.Label;
-                if (key != hint.Label && !prefixed) continue;
-                if (caption != null) yield break;
-                caption = text;
-                includesBox = prefixed;
-            }
-            if (caption == null) yield break;
+            foreach (var box in detector.CheckBoxes(labels, hint.Label, token)) yield return box;
+            yield break;
         }
         var rails = new List<(Rect Box, double Knob)>();
         foreach (var box in detector.Outlines(token))
@@ -54,24 +43,52 @@ internal sealed class VisualHints(Vision.Frame frame)
             }
 
             if (Math.Abs(box.Width - box.Height) > box.Width * .12) continue;
-            if (caption != null)
-            {
-                if (Math.Abs(screen.Top + screen.Height / 2 - caption.Center.Y) > caption.Box.Height * .5 ||
-                    screen.Width < caption.Box.Height * .35 || screen.Width > caption.Box.Height * 2) continue;
-                if (includesBox)
-                {
-                    if (Math.Abs(screen.Left - caption.Box.Left) > screen.Width * .25 ||
-                        screen.Right >= caption.Box.Right) continue;
-                }
-                else if (screen.IntersectsWith(caption.Box)) continue;
-                var row = Rect.Union(caption.Box, screen);
-                if (labels.Any(t => t != caption && row.Contains(t.Center) && !screen.Contains(t.Center))) continue;
-                if (detector.Square(box, filled: false) && (includesBox || detector.SharesRow(caption, screen, row, labels)))
-                    yield return screen;
-            }
-            else if (hint.Shape == Glyph.Stop && detector.Square(box, filled: true) && detector.InButton(box))
+            if (hint.Shape == Glyph.Stop && detector.Square(box, filled: true) && detector.InButton(box))
                 yield return screen;
         }
+    }
+
+    private List<Rect> CheckBoxes(IReadOnlyList<Target> labels, string label, CancellationToken token)
+    {
+        Target? exact = null;
+        var prefixes = new List<Target>();
+        foreach (var text in labels)
+        {
+            var key = Target.Key(text.Name);
+            if (key == label)
+            {
+                if (exact != null) return [];
+                exact = text;
+            }
+            else if (key.Length == label.Length + 2 && key[1] == ' ' && key[2..] == label)
+                prefixes.Add(text);
+        }
+        if (exact == null && prefixes.Count == 0) return [];
+
+        static bool Aligned(Rect square, Target caption) =>
+            Math.Abs(square.Top + square.Height / 2 - caption.Center.Y) <= caption.Box.Height * .5 &&
+            square.Width >= caption.Box.Height * .35 && square.Width <= caption.Box.Height * 2;
+
+        var matches = new List<Rect>();
+        foreach (var box in Outlines(token))
+        {
+            if (Math.Abs(box.Width - box.Height) > box.Width * .12 || !Square(box, filled: false)) continue;
+            var screen = box;
+            screen.Offset(frame.Bounds.X, frame.Bounds.Y);
+            // Treat a one-character OCR prefix as part of the glyph only where the outline overlaps it.
+            foreach (var text in prefixes)
+            {
+                if (!Aligned(screen, text) || Math.Abs(screen.Left - text.Box.Left) > screen.Width * .25 ||
+                    screen.Right >= text.Box.Right) continue;
+                if (exact != null || matches.Count > 0) return [];
+                matches.Add(screen);
+            }
+            if (exact == null || !Aligned(screen, exact) || screen.IntersectsWith(exact.Box)) continue;
+            var row = Rect.Union(exact.Box, screen);
+            if (labels.Any(t => t != exact && row.Contains(t.Center) && !screen.Contains(t.Center))) continue;
+            if (SharesRow(exact, screen, row, labels)) matches.Add(screen);
+        }
+        return matches;
     }
 
     private bool SharesRow(Target caption, Rect square, Rect row, IReadOnlyList<Target> labels)
