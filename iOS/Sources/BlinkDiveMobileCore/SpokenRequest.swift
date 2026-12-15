@@ -7,6 +7,8 @@ public struct SpokenRequest {
         case waiting, stop, command(String)
     }
 
+    private static let stopCommands: Set<String> = ["stop", "cancel", "stop please", "取消", "停止"]
+    private static let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
     private var withdrawn: Set<String> = []
 
     public init() {}
@@ -22,27 +24,43 @@ public struct SpokenRequest {
     }
 
     public mutating func receive(_ transcript: String) -> Update {
-        let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        let trim = Self.trim
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = text.trimmingCharacters(in: trim).lowercased()
         guard !key.isEmpty, !withdrawn.contains(key) else { return .waiting }
-        if ["stop", "cancel", "stop please", "取消", "停止"].contains(key) { return .stop }
+        if Self.stopCommands.contains(key) { return .stop }
         let marker = #"(?i)(?:[,，]\s*|\s+)(?:actually|i mean)\b[,\s…]*"#
         if let range = text.range(of: marker, options: .regularExpression) {
             let prior = text[..<range.lowerBound].trimmingCharacters(in: trim)
             let correction = String(text[range.upperBound...])
-            // Without a pause, only split at a clear command boundary. A search
-            // can itself contain a question such as “when should I actually stop?”.
-            if ![",", "，"].contains(text[range.lowerBound]) {
-                guard let original = PhoneAction(prior, spoken: true) else { return .command(text) }
-                if PhoneAction(correction, spoken: true) == nil {
-                    guard case .maps = original else { return .command(text) }
-                }
+            if ![",", "，"].contains(text[range.lowerBound]),
+               !Self.isCorrection(after: prior, revision: correction) {
+                return .command(text)
             }
             withdrawn.insert(prior.lowercased())
             guard !correction.trimmingCharacters(in: trim).isEmpty else { return .waiting }
             return receive(correction)
         }
         return .command(text)
+    }
+
+    private static func isCorrection(after prior: String, revision: String) -> Bool {
+        // A complete browser command or “in Maps” has an unambiguous end.
+        if BrowserAgentPlanner.localPlan(for: prior) != nil { return true }
+        guard let action = PhoneAction(prior, spoken: true) else { return false }
+        if case .maps = action { return true }
+
+        // Searches and shortcut names can contain “actually” as ordinary text.
+        if PhoneAction(revision, spoken: true) != nil || BrowserAgentPlanner.localPlan(for: revision) != nil {
+            return true
+        }
+        let key = revision.trimmingCharacters(in: trim).lowercased()
+        guard key.isEmpty || stopCommands.contains(key) else { return false }
+        if case .search(let query) = action,
+           query.range(of: #"(?i)\b(i|we|you|they|he|she|it)$"#, options: .regularExpression) != nil {
+            // Keep the subject of “when should I actually stop?” with its verb.
+            return false
+        }
+        return true
     }
 }

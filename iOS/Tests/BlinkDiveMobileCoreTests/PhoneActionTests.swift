@@ -44,6 +44,26 @@ final class PhoneActionTests: XCTestCase {
         XCTAssertEqual(request.receive("Find tea in Maps actually stop"), .stop)
     }
 
+    func testSpokenCancellationAfterAction() {
+        var request = SpokenRequest()
+        XCTAssertEqual(request.receive("Search for tea actually cancel."), .stop)
+        XCTAssertEqual(request.receive("Run shortcut Home I mean stop please"), .stop)
+        XCTAssertEqual(request.receive("Search for tea actually"), .waiting)
+        XCTAssertEqual(request.receive("Search for tea."), .waiting)
+        XCTAssertEqual(request.receive("Search for when should I actually stop"), .command("Search for when should I actually stop"))
+    }
+
+    func testCorrectedBrowserCommandStillRunsLocally() throws {
+        var request = SpokenRequest()
+        XCTAssertEqual(request.receive("Scroll down actually"), .waiting)
+        XCTAssertEqual(request.receive("Scroll down."), .waiting)
+        guard case .command(let revised) = request.receive("Scroll down actually scroll up.") else {
+            return XCTFail("Expected a corrected command")
+        }
+        XCTAssertEqual(BrowserAgentPlanner.localPlan(for: revised)?.steps, [.scroll(direction: .up)])
+        XCTAssertEqual(request.receive("Read page I mean cancel"), .stop)
+    }
+
     func testSpeechWaitsLongerForUnfinishedThoughts() {
         XCTAssertLessThan(SpokenRequest.pause(after: "Find coffee in Maps"), .milliseconds(700))
         XCTAssertGreaterThan(SpokenRequest.pause(after: "Find coffee in"), .seconds(1))
