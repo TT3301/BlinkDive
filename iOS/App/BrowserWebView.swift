@@ -9,10 +9,12 @@ struct BrowserInspectionSnapshot: Equatable, Sendable {
     let elements: [WebElement]
 }
 
-/// Controls BlinkDive's built-in `WKWebView` using only public WebKit APIs:
-/// inspects visible, non-sensitive interactive DOM controls (never reading form values),
-/// renders a pre-confirmation highlight ring, and re-verifies identity/visibility/occlusion
-/// in the exact same document before executing each user-approved step.
+/// Controls BlinkDive's built-in `WKWebView` using only public WebKit APIs in an isolated
+/// `WKContentWorld.defaultClient`: inspects visible, non-sensitive interactive DOM controls
+/// (never reading form values), retains exact DOM node references per document token, draws
+/// a pre-confirmation highlight ring, and re-verifies node identity, sensitivity, read-only,
+/// enabled/visible state, href immutability, and hit-test occlusion both before and after
+/// `focus()` before executing each user-approved step.
 @MainActor
 final class BrowserController: NSObject, ObservableObject {
     @Published var currentURLString: String = "https://example.com"
@@ -24,6 +26,74 @@ final class BrowserController: NSObject, ObservableObject {
 
     fileprivate weak var webView: WKWebView?
     private var pendingNavigationContinuation: CheckedContinuation<Void, Error>?
+
+    private static let isolatedWorld: WKContentWorld = .defaultClient
+
+    /// Shared DOM helpers evaluated inside `WKContentWorld.defaultClient` so `inspectDOM`
+    /// and `verifyAndRunControlAction` enforce identical editable, safe-label, and sensitive
+    /// control classification rules.
+    private static let sharedDOMHelpersJS = """
+    const sensitivePattern = /(password|passwd|passcode|one[-_ ]?time|\\botp\\b|\\btotp\\b|\\b2fa\\b|\\bmfa\\b|verification[-_ ]?code|security[-_ ]?code|auth[-_ ]?code|sms[-_ ]?code|\\bpin\\b|card[-_ ]?number|credit[-_ ]?card|debit[-_ ]?card|cardholder|\\bcvv\\b|\\bcvc\\b|\\bcsc\\b|expir|routing|\\biban\\b|bank[-_ ]?account|\\bssn\\b|social[-_ ]?security)/i;
+
+    function isButtonInput(el) {
+      if (el.tagName.toLowerCase() !== 'input') return false;
+      const t = (el.getAttribute('type') || 'text').toLowerCase();
+      return t === 'submit' || t === 'button' || t === 'reset' || t === 'image';
+    }
+
+    function isEditableControl(el) {
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'input') return !isButtonInput(el);
+      const role = (el.getAttribute('role') || '').toLowerCase();
+      return tag === 'textarea' || tag === 'select' || role === 'textbox' || el.isContentEditable;
+    }
+
+    function computeSafeLabel(el) {
+      const isEditable = isEditableControl(el);
+      let labelText = '';
+      if (el.id) {
+        const assoc = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        if (assoc) labelText = assoc.innerText || '';
+      }
+      const buttonCaption = isButtonInput(el) ? (el.getAttribute('value') || el.getAttribute('alt') || '') : '';
+      const raw = (
+        el.getAttribute('aria-label') ||
+        labelText ||
+        buttonCaption ||
+        (isEditable ? '' : (el.innerText || '')) ||
+        el.getAttribute('placeholder') ||
+        el.getAttribute('title') ||
+        el.getAttribute('name') ||
+        ''
+      ).replace(/\\s+/g, ' ').trim();
+      return raw.slice(0, 80);
+    }
+
+    function isSensitiveEditable(el, label) {
+      if (!isEditableControl(el)) return false;
+      const tag = el.tagName.toLowerCase();
+      const inputType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
+      if (inputType === 'password' || inputType === 'hidden') return true;
+      const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
+      if (auto.includes('password') || auto.includes('one-time-code') || /(^|\\s)cc-/.test(auto)) return true;
+      const meta = [
+        label,
+        el.getAttribute('name') || '',
+        el.id || '',
+        el.getAttribute('placeholder') || '',
+        el.getAttribute('aria-label') || '',
+        el.getAttribute('title') || ''
+      ].join(' ');
+      return sensitivePattern.test(meta);
+    }
+    """
+
+    private func evaluateIsolatedJS(_ js: String) async throws -> Any? {
+        guard let webView else {
+            throw BrowserPlanError.invalidAction("browser_unavailable")
+        }
+        return try await webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: Self.isolatedWorld)
+    }
 
     private func resolvePendingNavigation(with result: Result<Void, Error>) {
         guard let continuation = pendingNavigationContinuation else { return }
@@ -44,13 +114,32 @@ final class BrowserController: NSObject, ObservableObject {
         guard let url = URL(string: normalized) else {
             throw BrowserPlanError.unsafeURL(urlString)
         }
+        let isSameDocumentFragment: Bool = {
+            guard let current = webView.url,
+                  var curComps = URLComponents(url: current, resolvingAgainstBaseURL: false),
+                  var nextComps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                return false
+            }
+            let nextHasFragment = nextComps.fragment != nil
+            curComps.fragment = nil
+            nextComps.fragment = nil
+            return nextHasFragment && curComps.url == nextComps.url
+        }()
+
         resolvePendingNavigation(with: .failure(CancellationError()))
         currentURLString = url.absoluteString
+
+        if isSameDocumentFragment {
+            _ = webView.load(URLRequest(url: url))
+            return
+        }
 
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 self.pendingNavigationContinuation = continuation
-                webView.load(URLRequest(url: url))
+                if webView.load(URLRequest(url: url)) == nil {
+                    self.resolvePendingNavigation(with: .success(()))
+                }
             }
         } onCancel: {
             Task { @MainActor [weak self] in
@@ -83,88 +172,54 @@ final class BrowserController: NSObject, ObservableObject {
         webView?.reload()
     }
 
-    /// Scans visible interactive controls in the current page, excluding sensitive editable inputs
-    /// (passwords, OTPs, payment fields) and never reading `el.value`.
+    /// Scans visible interactive controls in the current page inside `WKContentWorld.defaultClient`,
+    /// excluding sensitive editable inputs (passwords, OTPs, payment fields), never reading form values,
+    /// and storing direct DOM node references keyed by `documentToken`.
     func inspectDOM() async -> BrowserInspectionSnapshot {
-        guard let webView else {
+        guard webView != nil else {
             return BrowserInspectionSnapshot(documentToken: "", pageURL: currentURLString, elements: [])
         }
         let docToken = UUID().uuidString
         let escapedToken = escapeJS(docToken)
         let js = """
-        (() => {
-          const docToken = \(escapedToken);
-          window.__blinkdiveDocToken = docToken;
+        \(Self.sharedDOMHelpersJS)
+        const docToken = \(escapedToken);
+        const nodeMap = new Map();
+        window.__blinkdiveDocToken = docToken;
+        window.__blinkdiveNodes = nodeMap;
 
-          const sensitivePattern = /(password|passwd|passcode|one[-_ ]?time|otp|totp|2fa|mfa|verification[-_ ]?code|security[-_ ]?code|auth[-_ ]?code|sms[-_ ]?code|\\bpin\\b|card[-_ ]?number|credit[-_ ]?card|debit[-_ ]?card|cardholder|cvv|cvc|csc|expir|routing|iban|bank[-_ ]?account|ssn|social[-_ ]?security)/i;
+        const selectors = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"]';
+        const nodes = Array.from(document.querySelectorAll(selectors));
 
-          function computeSafeLabel(el) {
-            const tag = el.tagName.toLowerCase();
-            const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
-            let labelText = '';
-            if (el.id) {
-              const assoc = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-              if (assoc) labelText = assoc.innerText || '';
-            }
-            const raw = (
-              el.getAttribute('aria-label') ||
-              labelText ||
-              (isEditable ? '' : (el.innerText || '')) ||
-              el.getAttribute('placeholder') ||
-              el.getAttribute('title') ||
-              el.getAttribute('name') ||
-              ''
-            ).replace(/\\s+/g, ' ').trim();
-            return raw.slice(0, 80);
-          }
+        const results = [];
+        let index = 1;
+        for (const el of nodes) {
+          if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          if (rect.width < 8 || rect.height < 8) continue;
+          if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0' || style.pointerEvents === 'none') continue;
+          if (rect.bottom < 0 || rect.top > window.innerHeight * 1.5) continue;
 
-          function isSensitiveEditable(el, label) {
-            const tag = el.tagName.toLowerCase();
-            const role = (el.getAttribute('role') || '').toLowerCase();
-            const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || role === 'textbox' || el.isContentEditable;
-            if (!isEditable) return false;
-            const inputType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
-            if (inputType === 'password' || inputType === 'hidden') return true;
-            const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
-            if (auto.includes('password') || auto.includes('one-time-code') || /(^|\\s)cc-/.test(auto)) return true;
-            const meta = [label, el.getAttribute('name') || '', el.id || '', el.getAttribute('placeholder') || '', el.getAttribute('aria-label') || ''].join(' ');
-            return sensitivePattern.test(meta);
-          }
+          const safeLabel = computeSafeLabel(el);
+          if (isSensitiveEditable(el, safeLabel)) continue;
 
-          const selectors = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"]';
-          const nodes = Array.from(document.querySelectorAll(selectors));
-          document.querySelectorAll('[data-blinkdive-id]').forEach(n => n.removeAttribute('data-blinkdive-id'));
-
-          const results = [];
-          let index = 1;
-          for (const el of nodes) {
-            if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
-            const rect = el.getBoundingClientRect();
-            const style = window.getComputedStyle(el);
-            if (rect.width < 8 || rect.height < 8) continue;
-            if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0' || style.pointerEvents === 'none') continue;
-            if (rect.bottom < 0 || rect.top > window.innerHeight * 1.5) continue;
-
-            const safeLabel = computeSafeLabel(el);
-            if (isSensitiveEditable(el, safeLabel)) continue;
-
-            const id = 'e' + index++;
-            el.setAttribute('data-blinkdive-id', id);
-            const tag = el.tagName.toLowerCase();
-            results.push({
-              id,
-              tag,
-              role: el.getAttribute('role') || tag,
-              label: safeLabel,
-              inputType: tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : null,
-              href: el.getAttribute('href') || null,
-              autocomplete: el.getAttribute('autocomplete') || null,
-              rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-            });
-            if (results.length >= 40) break;
-          }
-          return JSON.stringify({ documentToken: docToken, pageURL: location.href, elements: results });
-        })();
+          const id = 'e' + index++;
+          nodeMap.set(id, el);
+          const tag = el.tagName.toLowerCase();
+          results.push({
+            id,
+            tag,
+            role: el.getAttribute('role') || tag,
+            label: safeLabel,
+            inputType: tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : null,
+            href: el.getAttribute('href') || null,
+            autocomplete: el.getAttribute('autocomplete') || null,
+            rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+          });
+          if (results.length >= 40) break;
+        }
+        return JSON.stringify({ documentToken: docToken, pageURL: location.href, elements: results });
         """
         struct Payload: Decodable {
             let documentToken: String
@@ -172,7 +227,7 @@ final class BrowserController: NSObject, ObservableObject {
             let elements: [WebElement]
         }
         do {
-            guard let jsonString = try await webView.evaluateJavaScript(js) as? String,
+            guard let jsonString = try await evaluateIsolatedJS(js) as? String,
                   let data = jsonString.data(using: .utf8) else {
                 return BrowserInspectionSnapshot(documentToken: "", pageURL: currentURLString, elements: [])
             }
@@ -188,61 +243,62 @@ final class BrowserController: NSObject, ObservableObject {
         }
     }
 
-    /// Highlights the target control inside the page with BlinkDive's review ring before confirmation.
+    /// Highlights the previewed DOM nodes inside the page with BlinkDive's review ring before confirmation.
     func highlightElements(ids: [String]) async {
-        guard let webView else { return }
+        guard webView != nil else { return }
         guard let jsonData = try? JSONSerialization.data(withJSONObject: ids),
               let idsLiteral = String(data: jsonData, encoding: .utf8) else { return }
         let js = """
-        (() => {
-          document.querySelectorAll('.blinkdive-highlight-ring').forEach(n => n.remove());
-          const ids = \(idsLiteral);
-          ids.forEach((id, idx) => {
-            const el = document.querySelector(`[data-blinkdive-id="${id}"]`);
-            if (!el) return;
-            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            const rect = el.getBoundingClientRect();
-            const ring = document.createElement('div');
-            ring.className = 'blinkdive-highlight-ring';
-            ring.style.position = 'fixed';
-            ring.style.left = Math.max(0, rect.left - 4) + 'px';
-            ring.style.top = Math.max(0, rect.top - 4) + 'px';
-            ring.style.width = (rect.width + 8) + 'px';
-            ring.style.height = (rect.height + 8) + 'px';
-            ring.style.border = '3px solid #0A84FF';
-            ring.style.borderRadius = '10px';
-            ring.style.background = 'rgba(10, 132, 255, 0.12)';
-            ring.style.boxShadow = '0 0 0 4px rgba(10, 132, 255, 0.22)';
-            ring.style.pointerEvents = 'none';
-            ring.style.zIndex = '2147483647';
-            const badge = document.createElement('span');
-            badge.textContent = '#' + (idx + 1);
-            badge.style.position = 'absolute';
-            badge.style.top = '-12px';
-            badge.style.left = '-4px';
-            badge.style.background = '#0A84FF';
-            badge.style.color = '#FFFFFF';
-            badge.style.fontSize = '11px';
-            badge.style.fontWeight = '700';
-            badge.style.padding = '1px 6px';
-            badge.style.borderRadius = '999px';
-            ring.appendChild(badge);
-            document.body.appendChild(ring);
-          });
-        })();
+        document.querySelectorAll('.blinkdive-highlight-ring').forEach(n => n.remove());
+        const nodeMap = window.__blinkdiveNodes;
+        if (!nodeMap) return;
+        const ids = \(idsLiteral);
+        ids.forEach((id, idx) => {
+          const el = nodeMap.get(id);
+          if (!el || !el.isConnected) return;
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const rect = el.getBoundingClientRect();
+          const ring = document.createElement('div');
+          ring.className = 'blinkdive-highlight-ring';
+          ring.style.position = 'fixed';
+          ring.style.left = Math.max(0, rect.left - 4) + 'px';
+          ring.style.top = Math.max(0, rect.top - 4) + 'px';
+          ring.style.width = (rect.width + 8) + 'px';
+          ring.style.height = (rect.height + 8) + 'px';
+          ring.style.border = '3px solid #0A84FF';
+          ring.style.borderRadius = '10px';
+          ring.style.background = 'rgba(10, 132, 255, 0.12)';
+          ring.style.boxShadow = '0 0 0 4px rgba(10, 132, 255, 0.22)';
+          ring.style.pointerEvents = 'none';
+          ring.style.zIndex = '2147483647';
+          const badge = document.createElement('span');
+          badge.textContent = '#' + (idx + 1);
+          badge.style.position = 'absolute';
+          badge.style.top = '-12px';
+          badge.style.left = '-4px';
+          badge.style.background = '#0A84FF';
+          badge.style.color = '#FFFFFF';
+          badge.style.fontSize = '11px';
+          badge.style.fontWeight = '700';
+          badge.style.padding = '1px 6px';
+          badge.style.borderRadius = '999px';
+          ring.appendChild(badge);
+          document.body.appendChild(ring);
+        });
         """
-        _ = try? await webView.evaluateJavaScript(js)
+        _ = try? await evaluateIsolatedJS(js)
     }
 
     func clearHighlights() async {
-        guard let webView else { return }
-        _ = try? await webView.evaluateJavaScript(
+        guard webView != nil else { return }
+        _ = try? await evaluateIsolatedJS(
             "document.querySelectorAll('.blinkdive-highlight-ring').forEach(n => n.remove());"
         )
     }
 
-    /// Executes a validated step after re-verifying document identity, control metadata,
-    /// enabled/visible state, href immutability, and hit-test occlusion on `tap`/`fill`.
+    /// Executes a validated step after re-verifying document identity, exact DOM node reference,
+    /// sensitivity, read-only state, control metadata, enabled/visible state, href immutability,
+    /// and hit-test occlusion (both before and after `focus()`) on `tap`/`fill`.
     func execute(
         _ step: BrowserAction,
         expectedDocToken: String,
@@ -259,7 +315,6 @@ final class BrowserController: NSObject, ObservableObject {
             return "Navigated to \(url)"
         case .tap(let id, let label, let snapshot):
             let verdict = try await verifyAndRunControlAction(
-                webView: webView,
                 id: id,
                 snapshot: snapshot,
                 expectedDocToken: expectedDocToken,
@@ -274,7 +329,6 @@ final class BrowserController: NSObject, ObservableObject {
             return "Tapped \"\(label)\""
         case .fill(let id, let label, let text, let snapshot):
             let verdict = try await verifyAndRunControlAction(
-                webView: webView,
                 id: id,
                 snapshot: snapshot,
                 expectedDocToken: expectedDocToken,
@@ -289,7 +343,7 @@ final class BrowserController: NSObject, ObservableObject {
             return "Filled \"\(label)\""
         case .scroll(let direction):
             let delta = direction == .down ? 420 : -420
-            _ = try await webView.evaluateJavaScript("window.scrollBy({ top: \(delta), behavior: 'smooth' });")
+            _ = try await evaluateIsolatedJS("window.scrollBy({ top: \(delta), behavior: 'smooth' });")
             try await Task.sleep(nanoseconds: 350_000_000)
             try Task.checkCancellation()
             return direction == .down ? "Scrolled down" : "Scrolled up"
@@ -299,15 +353,14 @@ final class BrowserController: NSObject, ObservableObject {
             try Task.checkCancellation()
             return "Went back"
         case .extractText:
-            let js = "(document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 600);"
-            let text = (try await webView.evaluateJavaScript(js) as? String) ?? ""
+            let js = "return (document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 600);"
+            let text = (try await evaluateIsolatedJS(js) as? String) ?? ""
             lastExtractedText = text
             return text.isEmpty ? "Page has no readable text." : text
         }
     }
 
     private func verifyAndRunControlAction(
-        webView: WKWebView,
         id: String,
         snapshot: VerifiedElementSnapshot?,
         expectedDocToken: String,
@@ -330,20 +383,24 @@ final class BrowserController: NSObject, ObservableObject {
         let specLiteral = String(decoding: specData, as: UTF8.self)
 
         let js = """
-        (() => {
-          const spec = \(specLiteral);
+        \(Self.sharedDOMHelpersJS)
+        const spec = \(specLiteral);
+
+        function verifyTarget(el) {
           if (!spec.docToken || window.__blinkdiveDocToken !== spec.docToken) {
             return 'document reloaded or changed';
           }
           if (spec.pageURL && location.href !== spec.pageURL) {
             return 'page URL changed';
           }
-          const el = document.querySelector(`[data-blinkdive-id="${spec.id}"]`);
           if (!el || !el.isConnected) {
             return 'control no longer exists';
           }
           if (el.disabled || el.getAttribute('aria-disabled') === 'true') {
             return 'control is disabled';
+          }
+          if (spec.isFill && (el.readOnly || el.getAttribute('aria-readonly') === 'true')) {
+            return 'control is read-only';
           }
           el.scrollIntoView({ behavior: 'instant', block: 'center' });
           const rect = el.getBoundingClientRect();
@@ -353,25 +410,12 @@ final class BrowserController: NSObject, ObservableObject {
           }
           const tag = el.tagName.toLowerCase();
           const inputType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : null;
-          if (inputType === 'password') {
-            return 'sensitive password control blocked';
-          }
           const href = el.getAttribute('href') || null;
-          const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
-          let assocLabel = '';
-          if (el.id) {
-            const assoc = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-            if (assoc) assocLabel = assoc.innerText || '';
+          const safeLabel = computeSafeLabel(el);
+
+          if (isSensitiveEditable(el, safeLabel)) {
+            return 'sensitive editable control blocked';
           }
-          const safeLabel = (
-            el.getAttribute('aria-label') ||
-            assocLabel ||
-            (isEditable ? '' : (el.innerText || '')) ||
-            el.getAttribute('placeholder') ||
-            el.getAttribute('title') ||
-            el.getAttribute('name') ||
-            ''
-          ).replace(/\\s+/g, ' ').trim().slice(0, 80);
 
           if (spec.hasSnapshot) {
             if (spec.tag && tag !== spec.tag) return 'control tag changed';
@@ -389,29 +433,40 @@ final class BrowserController: NSObject, ObservableObject {
           if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) {
             return 'control is occluded by another element';
           }
-
-          el.focus();
-          if (spec.isFill) {
-            if (el.isContentEditable) {
-              el.textContent = spec.fillText;
-              el.dispatchEvent(new InputEvent('input', { bubbles: true, data: spec.fillText, inputType: 'insertText' }));
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-            } else if ('value' in el) {
-              const proto = Object.getPrototypeOf(el);
-              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-              if (setter) { setter.call(el, spec.fillText); } else { el.value = spec.fillText; }
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-            } else {
-              return 'control is not editable';
-            }
-          } else {
-            el.click();
-          }
           return 'ok';
-        })();
+        }
+
+        const nodeMap = window.__blinkdiveNodes;
+        const el = nodeMap ? nodeMap.get(spec.id) : null;
+        const preCheck = verifyTarget(el);
+        if (preCheck !== 'ok') return preCheck;
+
+        el.focus();
+
+        // Re-verify after focus() in case page focus handlers swap, hide, mutate, or occlude the control.
+        const postCheck = verifyTarget(el);
+        if (postCheck !== 'ok') return postCheck;
+
+        if (spec.isFill) {
+          if (el.isContentEditable) {
+            el.textContent = spec.fillText;
+            el.dispatchEvent(new InputEvent('input', { bubbles: true, data: spec.fillText, inputType: 'insertText' }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          } else if ('value' in el) {
+            const proto = Object.getPrototypeOf(el);
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            if (setter) { setter.call(el, spec.fillText); } else { el.value = spec.fillText; }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          } else {
+            return 'control is not editable';
+          }
+        } else {
+          el.click();
+        }
+        return 'ok';
         """
-        return (try await webView.evaluateJavaScript(js) as? String) ?? "verification failed"
+        return (try await evaluateIsolatedJS(js) as? String) ?? "verification failed"
     }
 
     private func escapeJS(_ value: String) -> String {
