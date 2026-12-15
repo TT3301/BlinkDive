@@ -69,6 +69,9 @@ internal sealed class VisualHints(Vision.Frame frame)
             Math.Abs(square.Top + square.Height / 2 - caption.Center.Y) <= caption.Box.Height * .5 &&
             square.Width >= caption.Box.Height * .35 && square.Width <= caption.Box.Height * 2;
 
+        bool HasOtherCaption(Target caption, Rect square, Rect row) =>
+            labels.Any(t => t != caption && row.Contains(t.Center) && !square.Contains(t.Center));
+
         var matches = new List<Rect>();
         foreach (var box in Outlines(token))
         {
@@ -80,12 +83,13 @@ internal sealed class VisualHints(Vision.Frame frame)
             {
                 if (!Aligned(screen, text) || Math.Abs(screen.Left - text.Box.Left) > screen.Width * .25 ||
                     screen.Right >= text.Box.Right) continue;
-                if (exact != null || matches.Count > 0) return [];
+                if (exact != null || matches.Count > 0 || HasOtherCaption(text, screen, Rect.Union(text.Box, screen)))
+                    return [];
                 matches.Add(screen);
             }
             if (exact == null || !Aligned(screen, exact) || screen.IntersectsWith(exact.Box)) continue;
             var row = Rect.Union(exact.Box, screen);
-            if (labels.Any(t => t != exact && row.Contains(t.Center) && !screen.Contains(t.Center))) continue;
+            if (HasOtherCaption(exact, screen, row)) continue;
             if (SharesRow(exact, screen, row, labels)) matches.Add(screen);
         }
         return matches;

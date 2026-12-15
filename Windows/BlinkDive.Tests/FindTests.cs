@@ -101,6 +101,8 @@ public class FindTests
         var line = new Target("r Show captions", new Rect(-272, 42, 120, 16), "OCR");
         var expected = new Rect(-272, 42, 12, 12);
         Assert.Equal(expected, Assert.Single(VisualHints.Locate(frame, [line], hint, default)));
+        var intervening = new Target("Other", new Rect(-254, 42, 28, 16), "OCR");
+        Assert.Empty(VisualHints.Locate(frame, [line, intervening], hint, default));
         var separate = line with { Box = new Rect(-254, 48, 120, 32) };
         Assert.Empty(VisualHints.Locate(frame, [separate], hint, default));
         var caption = separate with { Name = "Show captions" };
