@@ -124,6 +124,27 @@ public partial class Bar : Window
         return 0;
     }
 
+    // UI Automation and Win32 both use physical pixels, including negative monitor origins.
+    internal static Point? OverlayPosition(Rect area, Size size, Rect avoid)
+    {
+        double right = area.Right - size.Width;
+        double bottom = area.Bottom - size.Height;
+        double center = Math.Floor((area.Left + right) / 2);
+        double middle = Math.Floor((area.Top + bottom) / 2);
+        Point[] candidates = [
+            new(center, area.Top), new(center, bottom),
+            new(right, middle), new(area.Left, middle),
+            new(right, area.Top), new(area.Left, area.Top),
+            new(right, bottom), new(area.Left, bottom)
+        ];
+        foreach (var point in candidates)
+        {
+            var bounds = new Rect(point, size);
+            if (area.Contains(bounds) && !bounds.IntersectsWith(avoid)) return point;
+        }
+        return null;
+    }
+
     private void Position(Rect? avoid = null)
     {
         var screen = Forms.Screen.FromHandle(target?.Handle ?? handle).WorkingArea;
@@ -131,9 +152,13 @@ public partial class Bar : Window
         Width = Math.Min(464, screen.Width / dpi.DpiScaleX);
         Left = (screen.Left + screen.Width / 2.0) / dpi.DpiScaleX - Width / 2;
         Top = screen.Top / dpi.DpiScaleY + 8;
-        if (avoid != null && new Rect(Left * dpi.DpiScaleX, Top * dpi.DpiScaleY,
-                Width * dpi.DpiScaleX, ActualHeight * dpi.DpiScaleY).IntersectsWith(avoid.Value))
-            Top = screen.Bottom / dpi.DpiScaleY - ActualHeight - 8;
+        if (avoid == null) return;
+        UpdateLayout();
+        dpi = VisualTreeHelper.GetDpi(this);
+        var area = new Rect(screen.Left, screen.Top, screen.Width, screen.Height);
+        var size = new Size(Math.Ceiling(ActualWidth * dpi.DpiScaleX), Math.Ceiling(ActualHeight * dpi.DpiScaleY));
+        if (OverlayPosition(area, size, avoid.Value) is Point point)
+            Native.SetWindowPos(handle, 0, (int)point.X, (int)point.Y, 0, 0, 0x15);
     }
 
     private void Highlight(Target? label)
@@ -287,22 +312,20 @@ public partial class Bar : Window
         Live.Measure(new Size(Width, double.PositiveInfinity));
         double height = Math.Ceiling(Live.DesiredSize.Height * dpi.DpiScaleY);
         Live.Visibility = Visibility.Collapsed;
-        double top = screen.Top;
-        if (window.Bounds.Top < top + height)
-        {
-            top = screen.Bottom - height;
-            if (window.Bounds.Bottom > top) return;
-        }
+        var area = new Rect(screen.Left, screen.Top, screen.Width, screen.Height);
+        var size = new Size(Math.Ceiling(Width * dpi.DpiScaleX), height);
+        if (OverlayPosition(area, size, window.Bounds) is not Point point) return;
         ShowActivity(text);
-        Left = (screen.Left + screen.Width / 2.0) / dpi.DpiScaleX - Width / 2;
-        Top = top / dpi.DpiScaleY;
+        Left = point.X / dpi.DpiScaleX;
+        Top = point.Y / dpi.DpiScaleY;
         ShowActivated = false;
         Show();
         ShowActivated = true;
         // Recheck physical bounds after a possible monitor DPI transition.
-        if (!Native.GetWindowRect(handle, out var bounds) ||
-            (window.Bounds.Top < bounds.Bottom && window.Bounds.Bottom > bounds.Top))
-            Hide();
+        UpdateLayout();
+        if (!Native.GetWindowRect(handle, out var bounds)) { Hide(); return; }
+        var actual = new Rect(new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
+        if (!area.Contains(actual) || actual.IntersectsWith(window.Bounds)) Hide();
     }
 
     private void Cancel(string message = "")

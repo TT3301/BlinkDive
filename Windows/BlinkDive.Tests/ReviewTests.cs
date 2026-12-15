@@ -8,6 +8,24 @@ public class ReviewTests
     private static readonly Target Settings = new("Settings", new Rect(10, 20, 60, 24), "Button");
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(2)]
+    public void FullHeightWindowsLeaveRoomForProgressOnTheSameDisplay(double scale)
+    {
+        var screen = new Rect(-1920, -360, 1920, 1080);
+        var panel = new Size(464 * scale, 120 * scale);
+        var window = new Rect(-1920, -360, 960, 1080);
+        var position = Bar.OverlayPosition(screen, panel, window);
+        Assert.NotNull(position);
+        var bounds = new Rect(position.Value, panel);
+        Assert.True(screen.Contains(bounds));
+        Assert.False(bounds.IntersectsWith(window));
+        Assert.Null(Bar.OverlayPosition(screen, panel, screen));
+    }
+
+    [Theory]
     [InlineData("Click Settings", true)]
     [InlineData("Click Settings then click Dark", true)]
     [InlineData("Focus the search field", true)]
