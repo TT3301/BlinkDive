@@ -109,6 +109,21 @@ public class FindTests
     }
 
     [Fact]
+    public void SmoothGradientBetweenOutlineAndCaptionIsNotADivider()
+    {
+        var frame = Image();
+        for (int x = 0; x < frame.Width; x++)
+            Paint(frame, x, 0, 1, frame.Height, (byte)Math.Clamp(2 * (x - 57), 0, 100));
+        Paint(frame, 40, 30, 16, 16, 220);
+        Paint(frame, 41, 31, 14, 14, 0);
+        var caption = new Target("Show ruler", new Rect(-210, 42, 75, 16), "OCR");
+        var hint = FindHint.Parse("Show ruler checkbox")!;
+        Assert.Single(VisualHints.Locate(frame, [caption], hint, default));
+        Paint(frame, 75, 0, 1, frame.Height, 160);
+        Assert.Empty(VisualHints.Locate(frame, [caption], hint, default));
+    }
+
+    [Fact]
     public void DistantOutlineNeedsEvidenceOfASharedPanel()
     {
         var frame = Image();

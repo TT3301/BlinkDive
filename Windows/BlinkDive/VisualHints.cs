@@ -89,10 +89,8 @@ internal sealed class VisualHints(Vision.Frame frame)
         int left = (int)(start - frame.Bounds.X) + 2;
         int right = (int)(end - frame.Bounds.X) - 2;
         int y = (int)(caption.Center.Y - frame.Bounds.Y);
-        if (left >= right) return true;
-        int background = Light(left, y);
         for (int x = left + 1; x < right; x++)
-            if (Math.Abs(Light(x, y) - background) >= 32) return false;
+            if (Math.Abs(Light(x, y) - Light(x - 1, y)) >= 32) return false;
         return true;
     }
 
