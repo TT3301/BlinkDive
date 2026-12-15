@@ -27,6 +27,12 @@ public class ModelTests
         Assert.Equal("Settings", Review.LocalPlan(goal, [button])?.Text);
         Assert.Equal("Settings", Review.LocalPlan("Open Settings button", [button])?.Text);
         Assert.Equal("Settings", Review.LocalPlan(goal + ".", [button])?.Text);
+        var focus = button with { Name = "Focus Mode" };
+        Assert.Equal("Focus Mode", Review.LocalPlan("Click Focus Mode button", [focus])?.Text);
+        Assert.Null(Review.LocalPlan("Click Focus Mode button", [button with { Name = "Mode" }]));
+        var article = button with { Name = "The Settings", Box = link.Box };
+        Assert.Equal(article.Name, Review.LocalPlan(goal, [article])?.Text);
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan(goal, [button, article]));
         Assert.Null(Review.LocalPlan(goal, [link]));
         Assert.Null(Review.LocalPlan("Click Set button", [button]));
         Assert.Null(Review.LocalPlan("Click the Settings button then click Dark", [button]));
