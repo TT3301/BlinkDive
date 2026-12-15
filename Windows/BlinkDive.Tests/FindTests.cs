@@ -111,6 +111,18 @@ public class FindTests
     }
 
     [Fact]
+    public void TintedCheckboxRetainsItsOuterContrast()
+    {
+        var frame = Image();
+        var caption = new Target("Show ruler", new Rect(-210, 42, 75, 16), "OCR");
+        var hint = FindHint.Parse("Show ruler checkbox")!;
+        Paint(frame, 40, 30, 16, 16, 48);
+        Assert.Empty(VisualHints.Locate(frame, [caption], hint, default));
+        Paint(frame, 41, 31, 14, 14, 30);
+        Assert.Single(VisualHints.Locate(frame, [caption], hint, default));
+    }
+
+    [Fact]
     public void SmoothGradientBetweenOutlineAndCaptionIsNotADivider()
     {
         var frame = Image();

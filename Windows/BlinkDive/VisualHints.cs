@@ -148,8 +148,11 @@ internal sealed class VisualHints(Vision.Frame frame)
         int center = Light(x + w / 2, y + h / 2);
         if (!filled && Math.Abs(center - background) >= 36) return false;
         // Bevelled checkboxes have a pale trailing edge against a lighter interior.
-        bool ink(int px, int py) => filled ? Math.Abs(Light(px, py) - background) >= 36
-            : Math.Abs(Light(px, py) - center) >= 24;
+        bool ink(int px, int py)
+        {
+            int light = Light(px, py);
+            return Math.Abs(light - background) >= 36 || (!filled && Math.Abs(light - center) >= 24);
+        }
 
         // Require straight edges and either a clear interior or a solid square.
         for (int i = 2; i <= 8; i++)
