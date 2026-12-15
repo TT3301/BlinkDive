@@ -31,17 +31,15 @@ public struct SpeechTurn {
         switch (left, right) {
         case (.type(let a), .type(let b)):
             return a == b
-        case (.click(let a), .click(let b)),
-             (.point(let a), .point(let b)),
-             (.task(let a), .task(let b)),
-             (.sequence(let a), .sequence(let b)):
-            return normalize(a) == normalize(b)
-        case (.ask(let a, let followA), .ask(let b, let followB)):
-            return followA == followB && normalize(a) == normalize(b)
-        case (.follow(let a, let secA), .follow(let b, let secB)):
-            return secA == secB && normalize(a) == normalize(b)
-        case (.scrollUp, .scrollUp), (.scrollDown, .scrollDown), (.stop, .stop):
-            return true
+        case (.click, .click), (.point, .point), (.task, .task), (.sequence, .sequence),
+             (.scrollUp, .scrollUp), (.scrollDown, .scrollDown), (.stop, .stop):
+            return normalize(Intent.requestText(lhs)) == normalize(Intent.requestText(rhs))
+        case (.ask(_, let followA), .ask(_, let followB)):
+            return followA == followB &&
+                normalize(Intent.requestText(lhs)) == normalize(Intent.requestText(rhs))
+        case (.follow(_, let secA), .follow(_, let secB)):
+            return secA == secB &&
+                normalize(Intent.requestText(lhs)) == normalize(Intent.requestText(rhs))
         default:
             return false
         }
