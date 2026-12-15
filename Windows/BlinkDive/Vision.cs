@@ -1,15 +1,18 @@
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
 using Bitmap = System.Drawing.Bitmap;
+using PixelFormat = System.Drawing.Imaging.PixelFormat;
 
 namespace BlinkDive;
 
 internal static class Vision
 {
-    private sealed record Frame(Rect Bounds, byte[] Pixels)
+    internal sealed record Frame(Rect Bounds, byte[] Pixels)
     {
         public int Width => (int)Bounds.Width;
         public int Height => (int)Bounds.Height;
@@ -34,31 +37,69 @@ internal static class Vision
         return new Frame(rect, pixels);
     }
 
-    public static Task<List<Target>> WordsAsync(FrontWindow window, CancellationToken token) =>
+    public static Task<List<Target>> WordsAsync(FrontWindow window, Command command, CancellationToken token) =>
         Task.Run(async () =>
         {
-            var result = new List<Target>();
-            var engine = OcrEngine.TryCreateFromUserProfileLanguages();
-            if (engine == null) return result;
-            var frame = Capture(window);
-            if (Math.Max(frame.Width, frame.Height) > OcrEngine.MaxImageDimension) return result;
-            using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(frame.Pixels.AsBuffer(),
-                BitmapPixelFormat.Bgra8, frame.Width, frame.Height, BitmapAlphaMode.Ignore);
-            var lines = await engine.RecognizeAsync(bitmap).AsTask(token);
-            foreach (var line in lines.Lines)
-            {
-                if (line.Words.Count == 0 || line.Text.Length > 120) continue;
-                var rect = Rect.Empty;
-                foreach (var word in line.Words)
-                {
-                    var box = word.BoundingRect;
-                    rect.Union(new Rect(frame.Bounds.X + box.X, frame.Bounds.Y + box.Y, box.Width, box.Height));
-                }
-                var target = new Target(line.Text.Trim(), rect, "OCR");
-                if (window.Visible(target.Center)) result.Add(target);
-            }
-            return result;
+            var labels = await ReadAsync(Capture(window), command, token);
+            return labels.Where(t => window.Visible(t.Center)).ToList();
         }, token);
+
+    internal static async Task<List<Target>> ReadAsync(Frame frame, Command command, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var hint = command.Kind == Operation.Find ? FindHint.Parse(command.Text) : null;
+        var labels = await RecognizeAsync(frame, token);
+        if (hint == null || labels.Any(t => Target.Key(t.Name) == Target.Key(command.Text))) return labels;
+
+        // Tiny letters often lose a stroke. Retry a small image at double resolution
+        // only when the requested caption was absent, keeping the original geometry.
+        if (hint.Shape == null && Math.Max(frame.Width, frame.Height) <= 800 &&
+            labels.Any(t => t.Box.Height < 14) && !labels.Any(hint.Accepts))
+        {
+            var enlarged = await RecognizeAsync(frame, token, scale: 2);
+            if (enlarged.Any(hint.Accepts)) return enlarged;
+        }
+        if (hint.Shape != null)
+        {
+            var boxes = VisualHints.Locate(frame, labels, hint, token).ToList();
+            foreach (var box in boxes) labels.Add(new Target(command.Text, box, "Visual"));
+        }
+        return labels;
+    }
+
+    private static async Task<List<Target>> RecognizeAsync(Frame frame, CancellationToken token, int scale = 1)
+    {
+        var result = new List<Target>();
+        var engine = OcrEngine.TryCreateFromUserProfileLanguages();
+        if (engine == null) return result;
+        if (Math.Max(frame.Width, frame.Height) * scale > OcrEngine.MaxImageDimension) return result;
+        var pixels = frame.Pixels;
+        if (scale > 1)
+        {
+            var source = BitmapSource.Create(frame.Width, frame.Height, 96, 96,
+                PixelFormats.Bgr32, null, pixels, frame.Width * 4);
+            var resized = new TransformedBitmap(source, new ScaleTransform(scale, scale));
+            pixels = new byte[resized.PixelWidth * resized.PixelHeight * 4];
+            resized.CopyPixels(pixels, resized.PixelWidth * 4, 0);
+        }
+        using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(pixels.AsBuffer(),
+            BitmapPixelFormat.Bgra8, frame.Width * scale, frame.Height * scale, BitmapAlphaMode.Ignore);
+        var lines = await engine.RecognizeAsync(bitmap).AsTask(token);
+        foreach (var line in lines.Lines)
+        {
+            if (line.Words.Count == 0 || line.Text.Length > 120) continue;
+            var rect = Rect.Empty;
+            foreach (var word in line.Words)
+            {
+                var box = word.BoundingRect;
+                rect.Union(new Rect(frame.Bounds.X + box.X / scale, frame.Bounds.Y + box.Y / scale,
+                    box.Width / scale, box.Height / scale));
+            }
+            var target = new Target(line.Text.Trim(), rect, "OCR");
+            result.Add(target);
+        }
+        return result;
+    }
 
     public static bool IsSquare(string name) => name.ToLowerInvariant() is "blue square" or "green square" or "red square";
 
@@ -88,6 +129,21 @@ internal static class Vision
             }
         }
 
+        foreach (var (box, count) in Components(mask, stride, token))
+        {
+            if (Math.Min(box.Width, box.Height) >= 12 && Math.Abs(box.Width - box.Height) <= Math.Max(2, box.Width * 0.12) &&
+                count >= box.Width * box.Height * 0.85)
+            {
+                var screenBox = box;
+                screenBox.Offset(bounds.X, bounds.Y);
+                yield return new Target(name, screenBox, "Square");
+            }
+        }
+    }
+
+    // Four-connected regions in a mask padded by one clear pixel on each side.
+    internal static IEnumerable<(Rect Box, int Count)> Components(bool[] mask, int stride, CancellationToken token)
+    {
         var stack = new Stack<int>();
         void Visit(int pixel)
         {
@@ -99,7 +155,7 @@ internal static class Vision
         {
             if (!mask[i]) continue;
             Visit(i);
-            int left = width, right = 0, top = i / stride - 1, bottom = 0, count = 0;
+            int left = stride, right = 0, top = i / stride - 1, bottom = 0, count = 0;
             while (stack.TryPop(out int p))
             {
                 if ((count++ & 4095) == 0) token.ThrowIfCancellationRequested();
@@ -111,9 +167,7 @@ internal static class Vision
                 Visit(p - stride);
                 Visit(p + stride);
             }
-            int w = right - left + 1, h = bottom - top + 1;
-            if (Math.Min(w, h) >= 12 && Math.Abs(w - h) <= Math.Max(2, w * 0.12) && count >= w * h * 0.85)
-                yield return new Target(name, new Rect(bounds.X + left, bounds.Y + top, w, h), "Square");
+            yield return (new Rect(left, top, right - left + 1, bottom - top + 1), count);
         }
     }
 }

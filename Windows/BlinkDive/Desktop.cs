@@ -44,7 +44,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (command.Kind == Operation.Task || command.Steps != null ||
             Target.Resolve(command.Text, controls, command.Kind == Operation.Find, false) == null)
         {
-            foreach (var word in await Vision.WordsAsync(this, token))
+            foreach (var word in await Vision.WordsAsync(this, command, token))
             {
                 if (!controls.Any(t => t.Box.Contains(word.Center) ||
                     (Target.Key(t.Name) == Target.Key(word.Name) && word.Box.Contains(t.Center))))

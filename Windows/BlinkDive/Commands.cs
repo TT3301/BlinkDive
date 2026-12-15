@@ -122,7 +122,7 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
 
     public static Target? Resolve(string query, IReadOnlyList<Target> labels, bool find = false, bool literal = true)
     {
-        var choices = labels.AsEnumerable();
+        var choices = find ? labels.AsEnumerable() : labels.Where(t => t.Role != "Visual");
         string name = query;
         string? side = null;
         var toggle = Regex.Match(query, "^turn (on|off) (.+)$", RegexOptions.IgnoreCase);
@@ -140,12 +140,20 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
                 side = position.Groups[2].Value.ToLowerInvariant();
                 name = position.Groups[1].Value;
             }
-            var role = Regex.Match(name, @"^(?:focus )?(?:the )?(.+) (button|field)$", RegexOptions.IgnoreCase);
-            if (role.Success)
+            if (find && FindHint.Parse(name) is { } hint)
             {
-                name = role.Groups[1].Value;
-                string required = role.Groups[2].Value.Equals("button", StringComparison.OrdinalIgnoreCase) ? "Button" : "Edit";
-                choices = choices.Where(t => t.Role == required);
+                name = hint.Label;
+                choices = choices.Where(hint.Accepts);
+            }
+            else
+            {
+                var role = Regex.Match(name, @"^(?:focus )?(?:the )?(.+) (button|field)$", RegexOptions.IgnoreCase);
+                if (role.Success)
+                {
+                    name = role.Groups[1].Value;
+                    string required = role.Groups[2].Value.Equals("button", StringComparison.OrdinalIgnoreCase) ? "Button" : "Edit";
+                    choices = choices.Where(t => t.Role == required);
+                }
             }
         }
         var key = Key(name);

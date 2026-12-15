@@ -46,13 +46,18 @@ Press <kbd>Esc</kbd> to stop. Editing the command or switching windows cancels t
 
 | Try this | What happens |
 | --- | --- |
+| `Find Downloads tab` | Looks for a named tab, then tries the visible text using local OCR. You can also specify a button or link. |
+| `Find Show hints checkbox` | Looks for a named checkbox or a square outline beside its caption. |
+| `Find sliders icon` or `Find stop icon` | Highlights a pair of horizontal sliders or a solid square inside a button. |
 | `Click Save, actually click Print` | The preview follows the correction to Print. |
 | `Turn on Notifications` | BlinkDive checks the checkbox state before changing it. |
 | `Type hello` | Sends text to the focused editable field. Password fields are excluded. The limit is 128 UTF-16 units. |
 | `Scroll down` | Scrolls at the center of the window. |
 | `Follow blue square for 5 seconds` | Tracks and clicks the square as it settles in the [reaction test](../Benchmarks/Reaction.html#visual). |
 
-Use visible labels. A sequence can click up to six distinct labels in one window. Each later target must appear after the previous click. Keep the window and controls visible, especially when moving between displays with different scaling. If the review panel cannot fit beside a target, move or resize the window and preview again.
+Visual hints only draw a ring. Similar shapes can be ambiguous, and OCR can miss small text. Use the exact visible label for clicks.
+
+A sequence can click up to six distinct labels in one window. Each later target must appear after the previous click. Keep the window and controls visible, especially when moving between displays with different scaling. If the review panel cannot fit beside a target, move or resize the window and preview again.
 
 | Shortcut | Action |
 | --- | --- |
