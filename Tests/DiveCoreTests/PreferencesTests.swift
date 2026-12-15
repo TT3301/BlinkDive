@@ -46,6 +46,10 @@ final class PreferencesTests: XCTestCase {
         store.confirmBeforeRunning = false
         let reloaded = AppPreferencesStore(defaults: defaults)
         XCTAssertTrue(reloaded.canRunDirectly(click, complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.click("Delete"), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.click("Send"), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(Intent.parse("Click Save then click Delete"),
+                                               complete: true, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(click, complete: false, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(.task("Enable dark mode"), complete: true, resolvedLocally: true))
         let focus = Intent.parse("Focus the search field")

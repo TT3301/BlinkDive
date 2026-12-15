@@ -27,6 +27,9 @@ public class ReviewTests
 
     [Theory]
     [InlineData("Click Settings", true)]
+    [InlineData("Click Delete", false)]
+    [InlineData("Click Send", false)]
+    [InlineData("Click Save then click Delete", false)]
     [InlineData("Click Settings then click Dark", true)]
     [InlineData("Focus the search field", true)]
     [InlineData("Type a note", true)]

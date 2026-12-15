@@ -124,10 +124,9 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     {
         if (Interlocked.Exchange(ref consumed, 1) != 0 || Expired || command.Kind == Operation.Find)
             throw new InvalidOperationException("Preview expired.");
-        // Allow the user to release Ctrl+Enter before dispatch.
-        await Task.Delay(100, token);
-        for (int attempt = 0; attempt < 3 && Native.GetAsyncKeyState(0x11) < 0; attempt++)
-            await Task.Delay(14, token);
+        // Voice and a plain Enter are not holding Ctrl. Wait only while it is down.
+        for (int attempt = 0; attempt < 8 && Native.GetAsyncKeyState(0x11) < 0; attempt++)
+            await Task.Delay(8, token);
         token.ThrowIfCancellationRequested();
         CheckPreview();
         window.RequireFront();

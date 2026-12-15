@@ -98,11 +98,32 @@ public struct AppPreferencesStore {
         nonmutating set { defaults.set(!newValue, forKey: Self.runDirectCommandsKey) }
     }
 
+    /// Sending or deleting still waits for an explicit confirmation.
+    public static func holdsForReview(_ text: String) -> Bool {
+        let key = normalize(text)
+        if key.isEmpty { return false }
+        if ["delete", "send", "pay", "purchase", "erase", "shred"].contains(key) { return true }
+        return key.hasPrefix("delete") || key.hasPrefix("erase")
+    }
+
     public func canRunDirectly(_ intent: Intent, complete: Bool, resolvedLocally: Bool) -> Bool {
-        guard complete, resolvedLocally, !confirmBeforeRunning else { return false }
+        guard complete, resolvedLocally, !confirmBeforeRunning, !Self.holdsForReview(intent) else { return false }
         switch intent {
         case .point, .click, .type, .scrollDown, .scrollUp, .follow, .sequence, .pressInOrder: return true
         default: return false
+        }
+    }
+
+    private static func holdsForReview(_ intent: Intent) -> Bool {
+        switch intent {
+        case .click(let name), .point(let name):
+            return holdsForReview(name)
+        case .pressInOrder(let list):
+            return list.split(separator: ",").contains { holdsForReview(String($0)) }
+        case .sequence(let command):
+            return (try? Workflow.parse(command))?.clicks.contains(where: holdsForReview) == true
+        default:
+            return false
         }
     }
 

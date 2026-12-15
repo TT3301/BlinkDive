@@ -52,6 +52,7 @@ final class Session: ObservableObject {
     private var work: Task<Void, Never>?
     private var voiceWork: Task<Void, Never>?
     private var silence: Task<Void, Never>?
+    private var leading: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
     private var review: Timings?
     private var voiceLabels: [DiveCore.Label]?
@@ -195,6 +196,8 @@ final class Session: ObservableObject {
         voiceWork = nil
         silence?.cancel()
         silence = nil
+        leading?.cancel()
+        leading = nil
         speech.stop()
         geminiEar.stop()
         geminiTurn = GeminiLiveTurn()
@@ -220,6 +223,8 @@ final class Session: ObservableObject {
         } else {
             silence?.cancel()
             silence = nil
+            leading?.cancel()
+            leading = nil
             awaitingFinal?.cancel()
             awaitingFinal = nil
             speech.finishUtterance()
@@ -374,6 +379,8 @@ final class Session: ObservableObject {
         let received = Timings()
         silence?.cancel()
         silence = nil
+        leading?.cancel()
+        leading = nil
         let update = turn.receive(words)
         if turn.asking {
             target = nil
@@ -436,9 +443,12 @@ final class Session: ObservableObject {
                 }
                 return
             }
-            // Transcript updates may stall while the user is still speaking.
-            // Only end the audio stream on explicit submission in hands-free mode.
-            guard AppPreferencesStore().confirmBeforeRunning else { return }
+            // A settled phrase can start before the recognizer closes the utterance.
+            // Another word cancels this. Delete and Send still wait for confirmation.
+            guard AppPreferencesStore().confirmBeforeRunning else {
+                scheduleLeadingAction()
+                return
+            }
             let ticket = control.ticket
             let currentVoiceTicket = voiceTicket
             silence = Task {
@@ -452,6 +462,19 @@ final class Session: ObservableObject {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
             }
+        }
+    }
+
+    private func scheduleLeadingAction() {
+        guard let spokenClick, !AppPreferencesStore.holdsForReview(spokenClick.label.text) else { return }
+        let ticket = control.ticket
+        let voice = voiceTicket
+        let command = text
+        leading = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(220))
+            guard let self, !Task.isCancelled, self.control.ticket == ticket,
+                  self.voiceTicket == voice, self.text == command, !self.busy else { return }
+            self.submit(final: true)
         }
     }
 
@@ -967,8 +990,8 @@ final class Session: ObservableObject {
                     try await buttonSequence.run(
                         initial: labels,
                         observe: {
-                            // Let the marker arrive before the final, fresh hit check.
-                            try await Task.sleep(for: .milliseconds(140))
+                            // The buttons were already on screen. Read again immediately;
+                            // the fresh hit check is the wait that matters.
                             return try await self.readControls(window)
                         },
                         preview: { step, button in
