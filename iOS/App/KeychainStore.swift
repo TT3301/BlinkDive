@@ -5,13 +5,16 @@ import Security
 /// Paired PC session tokens are intentionally never persisted to Keychain or disk.
 enum KeychainStore {
     private static let service = "com.byte271.blinkdive.ios"
-    private static let apiKeyAccount = "direct-openai-api-key"
+    private static func account(for url: URL) -> String {
+        "direct-api:\(url.host?.lowercased() ?? ""):\(url.port ?? 443)"
+    }
 
-    static func loadAPIKey() -> String {
+    static func loadAPIKey(for url: URL?) -> String {
+        guard let url else { return "" }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: apiKeyAccount,
+            kSecAttrAccount as String: account(for: url),
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -26,8 +29,9 @@ enum KeychainStore {
     }
 
     @discardableResult
-    static func saveAPIKey(_ key: String) -> Bool {
-        deleteAPIKey()
+    static func saveAPIKey(_ key: String, for url: URL?) -> Bool {
+        guard let url else { return false }
+        deleteAPIKey(for: url)
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else {
             return true
@@ -35,18 +39,18 @@ enum KeychainStore {
         let attributes: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: apiKeyAccount,
+            kSecAttrAccount as String: account(for: url),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
             kSecValueData as String: data
         ]
         return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
 
-    static func deleteAPIKey() {
+    static private static func deleteAPIKey(for url: URL) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: apiKeyAccount
+            kSecAttrAccount as String: account(for: url)
         ]
         SecItemDelete(query as CFDictionary)
     }

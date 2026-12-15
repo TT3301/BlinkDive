@@ -70,6 +70,7 @@ struct SettingsView: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
         SecureField("API key", text: $appState.directAPIKey)
+            .disabled((try? appState.directConfig.validatedURL()) == nil)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
         Button(isTesting ? "Testing…" : "Test Connection") { runConnectionTest() }

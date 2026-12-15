@@ -89,12 +89,22 @@ final class AppState: ObservableObject {
     // MARK: - Direct OpenAI-Compatible HTTPS API
     @Published var directConfig: DirectAPIConfig {
         didSet {
+            if oldValue.endpoint != directConfig.endpoint {
+                directAPIKey = KeychainStore.loadAPIKey(for: try? directConfig.validatedURL())
+            }
             UserDefaults.standard.set(directConfig.endpoint, forKey: DefaultsKey.endpoint)
             UserDefaults.standard.set(directConfig.model, forKey: DefaultsKey.model)
         }
     }
     @Published var directAPIKey: String {
-        didSet { KeychainStore.saveAPIKey(directAPIKey) }
+        didSet {
+            if oldValue != directAPIKey {
+                let url = try? directConfig.validatedURL()
+                if KeychainStore.loadAPIKey(for: url) != directAPIKey {
+                    KeychainStore.saveAPIKey(directAPIKey, for: url)
+                }
+            }
+        }
     }
 
     // MARK: - Voice & Conversation
@@ -145,8 +155,9 @@ final class AppState: ObservableObject {
         let savedSpeak = UserDefaults.standard.object(forKey: DefaultsKey.speakReplies) as? Bool ?? true
 
         self.connectionMode = savedMode == .pairedPC ? .onDevice : savedMode
-        self.directConfig = DirectAPIConfig(endpoint: savedEndpoint, model: savedModel)
-        self.directAPIKey = KeychainStore.loadAPIKey()
+        let config = DirectAPIConfig(endpoint: savedEndpoint, model: savedModel)
+        self.directConfig = config
+        self.directAPIKey = KeychainStore.loadAPIKey(for: try? config.validatedURL())
         self.continuousListening = savedContinuous
         self.speakReplies = savedSpeak
         self.voiceEngine = VoiceTurnEngine(continuousListening: savedContinuous)
