@@ -16,6 +16,12 @@ public partial class Preferences : Window
     public Preferences()
     {
         InitializeComponent();
+        ModelSource.SelectionChanged += (_, _) =>
+        {
+            JevKey.Clear();
+            ShowFeedback("");
+            ShowProvider(null);
+        };
         Theme.SelectedIndex = Math.Clamp(Read("Theme", 0), 0, 2);
         TrayIcon.SelectedIndex = Math.Clamp(Read("TrayIcon", 0), 0, 1);
         Motion.IsChecked = Read("Motion", 1) == 1;
@@ -34,6 +40,7 @@ public partial class Preferences : Window
         Done.Click += (_, _) => Close();
         Closing += (_, e) =>
         {
+            JevKey.Clear();
             if (shuttingDown) return;
             e.Cancel = true;
             ExitFullScreen();
@@ -42,6 +49,22 @@ public partial class Preferences : Window
         SourceInitialized += (_, _) => ApplyTheme();
         SystemEvents.UserPreferenceChanged += PreferenceChanged;
         ApplyTheme();
+    }
+
+    internal void ShowProvider(ModelClient? client)
+    {
+        bool jev = ModelSource.SelectedItem == JevOption;
+        bool codex = ModelSource.SelectedItem == CodexOption;
+        ModelSetup.Visibility = client == null ? Visibility.Visible : Visibility.Collapsed;
+        JevOptions.Visibility = jev ? Visibility.Visible : Visibility.Collapsed;
+        ChatOptions.Visibility = ModelSource.SelectedItem == ChatOption ? Visibility.Visible : Visibility.Collapsed;
+        ModelConnection.Visibility = client != null || codex ? Visibility.Visible : Visibility.Collapsed;
+        Provider.Text = client?.Name ?? "Use your Codex login.";
+        Connect.Content = client == null ? "Connect Codex" : "Disconnect";
+        ModelHint.Visibility = jev && client == null ? Visibility.Collapsed : Visibility.Visible;
+        ModelHint.Text = client is JevModel
+            ? "Jev selects one visible control per Task. It receives your goal and control names."
+            : "Ask sends your question. Tasks may share visible control names.";
     }
 
     private void UpdateDirectHint() =>
@@ -103,7 +126,7 @@ public partial class Preferences : Window
         // Fluent control templates can change height after the first measure.
         Dispatcher.InvokeAsync(() =>
         {
-            foreach (UIElement section in Sections.Children) section.InvalidateMeasure();
+            foreach (UIElement section in Sections.Items) section.InvalidateMeasure();
             Sections.InvalidateMeasure();
         }, System.Windows.Threading.DispatcherPriority.Loaded);
     }

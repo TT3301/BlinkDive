@@ -134,7 +134,7 @@ private struct SettingsView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var selectedAPI: ModelAPI
+    @State private var selectedAPI: ModelAPI?
     @State private var endpoint: String
     @State private var modelName: String
     @State private var apiKey = ""
@@ -153,7 +153,7 @@ private struct SettingsView: View {
         let defaults = UserDefaults.standard
         ModelSettings.importPreviousSettings(into: defaults)
         let savedAPI = ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? "") ?? .chat
-        _selectedAPI = State(initialValue: savedAPI)
+        _selectedAPI = State(initialValue: session.planner?.usesCodex == true ? nil : savedAPI)
         _endpoint = State(initialValue: ModelSettings.savedEndpoint(defaults))
         _modelName = State(initialValue: defaults.string(forKey: "PlannerModel") ?? "")
         _planUnmatched = State(initialValue: defaults.bool(forKey: "PlanUnmatchedRequests"))
@@ -161,6 +161,41 @@ private struct SettingsView: View {
     }
 
     var body: some View {
+        TabView {
+            generalSettings
+                .tabItem { Label("General", systemImage: "gearshape") }
+            modelSettings
+                .tabItem { Label("Models", systemImage: "cpu") }
+            connectionSettings
+                .tabItem { Label("Connections", systemImage: "link") }
+        }
+        .formStyle(.grouped)
+        .safeAreaInset(edge: .bottom) {
+            if !feedbackMessage.isEmpty {
+                HStack {
+                    Text(feedbackMessage)
+                        .foregroundStyle(feedbackIsError ? Color.red : Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let codexTask {
+                        Button("Cancel") { codexTask.cancel() }
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 10)
+                .background(.regularMaterial)
+            }
+        }
+        .onDisappear { codexTask?.cancel() }
+        .onChange(of: planUnmatched) { _, enabled in
+            if session.planner?.usesCodex == true {
+                defaults.set(enabled, forKey: "PlanUnmatchedRequests")
+            }
+        }
+        .padding(.top, 12)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: feedbackMessage)
+    }
+
+    private var generalSettings: some View {
         Form {
             Section("Appearance") {
                 Picker("Theme", selection: $preferences.appearance) {
@@ -178,7 +213,7 @@ private struct SettingsView: View {
                 .pickerStyle(.menu)
             }
 
-            Section("Voice and Shortcuts") {
+            Section("Voice and Commands") {
                 Toggle("Confirm before running", isOn: $preferences.confirmBeforeRunning)
                 if !preferences.confirmBeforeRunning {
                     Text("Direct commands run immediately. Model plans still ask for confirmation.")
@@ -186,25 +221,22 @@ private struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Toggle("Speak Replies", isOn: $preferences.repliesEnabled)
+            }
 
+            Section("Keyboard Shortcuts") {
                 LabeledContent("Show or Hide", value: "⌃⌥Space")
                 LabeledContent("Dictate", value: "⌘D")
                 LabeledContent("Confirm", value: "⌘Return")
                 LabeledContent("Open Settings", value: "⌘,")
             }
+        }
+    }
 
-            Section("Model") {
-                HStack {
-                    if codexTask != nil {
-                        Button("Cancel") { codexTask?.cancel() }
-                    } else {
-                        if session.planner == nil {
-                            Button("Connect Codex") { startCodex(register: false) }
-                        }
-                        Button("Add to Codex") { startCodex(register: true) }
-                            .help("Let Codex request desktop actions through BlinkDive.")
-                    }
-                }
+    private var modelSettings: some View {
+        let canConfigure = selectedAPI != nil || session.planner != nil
+        let canDisconnect = session.planner != nil || requiresKey
+        return Form {
+            Section {
                 if let planner = session.planner, planner.usesCodex {
                     Picker("Codex model", selection: Binding(
                         get: { planner.model },
@@ -213,86 +245,92 @@ private struct SettingsView: View {
                         ForEach(session.codexModels, id: \.self) { Text($0).tag($0) }
                     }
                 } else {
-                    apiFields
+                    Picker("Provider", selection: $selectedAPI) {
+                        if session.planner == nil {
+                            Text("Codex").tag(Optional<ModelAPI>.none)
+                        }
+                        ForEach(ModelAPI.allCases, id: \.self) { api in
+                            Text(api.title).tag(Optional(api))
+                        }
+                    }
+                    .onChange(of: selectedAPI) { oldValue, newValue in
+                        endpoint = newValue?.defaultEndpoint ?? ""
+                        if newValue == .jev { modelName = "jev-1.14.0" }
+                        else if oldValue == .jev { modelName = "" }
+                        apiKey = ""
+                        planUnmatched = false
+                    }
+                    if let selectedAPI {
+                        apiFields(for: selectedAPI)
+                    } else {
+                        Button("Connect Codex") { startCodex(register: false) }
+                    }
                 }
 
-                Toggle("Send unmatched commands to the model", isOn: $planUnmatched)
+                if canConfigure {
+                    Toggle("Send unmatched commands to the model", isOn: $planUnmatched)
+                }
 
-                Text("Ask sends your question. Tasks may share visible labels. Keys stay in memory until you quit.")
+                Text(selectedAPI == .jev
+                     ? "Jev selects one visible control per task. It receives your goal and control names."
+                     : "Ask sends your question. Tasks may share visible control names.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
-                HStack(spacing: 10) {
-                    if session.planner?.usesCodex != true {
-                        Button("Apply") { applyModelSettings() }
-                            .buttonStyle(.borderedProminent)
+                if canConfigure || canDisconnect {
+                    HStack(spacing: 10) {
+                        if selectedAPI != nil {
+                            Button("Apply") { applyModelSettings() }
+                                .buttonStyle(.borderedProminent)
+                        }
+                        if session.planner != nil {
+                            Button("Test Model", action: onTestModel)
+                                .disabled(hasUnappliedModelChanges)
+                                .help(hasUnappliedModelChanges ? "Apply changes before testing" : "Test with sample labels")
+                        }
+                        Spacer()
+                        if canDisconnect {
+                            Button("Disconnect", role: .destructive) { disableModelSettings() }
+                        }
                     }
-                    Button("Test Model") {
-                        onTestModel()
-                    }
-                    .disabled(session.planner == nil || hasUnappliedModelChanges)
-                    .help(hasUnappliedModelChanges ? "Apply model changes before testing" : "Test the connected model")
-                    Spacer()
-                    Button("Disconnect", role: .destructive) { disableModelSettings() }
                 }
-                .disabled(codexTask != nil)
-                .padding(.top, 4)
-
             }
         }
-        .formStyle(.grouped)
-        .safeAreaInset(edge: .bottom) {
-            if !feedbackMessage.isEmpty {
-                Text(feedbackMessage)
-                    .foregroundStyle(feedbackIsError ? Color.red : Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 10)
-                    .background(.regularMaterial)
-            }
-        }
-        .onDisappear { codexTask?.cancel() }
-        .onChange(of: planUnmatched) { _, enabled in
-            if session.planner?.usesCodex == true {
-                defaults.set(enabled, forKey: "PlanUnmatchedRequests")
-            }
-        }
-        .padding(.top, 20)
-        .padding(.bottom, 4)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: feedbackMessage)
+        .disabled(codexTask != nil)
     }
 
-    @ViewBuilder private var apiFields: some View {
-        Picker("Protocol", selection: $selectedAPI) {
-            ForEach(ModelAPI.allCases, id: \.self) { api in
-                Text(api.title).tag(api)
-            }
+    @ViewBuilder private func apiFields(for api: ModelAPI) -> some View {
+        if api != .jev {
+            TextField("Endpoint", text: $endpoint)
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: endpoint) { _, _ in
+                    apiKey = ""
+                    planUnmatched = false
+                }
         }
-        .onChange(of: selectedAPI) { oldValue, newValue in
-            endpoint = newValue.defaultEndpoint
-            if newValue == .jev { modelName = "jev-1.14.0" }
-            else if oldValue == .jev { modelName = "" }
-            apiKey = ""
-            planUnmatched = false
-        }
-
-        TextField("Endpoint", text: $endpoint)
-            .textFieldStyle(.roundedBorder)
-            .disabled(selectedAPI == .jev)
-            .onChange(of: endpoint) { _, _ in
-                apiKey = ""
-                planUnmatched = false
-            }
 
         TextField("Model ID", text: $modelName)
             .textFieldStyle(.roundedBorder)
 
         SecureField(
-            selectedAPI == .jev ? "TypeSafe API key" :
+            api == .jev ? "TypeSafe API key" :
                 (requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional)"),
             text: $apiKey
         )
         .textFieldStyle(.roundedBorder)
+        Text("Keys stay in memory until you disconnect or quit.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+    }
+
+    private var connectionSettings: some View {
+        Form {
+            Section("Codex Tools") {
+                Text("Let Codex request desktop actions through BlinkDive. You review each request.")
+                Button("Add to Codex") { startCodex(register: true) }
+                    .disabled(codexTask != nil)
+            }
+        }
     }
 
     private func startCodex(register: Bool) {
@@ -352,6 +390,7 @@ private struct SettingsView: View {
     }
 
     private func applyModelSettings() {
+        guard let selectedAPI else { return }
         let name = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         let reuseKey = requiresKey && apiKey.isEmpty && address == ModelSettings.savedEndpoint(defaults)
