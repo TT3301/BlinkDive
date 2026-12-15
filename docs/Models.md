@@ -1,6 +1,6 @@
 # Connect a model
 
-Open **Model Settings…** in the menu bar. Select the protocol, enter the full POST endpoint and model ID, then apply. Use the exact ID from the server, including any provider prefix. Earlier local port settings load as Chat Completions. Select **Test Model with Sample Labels** to try a synthetic request for a blank document. This sends three sample labels and reports the selection without reading a window or clicking.
+Open **Settings…** from the menu bar icon or press **⌘,** in the command bar. Select the protocol, enter the full POST endpoint and model ID, then apply. Use the exact ID from the server, including any provider prefix. Earlier local port settings load as Chat Completions. Select **Test Model with Sample Labels** to try a synthetic request for a blank document. This sends three sample labels and reports the selection without reading a window or clicking.
 
 | Protocol | Example endpoint | Optional key header |
 | --- | --- | --- |

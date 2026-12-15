@@ -110,7 +110,7 @@ The compact bar shows the click count. Use the pencil to stop and edit, the micr
 
 ## Connect a model
 
-Choose **Model Settings…** in the menu bar. Enter the protocol, full endpoint, model ID and any required key. Use **Test Model with Sample Labels** to check the connection with three sample labels.
+Choose **Settings…** from the menu bar icon or press **⌘,** in the command bar. Enter the protocol, full endpoint, model ID and any required key. Use **Test Model with Sample Labels** to check the connection with three sample labels.
 
 | Example | Sent to the configured provider |
 | --- | --- |
