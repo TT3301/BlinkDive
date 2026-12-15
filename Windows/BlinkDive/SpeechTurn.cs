@@ -10,8 +10,52 @@ internal sealed class SpeechTurn
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private readonly Dictionary<string, int> discarded = new();
     private bool asking;
+    private string? previewLabel;
+    private TaskCompletionSource? waiting;
+    public static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(150);
+
+    // Receive and the refresh loop both run on the window dispatcher.
+    public async Task TrackAsync(Func<CancellationToken, Task<List<Target>>> read,
+                                 Action<List<Target>, Target?> update, CancellationToken token)
+    {
+        while (true)
+        {
+            if (previewLabel == null)
+            {
+                waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                await waiting.Task.WaitAsync(token);
+                waiting = null;
+                continue;
+            }
+            var labels = await read(token);
+            token.ThrowIfCancellationRequested();
+            // Resolve the latest phrase, including corrections made during the read.
+            update(labels, Preview(labels));
+            await Task.Delay(RefreshInterval, token);
+        }
+    }
+
+    public Target? Preview(IReadOnlyList<Target> labels)
+    {
+        if (previewLabel == null) return null;
+        try { return Target.Resolve(previewLabel, labels, literal: false); }
+        catch (InvalidOperationException) { return null; }
+    }
 
     public Command? Receive(string words)
+    {
+        // Incomplete corrections and parse failures must also withdraw the old highlight.
+        previewLabel = null;
+        var command = Parse(words);
+        if (command is { Kind: Operation.Click or Operation.Find, Steps: null })
+        {
+            previewLabel = command.Text;
+            waiting?.TrySetResult();
+        }
+        return command;
+    }
+
+    private Command? Parse(string words)
     {
         if (string.IsNullOrWhiteSpace(words)) return null;
         var commandText = words.TrimStart();

@@ -65,6 +65,10 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
     }
 
+    // A timed-out UIA call can still be blocked in native code. Skip new speech
+    // reads until it returns, even if a different dictation has started.
+    private static readonly Lock SpeechRead = new();
+
     public async Task<List<Target>> SpeechLabelsAsync(CancellationToken token)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -72,7 +76,12 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         try
         {
             var readToken = budget.Token;
-            return await Task.Run(() => Controls(readToken), readToken).WaitAsync(readToken);
+            return await Task.Run(() =>
+            {
+                if (!SpeechRead.TryEnter()) return [];
+                try { return Controls(readToken); }
+                finally { SpeechRead.Exit(); }
+            }, readToken).WaitAsync(readToken);
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {
