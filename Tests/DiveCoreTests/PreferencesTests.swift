@@ -35,6 +35,21 @@ final class PreferencesTests: XCTestCase {
         XCTAssertTrue(store.repliesEnabled)
     }
 
+    func testOnlyCompleteDirectCommandsCanSkipConfirmationAfterOptIn() {
+        let defaults = makeIsolatedDefaults()
+        let store = AppPreferencesStore(defaults: defaults)
+        let click = Intent.click("Settings")
+        XCTAssertFalse(store.canRunDirectly(click, complete: true))
+        store.confirmBeforeRunning = false
+        let reloaded = AppPreferencesStore(defaults: defaults)
+        XCTAssertTrue(reloaded.canRunDirectly(click, complete: true))
+        XCTAssertFalse(reloaded.canRunDirectly(click, complete: false))
+        XCTAssertFalse(reloaded.canRunDirectly(.task("Enable dark mode"), complete: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.point("Settings"), complete: true))
+        reloaded.confirmBeforeRunning = true
+        XCTAssertFalse(store.canRunDirectly(click, complete: true))
+    }
+
     func testInvalidStoredValuesFallBackSafely() {
         let defaults = makeIsolatedDefaults()
         defaults.set("neon", forKey: AppPreferencesStore.appearanceKey)

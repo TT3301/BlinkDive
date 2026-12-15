@@ -20,6 +20,10 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    @Published var confirmBeforeRunning: Bool {
+        didSet { store.confirmBeforeRunning = confirmBeforeRunning }
+    }
+
     @Published var repliesEnabled: Bool {
         didSet {
             store.repliesEnabled = repliesEnabled
@@ -34,6 +38,7 @@ final class AppPreferences: ObservableObject {
         self.store = store
         self.appearance = store.appearance
         self.menuBarIcon = store.menuBarIcon
+        self.confirmBeforeRunning = store.confirmBeforeRunning
         self.repliesEnabled = store.repliesEnabled
     }
 
@@ -173,6 +178,12 @@ private struct SettingsView: View {
             }
 
             Section("Voice and Shortcuts") {
+                Toggle("Confirm before running", isOn: $preferences.confirmBeforeRunning)
+                if !preferences.confirmBeforeRunning {
+                    Text("Direct commands run immediately. Model plans still ask for confirmation.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 Toggle("Speak Replies", isOn: $preferences.repliesEnabled)
 
                 LabeledContent("Show or Hide", value: "⌃⌥Space")

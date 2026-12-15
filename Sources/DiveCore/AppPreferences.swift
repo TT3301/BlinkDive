@@ -43,6 +43,7 @@ public enum MenuBarIconStyle: String, CaseIterable, Codable, Sendable, Identifia
 public struct AppPreferencesStore {
     public static let appearanceKey = "AppearanceMode"
     public static let menuBarIconKey = "MenuBarIconStyle"
+    public static let runDirectCommandsKey = "RunDirectCommands"
     public static let muteRepliesKey = "MuteSpokenReplies"
 
     private let defaults: UserDefaults
@@ -74,6 +75,19 @@ public struct AppPreferencesStore {
         }
         nonmutating set {
             defaults.set(newValue.rawValue, forKey: Self.menuBarIconKey)
+        }
+    }
+
+    public var confirmBeforeRunning: Bool {
+        get { !(defaults.object(forKey: Self.runDirectCommandsKey) as? Bool ?? false) }
+        nonmutating set { defaults.set(!newValue, forKey: Self.runDirectCommandsKey) }
+    }
+
+    public func canRunDirectly(_ intent: Intent, complete: Bool) -> Bool {
+        guard complete, !confirmBeforeRunning else { return false }
+        switch intent {
+        case .click, .type, .scrollDown, .scrollUp, .follow, .sequence: return true
+        default: return false
         }
     }
 

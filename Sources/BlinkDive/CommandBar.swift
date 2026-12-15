@@ -73,8 +73,8 @@ struct CommandBar: View {
                             .font(.system(size: 29))
                             .foregroundStyle(accent)
                     }
-                    .accessibilityLabel("Preview command")
-                    .help("Preview command (Return)")
+                    .accessibilityLabel("Submit command")
+                    .help("Submit command (Return)")
                 }
             }
             .buttonStyle(.plain)
