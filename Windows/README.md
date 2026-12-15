@@ -26,7 +26,7 @@ Direct commands use Windows UI Automation and local OCR. Apps vary in how they e
 
 ## Connect Codex
 
-Install [Codex CLI](https://developers.openai.com/codex/cli/) on PATH and run `codex login` with ChatGPT. Restart BlinkDive, click the bird in the command bar, then **Connect Codex**. The integration targets CLI 0.177.4. Start with **Codex default**. The list comes from the installed CLI catalog and model access depends on your account.
+Install [Codex CLI](https://developers.openai.com/codex/cli/) on PATH and restart BlinkDive. Open **Settings… → Connect Codex** and sign in through Codex in the browser if prompted. To let Codex request desktop actions, choose [**Add to Codex**](../README.md#use-codex-on-windows-or-macos). The integration targets CLI 0.177.4. Start with **Codex default**. The list comes from the installed CLI catalog and model access depends on your account.
 
 - `Ask How do I switch themes?` sends the question. `Follow up Give me a shorter version` adds the last exchange. Hide the bar to clear that context.
 - For `Task` commands, BlinkDive first checks for an exact local action. Other requests such as `Task Enable dark mode` send the goal and up to 150 actionable control names to the connected model. They can include private text. Screenshots stay local. BlinkDive previews the returned clicks and checks them locally.

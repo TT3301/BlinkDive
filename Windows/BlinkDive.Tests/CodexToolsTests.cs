@@ -1,0 +1,57 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Xunit;
+
+namespace BlinkDive.Tests;
+
+public class CodexToolsTests
+{
+    [Fact]
+    public async Task StdioDiscoveryAndRejectedCallsDoNotRequireADesktop()
+    {
+        var app = typeof(Codex).Assembly.Location;
+        var start = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            ArgumentList = { app, "--mcp" }
+        };
+        using var server = Process.Start(start)!;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try
+        {
+            async Task<JsonElement> Request(string line)
+            {
+                await server.StandardInput.WriteLineAsync(line);
+                var response = await server.StandardOutput.ReadLineAsync(deadline.Token);
+                return JsonSerializer.Deserialize<JsonElement>(response!);
+            }
+
+            var init = await Request("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""");
+            Assert.Equal("2025-06-18", init.GetProperty("result").GetProperty("protocolVersion").GetString());
+            await server.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+            var list = await Request("""{"jsonrpc":"2.0","id":"list","method":"tools/list"}""");
+            Assert.Equal("list", list.GetProperty("id").GetString());
+            var tool = Assert.Single(list.GetProperty("result").GetProperty("tools").EnumerateArray());
+            Assert.Equal("desktop_action", tool.GetProperty("name").GetString());
+            Assert.False(tool.GetProperty("inputSchema").GetProperty("additionalProperties").GetBoolean());
+
+            var invalid = await Request("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"desktop_action","arguments":{"command":"Click Save","confirm":true}}}""");
+            Assert.Equal(-32602, invalid.GetProperty("error").GetProperty("code").GetInt32());
+            var ask = await Request("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"desktop_action","arguments":{"command":"Ask why?"}}}""");
+            Assert.True(ask.GetProperty("result").GetProperty("isError").GetBoolean());
+            var malformed = await Request("{");
+            Assert.Equal(-32700, malformed.GetProperty("error").GetProperty("code").GetInt32());
+            var ping = await Request("""{"jsonrpc":"2.0","id":5,"method":"ping"}""");
+            Assert.Equal(5, ping.GetProperty("id").GetInt32());
+            server.StandardInput.Close();
+            await server.WaitForExitAsync(deadline.Token);
+            Assert.Equal(0, server.ExitCode);
+        }
+        finally
+        {
+            if (!server.HasExited) server.Kill(entireProcessTree: true);
+        }
+    }
+}
