@@ -8,7 +8,6 @@ internal sealed class TaskIntent(string pattern, params string[] names)
     private const string View = "(?:open|view|show(?: me)?|see|read|check|look at|go to|take me to) (?:my |the )?";
     private const string Last = " (?:my |the )?last (?:edit|change|action)";
     private const string Preferences = "(?:(?:app|application) (?:settings|preferences|options)|settings|preferences)";
-    private const string Playback = "(?:the )?(?:music|song|video|playback)";
     private const string Mic = "(?:(?:the|my) )?(?:mic|microphone)";
     private const string Page = "(?:one|a|a single) page";
     private static readonly TaskIntent[] Intents =
@@ -51,8 +50,16 @@ internal sealed class TaskIntent(string pattern, params string[] names)
         new($"unmute {Mic}|turn {Mic} (?:back )?on|turn on {Mic}", "UNMUTE", "UNMUTE MIC", "UNMUTE MICROPHONE"),
         new($"mute {Mic}|turn {Mic} off|turn off {Mic}", "MUTE", "MUTE MIC", "MUTE MICROPHONE"),
         new("unmute(?: (?:the )?audio)?|(?:undo|reverse) (?:the )?mute", "UNMUTE", "UNMUTE AUDIO"),
-        new($"pause(?: {Playback})?|stop {Playback} temporarily|make {Playback} pause", "PAUSE", "PAUSE PLAYBACK")
+        new("pause", "PAUSE", "PAUSE PLAYBACK"),
+        Pause("MUSIC"), Pause("SONG"), Pause("VIDEO"), Pause("PLAYBACK")
     ];
+
+    private static TaskIntent Pause(string medium)
+    {
+        var subject = $"(?:the )?{medium}";
+        return new($"pause {subject}|stop {subject} temporarily|make {subject} pause|put {subject} on hold",
+            "PAUSE", "PAUSE PLAYBACK", $"PAUSE {medium}");
+    }
 
     private readonly Regex request = new($"^(?:(?:can|could|would) you )?(?:please[, ]+)?(?:{pattern})$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
