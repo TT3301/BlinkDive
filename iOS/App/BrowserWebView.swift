@@ -23,6 +23,42 @@ final class BrowserController: NSObject, ObservableObject {
     @Published var lastExtractedText: String?
 
     fileprivate weak var webView: WKWebView?
+    private var pendingNavigationContinuation: CheckedContinuation<Void, Error>?
+
+    private func resolvePendingNavigation(with result: Result<Void, Error>) {
+        guard let continuation = pendingNavigationContinuation else { return }
+        pendingNavigationContinuation = nil
+        switch result {
+        case .success:
+            continuation.resume()
+        case .failure(let error):
+            continuation.resume(throwing: error)
+        }
+    }
+
+    private func navigateAndWait(urlString: String) async throws {
+        guard let webView else {
+            throw BrowserPlanError.invalidAction("browser_unavailable")
+        }
+        let normalized = try BrowserAgentPlanner.validateNavigationURL(urlString)
+        guard let url = URL(string: normalized) else {
+            throw BrowserPlanError.unsafeURL(urlString)
+        }
+        resolvePendingNavigation(with: .failure(CancellationError()))
+        currentURLString = url.absoluteString
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                self.pendingNavigationContinuation = continuation
+                webView.load(URLRequest(url: url))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.webView?.stopLoading()
+                self?.resolvePendingNavigation(with: .failure(CancellationError()))
+            }
+        }
+    }
 
     func load(urlString: String) {
         var candidate = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -64,7 +100,7 @@ final class BrowserController: NSObject, ObservableObject {
 
           function computeSafeLabel(el) {
             const tag = el.tagName.toLowerCase();
-            const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select';
+            const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
             let labelText = '';
             if (el.id) {
               const assoc = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
@@ -218,8 +254,7 @@ final class BrowserController: NSObject, ObservableObject {
         }
         switch step {
         case .navigate(let url):
-            load(urlString: url)
-            try await Task.sleep(nanoseconds: 900_000_000)
+            try await navigateAndWait(urlString: url)
             try Task.checkCancellation()
             return "Navigated to \(url)"
         case .tap(let id, let label, let snapshot):
@@ -322,7 +357,7 @@ final class BrowserController: NSObject, ObservableObject {
             return 'sensitive password control blocked';
           }
           const href = el.getAttribute('href') || null;
-          const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select';
+          const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
           let assocLabel = '';
           if (el.id) {
             const assoc = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
@@ -357,11 +392,19 @@ final class BrowserController: NSObject, ObservableObject {
 
           el.focus();
           if (spec.isFill) {
-            const proto = Object.getPrototypeOf(el);
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-            if (setter) { setter.call(el, spec.fillText); } else { el.value = spec.fillText; }
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
+            if (el.isContentEditable) {
+              el.textContent = spec.fillText;
+              el.dispatchEvent(new InputEvent('input', { bubbles: true, data: spec.fillText, inputType: 'insertText' }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            } else if ('value' in el) {
+              const proto = Object.getPrototypeOf(el);
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+              if (setter) { setter.call(el, spec.fillText); } else { el.value = spec.fillText; }
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            } else {
+              return 'control is not editable';
+            }
           } else {
             el.click();
           }
@@ -391,11 +434,18 @@ extension BrowserController: WKNavigationDelegate {
         currentURLString = webView.url?.absoluteString ?? currentURLString
         pageTitle = (webView.title?.isEmpty == false ? webView.title : nil) ?? webView.url?.host ?? "Built-in Browser"
         canGoBack = webView.canGoBack
+        resolvePendingNavigation(with: .success(()))
         Task { _ = await inspectDOM() }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         isLoading = false
+        resolvePendingNavigation(with: .failure(error))
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        isLoading = false
+        resolvePendingNavigation(with: .failure(error))
     }
 }
 
