@@ -1,6 +1,6 @@
 # Connect a model
 
-Open **Model Settings…** in the menu bar. Select the protocol, enter the full POST endpoint and model ID, then apply. Use the exact ID from the server, including any provider prefix. Earlier local port settings load as Chat Completions. Select **Test Model with Sample Labels** to try a synthetic request for a blank document. This sends three sample labels and reports the selection without reading a window or clicking.
+Open **Settings…** from the menu bar icon or press **⌘,** in the command bar. Select the protocol, enter the full POST endpoint and model ID, then apply. Use the exact ID from the server, including any provider prefix. Earlier local port settings load as Chat Completions. Select **Test Model with Sample Labels** to try a synthetic request for a blank document. This sends three sample labels and reports the selection without reading a window or clicking.
 
 | Protocol | Example endpoint | Optional key header |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ Open **Model Settings…** in the menu bar. Select the protocol, enter the full 
 | Ollama Chat | `http://127.0.0.1:11434/api/chat` | Bearer |
 | Custom JSON adapter | `http://127.0.0.1:8080/plan` | Bearer |
 
-For a hosted Chat Completions endpoint, use a full URL such as `https://api.commandcode.ai/provider/v1/chat/completions`. Use HTTPS for remote servers. HTTP is available on loopback. Enter the Gemini model ID without the `models/` prefix and keep the literal `{model}` in the endpoint. The endpoint is saved in preferences and must omit credentials, queries and fragments. Enter the key separately each time you launch or reapply settings. **Disable** clears the configuration. Changing the protocol or editing the endpoint clears the key field and turns off automatic planning.
+For a hosted Chat Completions endpoint, use a full URL such as `https://api.commandcode.ai/provider/v1/chat/completions`. Use HTTPS for remote servers. HTTP is available on loopback. Enter the Gemini model ID without the `models/` prefix and keep the literal `{model}` in the endpoint. The endpoint is saved in preferences and must omit credentials, queries and fragments. Enter the key separately each time you launch or reapply settings. **Disconnect** clears the configuration. Changing the protocol or editing the endpoint clears the key field and turns off automatic planning.
 
 ## Desktop planning
 

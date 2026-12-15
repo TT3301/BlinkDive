@@ -20,6 +20,15 @@ final class Dictation {
         }
     }
 
+    // End the input stream without cancelling the pending final transcription.
+    func finishAudio() {
+        if engine.isRunning { engine.stop() }
+        if hasTap { engine.inputNode.removeTap(onBus: 0) }
+        hasTap = false
+        request?.endAudio()
+        request = nil
+    }
+
     func start(update: @escaping (String, Bool) -> Void, failure: @escaping (String) -> Void) async throws {
         stop()
         let id = session

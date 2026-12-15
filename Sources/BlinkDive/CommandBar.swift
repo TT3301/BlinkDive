@@ -73,8 +73,8 @@ struct CommandBar: View {
                             .font(.system(size: 29))
                             .foregroundStyle(accent)
                     }
-                    .accessibilityLabel("Preview command")
-                    .help("Preview command (Return)")
+                    .accessibilityLabel("Submit command")
+                    .help("Submit command (Return)")
                 }
             }
             .buttonStyle(.plain)
@@ -108,6 +108,7 @@ struct CommandBar: View {
                 .padding(.leading, 18)
                 .padding(.trailing, 12)
                 .padding(.vertical, 11)
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .frame(width: session.tracking ? 330 : 440)
@@ -116,6 +117,9 @@ struct CommandBar: View {
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
             .strokeBorder(active ? accent.opacity(0.65) : Color.primary.opacity(0.14),
                           lineWidth: active ? 1.5 : 1))
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: session.proposal != nil)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: active)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: session.tracking)
         .background(GeometryReader { proxy in
             Color.clear.onChange(of: proxy.size, initial: true) { _, size in
                 DispatchQueue.main.async { resize(size) }

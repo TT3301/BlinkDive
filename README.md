@@ -41,6 +41,8 @@ Download the [Apple silicon preview](https://github.com/byte271/BlinkDive/releas
 2. Choose **Show BlinkDive** from the bird icon in the menu bar. Type `Find Settings` and press <kbd>Return</kbd>. A ring marks the match for five seconds.
 3. Try `Click Settings`. Review the highlighted button and press **Confirm**, or edit the command to change the target.
 
+By default, BlinkDive asks before sending input. In **Settings…**, turn off **Confirm before running** to run direct commands on submission or final dictation. Model plans still need confirmation. Press **Esc** to stop.
+
 When prompted, open **System Settings → Privacy & Security**. Accessibility lets BlinkDive inspect and operate controls. Screen Recording lets it recognize text and track the blue square in the target window. Reopen the app if macOS asks.
 
 | Shortcut | Action |
@@ -113,7 +115,7 @@ The compact bar shows the click count. Use the pencil to stop and edit, the micr
 
 ## Connect a model
 
-Choose **Model Settings…** in the menu bar. Enter the protocol, full endpoint, model ID and any required key. Use **Test Model with Sample Labels** to check the connection with three sample labels.
+Choose **Settings…** from the menu bar icon or press **⌘,** in the command bar. Enter the protocol, full endpoint, model ID and any required key. Use **Test Model with Sample Labels** to check the connection with three sample labels.
 
 | Example | Sent to the configured provider |
 | --- | --- |

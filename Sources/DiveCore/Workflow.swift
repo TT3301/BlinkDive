@@ -10,7 +10,7 @@ public enum WorkflowError: LocalizedError, Equatable {
         case .missing: return "No unique target. Try the full visible label."
         case .unchanged: return "The expected change was already visible. Check the window."
         case .expired: return "Could not verify the change. Check the window."
-        case .noPlanner: return "Configure a model in BlinkDive → Model Settings."
+        case .noPlanner: return "Configure a model in BlinkDive → Settings."
         case .endpoint: return "Check the model and endpoint. Use HTTPS or local HTTP without a query."
         case .unsupportedTarget: return "The model's choice could not be verified. Which control do you mean?"
         case .privateInput: return "Enter private information directly in the app."
