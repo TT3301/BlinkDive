@@ -17,6 +17,7 @@ enum Desktop {
         case captureFailed
         case recognitionFailed
         case targetNotVisible
+        case pointerMoved
         case invalidText
         case noEditableFocus
 
@@ -38,6 +39,8 @@ enum Desktop {
                 return "Visible text could not be recognized."
             case .targetNotVisible:
                 return "The target is covered or no longer visible."
+            case .pointerMoved:
+                return "Pointer moved. Stopped."
             case .invalidText:
                 return "Use 1–128 plain characters on one line."
             case .noEditableFocus:
@@ -425,8 +428,15 @@ enum Desktop {
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: center, mouseButton: .left),
               let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: center, mouseButton: .left)
         else { throw Failure.targetNotVisible }
+        let before = CGEvent(source: nil)?.location
         move.post(tap: .cghidEventTap)
         try await Task.sleep(for: .milliseconds(4))
+        if let now = CGEvent(source: nil)?.location, let before {
+            let atTarget = hypot(now.x - center.x, now.y - center.y) <= 3
+            let unmoved = hypot(now.x - before.x, now.y - before.y) <= 3
+            // A hand on the mouse wins. A move that has not landed yet stays put.
+            if !atTarget && !unmoved { throw Failure.pointerMoved }
+        }
         try validate(window, streamBadge: streamBadge)
         try ensureActionPoint(center, in: window)
         try Task.checkCancellation()

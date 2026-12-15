@@ -98,8 +98,20 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
 
     // Decide from the submitted command. A planned Task can also produce Click steps.
     public bool CanRunDirectly(bool confirmBeforeRunning, bool requireInputReview) =>
-        !confirmBeforeRunning && !requireInputReview &&
+        !confirmBeforeRunning && !requireInputReview && !HoldsForReview() &&
         Kind is Operation.Click or Operation.Scroll or Operation.Type or Operation.Follow;
+
+    // Sending or deleting still waits for an explicit confirmation.
+    private bool HoldsForReview()
+    {
+        foreach (var name in Steps ?? [Text])
+        {
+            var key = Target.Key(name).Replace(" ", "");
+            if (key is "DELETE" or "SEND" or "PAY" or "PURCHASE" or "ERASE" or "SHRED"
+                || key.StartsWith("DELETE") || key.StartsWith("ERASE")) return true;
+        }
+        return false;
+    }
 
     public string Summary => Kind switch
     {

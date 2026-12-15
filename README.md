@@ -113,7 +113,7 @@ Review the sequence and confirm once. BlinkDive clicks **Settings**, waits for *
 
 Use the microphone in the bar or press <kbd>⌘</kbd> <kbd>D</kbd>. On-device US English recognition requires Microphone and Speech Recognition permissions. Pause to finish or select the microphone again.
 
-In **Settings → General → Live**, choose **BlinkDive Live** or **Gemini Live**. BlinkDive Live keeps audio on this Mac and can stop the next action while you speak. Gemini Live asks for an API key that stays in memory until you quit, then sends microphone audio to Google while dictation is open. Screenshots stay on this Mac.
+In **Settings → General → Live**, choose **BlinkDive Live** or **Gemini Live**. BlinkDive Live keeps audio on this Mac and can stop the next action while you speak. With confirmation off, a settled phrase can start before the recognizer closes. Delete and Send still wait for confirmation. Moving the pointer away stops the click. Gemini Live asks for an API key that stays in memory until you quit, then sends microphone audio to Google while dictation is open. Screenshots stay on this Mac.
 
 Try saying `Click Save, actually… Print`. BlinkDive can highlight a unique Accessibility match while you speak. At “actually” or “I mean”, it clears the first preview. A correction received during confirmation cancels the pending click and requires a new confirmation. Words after `Type` are literal.
 
