@@ -37,7 +37,10 @@ struct CommandBar: View {
                     .help("Stop and change command (⌘E)")
                     .accessibilityLabel("Stop and change command")
                 } else {
-                    TextField("What should I do?", text: Binding(get: { session.text }, set: { session.edit($0) }))
+                    TextField("What should I do?", text: Binding(get: { session.text }, set: { value in
+                        // AppKit can echo a programmatic field update back to the binding.
+                        if value != session.text { session.edit(value) }
+                    }))
                         .textFieldStyle(.plain)
                         .font(.system(size: 16))
                         .focused($typing)

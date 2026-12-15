@@ -60,6 +60,7 @@ final class Session: ObservableObject {
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func edit(_ value: String) {
+        if busy { Timings.event("edit_during_work") }
         var preview = editedPreview
         if let target, readingPreview || (proposal != nil && !busy), !listening, follow == nil {
             preview = (target, recognition, now + 5)
@@ -811,6 +812,9 @@ final class Session: ObservableObject {
                     )
                     outcome = "Sent \(sent) clicks."
                 } else if let buttonSequence {
+                    // Use the progress bar while pressing buttons. Editing the active
+                    // text field mid-dispatch can cancel the command on a binding update.
+                    tracking = true
                     let count = buttonSequence.buttons.count
                     try await buttonSequence.run(
                         initial: labels,
@@ -823,11 +827,9 @@ final class Session: ObservableObject {
                             self.status = "Step \(step) of \(count) · \(button.text)"
                             self.highlight(button, in: window)
                         },
-                        click: { button in
-                            self.text = ""
-                            try await self.send(.click(button), in: window)
-                        }
+                        click: { try await self.send(.click($0), in: window) }
                     )
+                    text = ""
                     outcome = "Pressed \(count) buttons."
                 } else if let workflow, case .click(let first) = action {
                     var sent = 0
