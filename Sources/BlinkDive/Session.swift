@@ -690,7 +690,7 @@ final class Session: ObservableObject {
         }
     }
 
-    // Partial observations can draw the ring. Only the merged read can stage the action.
+    // Partial observations can show the pointer. Only the merged read can stage the action.
     private func readForPreview(_ window: DiveCore.Window, ticket: Int, submitted: Timings,
                                 resolve: @escaping ([DiveCore.Label]) -> DiveCore.Label?) async throws -> [DiveCore.Label] {
         // A correction can arrive while OCR is still running. Only the

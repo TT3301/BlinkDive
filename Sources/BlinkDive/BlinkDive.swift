@@ -24,8 +24,8 @@ private final class CommandPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
-// Keep the arrow and the outline in the same click-through window. The tip
-// touches an outside corner so it never obscures the middle of a small key.
+// Anchor the glow to the native cursor's hot spot. Keep the tip just off
+// center so the arrow points inside a key without covering its digit.
 private struct TargetMarker: View {
     static let margin: CGFloat = 28
     let left: Bool
@@ -33,22 +33,25 @@ private struct TargetMarker: View {
 
     var body: some View {
         let cursor = NSCursor.arrow
-        let x = cursor.image.size.width / 2 - cursor.hotSpot.x
-        let y = cursor.image.size.height / 2 - cursor.hotSpot.y
-        RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(Color.black.opacity(0.55), lineWidth: 4)
-            .overlay(RoundedRectangle(cornerRadius: 7).inset(by: 1)
-                .stroke(Color.mint, lineWidth: 2))
-            .overlay {
-                GeometryReader { bounds in
-                    Image(nsImage: cursor.image)
-                        .scaleEffect(x: left ? -1 : 1, y: above ? -1 : 1)
-                        .position(x: left ? 4 - x : bounds.size.width - 4 + x,
-                                  y: above ? 4 - y : bounds.size.height - 4 + y)
-                }
+        let xDirection: CGFloat = left ? -1 : 1
+        let yDirection: CGFloat = above ? -1 : 1
+        GeometryReader { bounds in
+            let size = bounds.size
+            ZStack {
+                Circle()
+                    .fill(RadialGradient(colors: [.mint.opacity(0.46), .mint.opacity(0.18), .mint.opacity(0)],
+                                         center: .center, startRadius: 0, endRadius: 20))
+                    .frame(width: 40, height: 40)
+                Image(nsImage: cursor.image)
+                    .offset(x: cursor.image.size.width / 2 - cursor.hotSpot.x,
+                            y: cursor.image.size.height / 2 - cursor.hotSpot.y)
             }
-            .padding(Self.margin)
-            .accessibilityHidden(true)
+            .scaleEffect(x: xDirection, y: yDirection)
+            .position(x: size.width / 2 + xDirection * min(9, size.width * 0.4),
+                      y: size.height / 2 + yDirection * min(9, size.height * 0.4))
+        }
+        .padding(Self.margin)
+        .accessibilityHidden(true)
     }
 }
 
@@ -61,8 +64,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private weak var repliesMenuItem: NSMenuItem?
     let panel = CommandPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 48),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    let ring = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                       backing: .buffered, defer: false)
+    private let markerPanel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                      backing: .buffered, defer: false)
     private let marker = NSHostingView(rootView: TargetMarker(left: false, above: false))
     var item: NSStatusItem!
     var monitors = [Any]()
@@ -112,7 +115,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             onTestModel: { [weak self] in self?.testModel() }
         )
 
-        for overlay in [panel, ring] {
+        for overlay in [panel, markerPanel] {
             overlay.backgroundColor = .clear
             overlay.isOpaque = false
             overlay.hidesOnDeactivate = false
@@ -126,11 +129,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       resize: { [weak self] size in self?.resize(to: size) }))
         host.sizingOptions = []
         panel.contentView = host
-        ring.level = .statusBar
-        ring.ignoresMouseEvents = true
-        ring.hasShadow = false
+        markerPanel.level = .statusBar
+        markerPanel.ignoresMouseEvents = true
+        markerPanel.hasShadow = false
         marker.sizingOptions = []
-        ring.contentView = marker
+        markerPanel.contentView = marker
         session.mark = { [weak self] in self?.mark($0) }
         session.avoid = { [weak self] box in
             guard let primary = NSScreen.screens.first else { return }
@@ -293,7 +296,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.setFrame(frame, display: true)
         }
         panel.invalidateShadow()
-        moveAway(from: ring.isVisible ? ring.frame : nil)
+        moveAway(from: markerPanel.isVisible ? markerPanel.frame : nil)
     }
 
     private func moveAway(from target: CGRect?) {
@@ -338,36 +341,36 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func mark(_ box: CGRect?) {
         guard let box, let primary = NSScreen.screens.first else {
-            ring.orderOut(nil)
+            markerPanel.orderOut(nil)
             return
         }
-        let outline = CGRect(x: box.minX, y: primary.frame.maxY - box.maxY,
-                             width: box.width, height: box.height).insetBy(dx: -7, dy: -5)
-        let frame = outline.insetBy(dx: -TargetMarker.margin, dy: -TargetMarker.margin)
-        let center = CGPoint(x: outline.midX, y: outline.midY)
+        let target = CGRect(x: box.minX, y: primary.frame.maxY - box.maxY,
+                            width: box.width, height: box.height)
+        let frame = target.insetBy(dx: -TargetMarker.margin, dy: -TargetMarker.margin)
+        let center = CGPoint(x: target.midX, y: target.midY)
         let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? primary
         marker.rootView = TargetMarker(left: frame.maxX > screen.frame.maxX,
                                        above: frame.minY < screen.frame.minY)
-        let wasVisible = ring.isVisible
+        let wasVisible = markerPanel.isVisible
         if wasVisible && !reduceMotion {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.14
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                ring.animator().setFrame(frame, display: true)
+                markerPanel.animator().setFrame(frame, display: true)
             }
         } else {
-            ring.setFrame(frame, display: true)
+            markerPanel.setFrame(frame, display: true)
             if !wasVisible && !reduceMotion {
-                ring.alphaValue = 0
-                ring.orderFrontRegardless()
+                markerPanel.alphaValue = 0
+                markerPanel.orderFrontRegardless()
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.12
                     context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    ring.animator().alphaValue = 1
+                    markerPanel.animator().alphaValue = 1
                 }
             } else {
-                ring.alphaValue = 1
-                ring.orderFrontRegardless()
+                markerPanel.alphaValue = 1
+                markerPanel.orderFrontRegardless()
             }
         }
         moveAway(from: frame)

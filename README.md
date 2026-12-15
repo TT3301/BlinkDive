@@ -45,7 +45,7 @@ On Windows 10 (2004+) and Windows 11 x64, the [Windows preview](Windows/README.m
 Download the [Apple silicon preview](https://github.com/byte271/BlinkDive/releases/tag/v0.4.2), unzip it and move BlinkDive to Applications. This preview is ad hoc signed and has no Apple notarization. If macOS blocks it, [build locally](#build-from-source).
 
 1. Launch BlinkDive and bring a window with a **Settings** button to the front. The [Appearance example](Benchmarks/Appearance.html) works in a browser after you download the source.
-2. Choose **Show BlinkDive** from the bird icon in the menu bar. Type `Find Settings` and press <kbd>Return</kbd>. A ring marks the match for five seconds.
+2. Choose **Show BlinkDive** from the bird icon in the menu bar. Type `Find Settings` and press <kbd>Return</kbd>. The pointer marks the match for five seconds.
 3. Try `Click Settings`. Review the highlighted button and press **Confirm**, or edit the command to change the target.
 
 By default, BlinkDive asks before sending input. In **Settings…**, turn off **Confirm before running** to run direct commands on submission or final dictation. Model plans still need confirmation. Press **Esc** to stop.

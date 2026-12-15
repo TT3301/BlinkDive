@@ -38,7 +38,7 @@ To diagnose latency, quit BlinkDive and launch `dist/BlinkDive.app/Contents/MacO
 
 To correlate clicks with application switches, `BlinkDive,event,name,uptime` records system uptime in seconds immediately after posting `mouse_down` and `mouse_up`, and when BlinkDive receives a `foreground_lost` notification during a task. A pending release still runs after cancellation.
 
-For a typed target or sequence, `early_highlight` measures time from submission to requesting the first highlight from Accessibility. The ring can appear while OCR is running. The app checks the merged result before offering confirmation. An ambiguous result clears the ring. During dictation, a sequence can highlight its first target while the remaining steps are spoken.
+For a typed target or sequence, `early_highlight` measures time from submission to requesting the first highlight from Accessibility. The pointer can appear while OCR is running. The app checks the merged result before offering confirmation. An ambiguous result clears the pointer. During dictation, a sequence can highlight its first target while the remaining steps are spoken.
 
 For a successful sequence with final verification, `workflow_verified` measures time from confirmation through the last stable reading of the expected result. It includes revalidation and click dispatch.
 
