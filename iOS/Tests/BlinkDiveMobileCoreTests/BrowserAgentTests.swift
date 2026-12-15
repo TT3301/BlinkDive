@@ -78,6 +78,34 @@ final class BrowserAgentTests: XCTestCase {
                 }
             }
         }
+
+        // "Shipping address" contains "pin" as a substring and must NOT be falsely blocked,
+        // while a whole-word "Account PIN" input must be blocked.
+        let shippingField = WebElement(id: "e5", tag: "input", role: "textbox", label: "Shipping address", inputType: "text")
+        let pinField = WebElement(id: "e6", tag: "input", role: "textbox", label: "Account PIN", inputType: "text")
+        XCTAssertFalse(BrowserAgentPlanner.isSensitiveEditableControl(shippingField))
+        XCTAssertTrue(BrowserAgentPlanner.isSensitiveEditableControl(pinField))
+
+        // Submit inputs are buttons, not editable fields, and destructive captions still require extra approval.
+        let deleteSubmit = WebElement(id: "e7", tag: "input", role: "button", label: "Delete account", inputType: "submit")
+        XCTAssertFalse(BrowserAgentPlanner.isSensitiveEditableControl(deleteSubmit))
+        let deletePlan = try BrowserAgentPlanner.parseAndValidate(
+            rawResponse: #"{"summary":"Delete","steps":[{"type":"tap","id":"e7"}]}"#,
+            elements: [deleteSubmit]
+        )
+        XCTAssertTrue(deletePlan.requiresExtraApproval)
+    }
+
+    func testRejectsControlActionsAfterNavigationInSamePlan() {
+        let raw = """
+        {"summary":"Reload then tap","steps":[{"type":"navigate","url":"https://example.com"},{"type":"tap","id":"e2"}]}
+        """
+        XCTAssertThrowsError(try BrowserAgentPlanner.parseAndValidate(rawResponse: raw, elements: sampleElements)) { error in
+            guard case .targetChanged = error as? BrowserPlanError else {
+                XCTFail("Expected targetChanged, got \(error)")
+                return
+            }
+        }
     }
 
     func testFlagsSensitivePaymentActionForExtraApproval() throws {

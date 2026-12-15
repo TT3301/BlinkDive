@@ -174,22 +174,32 @@ public enum BrowserAgentPlanner {
         "erase", "deactivate", "password", "passcode", "sign out", "log out", "authorize"
     ]
 
-    private static let sensitiveInputKeywords: [String] = [
-        "password", "passwd", "passcode", "one-time", "otp", "totp", "2fa", "mfa",
-        "verification code", "security code", "auth code", "sms code", "pin",
-        "card number", "credit card", "debit card", "cardholder", "cvv", "cvc",
-        "csc", "expir", "routing", "iban", "bank account", "ssn", "social security"
+    private static let sensitiveInputSubstrings: [String] = [
+        "password", "passwd", "passcode", "one-time", "verification code",
+        "security code", "auth code", "sms code", "card number", "credit card",
+        "debit card", "cardholder", "expir", "routing", "bank account", "social security"
+    ]
+
+    private static let sensitiveInputWholeWords: Set<String> = [
+        "otp", "totp", "2fa", "mfa", "pin", "cvv", "cvc", "csc", "iban", "ssn"
+    ]
+
+    private static let buttonInputTypes: Set<String> = [
+        "submit", "button", "reset", "image"
     ]
 
     /// Returns true if an editable control collects passwords, OTPs, or payment/financial secrets
     /// and must therefore never be sent to a model or auto-filled.
     public static func isSensitiveEditableControl(_ element: WebElement) -> Bool {
         let tag = element.tag.lowercased()
+        let inputType = element.inputType?.lowercased() ?? ""
+        if tag == "input" && buttonInputTypes.contains(inputType) {
+            return false
+        }
         let isEditable = tag == "input" || tag == "textarea" || tag == "select" || element.role.lowercased() == "textbox"
         guard isEditable else { return false }
 
-        let inputType = element.inputType?.lowercased() ?? ""
-        if inputType == "password" { return true }
+        if inputType == "password" || inputType == "hidden" { return true }
 
         let auto = element.autocomplete?.lowercased() ?? ""
         if auto.contains("password") || auto.contains("one-time-code") || auto.hasPrefix("cc-") || auto.contains(" cc-") {
@@ -197,7 +207,11 @@ public enum BrowserAgentPlanner {
         }
 
         let label = element.label.lowercased()
-        return sensitiveInputKeywords.contains { label.contains($0) }
+        if sensitiveInputSubstrings.contains(where: { label.contains($0) }) {
+            return true
+        }
+        let words = label.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return words.contains(where: { sensitiveInputWholeWords.contains($0) })
     }
 
     /// Builds a single self-contained text prompt guaranteed to be <= 2000 UTF-16 code units,
@@ -275,6 +289,7 @@ public enum BrowserAgentPlanner {
         let elementsByID = Dictionary(uniqueKeysWithValues: elements.map { ($0.id, $0) })
         var validatedSteps: [BrowserAction] = []
         var riskReasons: [String] = []
+        var navigatedAwayFromReviewedDocument = false
 
         for step in rawSteps {
             guard let kind = (step["type"] as? String)?.lowercased() else {
@@ -287,7 +302,11 @@ public enum BrowserAgentPlanner {
                 }
                 let normalizedURL = try validateNavigationURL(rawURL)
                 validatedSteps.append(.navigate(url: normalizedURL))
+                navigatedAwayFromReviewedDocument = true
             case "tap":
+                if navigatedAwayFromReviewedDocument {
+                    throw BrowserPlanError.targetChanged("cannot tap unreviewed controls after navigation; plan on the new page instead")
+                }
                 guard let id = step["id"] as? String else {
                     throw BrowserPlanError.invalidJSON
                 }
@@ -307,6 +326,9 @@ public enum BrowserAgentPlanner {
                     riskReasons.append(risk)
                 }
             case "fill":
+                if navigatedAwayFromReviewedDocument {
+                    throw BrowserPlanError.targetChanged("cannot fill unreviewed controls after navigation; plan on the new page instead")
+                }
                 guard let id = step["id"] as? String,
                       let text = step["text"] as? String else {
                     throw BrowserPlanError.invalidJSON
@@ -335,6 +357,7 @@ public enum BrowserAgentPlanner {
                 validatedSteps.append(.scroll(direction: dir))
             case "back":
                 validatedSteps.append(.back)
+                navigatedAwayFromReviewedDocument = true
             case "extract":
                 validatedSteps.append(.extractText)
             default:
