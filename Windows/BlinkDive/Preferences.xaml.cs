@@ -126,8 +126,11 @@ public partial class Preferences : Window
         // Fluent control templates can change height after the first measure.
         Dispatcher.InvokeAsync(() =>
         {
-            foreach (UIElement section in Sections.Items) section.InvalidateMeasure();
-            Sections.InvalidateMeasure();
+            foreach (var page in new[] { GeneralPage, ModelsPage, ConnectionsPage })
+            {
+                foreach (UIElement section in page.Children) section.InvalidateMeasure();
+                page.InvalidateMeasure();
+            }
         }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 

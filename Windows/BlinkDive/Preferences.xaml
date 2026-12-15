@@ -7,7 +7,7 @@
         UseLayoutRounding="True" PreviewKeyDown="OnKey">
     <Window.Resources>
         <Style x:Key="Page" TargetType="StackPanel">
-            <Setter Property="Margin" Value="22,18,22,8"/>
+            <Setter Property="Margin" Value="0,16,0,8"/>
             <Setter Property="MaxWidth" Value="640"/>
         </Style>
         <Style x:Key="Group" TargetType="Border">
@@ -44,11 +44,11 @@
             <Image Source="Bird.png" RenderOptions.BitmapScalingMode="HighQuality" Width="32" Height="32" Margin="0,0,10,0"/>
             <TextBlock Text="BlinkDive" VerticalAlignment="Center" FontSize="22" FontWeight="SemiBold"/>
         </DockPanel>
-        <TabControl x:Name="Sections" Background="{DynamicResource Panel}" BorderThickness="0" Padding="0"
+        <TabControl x:Name="Sections" Background="{DynamicResource Panel}" BorderThickness="0" Padding="0" Margin="22,0"
                     AutomationProperties.Name="Settings categories">
-            <TabItem Header="General">
+            <TabItem Header="General" Padding="14,7">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Style="{StaticResource Page}">
+                    <StackPanel x:Name="GeneralPage" Style="{StaticResource Page}">
                         <Border Style="{StaticResource Group}">
                             <StackPanel>
                                 <TextBlock Text="Appearance" Style="{StaticResource Heading}"/>
@@ -86,9 +86,9 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem Header="Models">
+            <TabItem Header="Models" Padding="14,7">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Style="{StaticResource Page}">
+                    <StackPanel x:Name="ModelsPage" Style="{StaticResource Page}">
                         <Border Style="{StaticResource Group}">
                             <StackPanel>
                                 <TextBlock Text="Model provider" Style="{StaticResource Heading}"/>
@@ -126,9 +126,9 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem Header="Connections">
+            <TabItem Header="Connections" Padding="14,7">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Style="{StaticResource Page}">
+                    <StackPanel x:Name="ConnectionsPage" Style="{StaticResource Page}">
                         <Border Style="{StaticResource Group}">
                             <StackPanel>
                                 <TextBlock Text="Codex tools" Style="{StaticResource Heading}"/>
