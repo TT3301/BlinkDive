@@ -317,6 +317,9 @@ final class Session: ObservableObject {
             status = "Listening…"
             previewSpeech()
             if final { submit(); return }
+            // Transcript updates may stall while the user is still speaking.
+            // Only end the audio stream on explicit submission in hands-free mode.
+            guard AppPreferencesStore().confirmBeforeRunning else { return }
             let ticket = control.ticket
             silence = Task {
                 try? await Task.sleep(for: .milliseconds(1400))
