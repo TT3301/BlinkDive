@@ -59,7 +59,7 @@ internal partial class CodexReview : Window
             Review? review = null;
             timer.Tick += (_, _) =>
             {
-                if (review?.Expired == true || FrontWindow.Current() != window) work.Cancel();
+                if (FrontWindow.Current() != window || (IsVisible && review?.Expired == true)) work.Cancel();
             };
             timer.Start();
             Instruction.Text = "Checking the current window…";
@@ -76,7 +76,6 @@ internal partial class CodexReview : Window
             Confirm.Visibility = Visibility.Visible;
             await WaitForPressAsync(Confirm, work.Token);
             work.Token.ThrowIfCancellationRequested();
-            timer.Stop();
             Hide();
             return await review.RunAsync(_ => { }, work.Token);
         }

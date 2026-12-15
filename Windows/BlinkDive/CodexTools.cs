@@ -39,11 +39,22 @@ internal sealed class CodexTools
         app.Run();
     }
 
+    private void Write(object message)
+    {
+        try { output.WriteLine(JsonSerializer.Serialize(message)); }
+        catch (IOException)
+        {
+            // A tool completion may race Codex closing its end of the pipe.
+            pending?.Cancel();
+            Application.Current.Shutdown();
+        }
+    }
+
     private void Reply(JsonElement id, object result) =>
-        output.WriteLine(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result }));
+        Write(new { jsonrpc = "2.0", id, result });
 
     private void Error(JsonElement? id, int code, string message) =>
-        output.WriteLine(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, error = new { code, message } }));
+        Write(new { jsonrpc = "2.0", id, error = new { code, message } });
 
     private void Result(JsonElement id, string text, bool isError) =>
         Reply(id, new { content = new[] { new { type = "text", text } }, isError });
