@@ -6,6 +6,31 @@ final class ControlTests: XCTestCase {
     let save = Label("Save", CGRect(x: 50, y: 50, width: 60, height: 20))
     let close = Label("Close", CGRect(x: 200, y: 50, width: 60, height: 20))
 
+    func testPauseNeedsFreshQuietAudioAndResetsAfterSpeechOrAGap() {
+        var pause = SpeechPause()
+        XCTAssertFalse(pause.isQuiet(at: 1.4))
+        for tick in 0...20 { pause.sample(rms: 0.08, at: Double(tick) / 10) }
+        XCTAssertFalse(pause.isQuiet(at: 2))
+        for tick in 21...30 { pause.sample(rms: 0.0001, at: Double(tick) / 10) }
+        XCTAssertTrue(pause.isQuiet(at: 3))
+        XCTAssertFalse(pause.isQuiet(at: 3.5))
+        pause.sample(rms: 0, at: 3.6)
+        XCTAssertFalse(pause.isQuiet(at: 3.6))
+        for tick in 37...55 { pause.sample(rms: 0.004, at: Double(tick) / 10) }
+        XCTAssertTrue(pause.isQuiet(at: 5.5))
+        pause.sample(rms: 0.06, at: 5.6)
+        XCTAssertFalse(pause.isQuiet(at: 5.6))
+    }
+
+    func testUncertainFinalSpeechAndNumericAlternativesRequireReview() {
+        XCTAssertTrue(SpeechTurn.requiresReview("Click Save", confidences: [0.95, 0.2], alternatives: []))
+        XCTAssertTrue(SpeechTurn.requiresReview("Click Save", confidences: [], alternatives: []))
+        XCTAssertTrue(SpeechTurn.requiresReview("Click Project 12", confidences: [0.95],
+                                                alternatives: ["Click Project 1 2"]))
+        XCTAssertFalse(SpeechTurn.requiresReview("Click Project 12", confidences: [0.95],
+                                                 alternatives: ["click Project 12."]))
+    }
+
     func testSearchFocusAndButtonAreDifferentGoals() throws {
         let button = Label("Search", close.rect, actionRole: "AXButton")
         let field = Label("Search", save.rect, actionRole: "AXTextField", isFocused: false)

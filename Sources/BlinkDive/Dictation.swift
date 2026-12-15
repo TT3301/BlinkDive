@@ -1,4 +1,6 @@
+import Accelerate
 import AVFoundation
+import DiveCore
 import Speech
 
 @MainActor
@@ -9,6 +11,7 @@ final class Dictation {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var hasTap = false
     private var session = UUID()
+    private(set) var pause = SpeechPause()
 
     enum Failure: LocalizedError {
         case permission, offline, input
@@ -30,8 +33,9 @@ final class Dictation {
         request = nil
     }
 
-    func start(update: @escaping (String, Bool) -> Void, failure: @escaping (String) -> Void) async throws {
+    func start(update: @escaping (String, Bool, Bool) -> Void, failure: @escaping (String) -> Void) async throws {
         stop()
+        pause = SpeechPause()
         let id = session
         let allowed = await AVCaptureDevice.requestAccess(for: .audio)
         try Task.checkCancellation()
@@ -58,14 +62,29 @@ final class Dictation {
         recognizer = speechRecognizer
         request = stream
         do {
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 stream.append(buffer)
+                guard let samples = buffer.floatChannelData, buffer.frameLength > 0 else { return }
+                var level: Float = 0
+                for channel in 0..<Int(buffer.format.channelCount) {
+                    var rms: Float = 0
+                    vDSP_rmsqv(samples[channel], buffer.stride, &rms, vDSP_Length(buffer.frameLength))
+                    level = max(level, rms)
+                }
+                let time = ProcessInfo.processInfo.systemUptime
+                Task { @MainActor [level] in
+                    guard let self, self.session == id else { return }
+                    self.pause.sample(rms: level, at: time)
+                }
             }
             hasTap = true
             recognition = speechRecognizer.recognitionTask(with: stream) { [weak self] result, error in
                 let words = result?.bestTranscription.formattedString
                 let final = result?.isFinal ?? false
                 let failed = error != nil
+                let needsReview = final && SpeechTurn.requiresReview(words ?? "",
+                    confidences: result?.bestTranscription.segments.map(\.confidence) ?? [],
+                    alternatives: result?.transcriptions.dropFirst().map(\.formattedString) ?? [])
                 Task { @MainActor in
                     guard let self, self.session == id else { return }
                     if failed && !final {
@@ -73,7 +92,7 @@ final class Dictation {
                         failure("Dictation stopped. Try speaking again.")
                     } else if let words {
                         if final { self.stop() }
-                        update(words, final)
+                        update(words, final, needsReview)
                     } else if final {
                         self.stop()
                         failure("No speech detected. Try again.")

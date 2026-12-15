@@ -43,6 +43,29 @@ internal sealed class SpeechTurn
 
     public static bool RequiresReview(float confidence) => !(confidence >= 0.4f && confidence <= 1);
 
+    public static bool RequiresReview(float confidence, IEnumerable<float> wordScores,
+                                      string transcript, IEnumerable<string> alternatives)
+    {
+        if (RequiresReview(confidence) || wordScores.Any(RequiresReview)) return true;
+        static IEnumerable<string> Numbers(string text) =>
+            Regex.Matches(text, @"\d+").Select(match => match.Value);
+
+        var numbers = Numbers(transcript).ToArray();
+        return alternatives.Any(other => !numbers.SequenceEqual(Numbers(other)));
+    }
+
+    // Rejected speech can only supply an editable suggestion. Never revive
+    // an earlier hypothesis, a discarded goal or a question as an action.
+    public string? ReviewSuggestion(string? rejected, string lastPartial, IReadOnlyList<Target> labels)
+    {
+        if (string.IsNullOrWhiteSpace(rejected) || Target.Key(rejected) != Target.Key(lastPartial) ||
+            Correction.IsMatch(rejected)) return null;
+        var command = Receive(rejected);
+        if (command?.Kind is not (Operation.Click or Operation.Find) || command.Steps != null) return null;
+        var target = Target.Resolve(command.Text, labels);
+        return target != null && target.Role != "Edit" ? rejected : null;
+    }
+
     public static void Configure(SpeechRecognitionEngine recognizer, IEnumerable<string> labels)
     {
         recognizer.EndSilenceTimeout = TimeSpan.FromMilliseconds(600);
