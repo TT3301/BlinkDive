@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/byte271/BlinkDive/releases/tag/v0.4.2"><strong>Download for Mac</strong></a> ·
-  <a href="Windows/README.md">Windows preview</a> ·
-  <a href="#build-from-source">Build</a> ·
-  <a href="#commands">Commands</a> ·
+  <a href="https://github.com/byte271/BlinkDive/releases/tag/v0.4.2"><strong>Download&nbsp;for&nbsp;Mac</strong></a> &ensp;
+  <a href="Windows/README.md">Windows&nbsp;preview</a> &ensp;
+  <a href="#build-from-source">Build</a> &thinsp;
+  <a href="#commands">Commands</a> &thinsp;
   <a href="docs/Models.md">Models</a>
 </p>
 
