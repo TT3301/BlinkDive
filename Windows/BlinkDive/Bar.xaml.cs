@@ -71,7 +71,7 @@ public partial class Bar : Window
         {
             if (phone?.Expired == true) StopPhone();
             if (!settings.IsVisible && (running != null || review != null || listener != null) && target != null && !target.CurrentOrPanel(handle))
-                Cancel("Window changed. Preview again.");
+                ResetForTargetChange("Window changed. Preview again.");
             else if (review?.Expired == true) Cancel("Preview expired.");
         };
         Activated += (_, _) =>
@@ -187,9 +187,15 @@ public partial class Bar : Window
         else Present();
     }
 
+    private void ResetForTargetChange(string message = "")
+    {
+        // A preview belongs to one window. An unconfirmed offer can be previewed again.
+        Cancel(message, phoneReceipt?.Status == CommandStatus.Pending ? null : CommandStatus.Cancelled);
+    }
+
     private void Present()
     {
-        Cancel();
+        ResetForTargetChange();
         CloseSettings();
         if (Native.GetForegroundWindow() != handle) target = FrontWindow.Current();
         Show();

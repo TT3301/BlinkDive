@@ -275,7 +275,7 @@ public partial class Bar
         await Dispatcher.InvokeAsync(() =>
         {
             token.ThrowIfCancellationRequested();
-            if (running != null || review != null || listener != null || settings.IsVisible ||
+            if (phoneReceipt != null || running != null || review != null || listener != null || settings.IsVisible ||
                 (IsVisible && Input.Text.Length != 0)) return false;
             Present();
             Fill(command, requireReview: true);
