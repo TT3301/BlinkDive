@@ -73,12 +73,17 @@ public struct VoiceTurnEngine: Sendable {
         continuousListening = enabled
     }
 
-    public mutating func clearConversation() -> [Action] {
+    public mutating func clearConversation(keepingHistory: Bool = false) -> [Action] {
+        // An interrupted prompt is restored to the composer. Completed turns stay
+        // visible on API edits but must never be sent to a different endpoint.
+        if !keepingHistory {
+            messages.removeAll()
+        } else if phase == .thinking, messages.last?.role == .user {
+            messages.removeLast()
+        }
         let actions = stopAll()
         failedQuestion = nil
         previousExchange = nil
-        messages.removeAll()
-        liveTranscript = ""
         return actions
     }
 

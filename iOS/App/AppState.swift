@@ -147,7 +147,7 @@ final class AppState: ObservableObject {
     @Published var directConfig: DirectAPIConfig {
         didSet {
             guard oldValue != directConfig else { return }
-            if connectionMode == .directAPI { resetAssistant() }
+            if connectionMode == .directAPI { resetAssistant(keepingHistory: true) }
             if oldValue.endpoint != directConfig.endpoint {
                 directAPIKey = KeychainStore.loadAPIKey(for: try? directConfig.validatedURL())
             }
@@ -158,7 +158,7 @@ final class AppState: ObservableObject {
     @Published var directAPIKey: String {
         didSet {
             if oldValue != directAPIKey {
-                if connectionMode == .directAPI { resetAssistant() }
+                if connectionMode == .directAPI { resetAssistant(keepingHistory: true) }
                 let url = try? directConfig.validatedURL()
                 if KeychainStore.loadAPIKey(for: url) != directAPIKey {
                     KeychainStore.saveAPIKey(directAPIKey, for: url)
@@ -328,13 +328,14 @@ final class AppState: ObservableObject {
         desktopHistory.removeAll()
     }
 
-    private func resetAssistant() {
+    private func resetAssistant(keepingHistory: Bool = false) {
         dismissBrowserQuestion()
         preservePendingInput()
         if draft.isEmpty, let question = voiceEngine.failedQuestion { draft = question }
         releasePreparedSession()
-        stopAllVoiceAndActions()
-        clearChat()
+        cancelPendingBrowserPlan()
+        phoneAction = nil
+        runVoiceActions(voiceEngine.clearConversation(keepingHistory: keepingHistory))
     }
 
     // MARK: - Voice & Chat
