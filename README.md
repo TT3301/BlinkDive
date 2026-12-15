@@ -89,6 +89,14 @@ Use the full visible label for text recognized only by OCR, such as `Click Expor
 
 ### Run a sequence
 
+On Mac, to press buttons that are already visible, open Calculator, clear the display and submit one command.
+
+> Press in order: 1, 2, 3, 4, Add, 5, 6, 7, 8, Equals
+
+BlinkDive checks all 2–12 button names locally and shows the order for one confirmation. With **Confirm before running** off, a complete typed command runs immediately. The arrow follows each button. BlinkDive checks its name and position again before pressing it. Press **Esc** to stop. The example adds 1,234 and 5,678 to display 6,912.
+
+### Wait for new controls between clicks
+
 Open or reload the [Appearance example](Benchmarks/Appearance.html) in a browser and enter this command.
 
 > Click Settings then click Dark then verify Dark mode enabled

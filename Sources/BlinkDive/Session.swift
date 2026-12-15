@@ -22,10 +22,10 @@ final class Session: ObservableObject {
     var repliesEnabled = true {
         didSet { if !repliesEnabled { silenceReply() } }
     }
-    var avoid: (CGRect) -> Void = { _ in }
     var showPanel: (Bool) -> Void = { _ in }
 
     private var workflow: Workflow?
+    private var buttonSequence: ButtonSequence?
     private var follow: Follow?
     private var visualTarget: VisualTarget?
     private var streamBadge: DiveCore.Window?
@@ -210,6 +210,7 @@ final class Session: ObservableObject {
         reviewedEditor = nil
         proposal = nil
         workflow = nil
+        buttonSequence = nil
         follow = nil
         visualTarget = nil
         streamBadge = nil
@@ -529,7 +530,7 @@ final class Session: ObservableObject {
         guard control.stage(action, in: window, ticket: ticket, now: now,
                             localGoal: localGoal, modelGoal: modelGoal) else { return }
         if case .click(let label) = action { highlight(label, in: window) }
-        proposal = follow?.summary ?? workflow?.summary ?? action.description
+        proposal = buttonSequence?.summary ?? follow?.summary ?? workflow?.summary ?? action.description
         review = previewStart ?? Timings()
         busy = false
         var needsNumberCheck = false
@@ -584,6 +585,11 @@ final class Session: ObservableObject {
                         follow = try Follow(initial: label, seconds: seconds)
                         action = .click(label)
                     }
+                case .pressInOrder(let list):
+                    let controls = try await readControls(window)
+                    let sequence = try ButtonSequence(list, in: controls)
+                    buttonSequence = sequence
+                    action = .click(sequence.buttons[0])
                 case .sequence(let command):
                     let plan = try Workflow.parse(command)
                     let labels = try await readForPreview(window, ticket: ticket, submitted: submitted) {
@@ -721,7 +727,7 @@ final class Session: ObservableObject {
     private func send(_ action: Action, in window: DiveCore.Window) async throws {
         try Task.checkCancellation()
         if case .click(let label) = action {
-            avoid(label.rect.offsetBy(dx: window.bounds.minX, dy: window.bounds.minY))
+            highlight(label, in: window)
             let timing = Timings()
             try await Desktop.perform(action, in: window, streamBadge: streamBadge)
             timing.record("click_dispatch")
@@ -751,7 +757,6 @@ final class Session: ObservableObject {
         let validation = Timings()
         proposal = nil
         busy = true
-        setHighlight(nil)
         timeout?.cancel()
         timeout = nil
         let ticket = control.ticket
@@ -773,6 +778,8 @@ final class Session: ObservableObject {
                     }
                     labels = try await readControls(window)
                     startingStream = false
+                } else if buttonSequence != nil {
+                    labels = try await readControls(window)
                 } else if case .click = pending {
                     labels = try await read(window)
                 }
@@ -800,6 +807,25 @@ final class Session: ObservableObject {
                         }
                     )
                     outcome = "Sent \(sent) clicks."
+                } else if let buttonSequence {
+                    let count = buttonSequence.buttons.count
+                    try await buttonSequence.run(
+                        initial: labels,
+                        observe: {
+                            // Let the marker arrive before the final, fresh hit check.
+                            try await Task.sleep(for: .milliseconds(140))
+                            return try await self.readControls(window)
+                        },
+                        preview: { step, button in
+                            self.status = "Step \(step) of \(count) · \(button.text)"
+                            self.highlight(button, in: window)
+                        },
+                        click: { button in
+                            self.text = ""
+                            try await self.send(.click(button), in: window)
+                        }
+                    )
+                    outcome = "Pressed \(count) buttons."
                 } else if let workflow, case .click(let first) = action {
                     var sent = 0
                     outcome = try await workflow.run(

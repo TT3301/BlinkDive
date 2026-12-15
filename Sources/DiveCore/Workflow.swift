@@ -1,10 +1,12 @@
 import Foundation
 
 public enum WorkflowError: LocalizedError, Equatable {
+    case invalidButtons
     case invalid, ambiguous, missing, unchanged, expired, noPlanner, endpoint, unsupportedTarget, privateInput, server(Int)
 
     public var errorDescription: String? {
         switch self {
+        case .invalidButtons: return "List 2–12 visible button names separated by commas."
         case .invalid: return "Review the command. Use up to six distinct, short button labels."
         case .ambiguous: return "Several matches. Use a unique label."
         case .missing: return "No unique target. Try the full visible label."
