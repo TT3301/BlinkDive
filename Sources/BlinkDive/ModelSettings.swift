@@ -31,7 +31,7 @@ final class ModelSettings: NSObject, NSTextFieldDelegate {
         defaults.set(true, forKey: marker)
     }
 
-    private static func savedEndpoint(_ defaults: UserDefaults) -> String {
+    static func savedEndpoint(_ defaults: UserDefaults) -> String {
         if let url = defaults.string(forKey: "PlannerEndpoint") { return url }
         let port = defaults.integer(forKey: "PlannerPort")
         guard (1...65535).contains(port) else { return ModelAPI.chat.defaultEndpoint }

@@ -1,0 +1,84 @@
+import Foundation
+
+public enum AppearanceMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case system
+    case light
+    case dark
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+}
+
+public enum MenuBarIconStyle: String, CaseIterable, Codable, Sendable, Identifiable {
+    case bird
+    case monochrome
+    case scope
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .bird: return "Bird"
+        case .monochrome: return "Monochrome"
+        case .scope: return "Scope"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .bird: return "bird"
+        case .monochrome: return "bird.fill"
+        case .scope: return "scope"
+        }
+    }
+}
+
+public struct AppPreferencesStore {
+    public static let appearanceKey = "AppearanceMode"
+    public static let menuBarIconKey = "MenuBarIconStyle"
+    public static let muteRepliesKey = "MuteSpokenReplies"
+
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public var appearance: AppearanceMode {
+        get {
+            guard let raw = defaults.string(forKey: Self.appearanceKey),
+                  let mode = AppearanceMode(rawValue: raw) else {
+                return .system
+            }
+            return mode
+        }
+        nonmutating set {
+            defaults.set(newValue.rawValue, forKey: Self.appearanceKey)
+        }
+    }
+
+    public var menuBarIcon: MenuBarIconStyle {
+        get {
+            guard let raw = defaults.string(forKey: Self.menuBarIconKey),
+                  let style = MenuBarIconStyle(rawValue: raw) else {
+                return .bird
+            }
+            return style
+        }
+        nonmutating set {
+            defaults.set(newValue.rawValue, forKey: Self.menuBarIconKey)
+        }
+    }
+
+    public var repliesEnabled: Bool {
+        get { !defaults.bool(forKey: Self.muteRepliesKey) }
+        nonmutating set { defaults.set(!newValue, forKey: Self.muteRepliesKey) }
+    }
+}

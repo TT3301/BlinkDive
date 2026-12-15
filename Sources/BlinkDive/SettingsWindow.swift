@@ -1,0 +1,289 @@
+import AppKit
+import DiveCore
+import SwiftUI
+
+@MainActor
+final class AppPreferences: ObservableObject {
+    private let store: AppPreferencesStore
+
+    @Published var appearance: AppearanceMode {
+        didSet {
+            store.appearance = appearance
+            applyAppearance()
+        }
+    }
+
+    @Published var menuBarIcon: MenuBarIconStyle {
+        didSet {
+            store.menuBarIcon = menuBarIcon
+            onIconChanged?(menuBarIcon)
+        }
+    }
+
+    @Published var repliesEnabled: Bool {
+        didSet {
+            store.repliesEnabled = repliesEnabled
+            onRepliesChanged?(repliesEnabled)
+        }
+    }
+
+    var onIconChanged: ((MenuBarIconStyle) -> Void)?
+    var onRepliesChanged: ((Bool) -> Void)?
+
+    init(store: AppPreferencesStore = AppPreferencesStore()) {
+        self.store = store
+        self.appearance = store.appearance
+        self.menuBarIcon = store.menuBarIcon
+        self.repliesEnabled = store.repliesEnabled
+    }
+
+    func applyAppearance() {
+        switch appearance {
+        case .system:
+            NSApp.appearance = nil
+        case .light:
+            NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    static func statusBarImage(for style: MenuBarIconStyle) -> NSImage? {
+        let image: NSImage?
+        switch style {
+        case .bird:
+            image = NSImage(named: "BlinkDiveTemplate")
+                ?? NSImage(systemSymbolName: style.symbolName, accessibilityDescription: "BlinkDive")
+        case .monochrome, .scope:
+            image = NSImage(systemSymbolName: style.symbolName, accessibilityDescription: "BlinkDive")
+                ?? NSImage(named: "BlinkDiveTemplate")
+        }
+        image?.isTemplate = true
+        image?.size = NSSize(width: 18, height: 18)
+        return image
+    }
+}
+
+@MainActor
+final class SettingsWindowController: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private let preferences: AppPreferences
+    private let session: Session
+    private let onTestModel: () -> Void
+
+    init(preferences: AppPreferences, session: Session, onTestModel: @escaping () -> Void) {
+        self.preferences = preferences
+        self.session = session
+        self.onTestModel = onTestModel
+    }
+
+    func show() {
+        if let existing = window {
+            NSApp.activate(ignoringOtherApps: true)
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let rootView = SettingsView(
+            preferences: preferences,
+            session: session,
+            onTestModel: onTestModel
+        )
+        let hosting = NSHostingController(rootView: rootView)
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 580),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "BlinkDive Settings"
+        win.contentViewController = hosting
+        win.minSize = NSSize(width: 480, height: 460)
+        win.collectionBehavior = [.fullScreenPrimary]
+        win.isReleasedWhenClosed = false
+        win.tabbingMode = .disallowed
+        win.delegate = self
+        win.center()
+        window = win
+
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // Keep the window reusable while allowing standard Close / Minimize / Zoom / Full Screen.
+    }
+}
+
+@MainActor
+private struct SettingsView: View {
+    @ObservedObject var preferences: AppPreferences
+    @ObservedObject var session: Session
+    let onTestModel: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var selectedAPI: ModelAPI
+    @State private var endpoint: String
+    @State private var modelName: String
+    @State private var apiKey = ""
+    @State private var planUnmatched: Bool
+    @State private var requiresKey: Bool
+    @State private var feedbackMessage = ""
+    @State private var feedbackIsError = false
+
+    private let defaults = UserDefaults.standard
+
+    init(preferences: AppPreferences, session: Session, onTestModel: @escaping () -> Void) {
+        self.preferences = preferences
+        self.session = session
+        self.onTestModel = onTestModel
+        let defaults = UserDefaults.standard
+        ModelSettings.importPreviousSettings(into: defaults)
+        let savedAPI = ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? "") ?? .chat
+        _selectedAPI = State(initialValue: savedAPI)
+        _endpoint = State(initialValue: ModelSettings.savedEndpoint(defaults))
+        _modelName = State(initialValue: defaults.string(forKey: "PlannerModel") ?? "")
+        _planUnmatched = State(initialValue: defaults.bool(forKey: "PlanUnmatchedRequests"))
+        _requiresKey = State(initialValue: defaults.bool(forKey: "PlannerRequiresKey"))
+    }
+
+    var body: some View {
+        Form {
+            Section("Appearance & Menu Bar") {
+                Picker("Appearance", selection: $preferences.appearance) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Picker("Menu Bar Icon", selection: $preferences.menuBarIcon) {
+                    ForEach(MenuBarIconStyle.allCases) { style in
+                        Label(style.title, systemImage: style.symbolName).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Text("Icons adapt automatically to macOS light and dark menu bars.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Voice & Shortcuts") {
+                Toggle("Speak Replies", isOn: $preferences.repliesEnabled)
+
+                LabeledContent("Toggle Command Bar", value: "⌃⌥Space")
+                LabeledContent("Dictate / Finish Speaking", value: "⌘D")
+                LabeledContent("Confirm Proposal", value: "⌘Return")
+                LabeledContent("Open Settings", value: "⌘,")
+            }
+
+            Section("Model Planner") {
+                Picker("Protocol", selection: $selectedAPI) {
+                    ForEach(ModelAPI.allCases, id: \.self) { api in
+                        Text(api.title).tag(api)
+                    }
+                }
+                .onChange(of: selectedAPI) { _, newValue in
+                    endpoint = newValue.defaultEndpoint
+                    apiKey = ""
+                    planUnmatched = false
+                }
+
+                TextField("Endpoint", text: $endpoint)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: endpoint) { _, _ in
+                        apiKey = ""
+                        planUnmatched = false
+                    }
+
+                TextField("Model ID", text: $modelName)
+                    .textFieldStyle(.roundedBorder)
+
+                SecureField(
+                    requiresKey ? "Re-enter API key to apply changes" : "API Key (optional; kept in memory until quit)",
+                    text: $apiKey
+                )
+                .textFieldStyle(.roundedBorder)
+
+                Toggle("Plan unmatched requests without “Task”", isOn: $planUnmatched)
+
+                Text("The selected server receives your request and window labels only when local matching fails. Keys stay in memory until you quit.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    Button("Apply") { applyModelSettings() }
+                        .buttonStyle(.borderedProminent)
+                    Button("Test Model") {
+                        onTestModel()
+                    }
+                    .disabled(session.planner == nil)
+                    Spacer()
+                    Button("Disable Planner", role: .destructive) { disableModelSettings() }
+                }
+                .padding(.top, 4)
+
+                if !feedbackMessage.isEmpty {
+                    Text(feedbackMessage)
+                        .font(.footnote)
+                        .foregroundStyle(feedbackIsError ? Color.red : Color.secondary)
+                        .transition(reduceMotion ? .identity : .opacity)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding(.vertical, 4)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: feedbackMessage)
+    }
+
+    private func applyModelSettings() {
+        let name = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if defaults.bool(forKey: "PlannerRequiresKey"),
+           address == ModelSettings.savedEndpoint(defaults),
+           apiKey.isEmpty {
+            feedbackIsError = true
+            feedbackMessage = "Re-enter your API key to apply changes, or disable the planner first."
+            return
+        }
+        do {
+            let planner = try Planner(
+                model: name,
+                api: selectedAPI,
+                endpoint: address,
+                apiKey: apiKey,
+                onTiming: Timings.network
+            )
+            defaults.set(name, forKey: "PlannerModel")
+            defaults.set(selectedAPI.rawValue, forKey: "PlannerAPI")
+            defaults.set(address, forKey: "PlannerEndpoint")
+            defaults.set(!apiKey.isEmpty, forKey: "PlannerRequiresKey")
+            defaults.set(planUnmatched, forKey: "PlanUnmatchedRequests")
+            requiresKey = !apiKey.isEmpty
+            session.planner = planner
+            session.stop("Ready to use \(name).")
+            feedbackIsError = false
+            feedbackMessage = "Ready to use \(name)."
+        } catch {
+            feedbackIsError = true
+            feedbackMessage = error.localizedDescription
+        }
+    }
+
+    private func disableModelSettings() {
+        defaults.removeObject(forKey: "PlannerModel")
+        defaults.removeObject(forKey: "PlannerRequiresKey")
+        defaults.set(false, forKey: "PlanUnmatchedRequests")
+        apiKey = ""
+        modelName = ""
+        planUnmatched = false
+        requiresKey = false
+        session.planner = nil
+        session.stop("Model planner disabled.")
+        feedbackIsError = false
+        feedbackMessage = "Model planner disabled."
+    }
+}
