@@ -80,11 +80,15 @@ final class BrowserAgentTests: XCTestCase {
         }
 
         // "Shipping address" contains "pin" as a substring and must NOT be falsely blocked,
-        // while a whole-word "Account PIN" input must be blocked.
+        // while whole-word and compound OTP/PIN identifiers must be blocked.
         let shippingField = WebElement(id: "e5", tag: "input", role: "textbox", label: "Shipping address", inputType: "text")
         let pinField = WebElement(id: "e6", tag: "input", role: "textbox", label: "Account PIN", inputType: "text")
+        let compoundOTP = WebElement(id: "e8", tag: "input", role: "textbox", label: "otp_code", inputType: "text")
+        let camelOTP = WebElement(id: "e9", tag: "input", role: "textbox", label: "userOtp", inputType: "text")
         XCTAssertFalse(BrowserAgentPlanner.isSensitiveEditableControl(shippingField))
         XCTAssertTrue(BrowserAgentPlanner.isSensitiveEditableControl(pinField))
+        XCTAssertTrue(BrowserAgentPlanner.isSensitiveEditableControl(compoundOTP))
+        XCTAssertTrue(BrowserAgentPlanner.isSensitiveEditableControl(camelOTP))
 
         // Submit inputs are buttons, not editable fields, and destructive captions still require extra approval.
         let deleteSubmit = WebElement(id: "e7", tag: "input", role: "button", label: "Delete account", inputType: "submit")

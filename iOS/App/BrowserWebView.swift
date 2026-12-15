@@ -35,6 +35,12 @@ final class BrowserController: NSObject, ObservableObject {
     private static let sharedDOMHelpersJS = """
     const sensitivePattern = /(password|passwd|passcode|one[-_ ]?time|\\botp\\b|\\btotp\\b|\\b2fa\\b|\\bmfa\\b|verification[-_ ]?code|security[-_ ]?code|auth[-_ ]?code|sms[-_ ]?code|\\bpin\\b|card[-_ ]?number|credit[-_ ]?card|debit[-_ ]?card|cardholder|\\bcvv\\b|\\bcvc\\b|\\bcsc\\b|expir|routing|\\biban\\b|bank[-_ ]?account|\\bssn\\b|social[-_ ]?security)/i;
 
+    function normalizeIdentifierMeta(text) {
+      return text
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/[_-]+/g, ' ');
+    }
+
     function isButtonInput(el) {
       if (el.tagName.toLowerCase() !== 'input') return false;
       const t = (el.getAttribute('type') || 'text').toLowerCase();
@@ -46,6 +52,10 @@ final class BrowserController: NSObject, ObservableObject {
       if (tag === 'input') return !isButtonInput(el);
       const role = (el.getAttribute('role') || '').toLowerCase();
       return tag === 'textarea' || tag === 'select' || role === 'textbox' || el.isContentEditable;
+    }
+
+    function canNativelyFill(el) {
+      return Boolean(el.isContentEditable || ('value' in el));
     }
 
     function computeSafeLabel(el) {
@@ -76,14 +86,14 @@ final class BrowserController: NSObject, ObservableObject {
       if (inputType === 'password' || inputType === 'hidden') return true;
       const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
       if (auto.includes('password') || auto.includes('one-time-code') || /(^|\\s)cc-/.test(auto)) return true;
-      const meta = [
+      const meta = normalizeIdentifierMeta([
         label,
         el.getAttribute('name') || '',
         el.id || '',
         el.getAttribute('placeholder') || '',
         el.getAttribute('aria-label') || '',
         el.getAttribute('title') || ''
-      ].join(' ');
+      ].join(' '));
       return sensitivePattern.test(meta);
     }
     """
@@ -203,6 +213,7 @@ final class BrowserController: NSObject, ObservableObject {
 
           const safeLabel = computeSafeLabel(el);
           if (isSensitiveEditable(el, safeLabel)) continue;
+          if (isEditableControl(el) && !canNativelyFill(el)) continue;
 
           const id = 'e' + index++;
           nodeMap.set(id, el);

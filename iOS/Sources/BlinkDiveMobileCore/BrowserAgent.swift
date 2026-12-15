@@ -206,12 +206,27 @@ public enum BrowserAgentPlanner {
             return true
         }
 
-        let label = element.label.lowercased()
-        if sensitiveInputSubstrings.contains(where: { label.contains($0) }) {
+        let normalizedLabel = splitCamelAndSeparators(element.label).lowercased()
+        if sensitiveInputSubstrings.contains(where: { normalizedLabel.contains($0) }) {
             return true
         }
-        let words = label.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let words = normalizedLabel.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         return words.contains(where: { sensitiveInputWholeWords.contains($0) })
+    }
+
+    private static func splitCamelAndSeparators(_ text: String) -> String {
+        var out = ""
+        out.reserveCapacity(text.count + 8)
+        var previous: Character?
+        for ch in text {
+            if let prev = previous,
+               (prev.isLowercase || prev.isNumber) && ch.isUppercase {
+                out.append(" ")
+            }
+            out.append(ch == "_" || ch == "-" ? " " : ch)
+            previous = ch
+        }
+        return out
     }
 
     /// Builds a single self-contained text prompt guaranteed to be <= 2000 UTF-16 code units,
