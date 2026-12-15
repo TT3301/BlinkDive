@@ -61,6 +61,11 @@ public struct SpeechTurn {
         }
         if case .ask(let question, _) = intent {
             guard !question.isEmpty else { return .waiting }
+            // In a question, “actually” can be part of the question itself.
+            // Only strip a discarded action when the turn switched to Ask.
+            if text.range(of: #"(?i)^(?:ask|follow[ -]up)"#, options: .regularExpression) != nil {
+                return .command(transcript)
+            }
             if let revised = Intent.correctedTarget(text),
                case .ask(let revisedQuestion, _) = Intent.parse(revised),
                !revisedQuestion.isEmpty {

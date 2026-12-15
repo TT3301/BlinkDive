@@ -218,6 +218,14 @@ final class ControlTests: XCTestCase {
         )
     }
 
+    func testQuestionPreservesWordsThatSoundLikeCorrections() {
+        for question in ["Ask why is this actually necessary?", "Follow up: what do I mean by this?"] {
+            var turn = SpeechTurn()
+            XCTAssertEqual(turn.receive(question), .command(question))
+            XCTAssertEqual(turn.receive("Click Save"), .waiting)
+        }
+    }
+
     func testEquivalentCommandIgnoresPunctuationAndCaseButKeepsTypeLiteral() {
         XCTAssertTrue(SpeechTurn.isEquivalentCommand("click save", "Click Save."))
         XCTAssertTrue(SpeechTurn.isEquivalentCommand("Ask what time", "ask what time?"))
