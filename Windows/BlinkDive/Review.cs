@@ -41,7 +41,13 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
 
     internal static Command? LocalPlan(string goal, List<Target> labels)
     {
-        var direct = Command.Parse(goal);
+        Command direct;
+        try { direct = Command.Parse(goal); }
+        catch (InvalidOperationException)
+        {
+            // A free-form Task need not conform to the direct command grammar.
+            return null;
+        }
         if (direct.Kind != Operation.Click || direct.Steps != null) return null;
         var target = Target.Resolve(direct.Text, labels);
         if (target == null || !Actionable(target) ||

@@ -13,6 +13,7 @@ public class ModelTests
         Assert.Equal("Settings", Review.LocalPlan("Open settings", [button])?.Text);
         Assert.Null(Review.LocalPlan("Open Settings", [button with { Role = "Edit" }]));
         Assert.Null(Review.LocalPlan("Click Set", [button]));
+        Assert.Null(Review.LocalPlan("Click Settings then enable dark mode", [button]));
         Assert.Null(Review.LocalPlan("Click Settings then click Print", [button]));
         Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Click Settings", [button, button]));
     }
