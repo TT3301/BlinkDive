@@ -5,7 +5,7 @@ namespace BlinkDive;
 
 internal sealed record Exchange(string Question, string Answer);
 
-internal sealed class Codex(string executable) : ModelClient
+internal sealed class Codex(string executable) : TextModel
 {
     public override string Name => "Codex";
     public string Model { get; set; } = "Codex default";

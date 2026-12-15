@@ -6,9 +6,9 @@ using System.Text.RegularExpressions;
 
 namespace BlinkDive;
 
-internal sealed class ChatModel : ModelClient
+internal sealed class ChatModel : TextModel
 {
-    private static readonly HttpClient Client = new(new HttpClientHandler
+    internal static readonly HttpClient Client = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,
         UseCookies = false
@@ -20,7 +20,7 @@ internal sealed class ChatModel : ModelClient
 
     private readonly Uri endpoint;
     private readonly string model;
-    public bool SingleButton { get; }
+    public override bool SingleButton { get; }
     public override string Name => model;
 
     public ChatModel(string url, string model, bool singleButton)
