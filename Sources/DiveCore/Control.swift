@@ -71,13 +71,20 @@ public struct Control {
     }
 
     /// One shot even when validation fails. A late callback must never consume a newer proposal.
-    public mutating func take(ticket: Int, in current: Window, labels: [Label], now: TimeInterval) -> Action? {
+    public mutating func take(ticket: Int, in current: Window, labels: [Label], now: TimeInterval,
+                              buttonSequence: ButtonSequence? = nil) -> Action? {
         guard self.ticket == ticket, let action = pending else { return nil }
         defer { interrupt() }
         guard current == window, now <= deadline else { return nil }
         if case .click(let old) = action {
-            let match = localGoal.map { LocalGoal.resolve($0, in: labels) }
-                ?? LabelIndex(labels).match(old.text, allowSubstring: false)
+            let match: LabelIndex.Match
+            if let buttonSequence {
+                guard buttonSequence.buttons.first == old, localGoal == nil, modelGoal == nil else { return nil }
+                match = ButtonSequence.match(old.text, in: labels)
+            } else {
+                match = localGoal.map { LocalGoal.resolve($0, in: labels) }
+                    ?? LabelIndex(labels).match(old.text, allowSubstring: false)
+            }
             guard case .found(let fresh) = match, normalize(old.text) == normalize(fresh.text),
                   old.sameLocation(as: fresh), old.isChecked == fresh.isChecked,
                   !fresh.hasCompetingControl(in: labels)

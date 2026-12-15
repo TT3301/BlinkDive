@@ -24,6 +24,26 @@ final class ButtonSequenceTests: XCTestCase {
         XCTAssertEqual(events, names.flatMap { [$0, "check", $0] })
     }
 
+    @MainActor
+    func testPunctuationSurvivesPreviewConfirmationAndDispatch() async throws {
+        let decimal = button(".", 0)
+        let save = button("Save", 40)
+        let controls = [decimal, save, button("Save...", 80)]
+        let window = Window(pid: 1, id: 2, bounds: CGRect(x: 0, y: 0, width: 120, height: 40))
+        for command in ["., Save", "Save, ."] {
+            let sequence = try ButtonSequence(command, in: controls)
+            var control = Control()
+            let action = Action.click(sequence.buttons[0])
+            XCTAssertTrue(control.stage(action, in: window, ticket: 0, now: 0))
+            XCTAssertEqual(control.take(ticket: 0, in: window, labels: controls, now: 1,
+                                        buttonSequence: sequence), action)
+            var sent = [Label]()
+            try await sequence.run(initial: controls, observe: { controls },
+                                   preview: { _, _ in }, click: { sent.append($0) })
+            XCTAssertEqual(sent, command.hasPrefix(".") ? [decimal, save] : [save, decimal])
+        }
+    }
+
     func testRejectsIncompleteAmbiguousOrNonButtonPlans() throws {
         let a = button("A", 0)
         let b = button("B", 40)

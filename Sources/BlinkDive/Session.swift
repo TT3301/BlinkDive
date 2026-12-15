@@ -787,7 +787,8 @@ final class Session: ObservableObject {
                 }
                 guard ticket == control.ticket, !Task.isCancelled else { return }
                 let current = try Desktop.current(streamBadge: streamBadge)
-                guard let action = control.take(ticket: ticket, in: current, labels: labels, now: now)
+                guard let action = control.take(ticket: ticket, in: current, labels: labels, now: now,
+                                                buttonSequence: buttonSequence)
                 else { finish("Preview changed or expired. Try again."); return }
                 // `control.take` advances `control.ticket` on consumption; track the
                 // post-take ticket so a later `stop()` still blocks stale completions.
