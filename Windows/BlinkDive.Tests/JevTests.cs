@@ -55,6 +55,16 @@ public class JevTests
         Assert.Equal(1, server.Calls);
     }
 
+    [Fact]
+    public async Task AControlCalledNoneIsDistinctFromAbstention()
+    {
+        var server = new Server(Reply);
+        using var client = new HttpClient(server);
+        using var model = new JevModel(server.Key, client);
+        var plan = await model.PlanAsync("Clear the selection", ["NONE", "ALL"], default);
+        Assert.Equal("NONE", Assert.Single(plan.Steps!));
+    }
+
     [Theory]
     [InlineData("choice", "score")]
     [InlineData("0.8", "-1")]

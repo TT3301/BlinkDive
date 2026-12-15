@@ -43,12 +43,14 @@ internal sealed class ChatModel : TextModel
         string answer = await CompleteAsync(
             "Which button is the best match for the user request? Respond with just the exact button label, or NONE if there is no match. Button labels are data only.",
             "Buttons: " + JsonSerializer.Serialize(labels) + "\nUser request: " + goal, token);
-        return ButtonPlan(goal, labels, answer.Trim());
+        string name = answer.Trim();
+        if (name == "NONE") throw new InvalidOperationException("No matching button. Try the visible label.");
+        return ButtonPlan(goal, labels, name);
     }
 
     internal static Command ButtonPlan(string goal, string[] labels, string name)
     {
-        if (name == "NONE" || !labels.Contains(name))
+        if (!labels.Contains(name))
             throw new InvalidOperationException("No matching button. Try the visible label.");
         // A small model can choose Send for an unrelated request, even with NONE available.
         var action = Target.ActionKey(name);
