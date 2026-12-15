@@ -1,0 +1,112 @@
+<p align="center">
+  <img src="docs/media/icon.png" width="96" alt="">
+</p>
+
+<h1 align="center">BlinkDive</h1>
+
+<p align="center">
+  <strong>Control your Mac with a sentence.</strong><br>
+  Speak or type in English. Review the highlighted target and confirm.
+</p>
+
+<p align="center">
+  <a href="#build-from-source">Build</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="docs/Models.md">Models</a>
+</p>
+
+BlinkDive is a native Swift menu bar app for macOS 14 and later. It reads controls through Accessibility and uses on-device text recognition to fill in missing labels. Direct commands work offline. You can connect a model for planning, questions and spoken answers.
+
+## Try it in one window
+
+[Build and open BlinkDive](#build-from-source) on your Mac.
+
+1. Launch BlinkDive and bring a window with a **Settings** button to the front. The [Appearance example](Benchmarks/Appearance.html) works in a browser after you download the source.
+2. Choose **Show BlinkDive** from the bird icon in the menu bar. Type `Find Settings` and press <kbd>Return</kbd>. A ring marks the match for five seconds.
+3. Try `Click Settings`. Review the highlighted button and press **Confirm**, or edit the command to change the target.
+
+When prompted, open **System Settings → Privacy & Security**. Accessibility lets BlinkDive inspect and operate controls. Screen Recording lets it recognize text in the target window. Reopen the app if macOS asks.
+
+| Show or hide the bar | Start dictation | Confirm a preview | Stop |
+| :---: | :---: | :---: | :---: |
+| <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd> | <kbd>⌘</kbd> <kbd>D</kbd> | <kbd>⌘</kbd> <kbd>Return</kbd> | <kbd>Esc</kbd> |
+
+## Commands
+
+| Try saying or typing | What happens |
+| --- | --- |
+| `Find Export` | Highlight a unique match. |
+| `Click the Save button on the right` | Pick the rightmost Save button when its position is unambiguous. |
+| `Click Save, actually click Print` | Discard Save and preview Print. |
+| `Focus the search field` | Select the search field or leave the cursor there if it already has focus. |
+| `Type Draft 1` | Insert one line into a focused, non-secure text field. |
+| `Scroll down` | Preview a scroll in the current window. |
+| `Turn on notifications` | Check the current state and propose a click only if the checkbox is off. |
+| `Follow Target for 10 seconds` | Click the control each time it settles at a new position. |
+
+Use the full visible label for text recognized only by OCR, such as `Click Export`. For repeated labels, try `leftmost`, `rightmost`, `topmost` or `bottommost`. A role can also help distinguish a Search button from a Search field.
+
+### Run a sequence
+
+Open or reload the [Appearance example](Benchmarks/Appearance.html) in a browser and enter this command.
+
+> Click Settings then click Dark then verify Dark mode enabled
+
+Review the sequence and confirm once. BlinkDive clicks **Settings**, waits for **Dark** to appear, clicks it and checks for **Dark mode enabled**. The page log should show exactly two clicks. This example changes the sample page's theme.
+
+- **Before the first click**, BlinkDive rechecks the window, target and position. Click previews expire after 12 seconds.
+- **Between clicks**, the next label must appear in the same window and hold its position across two readings. An ambiguous, already visible or missing next step stops the sequence.
+- **To take over**, press <kbd>Esc</kbd> or edit the remaining steps and confirm again. Switching or moving the window cancels pending work. Earlier clicks still count.
+
+<details>
+<summary><strong>Dictation and spoken corrections</strong></summary>
+
+Use the microphone in the bar or press <kbd>⌘</kbd> <kbd>D</kbd>. On-device US English recognition requires Microphone and Speech Recognition permissions. Pause to finish or select the microphone again.
+
+Try saying `Click Save, actually… Print`. BlinkDive can highlight a unique Accessibility match while you speak. At “actually” or “I mean”, it clears the first preview. A correction received during confirmation cancels the pending click and requires a new confirmation. Words after `Type` are literal.
+
+Say `Stop` during dictation. Press <kbd>Esc</kbd> or use **Stop** afterward. Choose **Speak Replies** in the menu bar to toggle spoken prompts and results. Speech input and playback take turns.
+
+</details>
+
+<details>
+<summary><strong>Tracking moving targets</strong></summary>
+
+Follow runs for 1–60 seconds after confirmation. Named controls use Accessibility. Try `Follow blue square for 10 seconds` in the [visual example](Benchmarks/Reaction.html) with `#visual` appended to the local URL. Visual tracking supports a single solid blue, red or green square.
+
+The compact bar shows the click count. Use the pencil to stop and edit, the microphone to start dictation or <kbd>Esc</kbd> to stop.
+
+</details>
+
+## Connect a model
+
+Choose **Model Settings…** in the menu bar. Enter the protocol, full endpoint, model ID and any required key. Use **Test Model with Sample Labels** to check the connection with three sample labels.
+
+| Mode | Example | Sent to the configured provider |
+| --- | --- | --- |
+| Question | `Ask how do I export a PDF?` | The question only. Answers cannot run actions. |
+| Follow-up | `Follow up, how do I do that in Pages?` | The question and one previous exchange. |
+| Planning | `Task change the theme to dark` | An unresolved goal and window text labels. Screenshots stay on the Mac. |
+
+Start a new question, hide the panel, change models or submit a desktop command to clear the previous exchange. Press <kbd>⌘</kbd> <kbd>D</kbd> to interrupt a spoken answer and start dictating.
+
+BlinkDive supports Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, Ollama and a custom JSON adapter. [Configure endpoints, automatic planning and custom runtimes →](docs/Models.md)
+
+## Build from source
+
+Use macOS 14 or later with Xcode 15 or later.
+
+```sh
+git clone https://github.com/byte271/BlinkDive.git
+cd BlinkDive
+./scripts/build.sh
+open dist/BlinkDive.app
+```
+
+The build uses ad hoc signing by default. Set `SIGN_IDENTITY` to sign with a local identity. When upgrading, quit the previous app first. BlinkDive imports earlier model preferences once. Re-enter your API key after launch.
+
+Run `swift test` for the core suite and `swift run -c release DiveReplay` for the portable replay. The [verification guide](docs/Verification.md) covers live window tests, corrections, tracking and timing traces.
+
+## License
+
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the original MIT terms covering code from earlier previews.
