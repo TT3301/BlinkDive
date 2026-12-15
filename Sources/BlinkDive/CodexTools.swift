@@ -2,11 +2,13 @@ import AppKit
 import DiveCore
 import SwiftUI
 
-/// A private stdio server for one Codex client. No menu item or global
+/// A private stdio server for one MCP client. No menu item or global
 /// shortcut is installed in this process.
 @MainActor
 final class CodexTools {
     private typealias Object = [String: Any]
+    private let guideURI = "blinkdive://commands"
+    private let guide = "Use desktop_action with one command. Click Settings, Scroll down, Scroll up or Type hello. For a sequence, use Click Settings then click Dark then verify Dark mode enabled. Use exact labels in one window. Never send secrets. Review locally and check the window before retrying."
     private var review: CodexReview?
     private var pendingID: AnyHashable?
 
@@ -81,9 +83,20 @@ final class CodexTools {
             let version = params["protocolVersion"] as? String ?? ""
             let supported = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
             reply(id, ["protocolVersion": supported.contains(version) ? version : "2025-11-25",
-                       "capabilities": ["tools": Object()],
+                       "capabilities": ["tools": Object(), "resources": Object()],
                        "serverInfo": ["name": "blinkdive", "version": "1.0.0"]])
         case "ping": reply(id, [:])
+        case "resources/list":
+            reply(id, ["resources": [["uri": guideURI, "name": "BlinkDive commands", "mimeType": "text/plain"]]])
+        case "resources/templates/list":
+            reply(id, ["resourceTemplates": [Object]()])
+        case "resources/read":
+            guard let uri = params["uri"] as? String else {
+                error(id, -32602, "Expected a resource URI")
+                return
+            }
+            guard uri == guideURI else { error(id, -32002, "Resource not found"); return }
+            reply(id, ["contents": [["uri": uri, "mimeType": "text/plain", "text": guide]]])
         case "tools/list":
             let schema: Object = [
                 "type": "object", "additionalProperties": false, "required": ["command"],

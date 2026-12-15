@@ -124,6 +124,23 @@ Codex can request clicks, click sequences, scrolling and short text entry throug
 
 Run **Add to Codex** again after moving the app. To remove the tool, run `codex mcp remove blinkdive`. **Disconnect** ends the model connection independently.
 
+### Other MCP clients
+
+For Claude Desktop or Cursor, add this entry to the client’s `mcpServers` configuration. Use the absolute path to your installed copy. On Windows replace the command with a path such as `C:/Apps/BlinkDive/BlinkDive.exe`. In VS Code use the top-level key `servers` and set `"type": "stdio"` on the BlinkDive entry.
+
+```json
+{
+  "mcpServers": {
+    "blinkdive": {
+      "command": "/Applications/BlinkDive.app/Contents/MacOS/BlinkDive",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Restart the client and check for `desktop_action`. Clients with resource support can read `blinkdive://commands` for examples without opening a window or reading your screen. Allow up to 50 seconds for local review and execution.
+
 ## Connect a model
 
 Choose **Settings…** from the menu bar icon or press **⌘,** in the command bar. Enter the protocol, full endpoint, model ID and any required key. Use **Test Model with Sample Labels** to check the connection with three sample labels.

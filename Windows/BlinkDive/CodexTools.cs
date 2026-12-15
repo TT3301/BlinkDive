@@ -3,9 +3,11 @@ using System.Text.Json;
 
 namespace BlinkDive;
 
-// Codex starts a private stdio process. Only tool calls create a window.
+// Each MCP client starts a private stdio process. Only tool calls create a window.
 internal sealed class CodexTools
 {
+    private const string GuideUri = "blinkdive://commands";
+    private const string Guide = "Use desktop_action with one command. Click Settings, Scroll down, Scroll up or Type hello. For a sequence, use Click Settings then click Dark then verify Dark mode enabled. Use exact labels in one window. Never send secrets. Review locally and check the window before retrying.";
     private readonly StreamWriter output = new(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
     private CancellationTokenSource? pending;
     private JsonElement pendingId;
@@ -102,11 +104,22 @@ internal sealed class CodexTools
                 Reply(id, new
                 {
                     protocolVersion = version is "2024-11-05" or "2025-03-26" or "2025-06-18" ? version : "2025-11-25",
-                    capabilities = new { tools = new { } },
+                    capabilities = new { tools = new { }, resources = new { } },
                     serverInfo = new { name = "blinkdive", version = "1.0.0" }
                 });
                 break;
             case "ping": Reply(id, new { }); break;
+            case "resources/list":
+                Reply(id, new { resources = new[] { new { uri = GuideUri, name = "BlinkDive commands", mimeType = "text/plain" } } });
+                break;
+            case "resources/templates/list":
+                Reply(id, new { resourceTemplates = Array.Empty<object>() });
+                break;
+            case "resources/read":
+                if (Text(Field(parameters, "uri")) is not string uri) Error(id, -32602, "Expected a resource URI");
+                else if (uri != GuideUri) Error(id, -32002, "Resource not found");
+                else Reply(id, new { contents = new[] { new { uri, mimeType = "text/plain", text = Guide } } });
+                break;
             case "tools/list":
                 Reply(id, new { tools = new[] { new
                 {

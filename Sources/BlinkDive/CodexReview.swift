@@ -15,7 +15,7 @@ final class CodexReview {
 
     func present(_ command: String, result: @escaping (String, Bool) -> Void) {
         self.result = result
-        panel.title = "BlinkDive · Codex"
+        panel.title = "BlinkDive · MCP"
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -71,7 +71,7 @@ final class CodexReview {
         do {
             let window = try Desktop.current()
             let name = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "Desktop"
-            panel.title = "BlinkDive · Codex · " + name
+            panel.title = "BlinkDive · MCP · " + name
             session.previewFromCodex(command, window: window) { [weak self] message, failed in
                 self?.finish(message, failed: failed)
             }

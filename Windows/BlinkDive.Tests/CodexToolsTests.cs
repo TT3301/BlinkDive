@@ -49,6 +49,13 @@ public class CodexToolsTests
             var tool = Assert.Single(list.GetProperty("result").GetProperty("tools").EnumerateArray());
             Assert.Equal("desktop_action", tool.GetProperty("name").GetString());
             Assert.False(tool.GetProperty("inputSchema").GetProperty("additionalProperties").GetBoolean());
+            var catalog = await Request("""{"jsonrpc":"2.0","id":9,"method":"resources/list"}""");
+            var resource = Assert.Single(catalog.GetProperty("result").GetProperty("resources").EnumerateArray());
+            Assert.Equal("blinkdive://commands", resource.GetProperty("uri").GetString());
+            var guide = await Request("""{"jsonrpc":"2.0","id":10,"method":"resources/read","params":{"uri":"blinkdive://commands"}}""");
+            Assert.Contains("desktop_action", guide.GetProperty("result").GetProperty("contents")[0].GetProperty("text").GetString());
+            var unknown = await Request("""{"jsonrpc":"2.0","id":11,"method":"resources/read","params":{"uri":"blinkdive://screen"}}""");
+            Assert.Equal(-32002, unknown.GetProperty("error").GetProperty("code").GetInt32());
 
             var invalid = await Request("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"desktop_action","arguments":{"command":"Click Save","confirm":true}}}""");
             Assert.Equal(-32602, invalid.GetProperty("error").GetProperty("code").GetInt32());

@@ -83,7 +83,7 @@ internal partial class CodexReview : Window
             work.Token.ThrowIfCancellationRequested();
             window.RequireFront();
             using var app = Process.GetProcessById((int)window.Pid);
-            Instruction.Text = $"Codex request for {app.ProcessName}";
+            Instruction.Text = $"MCP request for {app.ProcessName}";
             if (review.Initial != null && review.Initial.Name != command.Text)
                 Instruction.Text += $" · {review.Initial.Name}";
             Confirm.Visibility = Visibility.Visible;
