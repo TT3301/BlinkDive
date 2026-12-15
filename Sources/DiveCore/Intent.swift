@@ -42,6 +42,11 @@ public enum Intent: Equatable {
             return .ask(String(text[prefix.upperBound...]), followUp: text.lowercased().hasPrefix("follow"))
         }
         if text.range(of: #"(?i)\s+then\s+"#, options: .regularExpression) != nil {
+            if let replacement = correctedTarget(text),
+               replacement.range(of: #"(?i)^(?:ask|follow[ -]up)(?:[,:]\s*|\s+|$)"#,
+                                 options: .regularExpression) != nil {
+                return parse(replacement)
+            }
             return .sequence(text)
         }
         if let replacement = correctedTarget(text), !replacement.isEmpty {
@@ -67,7 +72,10 @@ public enum Intent: Equatable {
         var activePrefix: String?
         for marker in changes {
             let segment = requestText(String(text[start..<marker.lowerBound].trimmingCharacters(in: separators)))
-            if let (prefix, _) = prefixes.first(where: { segment.lowercased().hasPrefix($0.0) }) {
+            if segment.range(of: #"(?i)^(?:ask|follow[ -]up)(?:[,:]\s*|\s+|$)"#,
+                             options: .regularExpression) != nil {
+                activePrefix = segment.lowercased().hasPrefix("follow") ? "follow up " : "ask "
+            } else if let (prefix, _) = prefixes.first(where: { segment.lowercased().hasPrefix($0.0) }) {
                 activePrefix = prefix
             }
             start = marker.upperBound

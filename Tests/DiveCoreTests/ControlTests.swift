@@ -206,7 +206,16 @@ final class ControlTests: XCTestCase {
             .command("ask what time is it")
         )
         XCTAssertTrue(askTurn.asking)
+        XCTAssertEqual(
+            askTurn.receive("Click Save actually ask what time is it I mean what date is it"),
+            .command("ask what date is it")
+        )
         XCTAssertEqual(askTurn.receive("Click Save"), .waiting)
+
+        XCTAssertEqual(
+            Intent.parse("Click Save actually ask how to click Save then click Print"),
+            .ask("how to click Save then click Print", followUp: false)
+        )
     }
 
     func testEquivalentCommandIgnoresPunctuationAndCaseButKeepsTypeLiteral() {
@@ -214,6 +223,7 @@ final class ControlTests: XCTestCase {
         XCTAssertTrue(SpeechTurn.isEquivalentCommand("Ask what time", "ask what time?"))
         XCTAssertFalse(SpeechTurn.isEquivalentCommand("click save", "click cancel"))
         XCTAssertFalse(SpeechTurn.isEquivalentCommand("click save", "find save"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("Click Subscribe", "Open Subscribe"))
         XCTAssertFalse(SpeechTurn.isEquivalentCommand("Type hello", "Type hello."))
         XCTAssertTrue(SpeechTurn.isEquivalentCommand("Type hello ", "Type hello "))
     }
