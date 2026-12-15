@@ -38,15 +38,19 @@ internal partial class CodexReview : Window
 
     internal static Point ConfirmationPosition(Rect area, Size size, Rect target)
     {
-        var right = area.Right - size.Width - 24;
-        var left = area.Left + 24;
-        var top = area.Top + 24;
-        var bottom = area.Bottom - size.Height - 24;
-        Point[] corners = [new(right, top), new(right, bottom), new(left, top), new(left, bottom)];
-        foreach (var corner in corners)
+        // Prefer breathing room, then use the entire work area on small displays.
+        foreach (var margin in new[] { 24, 0 })
         {
-            var panel = new Rect(corner, size);
-            if (area.Contains(panel) && !panel.IntersectsWith(target)) return corner;
+            var right = area.Right - size.Width - margin;
+            var left = area.Left + margin;
+            var top = area.Top + margin;
+            var bottom = area.Bottom - size.Height - margin;
+            Point[] corners = [new(right, top), new(right, bottom), new(left, top), new(left, bottom)];
+            foreach (var corner in corners)
+            {
+                var panel = new Rect(corner, size);
+                if (area.Contains(panel) && !panel.IntersectsWith(target)) return corner;
+            }
         }
         throw new InvalidOperationException("No room to review the target. Move the window and try again.");
     }

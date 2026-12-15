@@ -15,6 +15,8 @@ public class CodexToolsTests
         var target = new Rect(820, 275, 110, 50);
         var position = CodexReview.ConfirmationPosition(area, size, target);
         Assert.Equal(new Point(24, 24), position);
+        var narrowGap = new Rect(445, 275, 180, 50);
+        Assert.Equal(new Point(0, 0), CodexReview.ConfirmationPosition(area, size, narrowGap));
         Assert.Throws<InvalidOperationException>(() =>
             CodexReview.ConfirmationPosition(area, size, new Rect(380, 275, 260, 50)));
     }
