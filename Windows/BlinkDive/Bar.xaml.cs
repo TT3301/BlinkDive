@@ -39,6 +39,8 @@ public partial class Bar : Window
     private SpeechRecognitionEngine? listener;
     private SpeechSynthesizer? speaker;
     private readonly LiveGate barge = new();
+    private GeminiEar? gemini;
+    private readonly GeminiLiveTurn geminiTurn = new();
     private SpeechTurn? earTurn;
     private bool backgroundEar;
     private bool heardWords;
@@ -230,7 +232,7 @@ public partial class Bar : Window
         }
         if (e.Key == Key.Escape)
         {
-            if (running != null || review != null || listener != null || speaker != null) Cancel("Stopped.");
+            if (running != null || review != null || listener != null || speaker != null || gemini != null) Cancel("Stopped.");
             else Dismiss();
         }
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.OemComma) OpenSettings();
@@ -300,7 +302,7 @@ public partial class Bar : Window
 
     private void UpdateActions()
     {
-        bool active = running != null || review != null || listener != null || speaker != null;
+        bool active = running != null || review != null || listener != null || speaker != null || gemini != null;
         bool empty = string.IsNullOrWhiteSpace(Input.Text);
         Voice.Visibility = !active && empty ? Visibility.Visible : Visibility.Collapsed;
         Submit.Visibility = !active && !empty ? Visibility.Visible : Visibility.Collapsed;
@@ -341,7 +343,7 @@ public partial class Bar : Window
         if (!area.Contains(actual) || actual.IntersectsWith(window.Bounds)) Hide();
     }
 
-    private void Cancel(string message = "", CommandStatus? outcome = CommandStatus.Cancelled)
+    private void Cancel(string message = "", CommandStatus? outcome = CommandStatus.Cancelled, bool keepGemini = false)
     {
         if (outcome.HasValue && phoneReceipt != null)
         {
@@ -364,6 +366,11 @@ public partial class Bar : Window
         backgroundEar = false;
         earTurn = null;
         barge.Reset();
+        if (!keepGemini)
+        {
+            gemini?.Dispose();
+            gemini = null;
+        }
         speaker?.Dispose();
         speaker = null;
         if (executing)
@@ -384,6 +391,12 @@ public partial class Bar : Window
 
     private async void Dictate(object sender, RoutedEventArgs e)
     {
+        if (settings.LiveVoice.SelectedIndex == 1)
+        {
+            if (gemini != null) { Cancel("Stopped."); return; }
+            await StartGemini();
+            return;
+        }
         if (listener != null)
         {
             listener.RecognizeAsyncStop();
@@ -506,7 +519,7 @@ public partial class Bar : Window
     {
         if (executing || review != null || running != null || string.IsNullOrWhiteSpace(Input.Text)) return;
         if (listener != null && !backgroundEar) return;
-        Cancel(outcome: null);
+        Cancel(outcome: null, keepGemini: gemini != null);
         CloseSettings();
         using var work = new CancellationTokenSource();
         var token = work.Token;
@@ -680,6 +693,74 @@ public partial class Bar : Window
         finally { tray.Text = $"BlinkDive   ·   {shortcut}"; }
     }
 
+    private async Task StartGemini()
+    {
+        if (settings.GeminiKey.Password.Length == 0)
+        {
+            Report("Enter a Gemini API key in Settings, or choose BlinkDive Live.");
+            return;
+        }
+        Cancel();
+        CloseSettings();
+        using var work = new CancellationTokenSource();
+        running = work;
+        ShowActivity("Starting Gemini Live", microphone: true);
+        var ear = new GeminiEar();
+        ear.Received += messages => Dispatcher.InvokeAsync(() =>
+        {
+            if (gemini == ear) HearGemini(messages);
+        });
+        ear.Failed += message => Dispatcher.InvokeAsync(() =>
+        {
+            if (gemini == ear) Cancel(message);
+        });
+        try
+        {
+            gemini = ear;
+            await ear.Start(settings.GeminiKey.Password, work.Token);
+            if (running == work) ShowActivity("Listening", microphone: true);
+        }
+        catch (Exception error)
+        {
+            if (gemini == ear) gemini = null;
+            ear.Dispose();
+            if (running == work)
+                Cancel(error is InvalidOperationException ? error.Message
+                    : "Gemini Live is unavailable. Choose BlinkDive Live to continue on this PC.");
+        }
+    }
+
+    private void HearGemini(IReadOnlyList<GeminiMessage> messages)
+    {
+        foreach (var message in messages)
+        {
+            switch (geminiTurn.Receive(message))
+            {
+                case GeminiLiveDecision.Partial:
+                    heardWords = true;
+                    Fill(message.Text, requireReview: true);
+                    if (executing) HoldForSpeech();
+                    break;
+                case GeminiLiveDecision.Final:
+                    heardWords = true;
+                    Fill(geminiTurn.Transcript, requireReview: executing);
+                    if (executing) HoldForSpeech();
+                    else Report("Press Enter to preview.");
+                    break;
+                case GeminiLiveDecision.Hold:
+                    HoldForSpeech();
+                    break;
+                case GeminiLiveDecision.Freeze:
+                    barge.Disconnect();
+                    Cancel("Gemini Live disconnected. Check the window before trying again.");
+                    return;
+                case GeminiLiveDecision.Duplicate:
+                case GeminiLiveDecision.Ignore:
+                    break;
+            }
+        }
+    }
+
     private void HoldForSpeech()
     {
         if (!executing) return;
@@ -692,7 +773,7 @@ public partial class Bar : Window
     // One recognizer stays up for the whole desktop run. A second tap is not installed.
     private void StartLiveEar()
     {
-        if (listener != null) return;
+        if (listener != null || gemini != null) return;
         SpeechRecognitionEngine? engine = null;
         try
         {

@@ -27,6 +27,8 @@ public partial class Preferences : Window
         Motion.IsChecked = Read("Motion", 1) == 1;
         Speak.IsChecked = Read("Speak", 0) == 1;
         ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 0) != 1;
+        LiveVoice.SelectedIndex = Math.Clamp(Read("LiveVoice", 0), 0, 1);
+        ShowLiveChoice();
         UpdateDirectHint();
         ConfirmBeforeRunning.Click += (_, _) =>
         {
@@ -37,6 +39,12 @@ public partial class Preferences : Window
         TrayIcon.SelectionChanged += (_, _) => Save("TrayIcon", TrayIcon.SelectedIndex);
         Motion.Click += (_, _) => Save("Motion", Motion.IsChecked == true ? 1 : 0);
         Speak.Click += (_, _) => Save("Speak", Speak.IsChecked == true ? 1 : 0);
+        LiveVoice.SelectionChanged += (_, _) =>
+        {
+            Save("LiveVoice", LiveVoice.SelectedIndex);
+            if (LiveVoice.SelectedIndex == 0) GeminiKey.Clear();
+            ShowLiveChoice();
+        };
         Done.Click += (_, _) => Close();
         Closing += (_, e) =>
         {
@@ -70,9 +78,17 @@ public partial class Preferences : Window
     private void UpdateDirectHint() =>
         DirectHint.Visibility = ConfirmBeforeRunning.IsChecked == false ? Visibility.Visible : Visibility.Collapsed;
 
+    private void ShowLiveChoice()
+    {
+        bool gemini = LiveVoice.SelectedIndex == 1;
+        GeminiKeyPanel.Visibility = gemini ? Visibility.Visible : Visibility.Collapsed;
+        BlinkDiveLiveHint.Visibility = gemini ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     public void Shutdown()
     {
         shuttingDown = true;
+        GeminiKey.Clear();
         SystemEvents.UserPreferenceChanged -= PreferenceChanged;
         Close();
     }
