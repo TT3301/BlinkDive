@@ -73,7 +73,7 @@ public class ModelTests
     [InlineData("Put the video on hold", "Stop", "Pause", "Pause video")]
     [InlineData("Open the program preferences", "Account settings", "Settings", "Program preferences")]
     [InlineData("Show me events on my schedule", "Create event", "Calendar", "Appointments")]
-    [InlineData("Open a second copy of the file", "Copy", "Duplicate", "Make a copy")]
+    [InlineData("Make a second copy of the file", "Copy", "Duplicate", "Make a copy")]
     [InlineData("Make this document fill the screen", "Zoom in", "Full screen", "Enter full screen")]
     [InlineData("Go to the preceding page", "Next page", "Previous page", "Previous")]
     [InlineData("Open my recent files", "Back", "Recent", "Recent documents")]
@@ -89,6 +89,17 @@ public class ModelTests
         var plan = Review.LocalPlan(goal, [distractor, target], singleButton: true)!;
         Assert.Equal(first, plan.Text);
         Assert.Throws<InvalidOperationException>(() => Review.First(plan, [distractor, target, Button(second, 160)]));
+    }
+
+    [Fact]
+    public void OpeningACopyDoesNotCreateOne()
+    {
+        List<Target> controls = [Button("Duplicate"), Button("Make a copy", 80), Button("Copy", 160)];
+        const string goal = "Open a copy of the file";
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan(goal, controls, true));
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Open a second copy of the file", controls, true));
+        controls.Add(Button("Open a copy", 240));
+        Assert.Equal("Open a copy", Review.LocalPlan(goal, controls, true)?.Text);
     }
 
     [Fact]

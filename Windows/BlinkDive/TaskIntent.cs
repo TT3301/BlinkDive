@@ -37,8 +37,9 @@ internal sealed class TaskIntent(string pattern, params string[] names)
         new("undo(?: that| this)?|(?:undo|reverse)" + Last, "UNDO"),
         new("redo(?: that| this)?|redo" + Last +
             "|(?:(?:re)?apply|restore) (?:what|the (?:edit|change|action)) I (?:just )?undid", "REDO"),
-        new("(?:duplicate|(?:make|give me|open) (?:a|another|a second) copy of) (?:this|the|the current) (?:file|document)",
+        new("(?:duplicate|(?:make|give me) (?:a|another|a second) copy of) (?:this|the|the current) (?:file|document)",
             "DUPLICATE", "MAKE A COPY"),
+        new("open (?:a|another|a second) copy of (?:this|the|the current) (?:file|document)", "OPEN A COPY", "OPEN COPY"),
         new("select (?:all|everything)", "SELECT ALL"),
         new("(?:put|copy) (?:this|the selection) (?:on|to) (?:my|the) clipboard", "COPY"),
         new("(?:paste|insert) (?:the |my )?clipboard contents", "PASTE"),
