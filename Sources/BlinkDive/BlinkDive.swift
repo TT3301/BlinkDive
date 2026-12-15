@@ -290,7 +290,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openSettings() {
-        if panel.isVisible || session.active { hide() }
+        if panel.isVisible || session.active {
+            session.stop("")
+            panel.orderOut(nil)
+        }
         settingsWindow?.show()
     }
 

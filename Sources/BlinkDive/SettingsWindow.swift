@@ -90,16 +90,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             session: session,
             onTestModel: onTestModel
         )
-        let hosting = NSHostingController(rootView: rootView)
+        // The grouped form is scrollable and has no reliable intrinsic window size.
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = []
+        let size = NSSize(width: 560, height: 580)
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 580),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         win.title = "BlinkDive Settings"
-        win.contentViewController = hosting
-        win.minSize = NSSize(width: 480, height: 460)
+        win.contentView = hosting
+        win.contentMinSize = NSSize(width: 480, height: 460)
+        win.setContentSize(size)
         win.collectionBehavior = [.fullScreenPrimary]
         win.isReleasedWhenClosed = false
         win.tabbingMode = .disallowed
@@ -233,7 +237,8 @@ private struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(.vertical, 4)
+        .padding(.top, 20)
+        .padding(.bottom, 4)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: feedbackMessage)
     }
 
