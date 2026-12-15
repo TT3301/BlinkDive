@@ -179,6 +179,19 @@ public class ModelTests
     }
 
     [Theory]
+    [InlineData("Show my order status")]
+    [InlineData("Show me the order status")]
+    [InlineData("My order status")]
+    [InlineData("Check the order status")]
+    public void StatusLabelsKeepTheSameSubjectAcrossPhrasings(string label)
+    {
+        const string goal = "Could you check my order status?";
+        Assert.Equal(label, ChatModel.ButtonPlan(goal, [label], label).Text);
+        var wrong = label.Replace("order", "flight");
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan(goal, [wrong], wrong));
+    }
+
+    [Theory]
     [InlineData("Don't unmute", "Unmute")]
     [InlineData("Please, do not pause playback", "Pause")]
     [InlineData("Never open recent files", "Recent")]

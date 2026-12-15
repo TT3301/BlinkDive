@@ -60,9 +60,11 @@ internal sealed class ChatModel : TextModel
         if (!playTitle && Regex.IsMatch(request, @"\b(?:DO NOT|DON['’]T|NEVER)\b"))
             throw new InvalidOperationException("Specify the action you want to take.");
         // A generic history or status page can refer to a different subject.
-        var status = Regex.Match(request, @"^(?:CHECK|SHOW(?: ME)?|VIEW|OPEN|SEE) (?:MY |THE )?([A-Z]+ STATUS)$");
-        if (status.Success && action != request &&
-            Regex.Replace(action, @"^(?:CHECK|SHOW|VIEW|OPEN|SEE) ", "") != status.Groups[1].Value)
+        const string statusVerb = @"(?:(?:CHECK|SHOW(?: ME)?|VIEW|OPEN|SEE) )";
+        const string statusSubject = @"(?:MY |THE )?([A-Z]+ STATUS)$";
+        var status = Regex.Match(request, "^" + statusVerb + statusSubject);
+        if (status.Success &&
+            Regex.Match(action, "^" + statusVerb + "?" + statusSubject).Groups[1].Value != status.Groups[1].Value)
             throw new InvalidOperationException("No matching button. Try the visible label.");
         if (action is "LIGHT MODE" or "DARK MODE")
         {
