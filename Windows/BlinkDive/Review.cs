@@ -50,9 +50,22 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             return null;
         }
         if (direct.Kind != Operation.Click || direct.Steps != null) return null;
+        var phrase = Target.Key(direct.Text);
         var target = Target.Resolve(direct.Text, labels);
-        if (target == null || !Actionable(target) ||
-            !target.Name.Equals(direct.Text, StringComparison.OrdinalIgnoreCase)) return null;
+        if (target == null && phrase.EndsWith(" BUTTON", StringComparison.Ordinal))
+        {
+            // "Focus" and "The" can be part of a button's actual name.
+            var name = phrase[..^" BUTTON".Length];
+            foreach (var button in labels.Where(t => t.Role == "Button"))
+            {
+                var key = Target.Key(button.Name);
+                if (name != key && name != $"THE {key}") continue;
+                if (target != null) throw new InvalidOperationException("Several matches. Specify a unique label.");
+                target = button;
+            }
+            if (target == null || Target.Resolve(target.Name, labels) != target) return null;
+        }
+        else if (target == null || !Actionable(target)) return null;
         return Command.Sequence([target.Name], null);
     }
 
