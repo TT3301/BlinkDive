@@ -91,6 +91,7 @@ public class ModelTests
         Assert.Equal("Send", ChatModel.ButtonPlan("Please, send this message", labels, "Send").Text);
         Assert.Equal("Sent", ChatModel.ButtonPlan("Check yesterday's mail", labels, "Sent").Text);
         Assert.Equal("Delete all…", ChatModel.ButtonPlan("Delete all drafts", labels, "Delete all…").Text);
+        Assert.Equal("Delete all…", ChatModel.ButtonPlan("Please delete all…", labels, "Delete all…").Text);
     }
 
     [Fact]

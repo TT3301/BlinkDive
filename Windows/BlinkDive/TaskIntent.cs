@@ -35,7 +35,7 @@ internal sealed class TaskIntent(string pattern, params string[] names)
 
     public static TaskIntent? Parse(string goal)
     {
-        var key = Target.Key(goal);
+        var key = Target.ActionKey(goal);
         return Intents.FirstOrDefault(intent => intent.request.IsMatch(key));
     }
 
@@ -45,7 +45,7 @@ internal sealed class TaskIntent(string pattern, params string[] names)
         foreach (var target in labels)
         {
             if (target.Role is not ("Button" or "SplitButton" or "Hyperlink" or "MenuItem" or "TabItem")) continue;
-            if (target.Checked != null || !names.Contains(Target.Key(target.Name).TrimEnd('…').TrimEnd())) continue;
+            if (target.Checked != null || !names.Contains(Target.ActionKey(target.Name))) continue;
             if (found != null) throw new InvalidOperationException("Several matches. Specify a unique label.");
             found = target;
         }

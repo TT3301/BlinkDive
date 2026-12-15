@@ -51,10 +51,10 @@ internal sealed class ChatModel : ModelClient
         if (name == "NONE" || !labels.Contains(name))
             throw new InvalidOperationException("No matching button. Try the visible label.");
         // A small model can choose Send for an unrelated request, even with NONE available.
-        var action = Target.Key(name).TrimEnd('…').TrimEnd();
+        var action = Target.ActionKey(name);
         if (Regex.IsMatch(action, @"^(?:SEND|DELETE)\b"))
         {
-            var request = Regex.Replace(Target.Key(goal), @"^PLEASE[, ]+", "");
+            var request = Regex.Replace(Target.ActionKey(goal), @"^PLEASE[, ]+", "");
             bool matches = request == action || request.StartsWith(action + " ", StringComparison.Ordinal);
             bool missingAll = action is "SEND" or "DELETE" && Regex.IsMatch(request, @"^(?:SEND|DELETE) ALL\b");
             if (!matches || missingAll)

@@ -116,6 +116,7 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
     public Point Center => new(Box.X + Box.Width / 2, Box.Y + Box.Height / 2);
     public static string Key(string value) =>
         Regex.Replace(value.Trim().TrimEnd('.', '!', '?').TrimEnd(), @"\s+", " ").ToUpperInvariant();
+    public static string ActionKey(string value) => Key(value).TrimEnd('…').TrimEnd();
 
     public bool Matches(Target other) =>
         Name == other.Name && Role == other.Role && Checked == other.Checked &&
