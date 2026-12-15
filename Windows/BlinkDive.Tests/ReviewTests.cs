@@ -40,6 +40,26 @@ public class ReviewTests
     }
 
     [Fact]
+    public void ExactCheckboxLabelsStillRequireAStateChange()
+    {
+        foreach (bool desired in new[] { true, false })
+        {
+            var name = desired ? "Turn on Notifications" : "Turn off Notifications";
+            var command = Command.Parse(name);
+            var box = Settings with { Name = name, Role = "CheckBox", Checked = desired };
+            var other = box with { Name = "Notifications", Checked = !desired, Box = new(120, 20, 60, 24) };
+            Assert.Throws<InvalidOperationException>(() => Review.First(command, [box, other]));
+            Assert.Throws<InvalidOperationException>(() => Review.First(Command.Sequence([name], null), [box]));
+            Assert.Throws<InvalidOperationException>(() => Review.First(command, [other with { Checked = desired }]));
+            Assert.Throws<InvalidOperationException>(() => Review.First(command, [box with { Checked = null }]));
+            var opposite = box with { Checked = !desired };
+            Assert.Equal(opposite, Review.First(command, [opposite, other]));
+            Assert.Equal(other, Review.First(command, [other]));
+            Assert.Equal(box, Review.First(Command.Parse("Find " + name), [box]));
+        }
+    }
+
+    [Fact]
     public void WorkflowRequiresNewTargetsAndEvidence()
     {
         var command = Command.Parse("Click Settings then click Dark then verify Dark mode enabled");

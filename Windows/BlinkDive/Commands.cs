@@ -100,13 +100,12 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
         var choices = labels.AsEnumerable();
         string name = query;
         string? side = null;
-        bool? desired = null;
-        if (!literal && !labels.Any(t => Key(t.Name) == Key(query)))
+        var toggle = Regex.Match(query, "^turn (on|off) (.+)$", RegexOptions.IgnoreCase);
+        var queryKey = Key(query);
+        if (!literal && !labels.Any(t => Key(t.Name) == queryKey))
         {
-            var toggle = Regex.Match(name, "^turn (on|off) (.+)$", RegexOptions.IgnoreCase);
             if (toggle.Success)
             {
-                desired = toggle.Groups[1].Value.Equals("on", StringComparison.OrdinalIgnoreCase);
                 name = toggle.Groups[2].Value;
                 choices = choices.Where(t => t.Role == "CheckBox");
             }
@@ -142,8 +141,12 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
         }
         if (matches.Length != 1) throw new InvalidOperationException("Several matches. Specify a unique label.");
         var selected = matches[0];
-        if (desired.HasValue && selected.Checked == null) throw new InvalidOperationException("Can't read the checkbox state.");
-        if (desired.HasValue && selected.Checked == desired) throw new InvalidOperationException("Already set as requested.");
+        if (!find && toggle.Success && selected.Role == "CheckBox")
+        {
+            bool desired = toggle.Groups[1].Value.Equals("on", StringComparison.OrdinalIgnoreCase);
+            if (selected.Checked == null) throw new InvalidOperationException("Can't read the checkbox state.");
+            if (selected.Checked == desired) throw new InvalidOperationException("Already set as requested.");
+        }
         if (!find && labels.Any(t => t != selected && t.Role is not ("OCR" or "Text") &&
             t.Box.Contains(selected.Center) && !selected.InsideRow(t)))
             throw new InvalidOperationException("Another control covers the target.");
