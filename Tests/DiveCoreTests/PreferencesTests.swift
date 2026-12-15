@@ -16,15 +16,18 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(store.appearance, .system)
         XCTAssertEqual(store.menuBarIcon, .bird)
         XCTAssertTrue(store.repliesEnabled)
+        XCTAssertEqual(store.liveVoice, .blinkdive)
 
         store.appearance = .dark
         store.menuBarIcon = .monochrome
         store.repliesEnabled = false
+        store.liveVoice = .gemini
 
         let reloaded = AppPreferencesStore(defaults: defaults)
         XCTAssertEqual(reloaded.appearance, .dark)
         XCTAssertEqual(reloaded.menuBarIcon, .monochrome)
         XCTAssertFalse(reloaded.repliesEnabled)
+        XCTAssertEqual(reloaded.liveVoice, .gemini)
 
         reloaded.appearance = .light
         reloaded.menuBarIcon = .scope

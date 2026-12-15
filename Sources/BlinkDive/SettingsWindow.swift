@@ -31,6 +31,10 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    @Published var liveVoice: LiveVoice {
+        didSet { store.liveVoice = liveVoice }
+    }
+
     var onIconChanged: ((MenuBarIconStyle) -> Void)?
     var onRepliesChanged: ((Bool) -> Void)?
 
@@ -40,6 +44,7 @@ final class AppPreferences: ObservableObject {
         self.menuBarIcon = store.menuBarIcon
         self.confirmBeforeRunning = store.confirmBeforeRunning
         self.repliesEnabled = store.repliesEnabled
+        self.liveVoice = store.liveVoice
     }
 
     func applyAppearance() {
@@ -221,6 +226,25 @@ private struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Toggle("Speak Replies", isOn: $preferences.repliesEnabled)
+                Picker("Live", selection: $preferences.liveVoice) {
+                    ForEach(LiveVoice.allCases) { voice in
+                        Text(voice.title).tag(voice)
+                    }
+                }
+                .onChange(of: preferences.liveVoice) { _, voice in
+                    if voice == .blinkdive { session.geminiKey = "" }
+                }
+                if preferences.liveVoice == .gemini {
+                    SecureField("Gemini API key", text: $session.geminiKey)
+                        .textFieldStyle(.roundedBorder)
+                    Text("The key stays in memory until you quit. Gemini Live sends microphone audio to Google while it is listening. Screenshots stay on this Mac.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("BlinkDive Live listens on this Mac. Speech can stop the next action. Audio is not uploaded.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section("Keyboard Shortcuts") {

@@ -237,6 +237,38 @@ public class LiveReplayTests
     }
 
     [Fact]
+    public void GeminiLiveOffersATranscriptAndDoesNotRunAToolTwice()
+    {
+        var setup = GeminiLive.Setup();
+        Assert.Contains("models/gemini-4-live", setup);
+        Assert.DoesNotContain("AIza", setup);
+        Assert.DoesNotContain("apiKey", setup);
+        var frame = GeminiLive.AudioFrame([1, 2, 3, 4]);
+        Assert.Contains("audio/pcm;rate=16000", frame);
+        Assert.Contains(Convert.ToBase64String([1, 2, 3, 4]), frame);
+
+        var messages = GeminiLive.Decode("""
+        {"serverContent":{"inputTranscription":{"text":"Click Print"},"modelTurn":{"parts":[{"inlineData":{"data":"AAA="}},{"text":"Okay"}]},"turnComplete":true}}
+        """);
+        Assert.Equal(
+            [GeminiMessageKind.Input, GeminiMessageKind.Audio, GeminiMessageKind.Output, GeminiMessageKind.Turn],
+            messages.Select(message => message.Type));
+        var turn = new GeminiLiveTurn();
+        Assert.Equal(GeminiLiveDecision.Partial, turn.Receive(messages[0]));
+        Assert.Equal(GeminiLiveDecision.Ignore, turn.Receive(messages[1]));
+        Assert.Equal(GeminiLiveDecision.Ignore, turn.Receive(messages[2]));
+        Assert.Equal(GeminiLiveDecision.Final, turn.Receive(messages[3]));
+        Assert.Equal("Click Print", turn.Transcript);
+
+        Assert.Equal(GeminiLiveDecision.Hold, turn.Receive(new(GeminiMessageKind.Interrupted)));
+        Assert.Equal(GeminiLiveDecision.Freeze, turn.Receive(new(GeminiMessageKind.GoAway)));
+        var call = new GeminiMessage(GeminiMessageKind.Tool, Id: "tool-9", Name: "click");
+        Assert.Equal(GeminiLiveDecision.Ignore, turn.Receive(call));
+        Assert.Equal(GeminiLiveDecision.Duplicate, turn.Receive(call));
+        Assert.Empty(GeminiLive.Decode("not-json"));
+    }
+
+    [Fact]
     public void QuietDoesNotResumeAndANewConfirmationDoes()
     {
         var gate = new LiveGate();

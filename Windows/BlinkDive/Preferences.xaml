@@ -81,6 +81,19 @@
                                 <CheckBox x:Name="ConfirmBeforeRunning" Content="Confirm before running"/>
                                 <TextBlock x:Name="DirectHint" Style="{StaticResource Description}" Visibility="Collapsed"
                                            Text="Direct commands run immediately. Model plans and phone requests still ask for confirmation."/>
+                                <TextBlock Text="Live" Margin="0,10,0,5"/>
+                                <ComboBox x:Name="LiveVoice" MinHeight="34" AutomationProperties.Name="Live voice">
+                                    <ComboBoxItem>BlinkDive Live</ComboBoxItem>
+                                    <ComboBoxItem>Gemini Live</ComboBoxItem>
+                                </ComboBox>
+                                <TextBlock x:Name="BlinkDiveLiveHint" Style="{StaticResource Description}"
+                                           Text="BlinkDive Live listens on this PC. Speech can stop the next action. Audio is not uploaded."/>
+                                <StackPanel x:Name="GeminiKeyPanel" Visibility="Collapsed">
+                                    <TextBlock Text="Gemini API key" Margin="0,4,0,5"/>
+                                    <PasswordBox x:Name="GeminiKey" MinHeight="34" AutomationProperties.Name="Gemini API key"/>
+                                    <TextBlock Style="{StaticResource Description}"
+                                               Text="The key stays in memory until you quit. Gemini Live sends microphone audio to Google while it is listening. Screenshots stay on this PC."/>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>

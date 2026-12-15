@@ -14,6 +14,14 @@ Open **Settings…** from the menu bar icon or press **⌘,** in the command bar
 
 For a hosted Chat Completions endpoint, use a full URL such as `https://api.commandcode.ai/provider/v1/chat/completions`. Use HTTPS for remote servers. HTTP is available on loopback. Enter the Gemini model ID without the `models/` prefix and keep the literal `{model}` in the endpoint. The endpoint is saved in preferences and must omit credentials, queries and fragments. Enter the key separately each time you launch or reapply settings. **Disconnect** clears the configuration. Changing the protocol or editing the endpoint clears the key field and turns off automatic planning.
 
+## Live voice
+
+Settings → General → Live offers two choices.
+
+**BlinkDive Live** listens with the on-device recognizer. Speech can stop the next desktop action. Microphone audio stays on the computer.
+
+**Gemini Live** is optional. Enter a Gemini API key in that section, then start dictation. The key stays in memory until you quit. While Gemini Live is listening, microphone audio is sent to Google. Screenshots stay on the computer. A transcript is only a proposal: BlinkDive still confirms the action, and speaking stops the next press locally. If the session drops, check the window before trying again.
+
 ## TypeSafe Jev
 
 On macOS, open **Settings… → Models**, select **TypeSafe Jev (one control)**, enter a TypeSafe API key and choose **Apply**. The default model is `jev-1.14.0`. Select **Test Model** to check the connection with a synthetic goal. On Windows, follow the [Jev setup instructions](../Windows/README.md#typesafe-jev).

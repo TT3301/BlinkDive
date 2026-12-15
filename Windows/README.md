@@ -81,6 +81,8 @@ Right-click the bird and choose **Settings…** to adjust the theme, tray icon, 
 
 Install the **English (United States)** speech pack and allow desktop apps to use the microphone in Windows privacy settings. If several microphones are connected, select the default input under **Settings → System → Sound** before starting dictation.
 
+In **Settings → General → Live**, choose **BlinkDive Live** or **Gemini Live**. BlinkDive Live keeps audio on this PC and can stop the next action while you speak. Gemini Live asks for an API key that stays in memory until you quit, then sends microphone audio to Google while dictation is open. Screenshots stay on this PC.
+
 Open the bar, press <kbd>Ctrl</kbd> + <kbd>D</kbd> and say “Click Settings.” A partial transcript can highlight a control as you speak. If BlinkDive asks you to check the words, edit the transcript and press <kbd>Enter</kbd> to preview. You can always type the same command.
 
 ## Codex and MCP

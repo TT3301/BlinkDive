@@ -13,6 +13,7 @@ final class Session: ObservableObject {
     }
     private(set) var proposalRevision = 0
     @Published private(set) var busy = false
+    @Published var geminiKey = ""
     @Published private(set) var speaking = false
     var active: Bool { busy || listening || proposal != nil || speaking }
 
@@ -41,6 +42,8 @@ final class Session: ObservableObject {
     private var awaitingFinal: Task<Void, Never>?
 
     private let speech = Dictation()
+    private let geminiEar = GeminiEar()
+    private var geminiTurn = GeminiLiveTurn()
     private var live = LiveGate()
     private var liveAudio = false
     private var earTurn = 0
@@ -193,6 +196,8 @@ final class Session: ObservableObject {
         silence?.cancel()
         silence = nil
         speech.stop()
+        geminiEar.stop()
+        geminiTurn = GeminiLiveTurn()
         turn = SpeechTurn()
         voiceLabels = nil
         spokenClick = nil
@@ -277,6 +282,12 @@ final class Session: ObservableObject {
 
     func toggleVoice() {
         if listening { submit(); return }
+        let useGemini = AppPreferencesStore().liveVoice == .gemini
+        if useGemini && geminiKey.isEmpty {
+            stop("Enter a Gemini API key in Settings, or choose BlinkDive Live.")
+            return
+        }
+        let geminiKey = geminiKey
         stop("Preparing microphone…")
         voiceCommand = true
         transcriptNeedsReview = true
@@ -286,15 +297,27 @@ final class Session: ObservableObject {
         voiceWork = Task {
             do {
                 try Task.checkCancellation()
-                speech.onLevel = { [weak self] rms, time in
-                    self?.noteLevel(rms, at: time)
-                }
-                try await speech.start(continuous: true) { [weak self] words, final, needsReview in
-                    guard let self, self.voiceTicket == ticket else { return }
-                    self.receiveSpeech(words, final: final, needsReview: needsReview)
-                } failure: { [weak self] message in
-                    guard let self, self.voiceTicket == ticket else { return }
-                    self.stop(message)
+                if useGemini {
+                    try await geminiEar.start(apiKey: geminiKey) { [weak self] rms, time in
+                        self?.noteLevel(rms, at: time)
+                    } onEvent: { [weak self] messages in
+                        guard let self, self.voiceTicket == ticket else { return }
+                        self.receiveGemini(messages)
+                    } failure: { [weak self] message in
+                        guard let self, self.voiceTicket == ticket else { return }
+                        self.stop(message)
+                    }
+                } else {
+                    speech.onLevel = { [weak self] rms, time in
+                        self?.noteLevel(rms, at: time)
+                    }
+                    try await speech.start(continuous: true) { [weak self] words, final, needsReview in
+                        guard let self, self.voiceTicket == ticket else { return }
+                        self.receiveSpeech(words, final: final, needsReview: needsReview)
+                    } failure: { [weak self] message in
+                        guard let self, self.voiceTicket == ticket else { return }
+                        self.stop(message)
+                    }
                 }
                 guard ticket == voiceTicket, !Task.isCancelled else { return }
                 liveAudio = true
@@ -770,6 +793,25 @@ final class Session: ObservableObject {
         return labels
     }
 
+    private func receiveGemini(_ messages: [GeminiLiveMessage]) {
+        for message in messages {
+            switch geminiTurn.receive(message) {
+            case .partial(let text):
+                receiveSpeech(text, final: false, needsReview: true)
+            case .final(let text):
+                receiveSpeech(text, final: true, needsReview: false)
+            case .hold:
+                pauseWork(status: "Paused.")
+            case .freeze:
+                live.disconnect()
+                stop("Gemini Live disconnected. Check the window before trying again.")
+                return
+            case .ignore, .duplicate:
+                break
+            }
+        }
+    }
+
     private func noteLevel(_ rms: Float, at time: TimeInterval) {
         guard liveAudio, live.armed, busy || tracking else { return }
         guard live.sample(rms: rms, at: time) == .onset else { return }
@@ -813,7 +855,7 @@ final class Session: ObservableObject {
     }
 
     private func reopenEar() {
-        guard liveAudio else { return }
+        guard liveAudio, AppPreferencesStore().liveVoice == .blinkdive else { return }
         do {
             try speech.renew { [weak self] words, final, needsReview in
                 guard let self, self.liveAudio else { return }

@@ -16,6 +16,20 @@ public enum AppearanceMode: String, CaseIterable, Codable, Sendable, Identifiabl
     }
 }
 
+public enum LiveVoice: String, CaseIterable, Codable, Sendable, Identifiable {
+    case blinkdive
+    case gemini
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .blinkdive: return "BlinkDive Live"
+        case .gemini: return "Gemini Live"
+        }
+    }
+}
+
 public enum MenuBarIconStyle: String, CaseIterable, Codable, Sendable, Identifiable {
     case bird
     case monochrome
@@ -45,6 +59,7 @@ public struct AppPreferencesStore {
     public static let menuBarIconKey = "MenuBarIconStyle"
     public static let runDirectCommandsKey = "RunDirectCommands"
     public static let muteRepliesKey = "MuteSpokenReplies"
+    public static let liveVoiceKey = "LiveVoice"
 
     private let defaults: UserDefaults
 
@@ -94,5 +109,10 @@ public struct AppPreferencesStore {
     public var repliesEnabled: Bool {
         get { !defaults.bool(forKey: Self.muteRepliesKey) }
         nonmutating set { defaults.set(!newValue, forKey: Self.muteRepliesKey) }
+    }
+
+    public var liveVoice: LiveVoice {
+        get { LiveVoice(rawValue: defaults.string(forKey: Self.liveVoiceKey) ?? "") ?? .blinkdive }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.liveVoiceKey) }
     }
 }
