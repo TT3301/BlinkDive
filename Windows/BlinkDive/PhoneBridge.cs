@@ -91,6 +91,8 @@ internal sealed class PhoneBridge : IAsyncDisposable
                 var body = doc.RootElement;
                 switch (req.Path.Value)
                 {
+                    case "/v1/status":
+                        return Results.Json(new { answer = "Ready" });
                     case "/v1/ask":
                         string question = Field(body, "question", 2000);
                         Exchange? previous = null;

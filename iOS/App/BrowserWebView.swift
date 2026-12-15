@@ -1,0 +1,540 @@
+import BlinkDiveMobileCore
+import Foundation
+import SwiftUI
+import WebKit
+
+struct BrowserInspectionSnapshot: Decodable, Sendable {
+    let documentToken: String
+    let pageURL: String
+    let elements: [WebElement]
+}
+
+/// Controls BlinkDive's built-in `WKWebView` using only public WebKit APIs in an isolated
+/// `WKContentWorld.defaultClient`: inspects visible, non-sensitive interactive DOM controls
+/// (never reading form values), retains exact DOM node references per document token, draws
+/// a pre-confirmation highlight ring, and re-verifies node identity, sensitivity, read-only,
+/// enabled/visible state, href immutability, and hit-test occlusion both before and after
+/// `focus()` before executing each user-approved step.
+@MainActor
+final class BrowserController: NSObject, ObservableObject {
+    @Published var currentURLString: String = ""
+    @Published var pageTitle: String = "Built-in Browser"
+    @Published var isLoading: Bool = false
+    @Published var canGoBack: Bool = false
+
+    fileprivate weak var webView: WKWebView?
+    private var pendingNavigationContinuation: CheckedContinuation<Void, Error>?
+
+    private static let isolatedWorld: WKContentWorld = .defaultClient
+
+    /// Shared DOM helpers evaluated inside `WKContentWorld.defaultClient` so `inspectDOM`
+    /// and `verifyAndRunControlAction` enforce identical editable, safe-label, and sensitive
+    /// control classification rules.
+    private static let sharedDOMHelpersJS = """
+    const sensitivePattern = /(password|passwd|passcode|one[-_ ]?time|\\botp\\b|\\btotp\\b|\\b2fa\\b|\\bmfa\\b|verification[-_ ]?code|security[-_ ]?code|auth[-_ ]?code|sms[-_ ]?code|\\bpin\\b|card[-_ ]?number|credit[-_ ]?card|debit[-_ ]?card|cardholder|\\bcvv\\b|\\bcvc\\b|\\bcsc\\b|expir|routing|\\biban\\b|bank[-_ ]?account|\\bssn\\b|social[-_ ]?security)/i;
+
+    function normalizeIdentifierMeta(text) {
+      return text
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/[_-]+/g, ' ');
+    }
+
+    function isButtonInput(el) {
+      if (el.tagName.toLowerCase() !== 'input') return false;
+      const t = (el.getAttribute('type') || 'text').toLowerCase();
+      return t === 'submit' || t === 'button' || t === 'reset' || t === 'image';
+    }
+
+    function isEditableControl(el) {
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'input') return !isButtonInput(el);
+      const role = (el.getAttribute('role') || '').toLowerCase();
+      return tag === 'textarea' || tag === 'select' || role === 'textbox' || el.isContentEditable;
+    }
+
+    function canNativelyFill(el) {
+      return Boolean(el.isContentEditable || ('value' in el));
+    }
+
+    function computeSafeLabel(el) {
+      const isEditable = isEditableControl(el);
+      let labelText = '';
+      if (el.id) {
+        const assoc = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        if (assoc) labelText = assoc.innerText || '';
+      }
+      const buttonCaption = isButtonInput(el) ? (el.getAttribute('value') || el.getAttribute('alt') || '') : '';
+      const raw = (
+        el.getAttribute('aria-label') ||
+        labelText ||
+        buttonCaption ||
+        (isEditable ? '' : (el.innerText || '')) ||
+        el.getAttribute('placeholder') ||
+        el.getAttribute('title') ||
+        el.getAttribute('name') ||
+        ''
+      ).replace(/\\s+/g, ' ').trim();
+      return raw.slice(0, 80);
+    }
+
+    function isSensitiveEditable(el, label) {
+      if (!isEditableControl(el)) return false;
+      const tag = el.tagName.toLowerCase();
+      const inputType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
+      if (inputType === 'password' || inputType === 'hidden') return true;
+      const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
+      if (auto.includes('password') || auto.includes('one-time-code') || /(^|\\s)cc-/.test(auto)) return true;
+      const rawMeta = [
+        label,
+        el.getAttribute('name') || '',
+        el.id || '',
+        el.getAttribute('placeholder') || '',
+        el.getAttribute('aria-label') || '',
+        el.getAttribute('title') || ''
+      ].join(' ');
+      return sensitivePattern.test(rawMeta) || sensitivePattern.test(normalizeIdentifierMeta(rawMeta));
+    }
+    """
+
+    private func evaluateIsolatedJS(_ js: String) async throws -> Any? {
+        guard let webView else {
+            throw BrowserPlanError.invalidAction("browser_unavailable")
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: Self.isolatedWorld) { result in
+                continuation.resume(with: result)
+            }
+        }
+    }
+
+    private func resolvePendingNavigation(with result: Result<Void, Error>) {
+        guard let continuation = pendingNavigationContinuation else { return }
+        pendingNavigationContinuation = nil
+        switch result {
+        case .success:
+            continuation.resume()
+        case .failure(let error):
+            continuation.resume(throwing: error)
+        }
+    }
+
+    private func navigateAndWait(urlString: String) async throws {
+        guard let webView else {
+            throw BrowserPlanError.invalidAction("browser_unavailable")
+        }
+        let normalized = try BrowserAgentPlanner.validateNavigationURL(urlString)
+        guard let url = URL(string: normalized) else {
+            throw BrowserPlanError.unsafeURL(urlString)
+        }
+        let isSameDocumentFragment: Bool = {
+            guard let current = webView.url,
+                  var curComps = URLComponents(url: current, resolvingAgainstBaseURL: false),
+                  var nextComps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                return false
+            }
+            let nextHasFragment = nextComps.fragment != nil
+            curComps.fragment = nil
+            nextComps.fragment = nil
+            return nextHasFragment && curComps.url == nextComps.url
+        }()
+
+        resolvePendingNavigation(with: .failure(CancellationError()))
+        currentURLString = url.absoluteString
+
+        if isSameDocumentFragment {
+            _ = webView.load(URLRequest(url: url))
+            return
+        }
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                self.pendingNavigationContinuation = continuation
+                if webView.load(URLRequest(url: url)) == nil {
+                    self.resolvePendingNavigation(with: .success(()))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.webView?.stopLoading()
+                self?.resolvePendingNavigation(with: .failure(CancellationError()))
+            }
+        }
+    }
+
+    func load(urlString: String) {
+        var candidate = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty else { return }
+        if !candidate.lowercased().hasPrefix("http://") && !candidate.lowercased().hasPrefix("https://") {
+            if candidate.contains(".") && !candidate.contains(" ") {
+                candidate = "https://\(candidate)"
+            } else if let encoded = candidate.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                candidate = "https://duckduckgo.com/?q=\(encoded)"
+            }
+        }
+        guard let url = URL(string: candidate) else { return }
+        currentURLString = url.absoluteString
+        webView?.load(URLRequest(url: url))
+    }
+
+    func goBack() {
+        webView?.goBack()
+    }
+
+    func reload() {
+        webView?.reload()
+    }
+
+    /// Scans visible interactive controls in the current page inside `WKContentWorld.defaultClient`,
+    /// excluding sensitive editable inputs (passwords, OTPs, payment fields), never reading form values,
+    /// and storing direct DOM node references keyed by `documentToken`.
+    func inspectDOM(includeControls: Bool) async throws -> BrowserInspectionSnapshot {
+        guard let webView, !webView.isLoading else { throw BrowserPlanError.targetChanged("Page unavailable") }
+        let docToken = UUID().uuidString
+        let escapedToken = escapeJS(docToken)
+        if !includeControls {
+            let script = "window.__blinkdiveDocToken = \(escapedToken); return location.href;"
+            guard let url = try await evaluateIsolatedJS(script) as? String else {
+                throw BrowserPlanError.targetChanged("Page unavailable")
+            }
+            return BrowserInspectionSnapshot(documentToken: docToken, pageURL: url, elements: [])
+        }
+        let js = """
+        \(Self.sharedDOMHelpersJS)
+        const docToken = \(escapedToken);
+        const nodeMap = new Map();
+        window.__blinkdiveDocToken = docToken;
+        window.__blinkdiveNodes = nodeMap;
+
+        const selectors = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"]';
+        const nodes = Array.from(document.querySelectorAll(selectors));
+
+        const results = [];
+        let index = 1;
+        for (const el of nodes) {
+          if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          if (rect.width < 8 || rect.height < 8) continue;
+          if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0' || style.pointerEvents === 'none') continue;
+          if (rect.bottom < 0 || rect.top > window.innerHeight * 1.5) continue;
+
+          const safeLabel = computeSafeLabel(el);
+          if (isSensitiveEditable(el, safeLabel)) continue;
+          if (isEditableControl(el) && !canNativelyFill(el)) continue;
+
+          const id = 'e' + index++;
+          nodeMap.set(id, el);
+          const tag = el.tagName.toLowerCase();
+          results.push({
+            id,
+            tag,
+            role: el.getAttribute('role') || tag,
+            label: safeLabel,
+            inputType: tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : null,
+            href: el.getAttribute('href') || null,
+            autocomplete: el.getAttribute('autocomplete') || null,
+            rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+          });
+          if (results.length >= 40) break;
+        }
+        return JSON.stringify({ documentToken: docToken, pageURL: location.href, elements: results });
+        """
+        guard let json = try await evaluateIsolatedJS(js) as? String else {
+            throw BrowserPlanError.targetChanged("Page unavailable")
+        }
+        return try JSONDecoder().decode(BrowserInspectionSnapshot.self, from: Data(json.utf8))
+    }
+
+    /// Highlights the previewed DOM nodes inside the page with BlinkDive's review ring before confirmation.
+    func highlightElements(ids: [String]) async {
+        guard webView != nil else { return }
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: ids),
+              let idsLiteral = String(data: jsonData, encoding: .utf8) else { return }
+        let js = """
+        document.querySelectorAll('.blinkdive-highlight-ring').forEach(n => n.remove());
+        const nodeMap = window.__blinkdiveNodes;
+        if (!nodeMap) return;
+        const ids = \(idsLiteral);
+        ids.forEach((id, idx) => {
+          const el = nodeMap.get(id);
+          if (!el || !el.isConnected) return;
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const rect = el.getBoundingClientRect();
+          const ring = document.createElement('div');
+          ring.className = 'blinkdive-highlight-ring';
+          ring.style.position = 'fixed';
+          ring.style.left = Math.max(0, rect.left - 4) + 'px';
+          ring.style.top = Math.max(0, rect.top - 4) + 'px';
+          ring.style.width = (rect.width + 8) + 'px';
+          ring.style.height = (rect.height + 8) + 'px';
+          ring.style.border = '3px solid #0A84FF';
+          ring.style.borderRadius = '10px';
+          ring.style.background = 'rgba(10, 132, 255, 0.12)';
+          ring.style.boxShadow = '0 0 0 4px rgba(10, 132, 255, 0.22)';
+          ring.style.pointerEvents = 'none';
+          ring.style.zIndex = '2147483647';
+          const badge = document.createElement('span');
+          badge.textContent = '#' + (idx + 1);
+          badge.style.position = 'absolute';
+          badge.style.top = '-12px';
+          badge.style.left = '-4px';
+          badge.style.background = '#0A84FF';
+          badge.style.color = '#FFFFFF';
+          badge.style.fontSize = '11px';
+          badge.style.fontWeight = '700';
+          badge.style.padding = '1px 6px';
+          badge.style.borderRadius = '999px';
+          ring.appendChild(badge);
+          document.body.appendChild(ring);
+        });
+        """
+        _ = try? await evaluateIsolatedJS(js)
+    }
+
+    func clearHighlights() async {
+        guard webView != nil else { return }
+        _ = try? await evaluateIsolatedJS(
+            "document.querySelectorAll('.blinkdive-highlight-ring').forEach(n => n.remove());"
+        )
+    }
+
+    /// Executes a validated step after re-verifying document identity, exact DOM node reference,
+    /// sensitivity, read-only state, control metadata, enabled/visible state, href immutability,
+    /// and hit-test occlusion (both before and after `focus()`) on `tap`/`fill`.
+    func execute(
+        _ step: BrowserAction,
+        expectedDocToken: String,
+        expectedPageURL: String,
+        isFirst: Bool,
+        isLast: Bool
+    ) async throws -> String {
+        try Task.checkCancellation()
+        guard let webView else {
+            throw BrowserPlanError.invalidAction("browser_unavailable")
+        }
+        if isFirst {
+            let check = """
+            return window.__blinkdiveDocToken === \(escapeJS(expectedDocToken))
+                && location.href === \(escapeJS(expectedPageURL));
+            """
+            guard !webView.isLoading, try await evaluateIsolatedJS(check) as? Bool == true else {
+                throw BrowserPlanError.targetChanged("Review the current page again")
+            }
+            try Task.checkCancellation()
+        }
+        switch step {
+        case .navigate(let url):
+            try await navigateAndWait(urlString: url)
+            try Task.checkCancellation()
+            return "Navigated to \(url)"
+        case .tap(let id, let label, let snapshot):
+            let verdict = try await verifyAndRunControlAction(
+                id: id,
+                snapshot: snapshot,
+                expectedDocToken: expectedDocToken,
+                expectedPageURL: expectedPageURL,
+                fillText: nil
+            )
+            guard verdict == "ok" else {
+                throw BrowserPlanError.targetChanged(verdict)
+            }
+            if !isLast { try await Task.sleep(for: .milliseconds(450)) }
+            try Task.checkCancellation()
+            return "Tapped \"\(label)\""
+        case .fill(let id, let label, let text, let snapshot):
+            let verdict = try await verifyAndRunControlAction(
+                id: id,
+                snapshot: snapshot,
+                expectedDocToken: expectedDocToken,
+                expectedPageURL: expectedPageURL,
+                fillText: text
+            )
+            guard verdict == "ok" else {
+                throw BrowserPlanError.targetChanged(verdict)
+            }
+            if !isLast { try await Task.sleep(for: .milliseconds(350)) }
+            try Task.checkCancellation()
+            return "Filled \"\(label)\""
+        case .scroll(let direction):
+            let delta = direction == .down ? 420 : -420
+            _ = try await evaluateIsolatedJS("window.scrollBy({ top: \(delta), behavior: \(UIAccessibility.isReduceMotionEnabled ? "'instant'" : "'smooth'") });")
+            if !isLast { try await Task.sleep(for: .milliseconds(350)) }
+            try Task.checkCancellation()
+            return direction == .down ? "Scrolled down" : "Scrolled up"
+        case .back:
+            guard webView.canGoBack, webView.goBack() != nil else {
+                throw BrowserPlanError.targetChanged("No previous page")
+            }
+            if !isLast { try await Task.sleep(for: .milliseconds(500)) }
+            try Task.checkCancellation()
+            return "Went back"
+        case .extractText:
+            let js = "return (document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 600);"
+            let text = (try await evaluateIsolatedJS(js) as? String) ?? ""
+            return text.isEmpty ? "Page has no readable text." : text
+        }
+    }
+
+    private func verifyAndRunControlAction(
+        id: String,
+        snapshot: VerifiedElementSnapshot?,
+        expectedDocToken: String,
+        expectedPageURL: String,
+        fillText: String?
+    ) async throws -> String {
+        let spec: [String: Any] = [
+            "id": id,
+            "docToken": expectedDocToken,
+            "pageURL": expectedPageURL,
+            "tag": snapshot?.tag ?? "",
+            "label": snapshot?.label ?? "",
+            "inputType": snapshot?.inputType as Any,
+            "href": snapshot?.href as Any,
+            "hasSnapshot": snapshot != nil,
+            "fillText": fillText as Any,
+            "isFill": fillText != nil
+        ]
+        let specData = try JSONSerialization.data(withJSONObject: spec)
+        let specLiteral = String(decoding: specData, as: UTF8.self)
+
+        let js = """
+        \(Self.sharedDOMHelpersJS)
+        const spec = \(specLiteral);
+
+        function verifyTarget(el) {
+          if (!spec.docToken || window.__blinkdiveDocToken !== spec.docToken) {
+            return 'document reloaded or changed';
+          }
+          if (spec.pageURL && location.href !== spec.pageURL) {
+            return 'page URL changed';
+          }
+          if (!el || !el.isConnected) {
+            return 'control no longer exists';
+          }
+          if (el.disabled || el.getAttribute('aria-disabled') === 'true') {
+            return 'control is disabled';
+          }
+          if (spec.isFill && (el.readOnly || el.getAttribute('aria-readonly') === 'true')) {
+            return 'control is read-only';
+          }
+          el.scrollIntoView({ behavior: 'instant', block: 'center' });
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          if (rect.width < 8 || rect.height < 8 || style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0' || style.pointerEvents === 'none') {
+            return 'control is hidden';
+          }
+          const tag = el.tagName.toLowerCase();
+          const inputType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : null;
+          const href = el.getAttribute('href') || null;
+          const safeLabel = computeSafeLabel(el);
+
+          if (isSensitiveEditable(el, safeLabel)) {
+            return 'sensitive editable control blocked';
+          }
+
+          if (spec.hasSnapshot) {
+            if (spec.tag && tag !== spec.tag) return 'control tag changed';
+            if ((spec.inputType || null) !== inputType) return 'control input type changed';
+            if ((spec.href || null) !== href) return 'link destination changed';
+            if (safeLabel !== spec.label) return 'control label changed';
+          }
+
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) {
+            return 'control is offscreen';
+          }
+          const hit = document.elementFromPoint(cx, cy);
+          if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) {
+            return 'control is occluded by another element';
+          }
+          return 'ok';
+        }
+
+        const nodeMap = window.__blinkdiveNodes;
+        const el = nodeMap ? nodeMap.get(spec.id) : null;
+        const preCheck = verifyTarget(el);
+        if (preCheck !== 'ok') return preCheck;
+
+        el.focus();
+
+        // Re-verify after focus() in case page focus handlers swap, hide, mutate, or occlude the control.
+        const postCheck = verifyTarget(el);
+        if (postCheck !== 'ok') return postCheck;
+
+        if (spec.isFill) {
+          if (el.isContentEditable) {
+            el.textContent = spec.fillText;
+            el.dispatchEvent(new InputEvent('input', { bubbles: true, data: spec.fillText, inputType: 'insertText' }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          } else if ('value' in el) {
+            const proto = Object.getPrototypeOf(el);
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            if (setter) { setter.call(el, spec.fillText); } else { el.value = spec.fillText; }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          } else {
+            return 'control is not editable';
+          }
+        } else {
+          el.click();
+        }
+        return 'ok';
+        """
+        return (try await evaluateIsolatedJS(js) as? String) ?? "verification failed"
+    }
+
+    private func escapeJS(_ value: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [value]),
+              let arrayLiteral = String(data: data, encoding: .utf8),
+              arrayLiteral.count >= 2 else {
+            return "\"\""
+        }
+        return String(arrayLiteral.dropFirst().dropLast())
+    }
+}
+
+extension BrowserController: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        isLoading = true
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isLoading = false
+        currentURLString = webView.url?.absoluteString ?? currentURLString
+        pageTitle = (webView.title?.isEmpty == false ? webView.title : nil) ?? webView.url?.host ?? "Built-in Browser"
+        canGoBack = webView.canGoBack
+        resolvePendingNavigation(with: .success(()))
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        isLoading = false
+        resolvePendingNavigation(with: .failure(error))
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        isLoading = false
+        resolvePendingNavigation(with: .failure(error))
+    }
+}
+
+struct BrowserWebView: UIViewRepresentable {
+    @ObservedObject var controller: BrowserController
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = controller
+        webView.allowsBackForwardNavigationGestures = true
+        controller.webView = webView
+        if !controller.currentURLString.isEmpty, let url = URL(string: controller.currentURLString) {
+            webView.load(URLRequest(url: url))
+        }
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        controller.webView = uiView
+    }
+}

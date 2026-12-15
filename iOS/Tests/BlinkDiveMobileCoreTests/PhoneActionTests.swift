@@ -1,0 +1,49 @@
+import XCTest
+@testable import BlinkDiveMobileCore
+
+final class PhoneActionTests: XCTestCase {
+    func testSpokenAndTypedActions() throws {
+        XCTAssertEqual(PhoneAction(" Find coffee in Maps. "), .maps("coffee"))
+        XCTAssertEqual(PhoneAction("SEARCH FOR live music"), .search("live music"))
+        XCTAssertEqual(PhoneAction("运行快捷指令 回家"), .shortcut("回家"))
+        XCTAssertNil(PhoneAction("Find   in maps"))
+        XCTAssertNil(PhoneAction("How do I run shortcut Home?"))
+        XCTAssertNil(PhoneAction("Search for "))
+    }
+
+    func testShortcutNameIsOneParameter() throws {
+        let action = PhoneAction("Run shortcut C++ & tea?#")
+        let url = try XCTUnwrap(action?.url)
+        XCTAssertEqual(url.scheme, "shortcuts")
+        XCTAssertEqual(url.host, "run-shortcut")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                       [URLQueryItem(name: "name", value: "C++ & tea?#")])
+    }
+
+    func testCorrectedRequestCannotRevertToWithdrawnAction() {
+        var request = SpokenRequest()
+        XCTAssertEqual(request.receive("Find tea in Maps, actually"), .waiting)
+        XCTAssertEqual(request.receive("Find tea in Maps."), .waiting)
+        XCTAssertEqual(request.receive("Find tea in Maps, actually, find coffee in Maps"), .command("find coffee in Maps"))
+        XCTAssertEqual(request.receive("Stop."), .stop)
+    }
+
+    func testSpeechWaitsLongerForUnfinishedThoughts() {
+        XCTAssertLessThan(SpokenRequest.pause(after: "Find coffee in Maps"), .milliseconds(700))
+        XCTAssertGreaterThan(SpokenRequest.pause(after: "Find coffee in"), .seconds(1))
+        XCTAssertGreaterThan(SpokenRequest.pause(after: "Search for fish and"), .seconds(1))
+    }
+
+    func testLocalReviewStopsRecordingAndPreservesModelHistory() {
+        var engine = VoiceTurnEngine()
+        _ = engine.submitTyped("Hello")
+        _ = engine.receiveAnswer("Hi", forQuestion: "Hello", generation: engine.activeGeneration, speakReplies: false)
+        _ = engine.startOrInterrupt()
+        _ = engine.finishUtterance("Find tea in Maps")
+        engine.awaitLocalReview()
+        XCTAssertEqual(engine.phase, .idle)
+        XCTAssertEqual(engine.previousExchange?.question, "Hello")
+        XCTAssertEqual(BrowserAgentPlanner.localPlan(for: "Scroll down")?.steps, [.scroll(direction: .down)])
+        XCTAssertNil(BrowserAgentPlanner.localPlan(for: "Scroll down and tap"))
+    }
+}
