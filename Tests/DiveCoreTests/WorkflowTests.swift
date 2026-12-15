@@ -46,6 +46,36 @@ final class WorkflowTests: XCTestCase {
     }
 
     @MainActor
+    func testFinalCheckRequiresTwoFreshReadsAfterConflict() async throws {
+        let plan = try Workflow(clicks: ["Dark"], evidence: "Enabled")
+        let stale = Label("Light", proof.rect, actionRole: "AXButton")
+        for conflict in [[proof, stale], [proof, proof]] {
+            var observations = [[proof], conflict, [proof], [proof]]
+            var clicks = [Label]()
+            _ = try await plan.run(first: dark, initial: [dark], observe: {
+                guard !observations.isEmpty else { throw WorkflowError.expired }
+                return observations.removeFirst()
+            }, click: { clicks.append($0) }, progress: { _ in })
+            XCTAssertTrue(observations.isEmpty)
+            XCTAssertEqual(clicks, [dark])
+        }
+    }
+
+    @MainActor
+    func testRepeatedFinalConflictStopsWithoutReplayingClicks() async throws {
+        let plan = try Workflow(clicks: ["Dark"], evidence: "Enabled")
+        var clicks = [Label]()
+        do {
+            _ = try await plan.run(first: dark, initial: [dark], observe: { [self.proof, self.proof] },
+                                   click: { clicks.append($0) }, progress: { _ in })
+            XCTFail("Conflicting evidence accepted")
+        } catch let error as WorkflowError {
+            XCTAssertEqual(error, .ambiguous)
+            XCTAssertEqual(clicks, [dark])
+        }
+    }
+
+    @MainActor
     func testAlreadyVisibleOrAmbiguousEvidence() async throws {
         let plan = try Workflow(clicks: ["Settings", "Dark"])
         for initial in [[settings], [settings, dark]] {

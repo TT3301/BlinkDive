@@ -114,6 +114,9 @@ public struct Workflow: Equatable, Sendable {
             let deadline = ContinuousClock.now.advanced(by: transitionTimeout)
             var candidate: Label?
             var stable: Label?
+            // A transition can briefly pair new text with an old control.
+            // Only the final, read-only check can retry a conflicting frame.
+            var canRetryConflict = i == clicks.count - 1
             var backoff = 20
             while ContinuousClock.now < deadline {
                 try Task.checkCancellation()
@@ -124,11 +127,13 @@ public struct Workflow: Equatable, Sendable {
                 switch LabelIndex(screen).match(next, allowSubstring: false) {
                 case .missing:
                     candidate = nil
-                case .ambiguous: throw WorkflowError.ambiguous
-                case .found(let fresh):
-                    guard !fresh.hasCompetingControl(in: screen) else { throw WorkflowError.ambiguous }
+                case .found(let fresh) where !fresh.hasCompetingControl(in: screen):
                     if let candidate, candidate.sameLocation(as: fresh) { stable = fresh }
                     candidate = fresh
+                case .ambiguous, .found:
+                    guard canRetryConflict else { throw WorkflowError.ambiguous }
+                    canRetryConflict = false
+                    candidate = nil
                 }
                 if stable != nil { break }
                 // Count observation time towards the interval between independent reads.
