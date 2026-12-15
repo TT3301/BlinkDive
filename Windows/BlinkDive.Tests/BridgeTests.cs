@@ -27,7 +27,12 @@ public class BridgeTests
         string? offer = null;
         await using var bridge = new PhoneBridge(host,
             (question, previous, _) => Task.FromResult<string?>(previous?.Answer + question),
-            (command, _) => { offer = command; return Task.FromResult(true); });
+            (command, _) =>
+            {
+                if (offer != null) return Task.FromResult(false);
+                offer = command;
+                return Task.FromResult(true);
+            });
         await bridge.StartAsync();
         using var qr = JsonDocument.Parse(bridge.PairingCode);
         var fields = qr.RootElement;
@@ -64,6 +69,12 @@ public class BridgeTests
         Assert.Null(offer);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/v1/desktop", command)).StatusCode);
         Assert.Equal(command.command, offer);
+        var nextCommand = new { command = "Type hello " };
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/v1/desktop", nextCommand)).StatusCode);
+        Assert.Equal(command.command, offer);
+        offer = null;
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/v1/desktop", nextCommand)).StatusCode);
+        Assert.Equal(nextCommand.command, offer);
 
         await using var replacement = new PhoneBridge(host, (_, _, _) => Task.FromResult<string?>(null),
             (_, _) => Task.FromResult(false));
