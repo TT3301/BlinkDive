@@ -165,8 +165,19 @@ public class ModelTests
     [InlineData("Don't unmute", "Unmute")]
     [InlineData("Please, do not pause playback", "Pause")]
     [InlineData("Never open recent files", "Recent")]
+    [InlineData("Could you please never play this song", "Play")]
+    [InlineData("Play music but don't unmute", "Unmute")]
     public void AProhibitionCannotAuthorizeAModelSelection(string goal, string label) =>
         Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan(goal, [label], label));
+
+    [Fact]
+    public void NegationInAnExplicitSongTitleIsPartOfItsName()
+    {
+        string[] labels = ["Never Say Never", "Play Don't Stop", "Stop"];
+        Assert.Equal(labels[0], ChatModel.ButtonPlan("Play Never Say Never", labels, labels[0]).Text);
+        Assert.Equal(labels[1], ChatModel.ButtonPlan("Please play Don't Stop", labels, labels[1]).Text);
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Play Don't Stop", labels, "Stop"));
+    }
 
     [Fact]
     public void SingleButtonModelMustRespectTheRequestedActionAndScope()

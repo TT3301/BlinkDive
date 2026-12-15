@@ -52,10 +52,13 @@ internal sealed class ChatModel : TextModel
     {
         if (!labels.Contains(name))
             throw new InvalidOperationException("No matching button. Try the visible label.");
-        var request = Regex.Replace(Target.ActionKey(goal), @"^PLEASE[, ]+", "");
-        if (Regex.IsMatch(request, @"\b(?:DO NOT|DON['’]T|NEVER)\b"))
-            throw new InvalidOperationException("Specify the action you want to take.");
+        var request = Regex.Replace(Target.ActionKey(goal), @"^(?:(?:CAN|COULD|WOULD) YOU )?(?:PLEASE[, ]+)?", "");
         var action = Target.ActionKey(name);
+        // A title like "Never Say Never" must match in full to qualify.
+        var playTitle = request.StartsWith("PLAY ", StringComparison.Ordinal) &&
+            (request == action || request == "PLAY " + action);
+        if (!playTitle && Regex.IsMatch(request, @"\b(?:DO NOT|DON['’]T|NEVER)\b"))
+            throw new InvalidOperationException("Specify the action you want to take.");
         // A generic history or status page can refer to a different subject.
         var status = Regex.Match(request, @"^(?:CHECK|SHOW(?: ME)?|VIEW|OPEN|SEE) (?:MY |THE )?([A-Z]+ STATUS)$");
         if (status.Success && action != request &&
