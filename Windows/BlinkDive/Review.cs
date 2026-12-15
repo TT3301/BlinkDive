@@ -1,7 +1,7 @@
 namespace BlinkDive;
 
 // A proposal owns the window snapshot and can be consumed once, even on failure.
-internal sealed class Review(Command command, FrontWindow window, Target? initial, string? editor,
+internal sealed class Review(Command command, FrontWindow window, Target? initial, Target? editor,
                              TimeProvider? time = null)
 {
     private readonly long created = (time ?? TimeProvider.System).GetTimestamp();
@@ -9,6 +9,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     public Command Command => command;
     public FrontWindow Window => window;
     public Target? Initial => initial;
+    public Rect? TargetBounds => (initial ?? editor)?.Box;
     public bool Expired => (time ?? TimeProvider.System).GetElapsedTime(created) >= TimeSpan.FromSeconds(12);
 
     public static async Task<Review> PrepareAsync(Command command, FrontWindow window, ModelClient? model, CancellationToken token)

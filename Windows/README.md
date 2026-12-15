@@ -1,57 +1,124 @@
-# BlinkDive for Windows
+<p align="center">
+  <img src="../docs/media/icon.png" width="96" alt="">
+</p>
 
-The preview runs on Windows 10 version 2004 or later and Windows 11, x64. Open BlinkDive.exe as a regular user. The bird in the system tray opens the command bar and its context menu includes Quit.
+<h1 align="center">BlinkDive for Windows</h1>
 
-Open **Settings…** from the tray or press **Ctrl+,** in the command bar. Choose the theme and tray icon, adjust animations, or turn off **Confirm before running**. The default is on. When off, direct commands run on submission or final dictation. Low-confidence transcripts, phone requests and `Task` plans still require review. Press **Esc** to stop.
+<p align="center">
+  <strong>Control the window in front of you with a sentence.</strong><br>
+  Speak or type in English. Check the highlighted target. Confirm with a keystroke.
+</p>
 
-## Try a command
+<p align="center">
+  <a href="#get-started"><strong>Get started</strong></a> &ensp;
+  <a href="#commands">Commands</a> &ensp;
+  <a href="#voice">Voice</a> &ensp;
+  <a href="#codex-and-mcp">Codex and MCP</a> &ensp;
+  <a href="#build-and-test">Build</a> &ensp;
+  <a href="../README.md">macOS</a>
+</p>
 
-Open the [Appearance example](../Benchmarks/Appearance.html) locally in a browser. With that window in front, press **Ctrl+Alt+Space**. If the shortcut is in use, try **Ctrl+Alt+B**. The steps below use the default confirmation setting.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../docs/media/windows-confirm-dark.png">
+    <img src="../docs/media/windows-confirm-light.png" width="464" alt="Windows command bar with Click Settings ready to confirm or stop">
+  </picture>
+</p>
 
-1. Enter `Find Settings` and press **Enter**. A ring marks the button for five seconds.
-2. Enter `Click Settings then click Dark then verify Dark mode enabled`. Check the highlighted target and the full sequence. Click **Confirm** or press **Ctrl+Enter** within 12 seconds.
-3. BlinkDive checks the window again before clicking. It waits for Dark to appear and settle, then checks for the new success text. Press **Esc** to stop.
+BlinkDive lives in the Windows system tray. It finds controls with Windows UI Automation and reads visible text with local OCR. Direct commands work offline. Connect [Codex](#codex-and-mcp) or a [compatible model](#compatible-models) for questions and task planning, or send a command from a [paired iPhone](#pair-an-iphone).
 
-Editing invalidates a preview. If a step fails, check what the window already received before starting again. A sequence accepts up to six distinct labels in the same window.
+## Get started
 
-| Command | Behavior |
+**Windows 11 or Windows 10 version 2004 and later, x64.** Extract the Windows preview to a permanent folder or [build it from source](#build-and-test). Run `BlinkDive.exe` as a regular user. Look for the bird in the system tray, including the hidden icons menu.
+
+Try a two-click task in a browser. Download the [source ZIP](https://github.com/byte271/BlinkDive/archive/refs/heads/main.zip), extract it and open [Benchmarks/Appearance.html](../Benchmarks/Appearance.html) from disk.
+
+1. Keep the example in front and press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>. Type `Find Settings` and press <kbd>Enter</kbd>. A ring marks the button for five seconds. The page should still say **No clicks**.
+2. Open the bar again and paste the command below. Press <kbd>Enter</kbd> to preview the first target and the sequence.
+
+   > Click Settings then click Dark then verify Dark mode enabled
+
+3. Choose **Confirm** or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> within 12 seconds. BlinkDive clicks Settings, waits for Dark to appear and settle, then clicks it and checks the result. Look for **2 received · Settings → Dark** on the page.
+
+Press <kbd>Esc</kbd> to stop. Editing the command or switching windows cancels the preview. If you stop partway through a sequence, check which clicks the app already received before trying again.
+
+## Commands
+
+| Try this | What happens |
 | --- | --- |
-| `Click Save, actually click Print` | Preview Print |
-| `Turn on Notifications` | Check the current checkbox state |
-| `Type hello` | Send up to 128 UTF-16 units to a focused, editable, non-password field |
-| `Scroll down` | Scroll at the center of the window |
-| `Follow blue square for 5 seconds` | Click one solid square as it moves and settles in the [reaction test](../Benchmarks/Reaction.html) |
+| `Click Save, actually click Print` | The preview follows the correction to Print. |
+| `Turn on Notifications` | BlinkDive checks the checkbox state before changing it. |
+| `Type hello` | Sends text to the focused editable field. Password fields are excluded. The limit is 128 UTF-16 units. |
+| `Scroll down` | Scrolls at the center of the window. |
+| `Follow blue square for 5 seconds` | Tracks and clicks the square as it settles in the [reaction test](../Benchmarks/Reaction.html#visual). |
 
-Direct commands use Windows UI Automation and local OCR. Apps vary in how they expose controls. For dictation, install the English (US) speech pack, allow desktop microphone access and press **Ctrl+D**. A partial transcript can highlight a target while you speak.
+Use visible labels. A sequence can click up to six distinct labels in one window. Each later target must appear after the previous click. Keep the window and controls visible, especially when moving between displays with different scaling. If the review panel cannot fit beside a target, move or resize the window and preview again.
 
-## Connect Codex
+| Shortcut | Action |
+| --- | --- |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | Show or hide the bar. If Windows has reserved this shortcut, try <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd> or click the tray icon. |
+| <kbd>Ctrl</kbd> + <kbd>D</kbd> | Start dictation in the bar |
+| <kbd>Enter</kbd> | Submit the command for preview |
+| <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Confirm a preview |
+| <kbd>Ctrl</kbd> + <kbd>,</kbd> | Open Settings from the bar |
+| <kbd>Esc</kbd> | Stop |
 
-Install [Codex CLI](https://developers.openai.com/codex/cli/) on PATH and run `codex login` with ChatGPT. Restart BlinkDive, click the bird in the command bar, then **Connect Codex**. The integration targets CLI 0.177.4. Start with **Codex default**. The list comes from the installed CLI catalog and model access depends on your account.
+Right-click the bird and choose **Settings…** to adjust the theme, tray icon, animations and spoken answers. **Confirm before running** is on by default. Turning it off lets direct commands run on submission or final dictation. Uncertain speech, phone requests, MCP actions and `Task` plans still require review. Choose **Quit** from the tray menu to exit.
 
-- `Ask How do I switch themes?` sends the question. `Follow up Give me a shorter version` adds the last exchange. Hide the bar to clear that context.
-- For `Task` commands, BlinkDive first checks for an exact local action. Other requests such as `Task Enable dark mode` send the goal and up to 150 actionable control names to the connected model. They can include private text. Screenshots stay local. BlinkDive previews the returned clicks and checks them locally.
+## Voice
 
-Each request uses a temporary read-only CLI session. BlinkDive uses the existing CLI login and requires no separate API key. Select **Disconnect** to stop Codex requests and revoke phone pairing.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../docs/media/windows-listening-dark.png">
+    <img src="../docs/media/windows-listening-light.png" width="464" alt="BlinkDive listening with an audio level indicator and a stop button">
+  </picture>
+</p>
 
-## Use a compatible model
+Install the **English (United States)** speech pack and allow desktop apps to use the microphone in Windows privacy settings. If several microphones are connected, select the default input under **Settings → System → Sound** before starting dictation.
 
-Set `BLINKDIVE_CHAT_URL` to a Chat Completions endpoint and `BLINKDIVE_MODEL` to the model ID. Use HTTPS for remote endpoints. Local loopback servers can use HTTP. For a remote service that requires a bearer token, supply `BLINKDIVE_API_KEY` in the process environment. Restart BlinkDive and choose **Settings… → Compatible API → Use compatible API**. Select **Limit API tasks to one button** before connecting for models that only select a single label.
+Open the bar, press <kbd>Ctrl</kbd> + <kbd>D</kbd> and say “Click Settings.” A partial transcript can highlight a control as you speak. If BlinkDive asks you to check the words, edit the transcript and press <kbd>Enter</kbd> to preview. You can always type the same command.
 
-Settings shows requests and reported token usage for the current connection. Providers vary in which counts they report.
+## Codex and MCP
+
+Install [Codex CLI](https://developers.openai.com/codex/cli/) on your PATH and restart BlinkDive. Open **Settings…** and choose the direction you need.
+
+| Button | What it connects | Try it |
+| --- | --- | --- |
+| **Connect Codex** | BlinkDive uses your CLI login. Sign in through Codex if prompted, then choose **Codex default** or an available model. | `Ask How do I switch themes?` then `Follow up Give me a shorter version` |
+| **Add to Codex** | Registers this executable as a local MCP server. | Start a new Codex session and ask “Use BlinkDive to click Settings.” |
+
+For an MCP request, bring the intended window forward, choose **Preview**, check the window and action, then choose **Confirm** or **Cancel**. The tool returns a status message. Register again if you move the executable. Run `codex mcp remove blinkdive` to remove the tool. **Disconnect** ends the model connection and revokes phone pairing.
+
+Claude Desktop, Cursor and VS Code can launch `BlinkDive.exe --mcp` over stdio. Use an absolute executable path in the [client configuration](../README.md#other-mcp-clients). Check for the `desktop_action` tool and the `blinkdive://commands` resource.
+
+## Compatible models
+
+Set the following environment variables before starting BlinkDive. Open **Settings… → Compatible API** and choose **Use compatible API**. For a model that selects one label at a time, enable **Limit API tasks to one button** before connecting.
+
+| Variable | Value |
+| --- | --- |
+| `BLINKDIVE_CHAT_URL` | Full Chat Completions URL. Use HTTPS for remote servers. HTTP works on loopback. |
+| `BLINKDIVE_MODEL` | The model ID served by the endpoint |
+| `BLINKDIVE_API_KEY` | Optional bearer token supplied through the process environment |
+
+**What reaches the model?** `Ask` sends your question. `Follow up` includes the last exchange. Hide the bar to clear it. For `Task` commands, BlinkDive checks for an exact local action first. A goal such as `Task Enable dark mode` may send the goal and up to 150 actionable control names, which can contain private text. Screenshots stay local. Settings shows request counts and the token usage your provider reports. [Model guide](../docs/Models.md)
 
 ## Pair an iPhone
 
-On the same private network, open the bird menu and choose **Pair iPhone**. Select the computer's Wi-Fi address, allow the app on the private network if Windows asks, then scan the code in BlinkDive on iPhone. Keep the code private. It grants access to Codex questions and lets the phone offer desktop commands.
+1. Connect the devices to the same private network. In BlinkDive **Settings…**, choose **Pair iPhone** and select your computer’s Wi-Fi address. Allow private network access if Windows asks.
+2. Scan the code in BlinkDive on iPhone. Keep the code private. It grants access to desktop command requests and, while Codex is connected, questions.
+3. Review incoming commands on the PC. Bring the intended window forward and reopen the bar if needed. Local commands work with Codex disconnected.
 
-Phone requests appear in the command bar for local preview and confirmation. Bring the intended window forward and reopen the bar with the shortcut if needed. Local desktop commands work even while Codex is disconnected.
-
-Choose **Disconnect** next to iPhone, change the network address or quit BlinkDive to revoke the code. Pair again after 24 hours. Each session uses a fresh HTTPS certificate and token.
+Pairing lasts up to 24 hours. Choose **Disconnect** next to iPhone, switch addresses or quit BlinkDive to revoke the code. Each session uses a fresh HTTPS certificate and token.
 
 ## Build and test
 
-Run these commands from the repository root with the .NET 10 SDK on Windows. The HTTPS test starts a temporary listener on a private IPv4 interface.
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows. From the repository root in PowerShell, run the tests and publish a self-contained x64 executable. The HTTPS test uses a temporary listener on a private IPv4 interface.
 
 ```powershell
 dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
-dotnet publish Windows/BlinkDive -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o Windows/BlinkDive/bin/preview
+dotnet publish Windows/BlinkDive -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+  -p:EnableCompressionInSingleFile=true -o Windows/BlinkDive/bin/preview
+.\Windows\BlinkDive\bin\preview\BlinkDive.exe
 ```

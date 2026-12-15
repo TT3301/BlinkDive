@@ -6,6 +6,13 @@ import DiveCore
 enum BlinkDive {
     @MainActor static func main() {
         let app = NSApplication.shared
+        if CommandLine.arguments.dropFirst().first == "--mcp" {
+            app.setActivationPolicy(.accessory)
+            let tools = CodexTools()
+            tools.start()
+            withExtendedLifetime(tools) { app.run() }
+            return
+        }
         let delegate = AppDelegate()
         app.setActivationPolicy(.accessory)
         app.delegate = delegate

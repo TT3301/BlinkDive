@@ -119,7 +119,7 @@ enum Desktop {
     }
 
     static func perform(_ action: DiveCore.Action, in window: DiveCore.Window,
-                        streamBadge: DiveCore.Window? = nil) async throws {
+                        streamBadge: DiveCore.Window? = nil, editor: AXUIElement? = nil) async throws {
         try Task.checkCancellation()
         try validate(window, streamBadge: streamBadge)
         try ensureAccessibility()
@@ -129,7 +129,7 @@ enum Desktop {
         case .scroll(let up):
             try scroll(up: up, in: window)
         case .type(let text):
-            try await type(text, in: window)
+            try await type(text, in: window, editor: editor)
         }
     }
 
@@ -453,13 +453,20 @@ enum Desktop {
         event.post(tap: .cghidEventTap)
     }
 
-    private static func type(_ text: String, in window: DiveCore.Window) async throws {
+    static func reviewedEditor(in window: DiveCore.Window) throws -> AXUIElement {
+        try validate(window)
+        try ensureAccessibility()
+        guard let editor = focusedEditableControl(in: window.pid), elementVisible(editor, in: window)
+        else { throw Failure.noEditableFocus }
+        return editor
+    }
+
+    private static func type(_ text: String, in window: DiveCore.Window, editor: AXUIElement?) async throws {
         guard !text.isEmpty, text.utf16.count <= 128,
               text.rangeOfCharacter(from: .controlCharacters) == nil
         else { throw Failure.invalidText }
-        guard let initial = focusedEditableControl(in: window.pid),
-              elementVisible(initial, in: window)
-        else { throw Failure.noEditableFocus }
+        let initial = try reviewedEditor(in: window)
+        if let editor, !CFEqual(editor, initial) { throw Failure.noEditableFocus }
         let source = CGEventSource(stateID: .combinedSessionState)
         for character in text {
             try Task.checkCancellation()

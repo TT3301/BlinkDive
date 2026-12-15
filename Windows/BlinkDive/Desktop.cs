@@ -126,10 +126,10 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         return targets;
     }
 
-    public Task<string> FocusedEditorAsync(CancellationToken token) =>
+    public Task<Target> FocusedEditorAsync(CancellationToken token) =>
         Task.Run(FocusedEditor, token).WaitAsync(TimeSpan.FromSeconds(2), token);
 
-    private string FocusedEditor()
+    private Target FocusedEditor()
     {
         RequireFront();
         var element = AutomationElement.FocusedElement;
@@ -140,10 +140,10 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         var box = element.Current.BoundingRectangle;
         if (box.IsEmpty || !Visible(new Point(box.X + box.Width / 2, box.Y + box.Height / 2)))
             throw new InvalidOperationException("The field is covered.");
-        return string.Join(".", element.GetRuntimeId()) + ":" + box.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return new Target("", box, "Edit", Id: string.Join(".", element.GetRuntimeId()));
     }
 
-    public async Task TypeAsync(string text, string editor, Action checkPreview, CancellationToken token)
+    public async Task TypeAsync(string text, Target editor, Action checkPreview, CancellationToken token)
     {
         bool started = false;
         foreach (char c in text)

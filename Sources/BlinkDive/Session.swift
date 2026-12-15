@@ -30,7 +30,8 @@ final class Session: ObservableObject {
     private var visualTarget: VisualTarget?
     private var streamBadge: DiveCore.Window?
     private var startingStream = false
-    var planner = ModelSettings.restored() {
+    @Published var codexModels: [String] = []
+    @Published var planner = ModelSettings.restored() {
         didSet { previousExchange = nil }
     }
     private var previousExchange: Planner.Exchange?
@@ -97,7 +98,24 @@ final class Session: ObservableObject {
         }
     }
 
-    private func finish(_ message: String, reply: String? = nil) {
+    private var reviewedEditor: AXUIElement?
+    private var codexResult: ((String, Bool) -> Void)?
+
+    func previewFromCodex(_ command: String, window: DiveCore.Window,
+                           result: @escaping (String, Bool) -> Void) {
+        stop("")
+        text = command
+        target = window
+        codexResult = result
+        observe(Intent.parse(command), in: window, complete: false)
+    }
+
+    private func finish(_ message: String, reply: String? = nil, succeeded: Bool = false) {
+        if succeeded {
+            let completion = codexResult
+            codexResult = nil
+            completion?(message, false)
+        }
         let spoken = voiceCommand
         stop(message)
         if spoken { speak(reply ?? message) }
@@ -188,6 +206,7 @@ final class Session: ObservableObject {
         recognition = Desktop.Recognition()
         setHighlight(nil, force: true)
         target = nil
+        reviewedEditor = nil
         proposal = nil
         workflow = nil
         follow = nil
@@ -198,6 +217,9 @@ final class Session: ObservableObject {
         busy = false
         status = message
         showPanel(true)
+        let completion = codexResult
+        codexResult = nil
+        completion?(message, true)
     }
 
     // A switch away and back can finish between two window samples. Use the
@@ -510,6 +532,7 @@ final class Session: ObservableObject {
                     guard !value.isEmpty, value.utf16.count <= 128,
                           value.rangeOfCharacter(from: .controlCharacters) == nil
                     else { stop("Use 1–128 characters on one line."); return }
+                    if codexResult != nil { reviewedEditor = try Desktop.reviewedEditor(in: window) }
                     action = .type(value)
                 case .scrollDown: action = .scroll(up: false)
                 case .scrollUp: action = .scroll(up: true)
@@ -555,13 +578,14 @@ final class Session: ObservableObject {
                         expire(ticket, after: 5)
                         if voiceCommand { speak("I highlighted it.") }
                         return
-                    case .alreadySet: finish("Already set as requested."); return
+                    case .alreadySet: finish("Already set as requested.", succeeded: true); return
                     case .unknownState: finish("Could not read the checkbox state."); return
                     case .ambiguous: throw WorkflowError.ambiguous
                     case .missing: throw WorkflowError.missing
                     case .unmatched(let goal, let explicitTask):
                         setHighlight(nil)
-                        guard explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
+                        guard codexResult == nil,
+                              explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
                             throw WorkflowError.missing
                         }
                         let mode: Planner.Mode = explicitTask ? .workflow : .target
@@ -573,7 +597,7 @@ final class Session: ObservableObject {
                 }
                 try Task.checkCancellation()
                 guard try Desktop.current() == window else { stop("Window changed."); return }
-                let runDirectly = AppPreferencesStore().canRunDirectly(
+                let runDirectly = codexResult == nil && AppPreferencesStore().canRunDirectly(
                     intent, complete: complete, resolvedLocally: !usedModel)
                 stage(action, in: window, ticket: ticket, localGoal: localGoal, modelGoal: modelGoal,
                       runDirectly: runDirectly)
@@ -666,7 +690,7 @@ final class Session: ObservableObject {
         }
         showPanel(false)
         defer { showPanel(true) }
-        try await Desktop.perform(action, in: window)
+        try await Desktop.perform(action, in: window, editor: reviewedEditor)
         try Task.checkCancellation()
     }
 
@@ -754,7 +778,7 @@ final class Session: ObservableObject {
                     outcome = "Action sent."
                 }
                 guard control.ticket == activeTicket, !Task.isCancelled else { return }
-                finish(outcome, reply: workflow?.evidence == nil ? outcome : "I verified the result.")
+                finish(outcome, reply: workflow?.evidence == nil ? outcome : "I verified the result.", succeeded: true)
             } catch {
                 if control.ticket == activeTicket, !Task.isCancelled {
                     finish(error.localizedDescription, reply: "I stopped. Please check the window.")

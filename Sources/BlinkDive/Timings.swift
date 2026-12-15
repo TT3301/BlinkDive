@@ -4,6 +4,7 @@ import Foundation
 /// Optional per-stage durations. Keep commands and window content out of the trace.
 struct Timings {
     private static let enabled = CommandLine.arguments.contains("--timings")
+        && !CommandLine.arguments.contains("--mcp")
     private let start = ProcessInfo.processInfo.systemUptime
 
     static func event(_ name: String, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
