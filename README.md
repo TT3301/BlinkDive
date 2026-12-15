@@ -136,3 +136,7 @@ Run `swift test` for the core suite and `swift run -c release DiveReplay` for th
 ## License
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the original MIT terms covering code from earlier previews.
+
+## Community
+
+[LINUX DO](https://linux.do/)
