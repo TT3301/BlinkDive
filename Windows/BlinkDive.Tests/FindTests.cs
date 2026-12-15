@@ -88,6 +88,27 @@ public class FindTests
     }
 
     [Fact]
+    public void ClassicCheckboxCanOverlapAnOcrPrefixOnlyAtItsLeadingEdge()
+    {
+        var frame = Image();
+        var hint = FindHint.Parse("Show captions checkbox")!;
+        Paint(frame, 0, 0, frame.Width, frame.Height, 240);
+        Paint(frame, 28, 30, 13, 13, 255);
+        Paint(frame, 28, 30, 12, 12, 160);
+        Paint(frame, 29, 31, 11, 11, 227);
+        Paint(frame, 29, 31, 10, 10, 105);
+        Paint(frame, 30, 32, 9, 9, 255);
+        var line = new Target("r Show captions", new Rect(-272, 42, 120, 16), "OCR");
+        var expected = new Rect(-272, 42, 12, 12);
+        Assert.Equal(expected, Assert.Single(VisualHints.Locate(frame, [line], hint, default)));
+        var separate = line with { Box = new Rect(-254, 48, 120, 32) };
+        Assert.Empty(VisualHints.Locate(frame, [separate], hint, default));
+        var caption = separate with { Name = "Show captions" };
+        Assert.Equal(expected, Assert.Single(VisualHints.Locate(frame, [caption], hint, default)));
+        Assert.Empty(VisualHints.Locate(frame, [line, caption], hint, default));
+    }
+
+    [Fact]
     public void DistantOutlineNeedsEvidenceOfASharedPanel()
     {
         var frame = Image();

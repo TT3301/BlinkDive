@@ -14,8 +14,22 @@ internal sealed class VisualHints(Vision.Frame frame)
         FindHint hint, CancellationToken token)
     {
         var detector = new VisualHints(frame);
-        var captions = labels.Where(t => Target.Key(t.Name) == hint.Label).ToArray();
-        if (hint.Shape == Glyph.CheckBox && captions.Length != 1) yield break;
+        Target? caption = null;
+        bool includesBox = false;
+        if (hint.Shape == Glyph.CheckBox)
+        {
+            foreach (var text in labels)
+            {
+                var key = Target.Key(text.Name);
+                // OCR sometimes reads the outline as a one-character first word.
+                bool prefixed = key.Length == hint.Label.Length + 2 && key[1] == ' ' && key[2..] == hint.Label;
+                if (key != hint.Label && !prefixed) continue;
+                if (caption != null) yield break;
+                caption = text;
+                includesBox = prefixed;
+            }
+            if (caption == null) yield break;
+        }
         var rails = new List<(Rect Box, double Knob)>();
         foreach (var box in detector.Outlines(token))
         {
@@ -40,15 +54,19 @@ internal sealed class VisualHints(Vision.Frame frame)
             }
 
             if (Math.Abs(box.Width - box.Height) > box.Width * .12) continue;
-            if (hint.Shape == Glyph.CheckBox)
+            if (caption != null)
             {
-                var caption = captions[0];
-                if (Math.Abs(screen.Top + screen.Height / 2 - caption.Center.Y) > caption.Box.Height * .45 ||
-                    screen.Width < caption.Box.Height * .55 || screen.Width > caption.Box.Height * 2 ||
-                    screen.IntersectsWith(caption.Box)) continue;
+                if (Math.Abs(screen.Top + screen.Height / 2 - caption.Center.Y) > caption.Box.Height * .5 ||
+                    screen.Width < caption.Box.Height * .35 || screen.Width > caption.Box.Height * 2) continue;
+                if (includesBox)
+                {
+                    if (Math.Abs(screen.Left - caption.Box.Left) > screen.Width * .25 ||
+                        screen.Right >= caption.Box.Right) continue;
+                }
+                else if (screen.IntersectsWith(caption.Box)) continue;
                 var row = Rect.Union(caption.Box, screen);
                 if (labels.Any(t => t != caption && row.Contains(t.Center) && !screen.Contains(t.Center))) continue;
-                if (detector.Square(box, filled: false) && detector.SharesRow(caption, screen, row, labels))
+                if (detector.Square(box, filled: false) && (includesBox || detector.SharesRow(caption, screen, row, labels)))
                     yield return screen;
             }
             else if (hint.Shape == Glyph.Stop && detector.Square(box, filled: true) && detector.InButton(box))
@@ -107,7 +125,11 @@ internal sealed class VisualHints(Vision.Frame frame)
         int x = (int)box.Left, y = (int)box.Top;
         int w = (int)box.Width, h = (int)box.Height;
         int background = Light(x - 2, y + h / 2);
-        bool ink(int px, int py) => Math.Abs(Light(px, py) - background) >= 36;
+        int center = Light(x + w / 2, y + h / 2);
+        if (!filled && Math.Abs(center - background) >= 36) return false;
+        // Bevelled checkboxes have a pale trailing edge against a lighter interior.
+        bool ink(int px, int py) => filled ? Math.Abs(Light(px, py) - background) >= 36
+            : Math.Abs(Light(px, py) - center) >= 24;
 
         // Require straight edges and either a clear interior or a solid square.
         for (int i = 2; i <= 8; i++)
@@ -119,7 +141,6 @@ internal sealed class VisualHints(Vision.Frame frame)
                 return false;
         }
         // Discard round indicators and squares containing artwork.
-        int center = Light(x + w / 2, y + h / 2);
         for (int corner = 0; corner < 4; corner++)
         {
             int px = x + (corner % 2 == 0 ? w / 8 : w - 1 - w / 8);
