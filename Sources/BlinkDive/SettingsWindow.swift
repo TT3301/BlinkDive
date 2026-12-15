@@ -232,9 +232,14 @@ private struct SettingsView: View {
         }
     }
 
+    private var savedAPI: ModelAPI {
+        ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? "") ?? .chat
+    }
+
     private var modelSettings: some View {
         let canConfigure = selectedAPI != nil || session.planner != nil
-        let canDisconnect = session.planner != nil || requiresKey
+        let canDisconnect = session.planner?.usesCodex == true ||
+            (selectedAPI == savedAPI && (session.planner != nil || requiresKey))
         return Form {
             Section {
                 if let planner = session.planner, planner.usesCodex {
@@ -254,9 +259,14 @@ private struct SettingsView: View {
                         }
                     }
                     .onChange(of: selectedAPI) { oldValue, newValue in
-                        endpoint = newValue?.defaultEndpoint ?? ""
-                        if newValue == .jev { modelName = "jev-1.14.0" }
-                        else if oldValue == .jev { modelName = "" }
+                        if newValue == savedAPI, let savedModel = defaults.string(forKey: "PlannerModel") {
+                            endpoint = ModelSettings.savedEndpoint(defaults)
+                            modelName = savedModel
+                        } else {
+                            endpoint = newValue?.defaultEndpoint ?? ""
+                            if newValue == .jev { modelName = "jev-1.14.0" }
+                            else if oldValue == .jev { modelName = "" }
+                        }
                         apiKey = ""
                         planUnmatched = false
                     }
@@ -277,7 +287,7 @@ private struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
-                if canConfigure || canDisconnect {
+                if canConfigure {
                     HStack(spacing: 10) {
                         if selectedAPI != nil {
                             Button("Apply") { applyModelSettings() }
@@ -314,7 +324,7 @@ private struct SettingsView: View {
 
         SecureField(
             api == .jev ? "TypeSafe API key" :
-                (requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional)"),
+                (api == savedAPI && requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional)"),
             text: $apiKey
         )
         .textFieldStyle(.roundedBorder)
@@ -378,7 +388,6 @@ private struct SettingsView: View {
 
     private var hasUnappliedModelChanges: Bool {
         if session.planner?.usesCodex == true { return false }
-        let savedAPI = ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? "") ?? .chat
         let savedEndpoint = ModelSettings.savedEndpoint(defaults)
         let savedModel = defaults.string(forKey: "PlannerModel") ?? ""
         let savedAuto = defaults.bool(forKey: "PlanUnmatchedRequests")
@@ -430,15 +439,19 @@ private struct SettingsView: View {
     }
 
     private func disableModelSettings() {
-        for key in ModelSettings.preferenceKeys {
-            defaults.removeObject(forKey: key)
+        if session.planner?.usesCodex == true {
+            defaults.set(false, forKey: "PlanUnmatchedRequests")
+        } else {
+            for key in ModelSettings.preferenceKeys {
+                defaults.removeObject(forKey: key)
+            }
+            selectedAPI = .chat
+            endpoint = ModelAPI.chat.defaultEndpoint
+            modelName = ""
+            requiresKey = false
         }
-        selectedAPI = .chat
-        endpoint = ModelAPI.chat.defaultEndpoint
         apiKey = ""
-        modelName = ""
         planUnmatched = false
-        requiresKey = false
         session.codexModels = []
         session.planner = nil
         session.stop("Model disconnected.")
