@@ -1,0 +1,120 @@
+using System.Windows;
+using Xunit;
+
+namespace BlinkDive.Tests;
+
+public class ReviewTests
+{
+    private static readonly Target Settings = new("Settings", new Rect(10, 20, 60, 24), "Button");
+
+    [Fact]
+    public void CorrectionReplacesTheActionButPreservesLiteralInput()
+    {
+        Assert.Equal(new Command(Operation.Click, "Print"), Command.Parse("Click Save, actually click Print"));
+        Assert.Equal(new Command(Operation.Click, "Print"), Command.Parse("Click Save I mean Print"));
+        Assert.Equal("Save then Print", Command.Parse("Type Save then Print").Text);
+        Assert.Equal(Operation.FollowUp, Command.Parse("Follow up what changed?").Kind);
+        Assert.Equal(60, Command.Parse("Follow blue square for 60 seconds").Seconds);
+    }
+
+    [Theory]
+    [InlineData("Click Save then click SAVE.")]
+    [InlineData("Click Save then type this")]
+    [InlineData("Click Save then verify Save")]
+    [InlineData("Click A then click B then click C then click D then click E then click F then click G")]
+    public void RejectsInvalidSequences(string text) =>
+        Assert.Throws<InvalidOperationException>(() => Command.Parse(text));
+
+    [Fact]
+    public void WorkflowRequiresNewTargetsAndEvidence()
+    {
+        var command = Command.Parse("Click Settings then click Dark then verify Dark mode enabled");
+        Assert.Equal("Dark mode enabled", command.Evidence);
+        Assert.Equal(Settings, Review.First(command, [Settings]));
+        Assert.Throws<InvalidOperationException>(() => Review.First(command, [Settings, Settings with { Name = "Dark" }]));
+        Assert.Throws<InvalidOperationException>(() => Review.First(command, [Settings,
+            new("Dark mode enabled", new(180, 10, 20, 20), "Text")]));
+    }
+
+    [Fact]
+    public void AmbiguousAndCoveredTargetsCannotBeClicked()
+    {
+        var other = Settings with { Box = new(100, 20, 60, 24) };
+        Assert.Throws<InvalidOperationException>(() => Target.Resolve("Settings", [Settings, other]));
+        Assert.Equal(other, Target.Resolve("Settings on the right", [Settings, other], literal: false));
+        Assert.Throws<InvalidOperationException>(() => Target.Resolve("Settings", [Settings, Settings with { Name = "Other" }]));
+        Assert.Null(Target.Resolve("Set", [Settings]));
+        Assert.Equal(Settings, Target.Resolve("Set", [Settings], find: true));
+        Assert.False(Settings.Matches(other));
+        Assert.False(Settings.Matches(Settings with { Box = new(20, 20, 60, 24) }));
+        Assert.False(Settings.Matches(Settings with { Id = "replaced" }));
+        Assert.False(Settings.Matches(Settings with { Checked = true }));
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public long Now { get; set; }
+        public override long GetTimestamp() => Now;
+    }
+
+    [Fact]
+    public void PreviewExpiresAtTwelveSeconds()
+    {
+        var clock = new Clock();
+        var review = new Review(Command.Parse("Click Settings"), new(0, 0, new()), Settings, null, clock);
+        clock.Now = clock.TimestampFrequency * 12 - 1;
+        Assert.False(review.Expired);
+        clock.Now++;
+        Assert.True(review.Expired);
+    }
+
+    [Fact]
+    public async Task FailedConfirmationIsConsumed()
+    {
+        var missing = new FrontWindow(0, 0, new());
+        var review = new Review(Command.Parse("Click Settings"), missing, Settings, null);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => review.RunAsync(_ => { }, default));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => review.RunAsync(_ => { }, default));
+        Assert.Equal("Preview expired.", error.Message);
+    }
+
+    [Fact]
+    public void OnlySolidSquaresMatchAndScreenOffsetsArePreserved()
+    {
+        var pixels = new byte[80 * 80 * 4];
+        for (int x = 0; x < 20; x++)
+            for (int y = 0; y < 20; y++) pixels[(y * 80 + x) * 4] = 230;
+        var bounds = new Rect(-100, 50, 80, 80);
+        Assert.Equal(new Rect(-100, 50, 20, 20), Assert.Single(Vision.Detect(pixels, bounds, "blue square", default)).Box);
+        Assert.Empty(Vision.Detect(pixels, bounds, "red square", default));
+        for (int y = 5; y < 15; y++) Array.Clear(pixels, y * 80 * 4, 80);
+        Assert.Empty(Vision.Detect(pixels, bounds, "blue square", default));
+    }
+
+    [Fact]
+    public void CodexRequiresFinalTextAndCompletedTurn()
+    {
+        const string message = """{"type":"item.completed","item":{"type":"agent_message","text":"Hello"}}""";
+        const string done = "\n{\"type\":\"turn.completed\"}\n";
+        Assert.Equal("Hello", Codex.ReadAnswer(message + done));
+        Assert.Throws<InvalidOperationException>(() => Codex.ReadAnswer(message));
+        Assert.Throws<InvalidOperationException>(() => Codex.ReadAnswer(message.Replace("agent_message", "command_execution") + done));
+    }
+
+    [Theory]
+    [InlineData("""{"clicks":["Other"],"evidence":null}""")]
+    [InlineData("""{"clicks":["Settings","Settings"],"evidence":null}""")]
+    [InlineData("""{"clicks":["Settings"],"evidence":null,"type":"click"}""")]
+    [InlineData("""{"clicks":["Settings"],"clicks":["Other"]}""")]
+    public void PlansMustStartOnVisibleControlsAndUseOnlyClicks(string output) =>
+        Assert.Throws<InvalidOperationException>(() => Codex.ParsePlan(output, ["Settings"]));
+
+    [Fact]
+    public void PlanReturnsAReviewableSequence()
+    {
+        var plan = Codex.ParsePlan("""{"clicks":["Settings","Dark"],"evidence":"Dark mode enabled"}""", ["Settings"]);
+        Assert.Equal(Operation.Click, plan.Kind);
+        Assert.Equal("Dark mode enabled", plan.Evidence);
+        Assert.Equal(Settings, Review.First(plan, [Settings]));
+    }
+}

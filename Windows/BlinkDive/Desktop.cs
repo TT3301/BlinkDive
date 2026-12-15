@@ -1,0 +1,211 @@
+using System.Runtime.InteropServices;
+using System.Windows.Automation;
+
+namespace BlinkDive;
+
+internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
+{
+    public static FrontWindow? Read(nint handle)
+    {
+        if (handle == 0 || !Native.IsWindowVisible(handle) || Native.IsIconic(handle) ||
+            !Native.GetWindowRect(handle, out var r) || r.Right <= r.Left || r.Bottom <= r.Top) return null;
+        Native.GetWindowThreadProcessId(handle, out uint pid);
+        if (pid == Environment.ProcessId || pid == 0 || handle == Native.GetShellWindow()) return null;
+        return new(handle, pid, new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
+    }
+
+    public static FrontWindow? Current() => Read(Native.GetForegroundWindow());
+
+    public bool CurrentOrPanel(nint panel)
+    {
+        nint front = Native.GetForegroundWindow();
+        return (front == Handle || front == panel) && this == Read(Handle);
+    }
+
+    public void RequireFront()
+    {
+        if (Current() != this) throw new InvalidOperationException("Window changed. Preview again.");
+    }
+
+    public void Activate()
+    {
+        if (Current() != this) Native.SetForegroundWindow(Handle);
+        RequireFront();
+    }
+
+    public bool Visible(Point center)
+    {
+        var point = new Native.Pixel((int)center.X, (int)center.Y);
+        return Bounds.Contains(center) && Native.GetAncestor(Native.WindowFromPoint(point), 2) == Handle;
+    }
+
+    public async Task<List<Target>> ObserveAsync(Command command, CancellationToken token)
+    {
+        RequireFront();
+        if (command.Kind == Operation.Follow && Vision.IsSquare(command.Text))
+            return await Vision.SquaresAsync(this, command.Text, token);
+        var controls = await Task.Run(() => Controls(token), token).WaitAsync(TimeSpan.FromSeconds(4), token);
+        RequireFront();
+        if (command.Kind == Operation.Follow) return controls.Where(t => t.Role != "Text").ToList();
+        if (command.Kind == Operation.Task || command.Steps != null ||
+            Target.Resolve(command.Text, controls, command.Kind == Operation.Find, false) == null)
+        {
+            foreach (var word in await Vision.WordsAsync(this, token))
+            {
+                if (!controls.Any(t => t.Box.Contains(word.Center) ||
+                    (Target.Key(t.Name) == Target.Key(word.Name) && word.Box.Contains(t.Center))))
+                    controls.Add(word);
+            }
+        }
+        RequireFront();
+        return controls;
+    }
+
+    private List<Target> Controls(CancellationToken token)
+    {
+        var root = AutomationElement.FromHandle(Handle);
+        var cache = new CacheRequest();
+        foreach (var property in new[] { AutomationElement.NameProperty, AutomationElement.BoundingRectangleProperty,
+            AutomationElement.IsEnabledProperty, AutomationElement.IsOffscreenProperty, AutomationElement.IsPasswordProperty,
+            AutomationElement.ControlTypeProperty, AutomationElement.AutomationIdProperty, TogglePattern.ToggleStateProperty })
+            cache.Add(property);
+        cache.AutomationElementMode = AutomationElementMode.None;
+        var types = new[] { ControlType.Button, ControlType.Hyperlink, ControlType.TabItem, ControlType.CheckBox,
+            ControlType.RadioButton, ControlType.Edit, ControlType.MenuItem, ControlType.ListItem, ControlType.Text,
+            ControlType.ComboBox, ControlType.TreeItem, ControlType.SplitButton };
+        var condition = new OrCondition(types.Select(t => new PropertyCondition(AutomationElement.ControlTypeProperty, t)).ToArray());
+        AutomationElementCollection all;
+        using (cache.Activate()) all = root.FindAll(TreeScope.Descendants, condition);
+        var targets = new List<Target>();
+        foreach (AutomationElement item in all)
+        {
+            token.ThrowIfCancellationRequested();
+            var info = item.Cached;
+            if (info.IsOffscreen || info.IsPassword || !info.IsEnabled || string.IsNullOrWhiteSpace(info.Name) || info.Name.Length > 120)
+                continue;
+            var box = Rect.Intersect(info.BoundingRectangle, Bounds);
+            if (box.Width < 2 || box.Height < 2) continue;
+            bool? check = item.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true) switch
+            {
+                ToggleState.On => true, ToggleState.Off => false, _ => null
+            };
+            var target = new Target(info.Name.Trim(), box, info.ControlType.ProgrammaticName.Split('.').Last(), check, info.AutomationId);
+            if (!Visible(target.Center)) continue;
+            if (target.Role == "Text" && targets.Any(t => t.Box.Contains(target.Center) && Target.Key(t.Name) == Target.Key(target.Name)))
+                continue;
+            targets.Add(target);
+            if (targets.Count == 700) throw new InvalidOperationException("Too many controls. Narrow the window first.");
+        }
+        return targets;
+    }
+
+    public Task<string> FocusedEditorAsync(CancellationToken token) =>
+        Task.Run(FocusedEditor, token).WaitAsync(TimeSpan.FromSeconds(2), token);
+
+    private string FocusedEditor()
+    {
+        RequireFront();
+        var element = AutomationElement.FocusedElement;
+        if (element == null || element.Current.IsPassword || element.Current.ControlType != ControlType.Edit ||
+            !element.Current.IsEnabled || element.Current.IsOffscreen ||
+            !element.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) || ((ValuePattern)pattern).Current.IsReadOnly)
+            throw new InvalidOperationException("Focus an editable, non-password field first.");
+        var box = element.Current.BoundingRectangle;
+        if (box.IsEmpty || !Visible(new Point(box.X + box.Width / 2, box.Y + box.Height / 2)))
+            throw new InvalidOperationException("The field is covered.");
+        return string.Join(".", element.GetRuntimeId()) + ":" + box.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public async Task TypeAsync(string text, string editor, CancellationToken token)
+    {
+        foreach (char c in text)
+        {
+            token.ThrowIfCancellationRequested();
+            if (editor != await FocusedEditorAsync(token)) throw new InvalidOperationException("The input field changed.");
+            token.ThrowIfCancellationRequested();
+            RequireReady();
+            Native.Send(Native.Input.Unicode(c, false), Native.Input.Unicode(c, true));
+            await Task.Delay(8, token);
+        }
+    }
+
+    private void RequireReady()
+    {
+        RequireFront();
+        if (new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 1, 2 }.Any(key => Native.GetAsyncKeyState(key) < 0))
+            throw new InvalidOperationException("Release the mouse and modifier keys, then try again.");
+    }
+
+    public async Task PointAsync(Point point, string? scroll, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        RequireReady();
+        if (!Visible(point) || !Native.SetCursorPos((int)point.X, (int)point.Y))
+            throw new InvalidOperationException("The target is covered.");
+        await Task.Delay(16, token);
+        RequireReady();
+        if (!Visible(point) || !Native.GetCursorPos(out var cursor) || cursor.X != (int)point.X || cursor.Y != (int)point.Y)
+            throw new InvalidOperationException("Pointer moved. Stopped.");
+        if (scroll != null) Native.Send(Native.Input.Mouse(0x800, scroll == "up" ? 600 : -600));
+        else Native.Send(Native.Input.Mouse(2), Native.Input.Mouse(4));
+    }
+}
+
+internal static class Native
+{
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct Pixel(int X, int Y);
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Bounds { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Input
+    {
+        private uint kind;
+        private Payload data;
+
+        // INPUT contains a union aligned to the native pointer size.
+        [StructLayout(LayoutKind.Explicit)]
+        private struct Payload
+        {
+            [FieldOffset(0)] public int x;
+            [FieldOffset(4)] public int y;
+            [FieldOffset(8)] public int mouseData;
+            [FieldOffset(12)] public uint mouseFlags;
+            [FieldOffset(16)] public uint time;
+            [FieldOffset(24)] public nint extra;
+            [FieldOffset(2)] public ushort scanCode;
+            [FieldOffset(4)] public uint keyboardFlags;
+        }
+
+        public static Input Mouse(uint flags, int amount = 0) =>
+            new() { data = new Payload { mouseFlags = flags, mouseData = amount } };
+        public static Input Unicode(char c, bool up) =>
+            new() { kind = 1, data = new Payload { scanCode = c, keyboardFlags = up ? 6u : 4u } };
+    }
+
+    public static void Send(params Input[] events)
+    {
+        if (SendInput((uint)events.Length, events, Marshal.SizeOf<Input>()) != events.Length)
+            throw new InvalidOperationException("Windows could not deliver the input.");
+    }
+
+    [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] events, int size);
+    [DllImport("user32.dll")] public static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(nint window, int id);
+    [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern nint GetShellWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint handle);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(nint handle, out Bounds bounds);
+    [DllImport("user32.dll")] public static extern bool IsIconic(nint handle);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint handle);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint handle, out uint pid);
+    [DllImport("user32.dll")] public static extern nint GetAncestor(nint handle, uint flags);
+    [DllImport("user32.dll")] public static extern nint WindowFromPoint(Pixel point);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out Pixel point);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] public static extern nint SetWindowLongPtrW(nint handle, int index, nint value);
+    [DllImport("user32.dll")] public static extern nint GetWindowLongPtrW(nint handle, int index);
+}
