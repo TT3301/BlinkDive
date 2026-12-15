@@ -6,6 +6,7 @@ import CoreGraphics
 public enum Intent: Equatable {
     case stop, scrollDown, scrollUp
     case point(String), click(String), type(String), task(String), sequence(String)
+    case pressInOrder(String)
     case ask(String, followUp: Bool)
     case follow(String, seconds: Int)
 
@@ -40,6 +41,9 @@ public enum Intent: Equatable {
         if let prefix = text.range(of: #"(?i)^(?:ask|follow[ -]up)(?:[,:]\s*|\s+|$)"#,
                                    options: .regularExpression) {
             return .ask(String(text[prefix.upperBound...]), followUp: text.lowercased().hasPrefix("follow"))
+        }
+        if let prefix = text.range(of: #"(?i)^press in order:\s*"#, options: .regularExpression) {
+            return .pressInOrder(String(text[prefix.upperBound...]))
         }
         if text.range(of: #"(?i)\s+then\s+"#, options: .regularExpression) != nil {
             if let replacement = correctedTarget(text),

@@ -86,7 +86,7 @@ public struct AppPreferencesStore {
     public func canRunDirectly(_ intent: Intent, complete: Bool, resolvedLocally: Bool) -> Bool {
         guard complete, resolvedLocally, !confirmBeforeRunning else { return false }
         switch intent {
-        case .point, .click, .type, .scrollDown, .scrollUp, .follow, .sequence: return true
+        case .point, .click, .type, .scrollDown, .scrollUp, .follow, .sequence, .pressInOrder: return true
         default: return false
         }
     }

@@ -24,6 +24,34 @@ private final class CommandPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+// Keep the arrow and the outline in the same click-through window. The tip
+// touches an outside corner so it never obscures the middle of a small key.
+private struct TargetMarker: View {
+    static let margin: CGFloat = 28
+    let left: Bool
+    let above: Bool
+
+    var body: some View {
+        let cursor = NSCursor.arrow
+        let x = cursor.image.size.width / 2 - cursor.hotSpot.x
+        let y = cursor.image.size.height / 2 - cursor.hotSpot.y
+        RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(Color.black.opacity(0.55), lineWidth: 4)
+            .overlay(RoundedRectangle(cornerRadius: 7).inset(by: 1)
+                .stroke(Color.mint, lineWidth: 2))
+            .overlay {
+                GeometryReader { bounds in
+                    Image(nsImage: cursor.image)
+                        .scaleEffect(x: left ? -1 : 1, y: above ? -1 : 1)
+                        .position(x: left ? 4 - x : bounds.size.width - 4 + x,
+                                  y: above ? 4 - y : bounds.size.height - 4 + y)
+                }
+            }
+            .padding(Self.margin)
+            .accessibilityHidden(true)
+    }
+}
+
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     let session = Session()
@@ -35,6 +63,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     let ring = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                        backing: .buffered, defer: false)
+    private let marker = NSHostingView(rootView: TargetMarker(left: false, above: false))
     var item: NSStatusItem!
     var monitors = [Any]()
     var timer: Timer?
@@ -100,10 +129,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         ring.level = .statusBar
         ring.ignoresMouseEvents = true
         ring.hasShadow = false
-        ring.contentView = NSHostingView(rootView: RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(Color.black.opacity(0.55), lineWidth: 4)
-            .overlay(RoundedRectangle(cornerRadius: 7).inset(by: 1)
-                .stroke(Color.mint, lineWidth: 2)))
+        marker.sizingOptions = []
+        ring.contentView = marker
         session.mark = { [weak self] in self?.mark($0) }
         session.avoid = { [weak self] box in
             guard let primary = NSScreen.screens.first else { return }
@@ -314,8 +341,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             ring.orderOut(nil)
             return
         }
-        let frame = CGRect(x: box.minX, y: primary.frame.maxY - box.maxY,
-                           width: box.width, height: box.height).insetBy(dx: -7, dy: -5)
+        let outline = CGRect(x: box.minX, y: primary.frame.maxY - box.maxY,
+                             width: box.width, height: box.height).insetBy(dx: -7, dy: -5)
+        let frame = outline.insetBy(dx: -TargetMarker.margin, dy: -TargetMarker.margin)
+        let center = CGPoint(x: outline.midX, y: outline.midY)
+        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? primary
+        marker.rootView = TargetMarker(left: frame.maxX > screen.frame.maxX,
+                                       above: frame.minY < screen.frame.minY)
         let wasVisible = ring.isVisible
         if wasVisible && !reduceMotion {
             NSAnimationContext.runAnimationGroup { context in
