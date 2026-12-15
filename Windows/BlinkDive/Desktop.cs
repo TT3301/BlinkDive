@@ -63,7 +63,6 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             AutomationElement.IsEnabledProperty, AutomationElement.IsOffscreenProperty, AutomationElement.IsPasswordProperty,
             AutomationElement.ControlTypeProperty, AutomationElement.AutomationIdProperty, TogglePattern.ToggleStateProperty })
             cache.Add(property);
-        cache.AutomationElementMode = AutomationElementMode.None;
         var types = new[] { ControlType.Button, ControlType.Hyperlink, ControlType.TabItem, ControlType.CheckBox,
             ControlType.RadioButton, ControlType.Edit, ControlType.MenuItem, ControlType.ListItem, ControlType.Text,
             ControlType.ComboBox, ControlType.TreeItem, ControlType.SplitButton };
@@ -71,6 +70,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         AutomationElementCollection all;
         using (cache.Activate()) all = root.FindAll(TreeScope.Descendants, condition);
         var targets = new List<Target>();
+        var rows = new Dictionary<AutomationElement, Target>();
         foreach (AutomationElement item in all)
         {
             token.ThrowIfCancellationRequested();
@@ -87,6 +87,23 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             if (!Visible(target.Center)) continue;
             if (target.Role == "Text" && targets.Any(t => t.Box.Contains(target.Center) && Target.Key(t.Name) == Target.Key(target.Name)))
                 continue;
+            // UIA enumerates parents before children. Only exempt a row from
+            // overlap checks when the actual UIA ancestry confirms containment.
+            if (target.Role != "Text" && rows.Values.Any(row => row.Box.Contains(target.Center)))
+            {
+                var parent = TreeWalker.RawViewWalker.GetParent(item);
+                while (parent != null && !parent.Equals(root))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (rows.TryGetValue(parent, out var row))
+                    {
+                        target = target with { ParentRow = row };
+                        break;
+                    }
+                    parent = TreeWalker.RawViewWalker.GetParent(parent);
+                }
+            }
+            if (target.Role is "ListItem" or "TreeItem") rows[item] = target;
             targets.Add(target);
             if (targets.Count == 700) throw new InvalidOperationException("Too many controls. Narrow the window first.");
         }

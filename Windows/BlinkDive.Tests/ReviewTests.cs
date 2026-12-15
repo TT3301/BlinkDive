@@ -51,6 +51,17 @@ public class ReviewTests
     }
 
     [Fact]
+    public void ParentRowsAreNotCompetingControls()
+    {
+        var row = new Target("Account", new(0, 0, 300, 60), "ListItem");
+        var child = Settings with { ParentRow = row };
+        Assert.Equal(child, Target.Resolve("Settings", [row, child]));
+        Assert.Throws<InvalidOperationException>(() => Target.Resolve("Settings", [row, Settings]));
+        var overlay = row with { Name = "Another row" };
+        Assert.Throws<InvalidOperationException>(() => Target.Resolve("Settings", [row, child, overlay]));
+    }
+
+    [Fact]
     public void AmbiguousAndCoveredTargetsCannotBeClicked()
     {
         var other = Settings with { Box = new(100, 20, 60, 24) };

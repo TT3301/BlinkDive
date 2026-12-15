@@ -85,6 +85,7 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
 
 internal sealed record Target(string Name, Rect Box, string Role, bool? Checked = null, string Id = "")
 {
+    public Target? ParentRow { get; init; }
     public Point Center => new(Box.X + Box.Width / 2, Box.Y + Box.Height / 2);
     public static string Key(string value) => string.Concat(value.Trim().TrimEnd('.', '!', '?')
         .Where(c => !char.IsWhiteSpace(c))).ToUpperInvariant();
@@ -143,8 +144,16 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
         var selected = matches[0];
         if (desired.HasValue && selected.Checked == null) throw new InvalidOperationException("Can't read the checkbox state.");
         if (desired.HasValue && selected.Checked == desired) throw new InvalidOperationException("Already set as requested.");
-        if (!find && labels.Any(t => t != selected && t.Role is not ("OCR" or "Text") && t.Box.Contains(selected.Center)))
+        if (!find && labels.Any(t => t != selected && t.Role is not ("OCR" or "Text") &&
+            t.Box.Contains(selected.Center) && !selected.InsideRow(t)))
             throw new InvalidOperationException("Another control covers the target.");
         return selected;
+    }
+
+    private bool InsideRow(Target row)
+    {
+        for (var parent = ParentRow; parent != null; parent = parent.ParentRow)
+            if (ReferenceEquals(parent, row)) return true;
+        return false;
     }
 }
