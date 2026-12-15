@@ -38,7 +38,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>BlinkDive uses the microphone for interruptible continuous voice conversations.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>BlinkDive transcribes your spoken commands and questions on device.</string>
+	<string>BlinkDive transcribes your spoken commands and questions on device when supported, or via Apple Speech Recognition when on-device recognition is unavailable.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

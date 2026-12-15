@@ -22,7 +22,7 @@ public final class PinnedDesktopClient: @unchecked Sendable {
 
     public init(
         payload: PairingPayload,
-        timeoutInterval: TimeInterval = 45,
+        timeoutInterval: TimeInterval = 90,
         allowLoopbackForTesting: Bool = false
     ) throws {
         try payload.validate(allowLoopbackForTesting: allowLoopbackForTesting)
