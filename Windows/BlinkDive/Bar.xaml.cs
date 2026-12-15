@@ -16,7 +16,8 @@ public partial class Bar : Window
         using var single = new Mutex(true, @"Local\BlinkDive.Windows", out bool first);
         if (!first) return;
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        app.Run(new Bar());
+        app.MainWindow = new Bar();
+        app.Run(app.MainWindow);
     }
 
     private readonly Forms.NotifyIcon tray;
@@ -38,8 +39,10 @@ public partial class Bar : Window
     private SpeechSynthesizer? speaker;
     private Exchange? previous;
     private nint handle;
+    private Rect? highlighted;
     private bool executing;
     private bool filling;
+    private bool requireInputReview;
     private string shortcut = "Ctrl+Alt+Space";
 
     public Bar()
@@ -48,23 +51,32 @@ public partial class Bar : Window
         InitializeComponent();
         tray = new Forms.NotifyIcon
         {
-            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!),
             Text = "BlinkDive   ·   Ctrl+Alt+Space", Visible = true,
             ContextMenuStrip = new Forms.ContextMenuStrip()
         };
+        SetupPreferences();
+        Live.StopButton.Click += Stop;
+        Live.StopButton.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            Cancel("Stopped.");
+        };
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Toggle(); };
         tray.ContextMenuStrip.Items.Add("Show BlinkDive", null, (_, _) => Present());
-        tray.ContextMenuStrip.Items.Add("Connections", null, (_, _) => { Present(); ShowSettings(true); });
+        tray.ContextMenuStrip.Items.Add("Settings…", null, (_, _) => OpenSettings());
         tray.ContextMenuStrip.Items.Add("Stop", null, (_, _) => Cancel("Stopped."));
         tray.ContextMenuStrip.Items.Add("Quit", null, (_, _) => Close());
         watch.Tick += (_, _) =>
         {
             if (phone?.Expired == true) StopPhone();
-            if ((running != null || review != null || listener != null) && target != null && !target.CurrentOrPanel(handle))
+            if (!settings.IsVisible && (running != null || review != null || listener != null) && target != null && !target.CurrentOrPanel(handle))
                 Cancel("Window changed. Preview again.");
             else if (review?.Expired == true) Cancel("Preview expired.");
         };
-        Activated += (_, _) => Input.Focus();
+        Activated += (_, _) =>
+        {
+            if (Surface.IsVisible) Input.Focus();
+        };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -75,13 +87,13 @@ public partial class Bar : Window
         if (!Native.RegisterHotKey(handle, 1, 0x4003, 0x20))
             shortcut = Native.RegisterHotKey(handle, 1, 0x4003, 0x42) ? "Ctrl+Alt+B" : "Tray icon";
         tray.Text = $"BlinkDive   ·   {shortcut}";
-        ShortcutHint.Text = $"{shortcut} to show    ·    Esc to stop";
+        settings.ShortcutHint.Text = settings.Shortcut = $"{shortcut} to show   ·   Esc to stop   ·   F11 full screen";
         CloseButton.ToolTip = $"Hide ({shortcut})";
         var overlay = new WindowInteropHelper(ring).EnsureHandle();
         Native.SetWindowLongPtrW(overlay, -20, Native.GetWindowLongPtrW(overlay, -20) | 0x08000020);
         watch.Start();
         Position();
-        Report($"Try “Find Settings”    ·    {shortcut} to show or hide");
+        Report("");
     }
 
     protected override void OnClosed(EventArgs e)
@@ -93,7 +105,10 @@ public partial class Bar : Window
         Cancel();
         Disconnect();
         Native.UnregisterHotKey(handle, 1);
+        settings.Shutdown();
+        var icon = tray.Icon;
         tray.Dispose();
+        icon?.Dispose();
         ring.Close();
         base.OnClosed(e);
     }
@@ -113,7 +128,7 @@ public partial class Bar : Window
     {
         var screen = Forms.Screen.FromHandle(target?.Handle ?? handle).WorkingArea;
         var dpi = VisualTreeHelper.GetDpi(this);
-        SettingsScroll.MaxHeight = Math.Max(100, screen.Height / dpi.DpiScaleY - 210);
+        Width = Math.Min(464, screen.Width / dpi.DpiScaleX);
         Left = (screen.Left + screen.Width / 2.0) / dpi.DpiScaleX - Width / 2;
         Top = screen.Top / dpi.DpiScaleY + 8;
         if (avoid != null && new Rect(Left * dpi.DpiScaleX, Top * dpi.DpiScaleY,
@@ -121,11 +136,20 @@ public partial class Bar : Window
             Top = screen.Bottom / dpi.DpiScaleY - ActualHeight - 8;
     }
 
-    private void Highlight(Target label)
+    private void Highlight(Target? label)
     {
+        if (label == null)
+        {
+            highlighted = null;
+            ring.Hide();
+            return;
+        }
+        if (highlighted == label.Box) return;
+        highlighted = label.Box;
         // UI Automation reports physical screen pixels, even across mixed-DPI monitors.
         var box = label.Box;
         ring.Show();
+        settings.Reveal(ring);
         Native.SetWindowPos(new WindowInteropHelper(ring).Handle, -1,
             (int)box.Left - 5, (int)box.Top - 5, (int)Math.Ceiling(box.Width) + 10,
             (int)Math.Ceiling(box.Height) + 10, 0x10);
@@ -140,9 +164,10 @@ public partial class Bar : Window
     private void Present()
     {
         Cancel();
+        CloseSettings();
         if (Native.GetForegroundWindow() != handle) target = FrontWindow.Current();
-        ShowSettings(false);
         Show();
+        settings.Reveal(Surface);
         Position();
         Activate();
         Input.Focus();
@@ -153,7 +178,7 @@ public partial class Bar : Window
     {
         previous = null;
         Cancel();
-        ShowSettings(false);
+        CloseSettings();
         Hide();
     }
 
@@ -161,16 +186,18 @@ public partial class Bar : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.IsRepeat && e.Key is Key.Return or Key.Escape or Key.D)
+        if (e.IsRepeat && (e.Key is Key.Return or Key.Escape ||
+            Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.D or Key.OemComma))
         {
             e.Handled = true;
             return;
         }
         if (e.Key == Key.Escape)
         {
-            if (running != null || review != null || listener != null) Cancel("Stopped.");
+            if (running != null || review != null || listener != null || speaker != null) Cancel("Stopped.");
             else Dismiss();
         }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.OemComma) OpenSettings();
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D) Dictate(sender, e);
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.Return) Execute(sender, e);
         else if (e.Key == Key.Return && Input.IsKeyboardFocused) Preview(sender, e);
@@ -181,13 +208,19 @@ public partial class Bar : Window
     private void Edited(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {
         Hint.Visibility = Input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (filling) return;
+        if (filling)
+        {
+            UpdateActions();
+            return;
+        }
+        if (Input.Text.Length == 0) requireInputReview = false;
         Cancel();
-        ShowSettings(false);
+        CloseSettings();
     }
 
-    private void Fill(string text)
+    private void Fill(string text, bool requireReview = false)
     {
+        requireInputReview = requireReview;
         filling = true;
         Input.Text = text;
         Input.CaretIndex = text.Length;
@@ -196,21 +229,90 @@ public partial class Bar : Window
 
     private void Report(string message)
     {
+        if (settings.IsVisible)
+        {
+            settings.ShowFeedback(message);
+            return;
+        }
+        if (Live.Visibility == Visibility.Visible)
+        {
+            Live.Reset();
+            Live.Visibility = Visibility.Collapsed;
+            Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Visible;
+            if (IsActive) Input.Focus();
+        }
         Status.Text = message;
-        Details.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        Confirm.Visibility = review == null ? Visibility.Collapsed : Visibility.Visible;
-        bool active = running != null || review != null || listener != null;
+        MessageScroll.ScrollToTop();
+        // Only collapse a verbatim preview when the full command fits beside Confirm.
+        bool inline = false;
+        if (review != null && message == Input.Text)
+        {
+            var label = new System.Windows.Controls.TextBlock
+            {
+                Text = message, FontFamily = Input.FontFamily, FontSize = Input.FontSize
+            };
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            inline = label.DesiredSize.Width <= Width - 240;
+        }
+        InlineConfirm.Visibility = inline ? Visibility.Visible : Visibility.Collapsed;
+        Details.Visibility = message.Length == 0 || inline ? Visibility.Collapsed : Visibility.Visible;
+        Confirm.Visibility = review != null && !inline ? Visibility.Visible : Visibility.Collapsed;
+        UpdateActions();
+    }
+
+    private void UpdateActions()
+    {
+        bool active = running != null || review != null || listener != null || speaker != null;
+        bool empty = string.IsNullOrWhiteSpace(Input.Text);
+        Voice.Visibility = !active && empty ? Visibility.Visible : Visibility.Collapsed;
+        Submit.Visibility = !active && !empty ? Visibility.Visible : Visibility.Collapsed;
         Halt.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        Submit.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        CloseButton.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ShowActivity(string text, bool microphone = false)
+    {
+        Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Collapsed;
+        Live.Visibility = Visibility.Visible;
+        Live.Start(text, microphone, settings.Animate);
+        if (IsActive) Live.StopButton.Focus();
+    }
+
+    // A status overlay must never hide duplicate labels from UIA or OCR.
+    private void ShowBeside(FrontWindow window, string text)
+    {
+        var screen = Forms.Screen.FromHandle(window.Handle).WorkingArea;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        Live.Visibility = Visibility.Visible;
+        Live.Measure(new Size(Width, double.PositiveInfinity));
+        double height = Math.Ceiling(Live.DesiredSize.Height * dpi.DpiScaleY);
+        Live.Visibility = Visibility.Collapsed;
+        double top = screen.Top;
+        if (window.Bounds.Top < top + height)
+        {
+            top = screen.Bottom - height;
+            if (window.Bounds.Bottom > top) return;
+        }
+        ShowActivity(text);
+        Left = (screen.Left + screen.Width / 2.0) / dpi.DpiScaleX - Width / 2;
+        Top = top / dpi.DpiScaleY;
+        ShowActivated = false;
+        Show();
+        ShowActivated = true;
+        // Recheck physical bounds after a possible monitor DPI transition.
+        if (!Native.GetWindowRect(handle, out var bounds) ||
+            (window.Bounds.Top < bounds.Bottom && window.Bounds.Bottom > bounds.Top))
+            Hide();
     }
 
     private void Cancel(string message = "")
     {
+        bool reposition = executing || highlighted != null;
         var work = running;
         running = null;
         work?.Cancel();
         review = null;
-        ring.Hide();
+        Highlight(null);
         if (listener != null)
         {
             var old = listener;
@@ -220,7 +322,6 @@ public partial class Bar : Window
         }
         speaker?.Dispose();
         speaker = null;
-        Voice.Content = "\uE720";
         if (executing)
         {
             executing = false;
@@ -234,16 +335,21 @@ public partial class Bar : Window
             else if (target?.CurrentOrPanel(handle) == false) Hide();
         }
         Report(message);
+        if (reposition && IsVisible) Position();
     }
 
     private async void Dictate(object sender, RoutedEventArgs e)
     {
-        if (listener != null) { listener.RecognizeAsyncStop(); return; }
+        if (listener != null)
+        {
+            listener.RecognizeAsyncStop();
+            return;
+        }
         Cancel();
-        ShowSettings(false);
+        CloseSettings();
         using var work = new CancellationTokenSource();
         running = work;
-        Report("Preparing microphone…");
+        ShowActivity("Starting microphone");
         SpeechRecognitionEngine? preparing = null;
         try
         {
@@ -260,21 +366,29 @@ public partial class Bar : Window
             var recognizer = preparing!;
             recognizer.SetInputToDefaultAudioDevice();
             var turn = new SpeechTurn();
+            recognizer.AudioLevelUpdated += (_, args) => Dispatcher.InvokeAsync(() =>
+            {
+                if (listener == recognizer) Live.Sample(args.AudioLevel);
+            });
             recognizer.SpeechHypothesized += (_, args) => Dispatcher.InvokeAsync(() =>
             {
                 if (listener != recognizer) return;
-                ring.Hide();
-                Fill(args.Result.Text);
+                Fill(args.Result.Text, requireReview: true);
+                Surface.Visibility = Visibility.Visible;
+                if (IsActive) Input.Focus();
+                Target? match = null;
                 try
                 {
                     var command = turn.Receive(args.Result.Text);
                     if (command?.Kind == Operation.Stop) { Fill(""); Cancel("Stopped."); return; }
                     if (command?.Kind is Operation.Click or Operation.Find && command.Steps == null &&
-                        target?.CurrentOrPanel(handle) == true &&
-                        Target.Resolve(command.Text, labels, literal: false) is { } match)
-                        Highlight(match);
+                        target?.CurrentOrPanel(handle) == true)
+                        match = Target.Resolve(command.Text, labels, literal: false);
                 }
                 catch (InvalidOperationException) { /* A partial phrase may still be ambiguous. */ }
+                Highlight(match);
+                UpdateLayout();
+                Position(match?.Box);
             });
             recognizer.RecognizeCompleted += (_, args) => Dispatcher.InvokeAsync(() =>
             {
@@ -288,8 +402,8 @@ public partial class Bar : Window
                     var command = turn.Receive(result.Text);
                     if (command == null) { Report("Please repeat the corrected command."); return; }
                     if (command.Kind == Operation.Stop) { Report("Stopped."); return; }
-                    Fill(result.Text);
-                    if (result.Confidence < 0.4f)
+                    Fill(result.Text, requireReview: SpeechTurn.RequiresReview(result.Confidence));
+                    if (requireInputReview)
                     {
                         Report("Check the transcript, then press Enter to preview.");
                         return;
@@ -302,8 +416,7 @@ public partial class Bar : Window
             listener = recognizer;
             preparing = null;
             running = null;
-            Voice.Content = "\uE71A";
-            Report("Listening…");
+            ShowActivity("Listening", microphone: true);
         }
         catch (Exception)
         {
@@ -314,9 +427,9 @@ public partial class Bar : Window
 
     private async void Preview(object sender, RoutedEventArgs e)
     {
-        if (executing || review != null || listener != null || running != null) return;
+        if (executing || review != null || listener != null || running != null || string.IsNullOrWhiteSpace(Input.Text)) return;
         Cancel();
-        ShowSettings(false);
+        CloseSettings();
         using var work = new CancellationTokenSource();
         var token = work.Token;
         running = work;
@@ -326,19 +439,18 @@ public partial class Bar : Window
             if (command.Kind == Operation.Stop) { Cancel("Stopped."); return; }
             if (command.Kind is Operation.Ask or Operation.FollowUp)
             {
-                if (codex == null) throw new InvalidOperationException("Open the bird and connect Codex first.");
+                if (model == null) throw new InvalidOperationException("Open Settings (Ctrl+,) and connect a model first.");
                 if (command.Kind == Operation.Ask) previous = null;
                 else if (previous == null) throw new InvalidOperationException("Ask a question first.");
-                Report("Asking Codex…");
-                string answer = await codex.AskAsync(command.Text, previous, token);
+                ShowActivity("Thinking");
+                string answer = await model.AskAsync(command.Text, previous, token);
                 token.ThrowIfCancellationRequested();
                 previous = new(command.Text, answer);
                 running = null;
                 Report(answer);
-                if (Speak.IsChecked == true)
+                if (settings.Speak.IsChecked == true)
                 {
-                    speaker = new SpeechSynthesizer();
-                    speaker.SpeakAsync(answer);
+                    SpeakAnswer(answer);
                 }
                 return;
             }
@@ -351,17 +463,27 @@ public partial class Bar : Window
             executing = true;
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
                 throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
-            Report(command.Kind == Operation.Task ? "Planning with Codex…   Esc to stop" : "Reading window…");
             await RestoreTargetAsync(window, token);
-            if (command.Kind == Operation.Task)
-                tray.ShowBalloonTip(3000, "BlinkDive", "Planning with Codex. Press Esc to stop.", Forms.ToolTipIcon.Info);
-            var proposal = await Review.PrepareAsync(command, window, codex, token);
+            ShowBeside(window, command.Kind == Operation.Task ? "Preparing preview" : "Checking window");
+
+            var proposal = await Review.PrepareAsync(command, window, model, token);
             token.ThrowIfCancellationRequested();
             window.RequireFront();
+            if (command.CanRunDirectly(settings.ConfirmBeforeRunning.IsChecked != false, requireInputReview))
+            {
+                await RunProposalAsync(proposal, work);
+                return;
+            }
             if (proposal.Initial != null) Highlight(proposal.Initial);
             if (command.Kind != Operation.Find) review = proposal;
+            if (review != null)
+            {
+                running = null;
+                executing = false;
+                Native.UnregisterHotKey(handle, 2);
+            }
             Report(review != null ? review.Command.Summary : $"Found “{proposal.Initial!.Name}”");
-            Show();
+            if (!IsVisible) Show();
             UpdateLayout();
             Position(proposal.Initial?.Box);
             Activate();
@@ -373,13 +495,34 @@ public partial class Bar : Window
             }
             else
             {
-                running = null;
-                executing = false;
-                Native.UnregisterHotKey(handle, 2);
-                Report(review.Command.Summary);
+                settings.Reveal(InlineConfirm.IsVisible ? InlineConfirm : Details);
             }
         }
         catch (Exception error) { if (running == work) Cancel(Describe(error)); }
+    }
+
+    private void SpeakAnswer(string answer)
+    {
+        try
+        {
+            var voice = new SpeechSynthesizer();
+            speaker = voice;
+            voice.SpeakCompleted += (_, _) => Dispatcher.InvokeAsync(() =>
+            {
+                if (speaker != voice) return;
+                speaker = null;
+                voice.Dispose();
+                UpdateActions();
+            });
+            voice.SpeakAsync(answer);
+            UpdateActions();
+        }
+        catch (Exception)
+        {
+            speaker?.Dispose();
+            speaker = null;
+            Report(answer + Environment.NewLine + "Voice playback is unavailable.");
+        }
     }
 
     private async void Execute(object sender, RoutedEventArgs e)
@@ -395,10 +538,30 @@ public partial class Bar : Window
             if (!proposal.Window.CurrentOrPanel(handle)) throw new InvalidOperationException("Window changed. Preview again.");
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B)) throw new InvalidOperationException("Escape is unavailable.");
             await RestoreTargetAsync(proposal.Window, work.Token);
+            await RunProposalAsync(proposal, work);
+        }
+        catch (Exception error) { if (running == work) Cancel(Describe(error)); }
+    }
+
+    private async Task RunProposalAsync(Review proposal, CancellationTokenSource work)
+    {
+        try
+        {
+            var activity = proposal.Command.Kind switch
+            {
+                Operation.Type => "Typing",
+                Operation.Scroll => "Scrolling",
+                Operation.Follow => "Following",
+                _ => "Clicking"
+            };
+            if (Live.IsVisible) Live.Label.Text = activity;
+            else ShowBeside(proposal.Window, activity);
             string result = await proposal.RunAsync(message =>
             {
                 string text = "BlinkDive   ·   " + message;
-                if (running == work) tray.Text = text[..Math.Min(60, text.Length)];
+                if (running != work) return;
+                Live.Label.Text = message;
+                tray.Text = text[..Math.Min(60, text.Length)];
             }, work.Token);
             if (running == work)
             {
@@ -406,7 +569,6 @@ public partial class Bar : Window
                 Cancel(result);
             }
         }
-        catch (Exception error) { if (running == work) Cancel(Describe(error)); }
         finally { tray.Text = $"BlinkDive   ·   {shortcut}"; }
     }
 

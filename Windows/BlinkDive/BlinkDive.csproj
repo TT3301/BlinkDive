@@ -14,6 +14,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="QRCoder" Version="1.7.0" />
     <PackageReference Include="System.Speech" Version="10.0.5" />
+    <Resource Include="Focus.ico" />
     <Resource Include="../../docs/media/icon.png" Link="Bird.png" />
     <InternalsVisibleTo Include="BlinkDive.Tests" />
   </ItemGroup>

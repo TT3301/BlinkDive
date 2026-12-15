@@ -30,6 +30,19 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
         var follow = Regex.Match(text, @"^follow (.+) for ([1-9]|[1-5][0-9]|60) seconds?\.?$", Options);
         if (follow.Success) return new(Operation.Follow, follow.Groups[1].Value, Seconds: int.Parse(follow.Groups[2].Value));
 
+        // Parse questions before workflow steps, even after a change of intent.
+        var correction = Regex.Split(text, @"[, ]+\b(?:actually|i mean)\b[,. …]*", Options);
+        for (int index = 1; index < correction.Length; index++)
+        {
+            var question = Regex.Match(correction[index], @"^(ask|follow[ -]up)[,:]?\s+(.+)$", Options);
+            if (!question.Success) continue;
+            var kind = question.Groups[1].Value.Equals("ask", StringComparison.OrdinalIgnoreCase)
+                ? Operation.Ask : Operation.FollowUp;
+            var body = index == correction.Length - 1 ? question.Groups[2].Value : correction[^1];
+            if (body.Length == 0) throw new InvalidOperationException("Finish the question.");
+            return new(kind, body);
+        }
+
         string[] parts = Regex.Split(text, @",?\s+(?:and\s+)?then\s+", Options);
         if (parts.Length > 1)
         {
@@ -48,14 +61,21 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
             return Sequence(steps, evidence);
         }
 
-        var correction = Regex.Split(text, @"[, ]+\b(?:actually|i mean)\b[,. …]*", Options);
         if (correction.Length > 1)
         {
             string replacement = correction[^1];
             if (replacement.Length == 0) throw new InvalidOperationException("Which target did you mean?");
             var revised = Parse(replacement);
-            if (revised.Kind == Operation.Find && revised.Text == replacement && ClickVerb.IsMatch(text))
-                return new(Operation.Click, replacement);
+            if (revised.Kind == Operation.Find && revised.Text == replacement)
+            {
+                // A bare correction inherits the most recent explicit action.
+                foreach (string prior in correction.SkipLast(1).Reverse())
+                {
+                    if (ClickVerb.IsMatch(prior)) return new(Operation.Click, replacement);
+                    if (Regex.IsMatch(prior, @"^(find|point to|where is|show me|ask|type|task|follow|scroll)\s+", Options))
+                        break;
+                }
+            }
             return revised;
         }
         if (ClickVerb.IsMatch(text)) return new(Operation.Click, ClickVerb.Replace(text, "", 1));
@@ -74,6 +94,11 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
 
     }
 
+    // Decide from the submitted command. A planned Task can also produce Click steps.
+    public bool CanRunDirectly(bool confirmBeforeRunning, bool requireInputReview) =>
+        !confirmBeforeRunning && !requireInputReview &&
+        Kind is Operation.Click or Operation.Scroll or Operation.Type or Operation.Follow;
+
     public string Summary => Kind switch
     {
         Operation.Type => $"Type “{Text}”",
@@ -87,11 +112,11 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
 {
     public Target? ParentRow { get; init; }
     public Point Center => new(Box.X + Box.Width / 2, Box.Y + Box.Height / 2);
-    public static string Key(string value) => string.Concat(value.Trim().TrimEnd('.', '!', '?')
-        .Where(c => !char.IsWhiteSpace(c))).ToUpperInvariant();
+    public static string Key(string value) =>
+        Regex.Replace(value.Trim().TrimEnd('.', '!', '?').TrimEnd(), @"\s+", " ").ToUpperInvariant();
 
     public bool Matches(Target other) =>
-        Key(Name) == Key(other.Name) && Role == other.Role && Checked == other.Checked &&
+        Name == other.Name && Role == other.Role && Checked == other.Checked &&
         Id == other.Id && Math.Abs(Box.Left - other.Box.Left) <= 3 && Math.Abs(Box.Top - other.Box.Top) <= 3 &&
         Math.Abs(Box.Right - other.Box.Right) <= 3 && Math.Abs(Box.Bottom - other.Box.Bottom) <= 3;
 

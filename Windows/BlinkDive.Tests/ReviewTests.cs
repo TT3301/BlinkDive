@@ -7,6 +7,25 @@ public class ReviewTests
 {
     private static readonly Target Settings = new("Settings", new Rect(10, 20, 60, 24), "Button");
 
+    [Theory]
+    [InlineData("Click Settings", true)]
+    [InlineData("Click Settings then click Dark", true)]
+    [InlineData("Focus the search field", true)]
+    [InlineData("Type a note", true)]
+    [InlineData("Scroll down", true)]
+    [InlineData("Follow blue square for 3 seconds", true)]
+    [InlineData("Task Click Settings", false)]
+    [InlineData("Find Settings", false)]
+    [InlineData("Ask how to click Settings", false)]
+    [InlineData("Stop", false)]
+    public void OnlyCompleteLocalActionsCanSkipReview(string input, bool eligible)
+    {
+        var submitted = Command.Parse(input);
+        Assert.False(submitted.CanRunDirectly(confirmBeforeRunning: true, requireInputReview: false));
+        Assert.False(submitted.CanRunDirectly(confirmBeforeRunning: false, requireInputReview: true));
+        Assert.Equal(eligible, submitted.CanRunDirectly(confirmBeforeRunning: false, requireInputReview: false));
+    }
+
     [Fact]
     public void CorrectionReplacesTheActionButPreservesLiteralInput()
     {
@@ -94,6 +113,17 @@ public class ReviewTests
         Assert.False(Settings.Matches(Settings with { Box = new(20, 20, 60, 24) }));
         Assert.False(Settings.Matches(Settings with { Id = "replaced" }));
         Assert.False(Settings.Matches(Settings with { Checked = true }));
+    }
+
+    [Fact]
+    public void ProjectNumbersMustKeepTheirWordBoundaries()
+    {
+        var project = Settings with { Name = "Project 12" };
+        var other = project with { Name = "Project 1 2" };
+        Assert.Null(Target.Resolve(project.Name, [other]));
+        Assert.Equal(project, Target.Resolve("project  12.", [project]));
+        Assert.Throws<InvalidOperationException>(() => Review.CheckHover(project, other));
+        Assert.Throws<InvalidOperationException>(() => Review.CheckHover(project, project with { Name = "Project 12?" }));
     }
 
     [Fact]

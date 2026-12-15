@@ -11,7 +11,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     public Target? Initial => initial;
     public bool Expired => (time ?? TimeProvider.System).GetElapsedTime(created) >= TimeSpan.FromSeconds(12);
 
-    public static async Task<Review> PrepareAsync(Command command, FrontWindow window, Codex? model, CancellationToken token)
+    public static async Task<Review> PrepareAsync(Command command, FrontWindow window, ModelClient? model, CancellationToken token)
     {
         window.RequireFront();
         if (command.Kind == Operation.Type) return new(command, window, null, await window.FocusedEditorAsync(token));
@@ -19,11 +19,12 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         var labels = await window.ObserveAsync(command, token);
         if (command.Kind == Operation.Task)
         {
-            if (model == null) throw new InvalidOperationException("Connect Codex to plan a task.");
+            var local = LocalPlan(command.Text, labels);
+            if (local != null) return new(local, window, First(local, labels), null);
+            if (model == null) throw new InvalidOperationException("Connect a model to plan this task.");
             // Only actionable names go to the model. Never include pixels or edit values.
-            var names = labels.Where(t => t.Role is "Button" or "Hyperlink" or "TabItem" or "CheckBox"
-                                          or "RadioButton" or "MenuItem" or "SplitButton")
-                .Select(t => t.Name).Where(n => !n.Any(char.IsControl)).Take(150).ToArray();
+            var names = labels.Where(Actionable)
+                .Select(t => t.Name).Where(n => !n.Any(char.IsControl)).Distinct(StringComparer.Ordinal).Take(150).ToArray();
             command = await model.PlanAsync(command.Text, names, token);
             var proposed = First(command, labels);
             labels = await window.ObserveAsync(command, token);
@@ -33,6 +34,19 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         token.ThrowIfCancellationRequested();
         window.RequireFront();
         return new(command, window, First(command, labels), null);
+    }
+
+    private static bool Actionable(Target target) =>
+        target.Role is "Button" or "Hyperlink" or "TabItem" or "CheckBox" or "RadioButton" or "MenuItem" or "SplitButton";
+
+    internal static Command? LocalPlan(string goal, List<Target> labels)
+    {
+        var direct = Command.Parse(goal);
+        if (direct.Kind != Operation.Click || direct.Steps != null) return null;
+        var target = Target.Resolve(direct.Text, labels);
+        if (target == null || !Actionable(target) ||
+            !target.Name.Equals(direct.Text, StringComparison.OrdinalIgnoreCase)) return null;
+        return Command.Sequence([target.Name], null);
     }
 
     internal static Target First(Command command, List<Target> labels)

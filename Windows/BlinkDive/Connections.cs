@@ -6,33 +6,116 @@ namespace BlinkDive;
 
 public partial class Bar
 {
-    private Codex? codex;
+    private readonly Preferences settings = new();
+    private ModelClient? model;
+    private int requestCount;
+    private int unknownCount;
+    private long inputTokens;
+    private long outputTokens;
+    private long cachedTokens;
+    private int missingCache;
     private PhoneBridge? phone;
 
-    private void Options(object sender, RoutedEventArgs e)
+    private void SetupPreferences()
     {
-        Cancel();
-        ShowSettings(Settings.Visibility != Visibility.Visible);
+        settings.Connect.Click += ToggleCodex;
+        settings.Models.SelectionChanged += SelectModel;
+        settings.Pair.Click += TogglePhone;
+        settings.Interfaces.SelectionChanged += ChangeAddress;
+        settings.TrayIcon.SelectionChanged += (_, _) => UpdateTrayIcon();
+        settings.IsVisibleChanged += (_, _) =>
+        {
+            if (!settings.IsVisible && running != null) Cancel();
+        };
+        var url = Environment.GetEnvironmentVariable("BLINKDIVE_CHAT_URL");
+        var name = Environment.GetEnvironmentVariable("BLINKDIVE_MODEL");
+        bool configured = Uri.TryCreate(url, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(name);
+        settings.UseApi.IsEnabled = configured;
+        settings.SingleButton.IsEnabled = configured;
+        settings.Endpoint.Text = configured ? $"{name} at {uri!.Host}" :
+            "For another model, set BLINKDIVE_CHAT_URL and BLINKDIVE_MODEL, then reopen BlinkDive.";
+        settings.UseApi.Click += (_, _) =>
+        {
+            Cancel();
+            try
+            {
+                Connected(new ChatModel(url!, name!, settings.SingleButton.IsChecked == true));
+                Report("Model connected.");
+            }
+            catch (InvalidOperationException error) { Report(error.Message); }
+        };
+        UpdateTrayIcon();
     }
 
-    private void ShowSettings(bool open)
+    private void Connected(ModelClient client)
     {
-        Settings.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        if (open) Position();
-        else Input.Focus();
+        model = client;
+        settings.Provider.Text = client.Name;
+        settings.Alternative.Visibility = Visibility.Collapsed;
+        settings.Connect.Content = "Disconnect";
+        requestCount = unknownCount = missingCache = 0;
+        inputTokens = cachedTokens = outputTokens = 0;
+        client.RequestFinished += usage => Dispatcher.InvokeAsync(() =>
+        {
+            if (model != client) return;
+            requestCount++;
+            if (usage == null) unknownCount++;
+            else
+            {
+                inputTokens += usage.Input;
+                outputTokens += usage.Output;
+                cachedTokens += usage.Cached ?? 0;
+                if (usage.Cached == null) missingCache++;
+            }
+            string cached = missingCache == 0 ? $"{cachedTokens:N0} cached" : "cache data incomplete";
+            settings.Usage.Visibility = Visibility.Visible;
+            settings.Usage.Text = $"{requestCount} requests · {inputTokens:N0} in ({cached}) · {outputTokens:N0} out" +
+                (unknownCount == 0 ? "" : $" · {unknownCount} without usage");
+        });
+    }
+
+    private void Options(object sender, RoutedEventArgs e) => OpenSettings();
+
+    private void OpenSettings()
+    {
+        Cancel();
+        Hide();
+        if (settings.WindowState == WindowState.Minimized) settings.WindowState = WindowState.Normal;
+        settings.Show();
+        settings.Activate();
+        settings.Reveal(settings);
+    }
+
+    private void CloseSettings()
+    {
+        if (settings.IsVisible) settings.Close();
+    }
+
+    private void UpdateTrayIcon()
+    {
+        var old = tray.Icon;
+        if (settings.TrayIcon.SelectedIndex == 1)
+        {
+            using var resource = Application.GetResourceStream(new Uri("/BlinkDive;component/Focus.ico", UriKind.Relative)).Stream;
+            using var icon = new System.Drawing.Icon(resource, 32, 32);
+            tray.Icon = (System.Drawing.Icon)icon.Clone();
+        }
+        else tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        old?.Dispose();
     }
 
     private async void ToggleCodex(object sender, RoutedEventArgs e)
     {
         Cancel();
-        if (codex != null)
+        if (model != null)
         {
             Disconnect();
-            Report("Codex disconnected.");
+            Report("Model disconnected.");
             return;
         }
-        Connect.IsEnabled = false;
-        Report("Checking local Codex login…");
+        settings.Connect.IsEnabled = false;
+        settings.UseApi.IsEnabled = false;
+        Report("Connecting to Codex…");
         using var work = new CancellationTokenSource();
         running = work;
         try
@@ -40,39 +123,46 @@ public partial class Bar
             var client = new Codex(Codex.Locate());
             var catalog = await client.ConnectAsync(work.Token);
             work.Token.ThrowIfCancellationRequested();
-            codex = client;
-            Models.ItemsSource = catalog;
-            Models.SelectedIndex = 0;
-            Models.Visibility = Visibility.Visible;
-            Connect.Content = "Disconnect";
+            Connected(client);
+            settings.Models.ItemsSource = catalog;
+            settings.Models.SelectedIndex = 0;
+            settings.Models.Visibility = Visibility.Visible;
             running = null;
-            Report("Connected to Codex CLI. Model availability depends on your account.");
+            Report("Codex connected.");
         }
         catch (Exception error) { if (running == work) Cancel(Describe(error)); }
-        finally { Connect.IsEnabled = true; }
+        finally
+        {
+            settings.Connect.IsEnabled = true;
+            settings.UseApi.IsEnabled = settings.SingleButton.IsEnabled;
+        }
     }
 
     private void Disconnect()
     {
         previous = null;
-        codex?.Dispose();
-        codex = null;
-        Models.ItemsSource = null;
-        Models.Visibility = Visibility.Collapsed;
-        Connect.Content = "Connect Codex";
+        model?.Dispose();
+        model = null;
+        settings.Provider.Text = "Use your Codex login.";
+        settings.Alternative.Visibility = Visibility.Visible;
+        settings.Usage.Visibility = Visibility.Collapsed;
+        settings.Usage.Text = "";
+        settings.Models.ItemsSource = null;
+        settings.Models.Visibility = Visibility.Collapsed;
+        settings.Connect.Content = "Connect Codex";
         StopPhone();
     }
 
     private void SelectModel(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (codex == null || Models.SelectedItem is not string model) return;
+        if (model is not Codex codex || settings.Models.SelectedItem is not string selected) return;
         previous = null;
-        codex.Model = model;
+        codex.Model = selected;
     }
 
     private void TogglePhone(object sender, RoutedEventArgs e)
     {
-        if (Pairing.Visibility == Visibility.Visible)
+        if (settings.Pairing.Visibility == Visibility.Visible)
         {
             StopPhone();
             Report("Pairing code revoked.");
@@ -80,23 +170,23 @@ public partial class Bar
         }
         var addresses = PhoneBridge.Addresses();
         if (addresses.Length == 0) { Report("Join a private Wi-Fi network first."); return; }
-        Pairing.Visibility = Visibility.Visible;
-        Pair.Content = "Disconnect";
-        Interfaces.ItemsSource = addresses;
-        Interfaces.SelectedIndex = 0;
+        settings.Pairing.Visibility = Visibility.Visible;
+        settings.Pair.Content = "Disconnect";
+        settings.Interfaces.ItemsSource = addresses;
+        settings.Interfaces.SelectedIndex = 0;
     }
 
     private void StopPhone()
     {
         CloseServer();
-        Interfaces.ItemsSource = null;
-        Pair.Content = "Pair iPhone";
-        Pairing.Visibility = Visibility.Collapsed;
+        settings.Interfaces.ItemsSource = null;
+        settings.Pair.Content = "Pair iPhone";
+        settings.Pairing.Visibility = Visibility.Collapsed;
     }
 
     private void CloseServer()
     {
-        Code.Source = null;
+        settings.Code.Source = null;
         if (phone == null) return;
         _ = phone.DisposeAsync();
         phone = null;
@@ -105,7 +195,7 @@ public partial class Bar
     private async void ChangeAddress(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         CloseServer();
-        if (Interfaces.SelectedItem is not IPAddress address) return;
+        if (settings.Interfaces.SelectedItem is not IPAddress address) return;
         PhoneBridge? server = null;
         try
         {
@@ -119,7 +209,7 @@ public partial class Bar
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.StreamSource = stream;
             image.EndInit();
-            Code.Source = image;
+            settings.Code.Source = image;
             Report("Pairing available for 24 hours on this network.");
         }
         catch (Exception)
@@ -132,9 +222,9 @@ public partial class Bar
 
     private async Task<string?> AskFromPhone(string question, Exchange? prior, CancellationToken token)
     {
-        var client = await Dispatcher.InvokeAsync(() => codex);
+        var client = await Dispatcher.InvokeAsync(() => model);
         token.ThrowIfCancellationRequested();
-        if (client == null) return null;
+        if (client is not Codex) return null;
         return await client.AskAsync(question, prior, token);
     }
 
@@ -142,10 +232,10 @@ public partial class Bar
         await Dispatcher.InvokeAsync(() =>
         {
             token.ThrowIfCancellationRequested();
-            if (running != null || review != null || listener != null ||
-                (IsVisible && Input.Text.Length != 0 && Settings.Visibility != Visibility.Visible)) return false;
+            if (running != null || review != null || listener != null || settings.IsVisible ||
+                (IsVisible && Input.Text.Length != 0)) return false;
             Present();
-            Fill(command);
+            Fill(command, requireReview: true);
             Report("From iPhone   ·   Review the command, then press Enter to preview.");
             return true;
         });

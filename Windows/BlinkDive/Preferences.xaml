@@ -1,0 +1,113 @@
+<Window x:Class="BlinkDive.Preferences"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BlinkDive Settings" Width="560" Height="660" MinWidth="420" MinHeight="350"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="14"
+        Background="{DynamicResource Panel}" Foreground="{DynamicResource Ink}"
+        UseLayoutRounding="True" PreviewKeyDown="OnKey">
+    <Window.Resources>
+        <Style x:Key="Group" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource GroupFill}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Outline}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="16,13"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <Style x:Key="Description" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+            <Setter Property="LineHeight" Value="20"/>
+            <Setter Property="Margin" Value="0,6,0,6"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Background="{DynamicResource Panel}">
+        <TextBlock DockPanel.Dock="Bottom" x:Name="Feedback" Style="{StaticResource Description}"
+                   Margin="22,6,22,12" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+        <Border DockPanel.Dock="Bottom" Padding="22,12" BorderBrush="{DynamicResource Outline}" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <Button MinHeight="34" x:Name="Done" Content="Done" MinWidth="84" DockPanel.Dock="Right"/>
+                <TextBlock x:Name="ShortcutHint" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"
+                           Foreground="{DynamicResource Muted}" Margin="0,0,10,0"/>
+            </DockPanel>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="Sections" Margin="22,18,22,8" MaxWidth="640">
+                <DockPanel Margin="0,0,0,14">
+                    <Image Source="Bird.png" RenderOptions.BitmapScalingMode="HighQuality" Width="34" Height="34" Margin="0,0,10,0"/>
+                    <TextBlock Text="BlinkDive" VerticalAlignment="Center" FontSize="22" FontWeight="SemiBold"/>
+                </DockPanel>
+                <Border Style="{StaticResource Group}">
+                    <StackPanel>
+                        <TextBlock Text="Appearance" Style="{StaticResource Heading}"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="Theme" Margin="0,0,0,5"/>
+                                <ComboBox MinHeight="34" HorizontalAlignment="Stretch" x:Name="Theme" AutomationProperties.Name="Theme">
+                                    <ComboBoxItem>System</ComboBoxItem><ComboBoxItem>Light</ComboBoxItem><ComboBoxItem>Dark</ComboBoxItem>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Tray icon" Margin="0,0,0,5"/>
+                                <ComboBox MinHeight="34" HorizontalAlignment="Stretch" x:Name="TrayIcon" AutomationProperties.Name="Tray icon">
+                                    <ComboBoxItem>Bird</ComboBoxItem><ComboBoxItem>Focus ring</ComboBoxItem>
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
+                        <CheckBox Margin="0,8,0,0" x:Name="Motion" Content="Show animations"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Group}">
+                    <StackPanel>
+                        <TextBlock Text="Voice and commands" Style="{StaticResource Heading}"/>
+                        <DockPanel>
+                            <CheckBox x:Name="Speak" Content="Speak answers aloud"/>
+                            <TextBlock Text="Ctrl+D to dictate" HorizontalAlignment="Right" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <CheckBox x:Name="ConfirmBeforeRunning" Content="Confirm before running"/>
+                        <TextBlock x:Name="DirectHint" Style="{StaticResource Description}" Visibility="Collapsed"
+                                   Text="Direct commands run immediately. Model plans and phone requests still ask for confirmation."/>
+                        <DockPanel Margin="0,8,0,0">
+                            <Button MinHeight="34" x:Name="Connect" DockPanel.Dock="Right" Content="Connect Codex" Margin="12,0,0,0"/>
+                            <TextBlock x:Name="Provider" Text="Use your Codex login." TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ComboBox MinHeight="34" x:Name="Models" Visibility="Collapsed" AutomationProperties.Name="Codex model" Margin="0,10,0,0"/>
+                        <Expander x:Name="Alternative" Header="Compatible API" Margin="0,12,0,0">
+                            <StackPanel>
+                                <Button MinHeight="34" x:Name="UseApi" Content="Use compatible API" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+                                <TextBlock x:Name="Endpoint" Style="{StaticResource Description}"/>
+                                <CheckBox x:Name="SingleButton" Content="Limit API tasks to one button"/>
+                            </StackPanel>
+                        </Expander>
+                        <TextBlock Style="{StaticResource Description}" Margin="0,8,0,0" FontSize="13" Text="Ask sends your question. Tasks may share visible labels."/>
+                        <TextBlock x:Name="Usage" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Group}">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button MinHeight="34" DockPanel.Dock="Right" x:Name="Pair" Content="Pair iPhone"/>
+                            <StackPanel>
+                                <TextBlock Text="iPhone" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock TextWrapping="Wrap" Text="Connect over Wi-Fi." Foreground="{DynamicResource Muted}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <StackPanel x:Name="Pairing" Visibility="Collapsed" Margin="0,10,0,0">
+                            <ComboBox MinHeight="34" x:Name="Interfaces" Padding="6" AutomationProperties.Name="Network address"/>
+                            <Image x:Name="Code" Width="208" Height="208" Margin="0,10" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
+                                       Text="Scan in BlinkDive on your iPhone. Anyone with this code can use this connection until you disconnect or quit."/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

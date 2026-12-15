@@ -14,8 +14,12 @@ internal sealed class SpeechTurn
     public Command? Receive(string words)
     {
         if (string.IsNullOrWhiteSpace(words)) return null;
+        var commandText = words.TrimStart();
+        if (Regex.IsMatch(commandText, @"^(?:please[,\s]+)?type ", RegexOptions.IgnoreCase))
+            return asking ? null : Command.Parse(words);
         var parts = Correction.Split(words);
         bool pending = parts.Length > 1 && parts[^1].Trim(' ', ',', '.').Length == 0;
+        if (pending && string.IsNullOrWhiteSpace(parts[0])) return null;
         var command = Command.Parse(pending ? parts[0].TrimEnd(' ', ',') : words);
         if (command.Kind == Operation.Stop) return command;
         if (command.Kind is Operation.Ask or Operation.FollowUp ||
@@ -37,6 +41,8 @@ internal sealed class SpeechTurn
         return discarded.GetValueOrDefault(Target.Key(command.Text)) >= parts.Length ? null : command;
     }
 
+    public static bool RequiresReview(float confidence) => !(confidence >= 0.4f && confidence <= 1);
+
     public static void Configure(SpeechRecognitionEngine recognizer, IEnumerable<string> labels)
     {
         recognizer.EndSilenceTimeout = TimeSpan.FromMilliseconds(600);
@@ -47,7 +53,7 @@ internal sealed class SpeechTurn
         basic.Append(new Choices("Stop", "Cancel", "Scroll up", "Scroll down"));
         recognizer.LoadGrammar(new Grammar(basic));
 
-        var names = labels.Where(label => label.Length is > 0 and <= 48 && label.All(c => char.IsAsciiLetterOrDigit(c) || c == ' '))
+        var names = labels.Where(label => !string.IsNullOrWhiteSpace(label) && label.Length <= 48 && label.All(c => char.IsAsciiLetterOrDigit(c) || c == ' '))
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(80).ToArray();
         if (names.Length == 0) return;
         var action = new GrammarBuilder { Culture = culture };
