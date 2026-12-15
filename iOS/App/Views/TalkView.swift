@@ -14,6 +14,10 @@ struct TalkView: View {
     @Environment(\.verticalSizeClass) private var height
     private var compact: Bool { typeSize.isAccessibilitySize || height == .compact }
     private var atShore: Bool { app.voiceEngine.messages.isEmpty }
+    private var shoreVisible: Bool {
+        atShore && app.selectedTab == .talk && !typing && !showSkills &&
+            !app.showTaskSetup && !app.showSettings && !app.showQRScanner
+    }
 
     var body: some View {
         NavigationStack {
@@ -83,7 +87,8 @@ struct TalkView: View {
                 }
             }
             .background {
-                Shore(page: app.voiceTaskActive ? 0 : 2, paused: reduceMotion || !atShore)
+                Shore(page: app.voiceTaskActive ? 0 : 2, paused: reduceMotion || !atShore,
+                      hapticsEnabled: shoreVisible && !app.voiceTaskActive)
                     .ignoresSafeArea()
                     .overlay {
                         if !atShore || compact {

@@ -122,7 +122,11 @@ struct Welcome: View {
 struct Shore: View {
     let page: Int
     let paused: Bool
-    @State private var drift = false
+    var hapticsEnabled = true
+    @Environment(\.scenePhase) private var scene
+    @State private var rising = false
+    @State private var lastImpact = ContinuousClock.now
+    private var moving: Bool { !paused && scene == .active }
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -134,7 +138,7 @@ struct Shore: View {
                 .resizable()
                 .scaledToFill()
                 .frame(width: size.width, height: size.height)
-                .scaleEffect(drift && !paused ? 1.045 : 1, anchor: .bottom)
+                .scaleEffect(moving && rising ? 1.045 : 1, anchor: .bottom)
                 .offset(x: size.height > size.width ? shift : 0)
                 .animation(paused ? nil : .easeInOut(duration: 0.68), value: page)
                 .overlay {
@@ -152,11 +156,24 @@ struct Shore: View {
                     }
                 }
                 .clipped()
-                .onAppear {
-                    guard !paused else { return }
-                    withAnimation(.easeInOut(duration: 10).repeatForever(autoreverses: true)) {
-                        drift = true
+                .task(id: moving) {
+                    guard moving else {
+                        rising = false
+                        return
                     }
+                    while !Task.isCancelled {
+                        withAnimation(.easeInOut(duration: 4.5)) { rising = true }
+                        do { try await Task.sleep(for: .milliseconds(4500)) } catch { return }
+                        withAnimation(.easeInOut(duration: 5.5)) { rising = false }
+                        do { try await Task.sleep(for: .milliseconds(5500)) } catch { return }
+                    }
+                }
+                .onChange(of: page) { _, _ in lastImpact = .now }
+                .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.55), trigger: page) { _, _ in
+                    moving && hapticsEnabled
+                }
+                .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.3), trigger: rising) { wasRising, _ in
+                    wasRising && moving && hapticsEnabled && lastImpact.duration(to: .now) > .milliseconds(700)
                 }
         }
         .accessibilityHidden(true)
