@@ -212,6 +212,9 @@ final class Session: ObservableObject {
         reviewedEditor = nil
         proposal = nil
         workflow = nil
+        // A stopped sequence may have pressed some buttons. Don't leave
+        // the full command ready for Return to repeat those clicks.
+        if tracking && buttonSequence != nil { text = "" }
         buttonSequence = nil
         follow = nil
         visualTarget = nil
@@ -829,7 +832,6 @@ final class Session: ObservableObject {
                         },
                         click: { try await self.send(.click($0), in: window) }
                     )
-                    text = ""
                     outcome = "Pressed \(count) buttons."
                 } else if let workflow, case .click(let first) = action {
                     var sent = 0
