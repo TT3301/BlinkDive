@@ -11,6 +11,7 @@ internal sealed class CodexTools
     private readonly StreamWriter output = new(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
     private CancellationTokenSource? pending;
     private JsonElement pendingId;
+    private readonly LiveGate completed = new();
 
     public static void Run()
     {
@@ -143,17 +144,23 @@ internal sealed class CodexTools
                     args.EnumerateObject().Count() != 1)
                     Error(id, -32602, "Expected desktop_action with a single command");
                 else if (pending != null) Result(id, "Another action is pending.", true);
-                else Call(id.Clone(), command);
+                else if (ToolKey(id) is string key && completed.Seen(key))
+                    Result(id, "Already completed. Check the window before retrying.", true);
+                else Call(id.Clone(), command, ToolKey(id));
                 break;
             default: Error(id, -32601, "Method not found"); break;
         }
     }
 
-    private async void Call(JsonElement id, string text)
+    private static string? ToolKey(JsonElement id) =>
+        id.ValueKind is JsonValueKind.String or JsonValueKind.Number ? id.GetRawText() : null;
+
+    private async void Call(JsonElement id, string text, string? key)
     {
         using var request = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         pending = request;
         pendingId = id;
+        var succeeded = false;
         try
         {
             if (text.Any(char.IsControl))
@@ -162,11 +169,16 @@ internal sealed class CodexTools
             if (command.Kind is not (Operation.Click or Operation.Scroll or Operation.Type))
                 throw new InvalidOperationException("Use Click, Scroll or Type.");
             var result = await new CodexReview().RunAsync(command, request.Token);
+            succeeded = true;
             Result(id, result, false);
         }
         catch (OperationCanceledException) { Result(id, "Stopped or timed out. Check the window before retrying.", true); }
         catch (InvalidOperationException error) { Result(id, error.Message, true); }
         catch (Exception) { Result(id, "Could not complete the action. Check the window.", true); }
-        finally { pending = null; }
+        finally
+        {
+            if (succeeded && key != null) completed.Claim(key);
+            pending = null;
+        }
     }
 }

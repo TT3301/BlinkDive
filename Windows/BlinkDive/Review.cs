@@ -107,6 +107,13 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         if (Expired) throw new InvalidOperationException("Preview expired.");
     }
 
+    internal Func<bool> AllowDispatch { get; set; } = static () => true;
+
+    private void Admit()
+    {
+        if (!AllowDispatch()) throw new OperationCanceledException();
+    }
+
     internal static void CheckHover(Target expected, Target? observed)
     {
         if (observed == null || !expected.Matches(observed) || !observed.Box.Contains(expected.Center))
@@ -124,6 +131,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         token.ThrowIfCancellationRequested();
         CheckPreview();
         window.RequireFront();
+        Admit();
         if (editor != null)
         {
             await window.TypeAsync(command.Text, editor, CheckPreview, token);
@@ -151,6 +159,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             string? next = i + 1 < steps.Length ? steps[i + 1] : command.Evidence;
             if (next != null) RequireAbsent(next, labels);
             progress($"Step {i + 1} of {steps.Length}   ·   {current.Name}");
+            Admit();
             await window.PointAsync(current.Center, null, token, async () =>
             {
                 var hovered = await window.ObserveAsync(command, token);
@@ -194,6 +203,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         var duration = TimeSpan.FromSeconds(command.Seconds);
         async Task ClickAsync(Target target, bool first)
         {
+            Admit();
             await window.PointAsync(target.Center, null, token, async () =>
             {
                 var hovered = await window.ObserveAsync(command, token);
