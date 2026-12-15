@@ -31,6 +31,27 @@ private struct TargetMarker: View {
     let left: Bool
     let above: Bool
 
+    static func placement(for target: CGRect, on screens: [CGRect]) -> (target: CGRect, screen: CGRect)? {
+        let center = CGPoint(x: target.midX, y: target.midY)
+        if let screen = screens.first(where: { $0.contains(center) }) {
+            return (target, screen)
+        }
+
+        // Window OCR can return a label whose center is offscreen or in a display gap.
+        // Anchor the pointer to the largest visible part of that label.
+        var best: (CGRect, CGRect)?
+        var largestArea: CGFloat = 0
+        for screen in screens {
+            let visible = target.intersection(screen)
+            let area = visible.width * visible.height
+            if area > largestArea {
+                best = (visible, screen)
+                largestArea = area
+            }
+        }
+        return best
+    }
+
     var body: some View {
         let cursor = NSCursor.arrow
         let xDirection: CGFloat = left ? -1 : 1
@@ -340,17 +361,20 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func mark(_ box: CGRect?) {
-        guard let box, let primary = NSScreen.screens.first else {
+        let screens = NSScreen.screens.map(\.frame)
+        guard let box, let primary = screens.first else {
             markerPanel.orderOut(nil)
             return
         }
-        let target = CGRect(x: box.minX, y: primary.frame.maxY - box.maxY,
-                            width: box.width, height: box.height)
+        let label = CGRect(x: box.minX, y: primary.maxY - box.maxY,
+                           width: box.width, height: box.height)
+        guard let (target, screen) = TargetMarker.placement(for: label, on: screens) else {
+            markerPanel.orderOut(nil)
+            return
+        }
         let frame = target.insetBy(dx: -TargetMarker.margin, dy: -TargetMarker.margin)
-        let center = CGPoint(x: target.midX, y: target.midY)
-        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? primary
-        marker.rootView = TargetMarker(left: frame.maxX > screen.frame.maxX,
-                                       above: frame.minY < screen.frame.minY)
+        marker.rootView = TargetMarker(left: frame.maxX > screen.maxX,
+                                       above: frame.minY < screen.minY)
         let wasVisible = markerPanel.isVisible
         if wasVisible && !reduceMotion {
             NSAnimationContext.runAnimationGroup { context in
