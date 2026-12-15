@@ -22,6 +22,7 @@ public struct WebElement: Codable, Equatable, Identifiable, Sendable {
     public let label: String
     public let inputType: String?
     public let href: String?
+    public let autocomplete: String?
     public let rect: Box
 
     public init(
@@ -31,6 +32,7 @@ public struct WebElement: Codable, Equatable, Identifiable, Sendable {
         label: String,
         inputType: String? = nil,
         href: String? = nil,
+        autocomplete: String? = nil,
         rect: Box = Box(x: 0, y: 0, width: 0, height: 0)
     ) {
         self.id = id
@@ -39,7 +41,24 @@ public struct WebElement: Codable, Equatable, Identifiable, Sendable {
         self.label = label
         self.inputType = inputType
         self.href = href
+        self.autocomplete = autocomplete
         self.rect = rect
+    }
+}
+
+public struct VerifiedElementSnapshot: Equatable, Sendable {
+    public let id: String
+    public let tag: String
+    public let label: String
+    public let inputType: String?
+    public let href: String?
+
+    public init(element: WebElement) {
+        self.id = element.id
+        self.tag = element.tag
+        self.label = element.label
+        self.inputType = element.inputType
+        self.href = element.href
     }
 }
 
@@ -51,8 +70,8 @@ public enum ScrollDirection: String, Codable, Equatable, Sendable {
 /// Validated, reviewable actions executable inside BlinkDive's built-in `WKWebView`.
 public enum BrowserAction: Equatable, Identifiable, Sendable {
     case navigate(url: String)
-    case tap(elementID: String, label: String)
-    case fill(elementID: String, label: String, text: String)
+    case tap(elementID: String, label: String, snapshot: VerifiedElementSnapshot? = nil)
+    case fill(elementID: String, label: String, text: String, snapshot: VerifiedElementSnapshot? = nil)
     case scroll(direction: ScrollDirection)
     case back
     case extractText
@@ -60,8 +79,8 @@ public enum BrowserAction: Equatable, Identifiable, Sendable {
     public var id: String {
         switch self {
         case .navigate(let url): return "nav:\(url)"
-        case .tap(let id, _): return "tap:\(id)"
-        case .fill(let id, _, let text): return "fill:\(id):\(text.prefix(16))"
+        case .tap(let id, _, _): return "tap:\(id)"
+        case .fill(let id, _, let text, _): return "fill:\(id):\(text.prefix(16))"
         case .scroll(let dir): return "scroll:\(dir.rawValue)"
         case .back: return "back"
         case .extractText: return "extract"
@@ -72,9 +91,9 @@ public enum BrowserAction: Equatable, Identifiable, Sendable {
         switch self {
         case .navigate(let url):
             return "Open \(url)"
-        case .tap(_, let label):
+        case .tap(_, let label, _):
             return "Tap \"\(label)\""
-        case .fill(_, let label, let text):
+        case .fill(_, let label, let text, _):
             return "Type \"\(text)\" into \"\(label)\""
         case .scroll(let direction):
             return direction == .down ? "Scroll down" : "Scroll up"
@@ -87,7 +106,7 @@ public enum BrowserAction: Equatable, Identifiable, Sendable {
 
     public var targetElementID: String? {
         switch self {
-        case .tap(let id, _), .fill(let id, _, _):
+        case .tap(let id, _, _), .fill(let id, _, _, _):
             return id
         default:
             return nil
@@ -124,6 +143,8 @@ public enum BrowserPlanError: LocalizedError, Equatable, Sendable {
     case tooManySteps(Int)
     case unsafeURL(String)
     case unknownElement(String)
+    case sensitiveControlBlocked(String)
+    case targetChanged(String)
     case invalidAction(String)
 
     public var errorDescription: String? {
@@ -134,6 +155,8 @@ public enum BrowserPlanError: LocalizedError, Equatable, Sendable {
         case .tooManySteps(let count): return "Plan has \(count) steps; maximum allowed is 6."
         case .unsafeURL(let url): return "Blocked unsafe URL: \(url)"
         case .unknownElement(let id): return "Target element '\(id)' is not visible on this page."
+        case .sensitiveControlBlocked(let label): return "Blocked sensitive input field '\(label)' for privacy."
+        case .targetChanged(let reason): return "Stopped because the page or target changed: \(reason)"
         case .invalidAction(let kind): return "Unsupported action type '\(kind)'."
         }
     }
@@ -151,8 +174,35 @@ public enum BrowserAgentPlanner {
         "erase", "deactivate", "password", "passcode", "sign out", "log out", "authorize"
     ]
 
+    private static let sensitiveInputKeywords: [String] = [
+        "password", "passwd", "passcode", "one-time", "otp", "totp", "2fa", "mfa",
+        "verification code", "security code", "auth code", "sms code", "pin",
+        "card number", "credit card", "debit card", "cardholder", "cvv", "cvc",
+        "csc", "expir", "routing", "iban", "bank account", "ssn", "social security"
+    ]
+
+    /// Returns true if an editable control collects passwords, OTPs, or payment/financial secrets
+    /// and must therefore never be sent to a model or auto-filled.
+    public static func isSensitiveEditableControl(_ element: WebElement) -> Bool {
+        let tag = element.tag.lowercased()
+        let isEditable = tag == "input" || tag == "textarea" || tag == "select" || element.role.lowercased() == "textbox"
+        guard isEditable else { return false }
+
+        let inputType = element.inputType?.lowercased() ?? ""
+        if inputType == "password" { return true }
+
+        let auto = element.autocomplete?.lowercased() ?? ""
+        if auto.contains("password") || auto.contains("one-time-code") || auto.hasPrefix("cc-") || auto.contains(" cc-") {
+            return true
+        }
+
+        let label = element.label.lowercased()
+        return sensitiveInputKeywords.contains { label.contains($0) }
+    }
+
     /// Builds a single self-contained text prompt guaranteed to be <= 2000 UTF-16 code units,
     /// suitable for both Paired PC `POST /v1/ask` and Direct OpenAI-compatible API.
+    /// Sensitive editable controls (passwords, OTPs, payment fields) are excluded before prompting.
     public static func buildPlanningPrompt(
         goal: String,
         pageTitle: String,
@@ -176,7 +226,8 @@ public enum BrowserAgentPlanner {
         var lines: [String] = [header]
         var currentUTF16 = header.utf16.count
 
-        for element in elements.prefix(40) {
+        let safeElements = elements.filter { !isSensitiveEditableControl($0) }
+        for element in safeElements.prefix(40) {
             let cleanLabel = element.label
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -243,7 +294,14 @@ public enum BrowserAgentPlanner {
                 guard let element = elementsByID[id] else {
                     throw BrowserPlanError.unknownElement(id)
                 }
-                let action = BrowserAction.tap(elementID: id, label: element.label.isEmpty ? id : element.label)
+                if isSensitiveEditableControl(element) {
+                    throw BrowserPlanError.sensitiveControlBlocked(element.label.isEmpty ? id : element.label)
+                }
+                let action = BrowserAction.tap(
+                    elementID: id,
+                    label: element.label.isEmpty ? id : element.label,
+                    snapshot: VerifiedElementSnapshot(element: element)
+                )
                 validatedSteps.append(action)
                 if let risk = detectSensitivity(in: element.label, inputType: element.inputType, text: nil) {
                     riskReasons.append(risk)
@@ -256,10 +314,14 @@ public enum BrowserAgentPlanner {
                 guard let element = elementsByID[id] else {
                     throw BrowserPlanError.unknownElement(id)
                 }
+                if isSensitiveEditableControl(element) {
+                    throw BrowserPlanError.sensitiveControlBlocked(element.label.isEmpty ? id : element.label)
+                }
                 let action = BrowserAction.fill(
                     elementID: id,
                     label: element.label.isEmpty ? id : element.label,
-                    text: text
+                    text: text,
+                    snapshot: VerifiedElementSnapshot(element: element)
                 )
                 validatedSteps.append(action)
                 if let risk = detectSensitivity(in: element.label, inputType: element.inputType, text: text) {

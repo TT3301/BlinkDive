@@ -78,6 +78,10 @@ final class AppState: ObservableObject {
     @Published var pendingBrowserPlan: BrowserActionPlan?
     @Published var browserStatusMessage: String?
     @Published var browserErrorMessage: String?
+    private var pendingBrowserDocToken: String = ""
+    private var pendingBrowserPageURL: String = ""
+    private var browserPlanTask: Task<Void, Never>?
+    private var browserExecutionTask: Task<Void, Never>?
 
     // MARK: - Desktop Remote
     @Published var desktopCommandText: String = ""
@@ -195,9 +199,7 @@ final class AppState: ObservableObject {
     func stopAllVoiceAndActions() {
         let actions = voiceEngine.stopAll()
         runVoiceActions(actions)
-        pendingBrowserPlan = nil
-        Task { await browserController.clearHighlights() }
-        liveActivity.end()
+        cancelPendingBrowserPlan()
     }
 
     func sendTypedMessage(_ text: String) {
@@ -314,30 +316,38 @@ final class AppState: ObservableObject {
     func planBrowserGoal() {
         let goal = browserGoalText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty else { return }
+        browserPlanTask?.cancel()
+        browserExecutionTask?.cancel()
         browserErrorMessage = nil
         browserStatusMessage = nil
         pendingBrowserPlan = nil
+        pendingBrowserDocToken = ""
+        pendingBrowserPageURL = ""
         isPlanningBrowser = true
 
-        Task {
+        browserPlanTask = Task {
             defer { isPlanningBrowser = false }
-            let elements = await browserController.inspectDOM()
+            let snapshot = await browserController.inspectDOM()
+            guard !Task.isCancelled else { return }
             do {
                 let prompt = try BrowserAgentPlanner.buildPlanningPrompt(
                     goal: goal,
                     pageTitle: browserController.pageTitle,
-                    pageURL: browserController.currentURLString,
-                    elements: elements
+                    pageURL: snapshot.pageURL,
+                    elements: snapshot.elements
                 )
                 syncLiveActivity(headline: "Planning browser steps", detail: goal)
                 let rawResponse = try await askBackend(question: prompt, previous: nil)
-                let plan = try BrowserAgentPlanner.parseAndValidate(rawResponse: rawResponse, elements: elements)
+                guard !Task.isCancelled else { return }
+                let plan = try BrowserAgentPlanner.parseAndValidate(rawResponse: rawResponse, elements: snapshot.elements)
                 if let question = plan.question {
                     browserStatusMessage = question
                     syncLiveActivity(headline: "Needs clarification", detail: question)
                     return
                 }
                 pendingBrowserPlan = plan
+                pendingBrowserDocToken = snapshot.documentToken
+                pendingBrowserPageURL = snapshot.pageURL
                 let highlightIDs = plan.steps.compactMap(\.targetElementID)
                 await browserController.highlightElements(ids: highlightIDs)
                 syncLiveActivity(
@@ -348,6 +358,8 @@ final class AppState: ObservableObject {
                     totalSteps: plan.steps.count,
                     requiresApproval: true
                 )
+            } catch is CancellationError {
+                return
             } catch {
                 handleBackendError(error)
                 browserErrorMessage = error.localizedDescription
@@ -357,17 +369,28 @@ final class AppState: ObservableObject {
 
     func confirmPendingBrowserPlan() {
         guard let plan = pendingBrowserPlan else { return }
+        let expectedDocToken = pendingBrowserDocToken
+        let expectedPageURL = pendingBrowserPageURL
+        browserExecutionTask?.cancel()
         isExecutingBrowser = true
         browserErrorMessage = nil
 
-        Task {
+        browserExecutionTask = Task {
             defer {
                 isExecutingBrowser = false
                 pendingBrowserPlan = nil
+                pendingBrowserDocToken = ""
+                pendingBrowserPageURL = ""
+                browserExecutionTask = nil
             }
             await browserController.clearHighlights()
             var outcomes: [String] = []
             for (index, step) in plan.steps.enumerated() {
+                if Task.isCancelled {
+                    browserStatusMessage = "Cancelled before step \(index + 1)."
+                    liveActivity.end()
+                    return
+                }
                 syncLiveActivity(
                     phaseOverride: .running,
                     headline: "Running step \(index + 1) of \(plan.steps.count)",
@@ -377,14 +400,23 @@ final class AppState: ObservableObject {
                     requiresApproval: false
                 )
                 do {
-                    let result = try await browserController.execute(step)
+                    let result = try await browserController.execute(
+                        step,
+                        expectedDocToken: expectedDocToken,
+                        expectedPageURL: expectedPageURL
+                    )
                     outcomes.append(result)
+                } catch is CancellationError {
+                    browserStatusMessage = "Browser action cancelled."
+                    liveActivity.end()
+                    return
                 } catch {
                     browserErrorMessage = "Stopped at step \(index + 1): \(error.localizedDescription)"
                     liveActivity.end()
                     return
                 }
             }
+            guard !Task.isCancelled else { return }
             _ = await browserController.inspectDOM()
             browserStatusMessage = outcomes.last ?? "Completed \(plan.steps.count) steps."
             browserGoalText = ""
@@ -393,7 +425,15 @@ final class AppState: ObservableObject {
     }
 
     func cancelPendingBrowserPlan() {
+        browserPlanTask?.cancel()
+        browserPlanTask = nil
+        browserExecutionTask?.cancel()
+        browserExecutionTask = nil
+        isPlanningBrowser = false
+        isExecutingBrowser = false
         pendingBrowserPlan = nil
+        pendingBrowserDocToken = ""
+        pendingBrowserPageURL = ""
         Task { await browserController.clearHighlights() }
         liveActivity.end()
     }

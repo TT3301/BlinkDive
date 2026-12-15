@@ -42,10 +42,42 @@ final class BrowserAgentTests: XCTestCase {
         let plan = try BrowserAgentPlanner.parseAndValidate(rawResponse: raw, elements: sampleElements)
         XCTAssertEqual(plan.summary, "Search for BlinkDive")
         XCTAssertEqual(plan.steps, [
-            .fill(elementID: "e1", label: "Search", text: "BlinkDive"),
-            .tap(elementID: "e2", label: "Go")
+            .fill(elementID: "e1", label: "Search", text: "BlinkDive", snapshot: VerifiedElementSnapshot(element: sampleElements[0])),
+            .tap(elementID: "e2", label: "Go", snapshot: VerifiedElementSnapshot(element: sampleElements[1]))
         ])
         XCTAssertFalse(plan.requiresExtraApproval)
+    }
+
+    func testExcludesAndBlocksSensitiveEditableControls() throws {
+        let sensitiveElements: [WebElement] = [
+            WebElement(id: "e1", tag: "input", role: "textbox", label: "Search", inputType: "search"),
+            WebElement(id: "e2", tag: "input", role: "textbox", label: "Account Password", inputType: "password"),
+            WebElement(id: "e3", tag: "input", role: "textbox", label: "6-digit code", inputType: "text", autocomplete: "one-time-code"),
+            WebElement(id: "e4", tag: "input", role: "textbox", label: "Card Number", inputType: "text", autocomplete: "cc-number")
+        ]
+
+        let prompt = try BrowserAgentPlanner.buildPlanningPrompt(
+            goal: "Search docs",
+            pageTitle: "Checkout",
+            pageURL: "https://example.com/checkout",
+            elements: sensitiveElements
+        )
+        XCTAssertTrue(prompt.contains("e1[input:search]"))
+        XCTAssertFalse(prompt.contains("e2["))
+        XCTAssertFalse(prompt.contains("e3["))
+        XCTAssertFalse(prompt.contains("e4["))
+
+        for blockedID in ["e2", "e3", "e4"] {
+            let planJSON = """
+            {"summary":"Fill secret","steps":[{"type":"fill","id":"\(blockedID)","text":"123456"}]}
+            """
+            XCTAssertThrowsError(try BrowserAgentPlanner.parseAndValidate(rawResponse: planJSON, elements: sensitiveElements)) { error in
+                guard case .sensitiveControlBlocked = error as? BrowserPlanError else {
+                    XCTFail("Expected sensitiveControlBlocked, got \(error)")
+                    return
+                }
+            }
+        }
     }
 
     func testFlagsSensitivePaymentActionForExtraApproval() throws {
