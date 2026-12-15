@@ -27,7 +27,7 @@ public struct SpokenRequest {
         let key = text.trimmingCharacters(in: trim).lowercased()
         guard !key.isEmpty, !withdrawn.contains(key) else { return .waiting }
         if ["stop", "cancel", "stop please", "取消", "停止"].contains(key) { return .stop }
-        let marker = #"(?i)[,，]\s*(?:actually|i mean)\b[,\s…]*"#
+        let marker = #"(?i)(?:[,，]\s*|\s+)(?:actually|i mean)\b[,\s…]*"#
         if let range = text.range(of: marker, options: .regularExpression) {
             let prior = text[..<range.lowerBound].trimmingCharacters(in: trim)
             withdrawn.insert(prior.lowercased())

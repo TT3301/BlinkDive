@@ -25,6 +25,7 @@ final class PhoneActionTests: XCTestCase {
         XCTAssertEqual(request.receive("Find tea in Maps, actually"), .waiting)
         XCTAssertEqual(request.receive("Find tea in Maps."), .waiting)
         XCTAssertEqual(request.receive("Find tea in Maps, actually, find coffee in Maps"), .command("find coffee in Maps"))
+        XCTAssertEqual(request.receive("Find tea in Maps actually find coffee in Maps"), .command("find coffee in Maps"))
         XCTAssertEqual(request.receive("Stop."), .stop)
     }
 
