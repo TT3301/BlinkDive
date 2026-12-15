@@ -21,6 +21,32 @@ public struct SpeechTurn {
 
     public init() {}
 
+    /// Compare two commands while ignoring recognizer-only casing and trailing
+    /// punctuation tweaks (for example "click save" vs "Click Save.").
+    /// Literal `type` commands remain exact.
+    public static func isEquivalentCommand(_ lhs: String, _ rhs: String) -> Bool {
+        if lhs == rhs { return true }
+        let left = Intent.parse(lhs)
+        let right = Intent.parse(rhs)
+        switch (left, right) {
+        case (.type(let a), .type(let b)):
+            return a == b
+        case (.click(let a), .click(let b)),
+             (.point(let a), .point(let b)),
+             (.task(let a), .task(let b)),
+             (.sequence(let a), .sequence(let b)):
+            return normalize(a) == normalize(b)
+        case (.ask(let a, let followA), .ask(let b, let followB)):
+            return followA == followB && normalize(a) == normalize(b)
+        case (.follow(let a, let secA), .follow(let b, let secB)):
+            return secA == secB && normalize(a) == normalize(b)
+        case (.scrollUp, .scrollUp), (.scrollDown, .scrollDown), (.stop, .stop):
+            return true
+        default:
+            return false
+        }
+    }
+
     public mutating func receive(_ transcript: String) -> Update {
         let text = Intent.requestText(transcript)
         let intent = Intent.parse(transcript)
@@ -43,7 +69,13 @@ public struct SpeechTurn {
             return .stop
         }
         if case .ask(let question, _) = intent {
-            return question.isEmpty ? .waiting : .command(transcript)
+            guard !question.isEmpty else { return .waiting }
+            if let revised = Intent.correctedTarget(text),
+               case .ask(let revisedQuestion, _) = Intent.parse(revised),
+               !revisedQuestion.isEmpty {
+                return .command(revised)
+            }
+            return .command(transcript)
         }
         let changes = Intent.corrections(in: text)
         guard let change = changes.last else {
@@ -54,7 +86,6 @@ public struct SpeechTurn {
             return .command(transcript)
         }
         let separators = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
-        let original = text[..<change.lowerBound].trimmingCharacters(in: separators)
         // A recognition update can deliver multiple corrections at once and
         // later shorten the transcript to just a previously revoked target.
         var start = text.startIndex
@@ -76,7 +107,7 @@ public struct SpeechTurn {
         // Workflow corrections belong to the individual step.
         if case .sequence = intent { return .command(transcript) }
         if case .task = intent { return .command(transcript) }
-        guard let (prefix, _) = Intent.prefixes.first(where: { original.lowercased().hasPrefix($0.0) }) else {
+        guard let prefix = Intent.latestPrefix(before: changes, in: text) else {
             return .command(replacement)
         }
         if case .point(let query) = revised, query == replacement {
