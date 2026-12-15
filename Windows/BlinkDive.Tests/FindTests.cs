@@ -88,6 +88,21 @@ public class FindTests
     }
 
     [Fact]
+    public void DistantOutlineNeedsEvidenceOfASharedPanel()
+    {
+        var frame = Image();
+        var hint = FindHint.Parse("Show ruler checkbox")!;
+        var caption = new Target("Show ruler", new Rect(-290, 42, 75, 16), "OCR");
+        Paint(frame, 210, 30, 16, 16, 220);
+        Paint(frame, 211, 31, 14, 14, 0);
+        Assert.Empty(VisualHints.Locate(frame, [caption], hint, default));
+        var detail = new Target("Show measurements above the page", new Rect(-290, 70, 216, 16), "OCR");
+        Assert.Single(VisualHints.Locate(frame, [caption, detail], hint, default));
+        Paint(frame, 125, 0, 1, 120, 160);
+        Assert.Empty(VisualHints.Locate(frame, [caption, detail], hint, default));
+    }
+
+    [Fact]
     public void OnlyASquareInsideAButtonLooksLikeStop()
     {
         var frame = Image();

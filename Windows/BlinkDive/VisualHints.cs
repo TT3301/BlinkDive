@@ -48,11 +48,34 @@ internal sealed class VisualHints(Vision.Frame frame)
                     screen.IntersectsWith(caption.Box)) continue;
                 var row = Rect.Union(caption.Box, screen);
                 if (labels.Any(t => t != caption && row.Contains(t.Center) && !screen.Contains(t.Center))) continue;
-                if (detector.Square(box, filled: false)) yield return screen;
+                if (detector.Square(box, filled: false) && detector.SharesRow(caption, screen, row, labels))
+                    yield return screen;
             }
             else if (hint.Shape == Glyph.Stop && detector.Square(box, filled: true) && detector.InButton(box))
                 yield return screen;
         }
+    }
+
+    private bool SharesRow(Target caption, Rect square, Rect row, IReadOnlyList<Target> labels)
+    {
+        var height = caption.Box.Height;
+        var start = Math.Min(caption.Box.Right, square.Right);
+        var end = Math.Max(caption.Box.Left, square.Left);
+        // A distant trailing checkbox needs a nearby line spanning both columns.
+        if (end - start > 3 * height && !labels.Any(t => t != caption &&
+            Math.Abs(t.Center.Y - caption.Center.Y) <= 3 * height &&
+            Math.Abs(t.Box.Left - row.Left) <= height && Math.Abs(t.Box.Right - row.Right) <= height))
+            return false;
+
+        // Reject panel dividers even when OCR sees only empty space.
+        int left = (int)(start - frame.Bounds.X) + 2;
+        int right = (int)(end - frame.Bounds.X) - 2;
+        int y = (int)(caption.Center.Y - frame.Bounds.Y);
+        if (left >= right) return true;
+        int background = Light(left, y);
+        for (int x = left + 1; x < right; x++)
+            if (Math.Abs(Light(x, y) - background) >= 32) return false;
+        return true;
     }
 
     private IEnumerable<Rect> Outlines(CancellationToken token)
