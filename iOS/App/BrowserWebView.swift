@@ -158,8 +158,12 @@ final class BrowserController: NSObject, ObservableObject {
 
     // Rejected addresses and provisional failures leave the last document in place.
     private var canReturnToLoadedPage: Bool {
-        guard loadError != nil, let webView, let item = webView.backForwardList.currentItem else { return false }
-        return item.url == webView.url && item.url.absoluteString != currentURLString
+        guard loadError != nil, let webView, let url = webView.url, url.absoluteString != currentURLString else {
+            return false
+        }
+        if let item = webView.backForwardList.currentItem { return item.url == url }
+        // A document loaded from HTML can have a URL without a history item.
+        return !webView.isLoading
     }
 
     private func failNavigation(_ error: Error) {
