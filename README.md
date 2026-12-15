@@ -14,6 +14,7 @@
   <a href="#build-from-source">Build</a> ·
   <a href="#commands">Commands</a> ·
   <a href="docs/Models.md">Models</a>
+  &thinsp; <a href="https://linux.do/"><img src="docs/media/linux-do.svg" align="absmiddle" width="90" height="32" alt="LINUX DO community"></a>
 </p>
 
 [![BlinkDive tracking a blue square in the macOS reaction test](docs/media/preview.png)](https://cdn.jsdelivr.net/gh/byte271/BlinkDive@df7691d36f04/docs/media/BlueSquare.mp4)
@@ -136,7 +137,3 @@ Run `swift test` for the core suite and `swift run -c release DiveReplay` for th
 ## License
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the original MIT terms covering code from earlier previews.
-
-## Community
-
-[LINUX DO](https://linux.do/)
