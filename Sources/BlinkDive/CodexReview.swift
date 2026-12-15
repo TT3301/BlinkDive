@@ -70,6 +70,8 @@ final class CodexReview {
         guard result != nil, !session.active else { return }
         do {
             let window = try Desktop.current()
+            let name = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "Desktop"
+            panel.title = "BlinkDive · Codex · " + name
             session.previewFromCodex(command, window: window) { [weak self] message, failed in
                 self?.finish(message, failed: failed)
             }
@@ -109,14 +111,15 @@ private struct ReviewView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
+                if !session.active {
+                    Button("Preview", action: preview)
+                }
                 Spacer()
                 Button("Cancel", action: cancel)
                 if session.proposal != nil {
                     let revision = session.proposalRevision
                     Button("Confirm") { session.confirm(revision: revision) }
                         .buttonStyle(.borderedProminent)
-                } else if !session.busy {
-                    Button("Preview", action: preview)
                 }
             }
         }.padding(18)

@@ -15,9 +15,12 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="185" Margin="0,14">
             <TextBlock x:Name="Description" TextWrapping="Wrap" FontWeight="SemiBold"/>
         </ScrollViewer>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="Stop" MinWidth="84" Padding="12,6" Content="Cancel"/>
-            <Button x:Name="Proceed" MinWidth="84" Padding="12,6" Margin="8,0,0,0" Content="Preview"/>
-        </StackPanel>
+        <Grid>
+            <Button x:Name="Preview" HorizontalAlignment="Left" MinWidth="84" Padding="12,6" Content="Preview"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="Stop" MinWidth="84" Padding="12,6" Content="Cancel"/>
+                <Button x:Name="Confirm" Visibility="Collapsed" MinWidth="84" Padding="12,6" Margin="8,0,0,0" Content="Confirm"/>
+            </StackPanel>
+        </Grid>
     </StackPanel>
 </Window>

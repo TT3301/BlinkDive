@@ -98,6 +98,7 @@ final class Session: ObservableObject {
         }
     }
 
+    private var reviewedEditor: AXUIElement?
     private var codexResult: ((String, Bool) -> Void)?
 
     func previewFromCodex(_ command: String, window: DiveCore.Window,
@@ -205,6 +206,7 @@ final class Session: ObservableObject {
         recognition = Desktop.Recognition()
         setHighlight(nil, force: true)
         target = nil
+        reviewedEditor = nil
         proposal = nil
         workflow = nil
         follow = nil
@@ -530,6 +532,7 @@ final class Session: ObservableObject {
                     guard !value.isEmpty, value.utf16.count <= 128,
                           value.rangeOfCharacter(from: .controlCharacters) == nil
                     else { stop("Use 1–128 characters on one line."); return }
+                    if codexResult != nil { reviewedEditor = try Desktop.reviewedEditor(in: window) }
                     action = .type(value)
                 case .scrollDown: action = .scroll(up: false)
                 case .scrollUp: action = .scroll(up: true)
@@ -594,7 +597,7 @@ final class Session: ObservableObject {
                 }
                 try Task.checkCancellation()
                 guard try Desktop.current() == window else { stop("Window changed."); return }
-                let runDirectly = AppPreferencesStore().canRunDirectly(
+                let runDirectly = codexResult == nil && AppPreferencesStore().canRunDirectly(
                     intent, complete: complete, resolvedLocally: !usedModel)
                 stage(action, in: window, ticket: ticket, localGoal: localGoal, modelGoal: modelGoal,
                       runDirectly: runDirectly)
@@ -687,7 +690,7 @@ final class Session: ObservableObject {
         }
         showPanel(false)
         defer { showPanel(true) }
-        try await Desktop.perform(action, in: window)
+        try await Desktop.perform(action, in: window, editor: reviewedEditor)
         try Task.checkCancellation()
     }
 

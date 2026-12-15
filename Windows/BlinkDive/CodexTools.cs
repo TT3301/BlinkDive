@@ -67,7 +67,8 @@ internal sealed class CodexTools
         if (id.ValueKind == JsonValueKind.Undefined)
         {
             if (method == "notifications/cancelled" && pending != null &&
-                JsonElement.DeepEquals(Field(parameters, "requestId"), pendingId)) pending.Cancel();
+                Field(parameters, "requestId") is { ValueKind: JsonValueKind.String or JsonValueKind.Number } requestId &&
+                JsonElement.DeepEquals(requestId, pendingId)) pending.Cancel();
             return;
         }
         if (id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
@@ -124,6 +125,8 @@ internal sealed class CodexTools
         pendingId = id;
         try
         {
+            if (text.Any(char.IsControl))
+                throw new InvalidOperationException("Use a single line.");
             var command = Command.Parse(text);
             if (command.Kind is not (Operation.Click or Operation.Scroll or Operation.Type))
                 throw new InvalidOperationException("Use Click, Scroll or Type.");

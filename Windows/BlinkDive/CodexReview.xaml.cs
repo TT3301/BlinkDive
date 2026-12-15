@@ -22,17 +22,17 @@ internal partial class CodexReview : Window
         });
     }
 
-    private async Task WaitForPressAsync(CancellationToken token)
+    private async Task WaitForPressAsync(System.Windows.Controls.Button button, CancellationToken token)
     {
         var pressed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Click(object sender, RoutedEventArgs e) => pressed.TrySetResult();
-        Proceed.Click += Click;
-        Proceed.IsEnabled = true;
+        button.Click += Click;
+        button.IsEnabled = true;
         try { await pressed.Task.WaitAsync(token); }
         finally
         {
-            Proceed.IsEnabled = false;
-            Proceed.Click -= Click;
+            button.IsEnabled = false;
+            button.Click -= Click;
         }
     }
 
@@ -52,7 +52,8 @@ internal partial class CodexReview : Window
         {
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
                 throw new InvalidOperationException("Escape is unavailable. Stop other actions first.");
-            await WaitForPressAsync(work.Token);
+            await WaitForPressAsync(Preview, work.Token);
+            Preview.Visibility = Visibility.Hidden;
             work.Token.ThrowIfCancellationRequested();
             var window = FrontWindow.Current() ?? throw new InvalidOperationException("Focus a window first.");
             Review? review = null;
@@ -66,10 +67,14 @@ internal partial class CodexReview : Window
             window.RequireFront();
             using var app = Process.GetProcessById((int)window.Pid);
             Instruction.Text = $"Codex request for {app.ProcessName}";
-            if (review.Initial != null && !window.Visible(review.Initial.Center))
-                Left = area.Left + 24;
-            Proceed.Content = "Confirm";
-            await WaitForPressAsync(work.Token);
+            if (review.Initial != null)
+            {
+                if (review.Initial.Name != command.Text)
+                    Instruction.Text += $" · {review.Initial.Name}";
+                if (!window.Visible(review.Initial.Center)) Left = area.Left + 24;
+            }
+            Confirm.Visibility = Visibility.Visible;
+            await WaitForPressAsync(Confirm, work.Token);
             work.Token.ThrowIfCancellationRequested();
             timer.Stop();
             Hide();

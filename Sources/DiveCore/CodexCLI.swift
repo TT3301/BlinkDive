@@ -15,8 +15,12 @@ public struct CodexCLI: Sendable {
                "/Applications/Codex.app/Contents/Resources", home + "/Applications/Codex.app/Contents/Resources"]
         guard let folder = folders.first(where: { FileManager.default.isExecutableFile(atPath: $0 + "/codex") })
         else { throw Failure.missing }
-        executable = URL(fileURLWithPath: folder + "/codex")
-        path = folders.joined(separator: ":")
+        self.init(executable: URL(fileURLWithPath: folder + "/codex"), path: folders.joined(separator: ":"))
+    }
+
+    init(executable: URL, path: String) {
+        self.executable = executable
+        self.path = path
     }
 
     private enum Failure: LocalizedError {
