@@ -5,7 +5,8 @@ struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var testStatus: String?
-    @State private var isTesting: Bool = false
+    @State private var connectionTest: Task<Void, Never>?
+    private var isTesting: Bool { connectionTest != nil }
 
     @AppStorage("blinkdive.appearance") private var appearance = Appearance.system
     @State private var scanning = false
@@ -67,6 +68,10 @@ struct SettingsView: View {
                 }
             }
             .preferredColorScheme(appearance.scheme)
+            .onChange(of: appState.directConfig) { invalidateTest() }
+            .onChange(of: appState.directAPIKey) { invalidateTest() }
+            .onChange(of: appState.connectionMode) { invalidateTest() }
+            .onDisappear { invalidateTest() }
             .sheet(isPresented: $scanning) { QRScannerSheet() }
         }
     }
@@ -89,12 +94,18 @@ struct SettingsView: View {
         if let testStatus { Text(testStatus).font(.footnote) }
     }
 
-    private func runConnectionTest() {
-        isTesting = true
+    private func invalidateTest() {
+        connectionTest?.cancel()
+        connectionTest = nil
         testStatus = nil
-        Task {
+    }
+
+    private func runConnectionTest() {
+        invalidateTest()
+        connectionTest = Task {
             let result = await appState.testDirectAPIConnection()
-            isTesting = false
+            guard !Task.isCancelled else { return }
+            connectionTest = nil
             switch result {
             case .success(let reply):
                 testStatus = "Connected. Model replied: \(reply)"

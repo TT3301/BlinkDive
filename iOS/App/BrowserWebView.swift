@@ -23,7 +23,15 @@ final class BrowserController: NSObject, ObservableObject {
     @Published var canGoBack: Bool = false
 
     fileprivate weak var webView: WKWebView?
-    private var pendingNavigationContinuation: CheckedContinuation<Void, Error>?
+    @Published private(set) var loadError: String?
+    var onPageChange: (() -> Void)?
+    private var activeNavigation: WKNavigation?
+    private var navigationTimeout: Task<Void, Never>?
+    private var loadingObservation: NSKeyValueObservation?
+    private var pendingNavigation: (id: UUID, continuation: CheckedContinuation<Void, Error>)?
+    private let retiredNavigations = NSHashTable<WKNavigation>.weakObjects()
+
+    var pageUnavailable: Bool { isLoading || loadError != nil || webView?.isLoading == true }
 
     private static let isolatedWorld: WKContentWorld = .defaultClient
 
@@ -107,14 +115,75 @@ final class BrowserController: NSObject, ObservableObject {
         }
     }
 
-    private func resolvePendingNavigation(with result: Result<Void, Error>) {
-        guard let continuation = pendingNavigationContinuation else { return }
-        pendingNavigationContinuation = nil
-        switch result {
-        case .success:
-            continuation.resume()
-        case .failure(let error):
-            continuation.resume(throwing: error)
+    private func finishNavigation(_ result: Result<Void, Error>) {
+        navigationTimeout?.cancel()
+        navigationTimeout = nil
+        loadingObservation = nil
+        if let activeNavigation { retiredNavigations.add(activeNavigation) }
+        activeNavigation = nil
+        isLoading = false
+        let pending = pendingNavigation
+        pendingNavigation = nil
+        pending?.continuation.resume(with: result)
+    }
+
+    private func beginNavigation(_ navigation: WKNavigation?, target: URL? = nil) {
+        guard let navigation else {
+            failNavigation(URLError(.cannotLoadFromNetwork))
+            return
+        }
+        if navigation === activeNavigation || retiredNavigations.contains(navigation) { return }
+        if activeNavigation != nil { finishNavigation(.failure(URLError(.cancelled))) }
+        activeNavigation = navigation
+        loadError = nil
+        isLoading = true
+        onPageChange?()
+        // Fragment and history changes can update the URL without a delegate finish.
+        if let target {
+            loadingObservation = webView?.observe(\.isLoading, options: [.initial, .new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.activeNavigation === navigation, let view = self.webView,
+                          view.url == target, !view.isLoading else { return }
+                    self.didLoadPage(view)
+                }
+            }
+        }
+        navigationTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            guard let self, self.activeNavigation === navigation else { return }
+            self.failNavigation(URLError(.timedOut))
+            self.webView?.stopLoading()
+        }
+    }
+
+    private func failNavigation(_ error: Error) {
+        let failure = error as NSError
+        if let url = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+           ["https", "http"].contains(url.scheme?.lowercased()) {
+            currentURLString = url.absoluteString
+        }
+        loadError = error.localizedDescription
+        canGoBack = webView?.canGoBack == true
+        finishNavigation(.failure(error))
+    }
+
+    private func waitForNavigation(_ navigation: WKNavigation?, target: URL) async throws {
+        guard let navigation else {
+            failNavigation(URLError(.cannotLoadFromNetwork))
+            throw URLError(.cannotLoadFromNetwork)
+        }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                beginNavigation(navigation, target: target)
+                pendingNavigation = (id, continuation)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, self.pendingNavigation?.id == id else { return }
+                self.failNavigation(URLError(.cancelled))
+                self.webView?.stopLoading()
+            }
         }
     }
 
@@ -126,39 +195,8 @@ final class BrowserController: NSObject, ObservableObject {
         guard let url = URL(string: normalized) else {
             throw BrowserPlanError.unsafeURL(urlString)
         }
-        let isSameDocumentFragment: Bool = {
-            guard let current = webView.url,
-                  var curComps = URLComponents(url: current, resolvingAgainstBaseURL: false),
-                  var nextComps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-                return false
-            }
-            let nextHasFragment = nextComps.fragment != nil
-            curComps.fragment = nil
-            nextComps.fragment = nil
-            return nextHasFragment && curComps.url == nextComps.url
-        }()
-
-        resolvePendingNavigation(with: .failure(CancellationError()))
         currentURLString = url.absoluteString
-
-        if isSameDocumentFragment {
-            _ = webView.load(URLRequest(url: url))
-            return
-        }
-
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                self.pendingNavigationContinuation = continuation
-                if webView.load(URLRequest(url: url)) == nil {
-                    self.resolvePendingNavigation(with: .success(()))
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.webView?.stopLoading()
-                self?.resolvePendingNavigation(with: .failure(CancellationError()))
-            }
-        }
+        try await waitForNavigation(webView.load(URLRequest(url: url)), target: url)
     }
 
     func load(urlString: String) {
@@ -171,24 +209,43 @@ final class BrowserController: NSObject, ObservableObject {
                 candidate = searchURL.absoluteString
             }
         }
-        guard let url = URL(string: candidate) else { return }
+        guard let url = URL(string: candidate), url.host?.isEmpty == false,
+              ["https", "http"].contains(url.scheme?.lowercased()) else {
+            currentURLString = candidate
+            onPageChange?()
+            failNavigation(URLError(.badURL))
+            webView?.stopLoading()
+            return
+        }
         currentURLString = url.absoluteString
-        webView?.load(URLRequest(url: url))
+        loadError = nil
+        if let webView {
+            beginNavigation(webView.load(URLRequest(url: url)), target: url)
+        } else {
+            isLoading = true
+            onPageChange?()
+        }
     }
 
     func goBack() {
-        webView?.goBack()
+        guard let webView, let item = webView.backForwardList.backItem else { return }
+        currentURLString = item.url.absoluteString
+        beginNavigation(webView.goBack(), target: item.url)
     }
 
     func reload() {
-        webView?.reload()
+        if loadError != nil {
+            load(urlString: currentURLString)
+        } else if let webView {
+            beginNavigation(webView.reload())
+        }
     }
 
     /// Scans visible interactive controls in the current page inside `WKContentWorld.defaultClient`,
     /// excluding sensitive editable inputs (passwords, OTPs, payment fields), never reading form values,
     /// and storing direct DOM node references keyed by `documentToken`.
     func inspectDOM(includeControls: Bool) async throws -> BrowserInspectionSnapshot {
-        guard let webView, !webView.isLoading else { throw BrowserPlanError.targetChanged("Page unavailable") }
+        guard webView != nil, !pageUnavailable else { throw BrowserPlanError.targetChanged("Page unavailable") }
         let docToken = UUID().uuidString
         let escapedToken = escapeJS(docToken)
         if !includeControls {
@@ -312,6 +369,7 @@ final class BrowserController: NSObject, ObservableObject {
         guard let webView else {
             throw BrowserPlanError.invalidAction("browser_unavailable")
         }
+        guard !pageUnavailable else { throw BrowserPlanError.targetChanged("Page unavailable") }
         if isFirst {
             let check = """
             return window.__blinkdiveDocToken === \(escapeJS(expectedDocToken))
@@ -326,7 +384,7 @@ final class BrowserController: NSObject, ObservableObject {
         case .navigate(let url):
             try await navigateAndWait(urlString: url)
             try Task.checkCancellation()
-            return "Navigated to \(url)"
+            return "Navigated to \(webView.url?.absoluteString ?? url)"
         case .tap(let id, let label, let snapshot):
             let verdict = try await verifyAndRunControlAction(
                 id: id,
@@ -362,10 +420,11 @@ final class BrowserController: NSObject, ObservableObject {
             try Task.checkCancellation()
             return direction == .down ? "Scrolled down" : "Scrolled up"
         case .back:
-            guard webView.canGoBack, webView.goBack() != nil else {
+            guard let item = webView.backForwardList.backItem else {
                 throw BrowserPlanError.targetChanged("No previous page")
             }
-            if !isLast { try await Task.sleep(for: .milliseconds(500)) }
+            currentURLString = item.url.absoluteString
+            try await waitForNavigation(webView.goBack(), target: item.url)
             try Task.checkCancellation()
             return "Went back"
         case .extractText:
@@ -508,7 +567,7 @@ extension BrowserController: WKUIDelegate {
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil, navigationAction.navigationType == .linkActivated,
            let scheme = navigationAction.request.url?.scheme?.lowercased(), ["http", "https"].contains(scheme) {
-            webView.load(navigationAction.request)
+            beginNavigation(webView.load(navigationAction.request), target: navigationAction.request.url)
         }
         return nil
     }
@@ -516,25 +575,37 @@ extension BrowserController: WKUIDelegate {
 
 extension BrowserController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        isLoading = true
+        guard webView === self.webView else { return }
+        beginNavigation(navigation)
+        // Full page loads must finish through the delegate, including failures.
+        if navigation === activeNavigation { loadingObservation = nil }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        isLoading = false
+        guard webView === self.webView, navigation === activeNavigation else { return }
+        didLoadPage(webView)
+    }
+
+    private func didLoadPage(_ webView: WKWebView) {
         currentURLString = webView.url?.absoluteString ?? currentURLString
         pageTitle = (webView.title?.isEmpty == false ? webView.title : nil) ?? webView.url?.host ?? "Built-in Browser"
         canGoBack = webView.canGoBack
-        resolvePendingNavigation(with: .success(()))
+        finishNavigation(.success(()))
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        isLoading = false
-        resolvePendingNavigation(with: .failure(error))
+        guard webView === self.webView, navigation === activeNavigation else { return }
+        failNavigation(error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        isLoading = false
-        resolvePendingNavigation(with: .failure(error))
+        self.webView(webView, didFail: navigation, withError: error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView else { return }
+        onPageChange?()
+        failNavigation(WKError(.webContentProcessTerminated))
     }
 }
 
@@ -549,7 +620,7 @@ struct BrowserWebView: UIViewRepresentable {
         webView.uiDelegate = controller
         webView.allowsBackForwardNavigationGestures = true
         controller.webView = webView
-        if !controller.currentURLString.isEmpty, let url = URL(string: controller.currentURLString) {
+        if controller.loadError == nil, !controller.currentURLString.isEmpty, let url = URL(string: controller.currentURLString) {
             webView.load(URLRequest(url: url))
         }
         return webView

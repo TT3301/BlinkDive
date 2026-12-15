@@ -66,6 +66,7 @@ public enum DirectAPIError: LocalizedError, Equatable, Sendable {
     case redirectBlocked(Int)
     case serverError(statusCode: Int, message: String)
     case invalidResponse
+    case incompleteResponse
     case transportError(String)
 
     public var errorDescription: String? {
@@ -84,6 +85,8 @@ public enum DirectAPIError: LocalizedError, Equatable, Sendable {
             return "Unexpected redirect (HTTP \(status)) was blocked."
         case .serverError(let status, let message):
             return "API returned HTTP \(status): \(message)"
+        case .incompleteResponse:
+            return "The reply was cut off. Try a shorter request."
         case .invalidResponse:
             return "Could not read the model's response."
         case .transportError(let detail):
@@ -226,7 +229,10 @@ public final class DirectOpenAIClient: @unchecked Sendable {
             }
             // Usage-only chunks have no choices. Role and finish chunks can omit content.
             guard let choice = choices.first else { continue }
-            if choice["finish_reason"] is String { finished = true }
+            if let reason = choice["finish_reason"] as? String {
+                try checkFinishReason(reason)
+                finished = true
+            }
             guard let delta = choice["delta"] as? [String: Any],
                   let text = delta["content"] as? String, !text.isEmpty else { continue }
             answer += text
@@ -241,6 +247,14 @@ public final class DirectOpenAIClient: @unchecked Sendable {
         return trimmed
     }
 
+    private static func checkFinishReason(_ reason: String) throws {
+        switch reason {
+        case "length": throw DirectAPIError.incompleteResponse
+        case "stop": break
+        default: throw DirectAPIError.invalidResponse
+        }
+    }
+
     public static func extractAnswer(from data: Data) throws -> String {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               root["error"] == nil,
@@ -250,6 +264,7 @@ public final class DirectOpenAIClient: @unchecked Sendable {
               let content = message["content"] as? String else {
             throw DirectAPIError.invalidResponse
         }
+        if let reason = first["finish_reason"] as? String { try checkFinishReason(reason) }
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw DirectAPIError.invalidResponse }
         return trimmed

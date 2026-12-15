@@ -98,7 +98,15 @@ final class PinnedDesktopClientTests: XCTestCase {
                     self._send_json(200, {"answer": f"Echo: {q}{suffix}"})
                 elif self.path == "/v1/desktop":
                     cmd = body.get("command", "")
+                    if cmd == "busy":
+                        self._send_json(409, {"error": "Finish the current request on the computer first."})
+                        return
+                    if cmd == "tracked":
+                        self._send_json(200, {"answer": "Sent", "receiptId": "623c9574-f413-4c73-894c-4533fa9042f4"})
+                        return
                     self._send_json(200, {"answer": "Sent to BlinkDive. Preview and confirm on the computer."})
+                elif self.path == "/v1/desktop/status" and body.get("receiptId", "").lower() == "623c9574-f413-4c73-894c-4533fa9042f4":
+                    self._send_json(200, {"answer": "completed"})
                 else:
                     self._send_json(404, {"error": "Not found"})
 
@@ -186,6 +194,26 @@ final class PinnedDesktopClientTests: XCTestCase {
 
         let desktopAnswer = try await client.sendDesktopCommand("Click Settings")
         XCTAssertEqual(desktopAnswer, "Sent to BlinkDive. Preview and confirm on the computer.")
+        XCTAssertFalse(client.isDisconnected)
+    }
+
+    func testReceiptLookupDoesNotResubmitAndBusyKeepsPairingAlive() async throws {
+        let server = try startMockTLSServer(expectedToken: validToken)
+        defer { server.stop() }
+        let payload = PairingPayload(v: 1, host: "127.0.0.1", port: server.port, sha256: server.sha256, token: validToken)
+        let client = try PinnedDesktopClient(payload: payload, allowLoopbackForTesting: true)
+        let legacy = try await client.offerDesktopCommand("legacy")
+        XCTAssertNil(legacy.receiptId)
+        let sent = try await client.offerDesktopCommand("tracked")
+        let id = try XCTUnwrap(sent.receiptId)
+        do {
+            _ = try await client.offerDesktopCommand("busy")
+            XCTFail("Expected a conflict")
+        } catch PairingError.serverError(409, _) {}
+        let status = try await client.desktopStatus(for: id)
+        XCTAssertEqual(status, .completed)
+        XCTAssertTrue(status.isFinal)
+        XCTAssertFalse(DesktopCommandStatus.running.isFinal)
         XCTAssertFalse(client.isDisconnected)
     }
 

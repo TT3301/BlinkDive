@@ -43,6 +43,15 @@ struct TalkView: View {
                                     }
                             }
                         }
+                        if app.voiceEngine.failedQuestion != nil {
+                            HStack {
+                                Button("Try Again") { app.retryFailedQuestion() }
+                                    .buttonStyle(.bordered)
+                                    .disabled(!app.isReadyForQuestions)
+                                Button("Assistant settings") { app.showSettings = true }
+                            }
+                            .controlSize(.large)
+                        }
                         if !app.partialAnswer.isEmpty {
                             Text(app.partialAnswer)
                                 .padding(.horizontal, 14)
@@ -96,7 +105,7 @@ struct TalkView: View {
                 }
             }
             .background {
-                Shore(page: app.voiceTaskActive ? 0 : 2, paused: reduceMotion || !atShore,
+                Shore(page: app.voiceTaskActive ? 0 : 2, paused: reduceMotion || !shoreVisible,
                       hapticsEnabled: shoreVisible && !app.voiceTaskActive)
                     .ignoresSafeArea()
                     .overlay {

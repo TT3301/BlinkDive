@@ -11,8 +11,18 @@ using Microsoft.Extensions.Logging;
 
 namespace BlinkDive;
 
+internal enum CommandStatus { Pending, Running, Completed, Cancelled, Failed }
+
+internal sealed class CommandReceipt
+{
+    public Guid Id { get; } = Guid.NewGuid();
+    public volatile CommandStatus Status = CommandStatus.Pending;
+}
+
 internal sealed class PhoneBridge : IAsyncDisposable
 {
+    // Only the outcome crosses back to the phone. Keep a bounded history per pairing.
+    private readonly Queue<CommandReceipt> receipts = new();
     private readonly WebApplication app;
     private readonly X509Certificate2 certificate;
     private readonly CancellationTokenSource lifetime = new();
@@ -35,7 +45,7 @@ internal sealed class PhoneBridge : IAsyncDisposable
     });
 
     public PhoneBridge(IPAddress host, Func<string, Exchange?, CancellationToken, Task<string?>> ask,
-                       Func<string, CancellationToken, Task<bool>> offer)
+                       Func<string, CommandReceipt, CancellationToken, Task<bool>> offer)
     {
         if (!Private(host)) throw new ArgumentException("Select a private IPv4 address.");
         this.host = host;
@@ -105,9 +115,26 @@ internal sealed class PhoneBridge : IAsyncDisposable
                     case "/v1/desktop":
                         string command = Field(body, "command", 500);
                         if (command.Any(char.IsControl)) return Error(400, "Enter a single line.");
-                        if (!await offer(command, work.Token))
+                        var receipt = new CommandReceipt();
+                        if (!await offer(command, receipt, work.Token))
                             return Error(409, "Finish the current request on the computer first.");
-                        return Results.Json(new { answer = "Sent to BlinkDive. Preview and confirm on the computer." });
+                        lock (receipts)
+                        {
+                            receipts.Enqueue(receipt);
+                            if (receipts.Count > 32) receipts.Dequeue();
+                        }
+                        return Results.Json(new
+                        {
+                            answer = "Sent to BlinkDive. Preview and confirm on the computer.",
+                            receiptId = receipt.Id
+                        });
+                    case "/v1/desktop/status":
+                        if (!Guid.TryParseExact(Field(body, "receiptId", 36), "D", out var id))
+                            return Error(400, "Invalid receipt.");
+                        CommandReceipt? match;
+                        lock (receipts) match = receipts.FirstOrDefault(item => item.Id == id);
+                        if (match == null) return Error(404, "Check the result on your computer.");
+                        return Results.Json(new { answer = match.Status.ToString().ToLowerInvariant() });
                     default: return Error(404, "Unknown endpoint.");
                 }
             }

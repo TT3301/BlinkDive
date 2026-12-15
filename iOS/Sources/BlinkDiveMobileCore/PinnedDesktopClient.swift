@@ -66,22 +66,33 @@ public final class PinnedDesktopClient: @unchecked Sendable {
         guard !isDisconnected else { throw PairingError.sessionExpired }
         let body = try PairingAskRequest(question: question, previous: previous)
         let data = try JSONEncoder().encode(body)
-        return try await send(path: "/v1/ask", body: data)
+        return try await send(path: "/v1/ask", body: data).answer
     }
 
     /// `POST /v1/desktop` with `Authorization: Bearer <token>`
     /// Note: The Windows PC requires local confirmation before executing desktop commands.
     public func sendDesktopCommand(_ command: String) async throws -> String {
+        try await offerDesktopCommand(command).answer
+    }
+
+    public func offerDesktopCommand(_ command: String) async throws -> PairingSuccessResponse {
         guard !isDisconnected else { throw PairingError.sessionExpired }
         let body = try PairingDesktopRequest(command: command)
         let data = try JSONEncoder().encode(body)
         return try await send(path: "/v1/desktop", body: data)
     }
 
+    public func desktopStatus(for receipt: UUID) async throws -> DesktopCommandStatus {
+        let body = try JSONEncoder().encode(["receiptId": receipt])
+        let response = try await send(path: "/v1/desktop/status", body: body, timeout: 8)
+        guard let status = DesktopCommandStatus(rawValue: response.answer) else { throw PairingError.invalidResponse }
+        return status
+    }
+
     /// Check the paired bridge without proposing an action or spending a model request.
     public func verifyConnection() async throws {
         do {
-            let answer = try await send(path: "/v1/status", body: Data("{}".utf8), timeout: 8)
+            let answer = try await send(path: "/v1/status", body: Data("{}".utf8), timeout: 8).answer
             guard answer == "Ready" else { throw PairingError.invalidResponse }
         } catch PairingError.serverError(404, "Unknown endpoint.") {
             // Original v1 Windows builds authenticate the token before routing.
@@ -89,7 +100,7 @@ public final class PinnedDesktopClient: @unchecked Sendable {
         }
     }
 
-    private func send(path: String, body: Data, timeout: TimeInterval? = nil) async throws -> String {
+    private func send(path: String, body: Data, timeout: TimeInterval? = nil) async throws -> PairingSuccessResponse {
         guard !isDisconnected else { throw PairingError.sessionExpired }
         try Task.checkCancellation()
 
@@ -165,7 +176,7 @@ public final class PinnedDesktopClient: @unchecked Sendable {
             guard !trimmed.isEmpty else {
                 throw PairingError.invalidResponse
             }
-            return trimmed
+            return PairingSuccessResponse(answer: trimmed, receiptId: decoded.receiptId)
         }
 
         let errorMessage: String

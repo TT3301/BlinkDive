@@ -31,10 +31,7 @@ struct SendDesktopCommandIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
-        guard let response = await AppState.shared.sendDesktopCommand(command) else {
-            let message = "BlinkDive is not paired with a computer. Open BlinkDive and scan the desktop QR code."
-            return .result(value: message, dialog: IntentDialog(stringLiteral: message))
-        }
+        let response = await AppState.shared.sendDesktopCommand(command)
         return .result(value: response, dialog: IntentDialog(stringLiteral: response))
     }
 }

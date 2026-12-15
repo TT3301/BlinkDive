@@ -329,8 +329,9 @@ public partial class Bar : Window
         if (!area.Contains(actual) || actual.IntersectsWith(window.Bounds)) Hide();
     }
 
-    private void Cancel(string message = "")
+    private void Cancel(string message = "", CommandStatus? outcome = CommandStatus.Cancelled)
     {
+        if (outcome.HasValue) FinishPhoneCommand(outcome.Value);
         bool reposition = executing || highlighted != null;
         var work = running;
         running = null;
@@ -485,7 +486,7 @@ public partial class Bar : Window
     private async void Preview(object sender, RoutedEventArgs e)
     {
         if (executing || review != null || listener != null || running != null || string.IsNullOrWhiteSpace(Input.Text)) return;
-        Cancel();
+        Cancel(outcome: null);
         CloseSettings();
         using var work = new CancellationTokenSource();
         var token = work.Token;
@@ -499,10 +500,12 @@ public partial class Bar : Window
                 if (model == null) throw new InvalidOperationException("Open Settings (Ctrl+,) and connect a model first.");
                 if (command.Kind == Operation.Ask) previous = null;
                 else if (previous == null) throw new InvalidOperationException("Ask a question first.");
+                if (phoneReceipt != null) phoneReceipt.Status = CommandStatus.Running;
                 ShowActivity("Thinking");
                 string answer = await model.AskAsync(command.Text, previous, token);
                 token.ThrowIfCancellationRequested();
                 previous = new(command.Text, answer);
+                FinishPhoneCommand(CommandStatus.Completed);
                 running = null;
                 Report(answer);
                 if (settings.Speak.IsChecked == true)
@@ -546,6 +549,7 @@ public partial class Bar : Window
             Activate();
             if (review == null)
             {
+                FinishPhoneCommand(CommandStatus.Completed);
                 await Task.Delay(5000, token);
                 Fill("");
                 Cancel();
@@ -555,7 +559,7 @@ public partial class Bar : Window
                 settings.Reveal(InlineConfirm.IsVisible ? InlineConfirm : Details);
             }
         }
-        catch (Exception error) { if (running == work) Cancel(Describe(error)); }
+        catch (Exception error) { if (running == work) Cancel(Describe(error), CommandStatus.Failed); }
     }
 
     private void SpeakAnswer(string answer)
@@ -586,7 +590,7 @@ public partial class Bar : Window
     {
         if (review == null || running != null) return;
         var proposal = review;
-        Cancel();
+        Cancel(outcome: null);
         using var work = new CancellationTokenSource();
         running = work;
         executing = true;
@@ -597,13 +601,14 @@ public partial class Bar : Window
             await RestoreTargetAsync(proposal.Window, work.Token);
             await RunProposalAsync(proposal, work);
         }
-        catch (Exception error) { if (running == work) Cancel(Describe(error)); }
+        catch (Exception error) { if (running == work) Cancel(Describe(error), CommandStatus.Failed); }
     }
 
     private async Task RunProposalAsync(Review proposal, CancellationTokenSource work)
     {
         try
         {
+            if (phoneReceipt != null) phoneReceipt.Status = CommandStatus.Running;
             var activity = proposal.Command.Kind switch
             {
                 Operation.Type => "Typing",
@@ -623,7 +628,7 @@ public partial class Bar : Window
             if (running == work)
             {
                 Fill("");
-                Cancel(result);
+                Cancel(result, CommandStatus.Completed);
             }
         }
         finally { tray.Text = $"BlinkDive   ·   {shortcut}"; }

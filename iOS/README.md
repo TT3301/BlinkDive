@@ -28,6 +28,8 @@ For an existing SideStore installation, sign in through SideStore and verify tha
 
 On the same Wi-Fi network, choose **Settings → Connections → Pair iPhone** in BlinkDive on Windows and select the Wi-Fi address. In the iPhone app, open Settings, choose **Pair Computer** and scan the code. Close Settings on Windows to review incoming desktop commands. The iPhone checks the connection again when you return to the app. Scan again after quitting the app or ending the computer session. A Windows session lasts up to 24 hours.
 
+Windows still requires local review. With receipt support, the Computer tab checks the command status for about two minutes while iOS allows the app to run. Tap refresh next to a command to check again without sending it twice. Dismissing the Live Activity hides the status. Use Stop on Windows to cancel execution. With an older Windows build, check the result on the computer.
+
 ## Tests
 
 Run `swift test` in this directory on macOS. The local bridge tests use Python 3 and OpenSSL. Use a physical iPhone to check microphone input, camera scanning, Apple Intelligence and Live Activities.
