@@ -86,15 +86,15 @@ final class BrowserController: NSObject, ObservableObject {
       if (inputType === 'password' || inputType === 'hidden') return true;
       const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
       if (auto.includes('password') || auto.includes('one-time-code') || /(^|\\s)cc-/.test(auto)) return true;
-      const meta = normalizeIdentifierMeta([
+      const rawMeta = [
         label,
         el.getAttribute('name') || '',
         el.id || '',
         el.getAttribute('placeholder') || '',
         el.getAttribute('aria-label') || '',
         el.getAttribute('title') || ''
-      ].join(' '));
-      return sensitivePattern.test(meta);
+      ].join(' ');
+      return sensitivePattern.test(rawMeta) || sensitivePattern.test(normalizeIdentifierMeta(rawMeta));
     }
     """
 

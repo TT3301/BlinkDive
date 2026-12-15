@@ -206,8 +206,9 @@ public enum BrowserAgentPlanner {
             return true
         }
 
+        let rawLabel = element.label.lowercased()
         let normalizedLabel = splitCamelAndSeparators(element.label).lowercased()
-        if sensitiveInputSubstrings.contains(where: { normalizedLabel.contains($0) }) {
+        if sensitiveInputSubstrings.contains(where: { rawLabel.contains($0) || normalizedLabel.contains($0) }) {
             return true
         }
         let words = normalizedLabel.split { !$0.isLetter && !$0.isNumber }.map(String.init)
