@@ -31,6 +31,16 @@ final class PhoneActionTests: XCTestCase {
         XCTAssertEqual(request.receive("Stop."), .stop)
     }
 
+    func testQuestionsContainingCorrectionWordsStayIntact() {
+        var request = SpokenRequest()
+        for question in ["When should I actually stop?", "What do I mean by stop?", "Do I actually need a ticket?"] {
+            XCTAssertEqual(request.receive(question), .command(question))
+        }
+        XCTAssertEqual(request.receive("Find tea in Maps actually"), .waiting)
+        XCTAssertEqual(request.receive("Find tea in Maps"), .waiting)
+        XCTAssertEqual(request.receive("Find tea in Maps actually stop"), .stop)
+    }
+
     func testSpeechWaitsLongerForUnfinishedThoughts() {
         XCTAssertLessThan(SpokenRequest.pause(after: "Find coffee in Maps"), .milliseconds(700))
         XCTAssertGreaterThan(SpokenRequest.pause(after: "Find coffee in"), .seconds(1))

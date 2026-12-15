@@ -30,6 +30,13 @@ public struct SpokenRequest {
         let marker = #"(?i)(?:[,，]\s*|\s+)(?:actually|i mean)\b[,\s…]*"#
         if let range = text.range(of: marker, options: .regularExpression) {
             let prior = text[..<range.lowerBound].trimmingCharacters(in: trim)
+            // Without punctuation, require a complete command with a clear end.
+            // “When should I actually stop?” is still a question.
+            if ![",", "，"].contains(text[range.lowerBound]) {
+                guard prior.lowercased().hasSuffix(" in maps"), case .maps = PhoneAction(prior) else {
+                    return .command(text)
+                }
+            }
             withdrawn.insert(prior.lowercased())
             let correction = String(text[range.upperBound...])
             guard !correction.trimmingCharacters(in: trim).isEmpty else { return .waiting }
