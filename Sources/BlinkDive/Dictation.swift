@@ -56,15 +56,18 @@ final class Dictation {
             recognition = speechRecognizer.recognitionTask(with: stream) { [weak self] result, error in
                 let words = result?.bestTranscription.formattedString
                 let final = result?.isFinal ?? false
-                let message = error?.localizedDescription
+                let failed = error != nil
                 Task { @MainActor in
                     guard let self, self.session == id else { return }
-                    if let words {
+                    if failed && !final {
+                        self.stop()
+                        failure("Dictation stopped. Try speaking again.")
+                    } else if let words {
                         if final { self.stop() }
                         update(words, final)
-                    } else if let message {
+                    } else if final {
                         self.stop()
-                        failure(message)
+                        failure("No speech detected. Try again.")
                     }
                 }
             }
@@ -72,7 +75,7 @@ final class Dictation {
             try engine.start()
         } catch {
             stop()
-            throw error
+            throw Failure.input
         }
     }
 

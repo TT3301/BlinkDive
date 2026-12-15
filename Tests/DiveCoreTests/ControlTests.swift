@@ -224,6 +224,9 @@ final class ControlTests: XCTestCase {
         XCTAssertFalse(SpeechTurn.isEquivalentCommand("click save", "click cancel"))
         XCTAssertFalse(SpeechTurn.isEquivalentCommand("click save", "find save"))
         XCTAssertFalse(SpeechTurn.isEquivalentCommand("Click Subscribe", "Open Subscribe"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("Click Project 12", "Click Project 1 2"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("Click Send", "Click Send,"))
+        XCTAssertFalse(SpeechTurn.isEquivalentCommand("Type hello", "Type hello "))
         XCTAssertFalse(SpeechTurn.isEquivalentCommand("Type hello", "Type hello."))
         XCTAssertTrue(SpeechTurn.isEquivalentCommand("Type hello ", "Type hello "))
     }

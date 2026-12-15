@@ -26,23 +26,16 @@ public struct SpeechTurn {
     /// Literal `type` commands remain exact.
     public static func isEquivalentCommand(_ lhs: String, _ rhs: String) -> Bool {
         if lhs == rhs { return true }
-        let left = Intent.parse(lhs)
-        let right = Intent.parse(rhs)
-        switch (left, right) {
-        case (.type(let a), .type(let b)):
-            return a == b
-        case (.click, .click), (.point, .point), (.task, .task), (.sequence, .sequence),
-             (.scrollUp, .scrollUp), (.scrollDown, .scrollDown), (.stop, .stop):
-            return normalize(Intent.requestText(lhs)) == normalize(Intent.requestText(rhs))
-        case (.ask(_, let followA), .ask(_, let followB)):
-            return followA == followB &&
-                normalize(Intent.requestText(lhs)) == normalize(Intent.requestText(rhs))
-        case (.follow(_, let secA), .follow(_, let secB)):
-            return secA == secB &&
-                normalize(Intent.requestText(lhs)) == normalize(Intent.requestText(rhs))
-        default:
-            return false
+        // Label matching folds whitespace. Authorization must distinguish
+        // "Project 12" from "Project 1 2", and preserve literal dictation.
+        if case .type = Intent.parse(lhs) { return false }
+        if case .type = Intent.parse(rhs) { return false }
+        func comparisonText(_ transcript: String) -> String {
+            var text = Intent.requestText(transcript).lowercased()
+            while let last = text.last, ".!?".contains(last) { text.removeLast() }
+            return text
         }
+        return comparisonText(lhs) == comparisonText(rhs)
     }
 
     public mutating func receive(_ transcript: String) -> Update {
