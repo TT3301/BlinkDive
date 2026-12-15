@@ -104,6 +104,7 @@ struct BlinkDiveLiveActivity: Widget {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
+                .privacySensitive()
 
             if context.state.totalSteps > 0 {
                 HStack {
