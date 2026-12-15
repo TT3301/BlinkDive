@@ -54,23 +54,41 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             throw new InvalidOperationException($"“{name}” was already visible. Stopped.");
     }
 
+    private void CheckPreview()
+    {
+        if (Expired) throw new InvalidOperationException("Preview expired.");
+    }
+
+    internal static void CheckHover(Target expected, Target? observed)
+    {
+        if (observed == null || !expected.Matches(observed) || !observed.Box.Contains(expected.Center))
+            throw new InvalidOperationException("Target changed under the pointer. Preview again.");
+    }
+
     public async Task<string> RunAsync(Action<string> progress, CancellationToken token)
     {
         if (Interlocked.Exchange(ref consumed, 1) != 0 || Expired || command.Kind == Operation.Find)
             throw new InvalidOperationException("Preview expired.");
         // Allow the user to release Ctrl+Enter before dispatch.
-        await Task.Delay(140, token);
-        if (Expired) throw new InvalidOperationException("Preview expired.");
+        await Task.Delay(100, token);
+        for (int attempt = 0; attempt < 3 && Native.GetAsyncKeyState(0x11) < 0; attempt++)
+            await Task.Delay(14, token);
+        token.ThrowIfCancellationRequested();
+        CheckPreview();
         window.RequireFront();
         if (editor != null)
         {
-            await window.TypeAsync(command.Text, editor, token);
+            await window.TypeAsync(command.Text, editor, CheckPreview, token);
             return "Text sent.";
         }
         if (command.Kind == Operation.Scroll)
         {
             var center = new Point(window.Bounds.X + window.Bounds.Width / 2, window.Bounds.Y + window.Bounds.Height / 2);
-            await window.PointAsync(center, command.Text, token);
+            await window.PointAsync(center, command.Text, token, () =>
+            {
+                CheckPreview();
+                return Task.CompletedTask;
+            });
             return "Scroll sent.";
         }
         var labels = await window.ObserveAsync(command, token);
@@ -85,7 +103,13 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             string? next = i + 1 < steps.Length ? steps[i + 1] : command.Evidence;
             if (next != null) RequireAbsent(next, labels);
             progress($"Step {i + 1} of {steps.Length}   ·   {current.Name}");
-            await window.PointAsync(current.Center, null, token);
+            await window.PointAsync(current.Center, null, token, async () =>
+            {
+                var hovered = await window.ObserveAsync(command, token);
+                CheckHover(current, i == 0 ? First(command, hovered) : Target.Resolve(steps[i], hovered));
+                if (next != null) RequireAbsent(next, hovered);
+                if (i == 0) CheckPreview();
+            });
             if (next == null) return $"Sent {steps.Length} click{(steps.Length == 1 ? "" : "s")}.";
             progress($"Checking for “{next}”…");
             (current, labels) = await WaitForAsync(next, i == steps.Length - 1, token);
@@ -118,9 +142,20 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
 
     private async Task<string> FollowAsync(Target last, Action<string> progress, CancellationToken token)
     {
-        await window.PointAsync(last.Center, null, token);
-        var clock = Stopwatch.StartNew();
+        var clock = new Stopwatch();
         var duration = TimeSpan.FromSeconds(command.Seconds);
+        async Task ClickAsync(Target target, bool first)
+        {
+            await window.PointAsync(target.Center, null, token, async () =>
+            {
+                var hovered = await window.ObserveAsync(command, token);
+                CheckHover(target, Target.Resolve(command.Text, hovered));
+                if (first) CheckPreview();
+                else if (clock.Elapsed >= duration) throw new InvalidOperationException("Tracking time elapsed.");
+            });
+        }
+        await ClickAsync(last, true);
+        clock.Start();
         int count = 1;
         progress("1 click sent");
         Target? pending = null;
@@ -140,7 +175,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
                 throw new InvalidOperationException("Target changed. Tracking stopped.");
             if (pending?.Matches(next) == true)
             {
-                await window.PointAsync(next.Center, null, token);
+                await ClickAsync(next, false);
                 last = next;
                 pending = null;
                 progress($"{++count} clicks sent");

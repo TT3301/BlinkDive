@@ -96,6 +96,18 @@ public class ReviewTests
         Assert.False(Settings.Matches(Settings with { Checked = true }));
     }
 
+    [Fact]
+    public void HoverMustPreserveTheReviewedControlAtTheClickPoint()
+    {
+        Review.CheckHover(Settings, Settings);
+        foreach (var changed in new Target?[] { null, Settings with { Name = "Changed" },
+                 Settings with { Checked = true }, Settings with { Id = "replacement" },
+                 Settings with { Box = new(15, 20, 60, 24) } })
+            Assert.Throws<InvalidOperationException>(() => Review.CheckHover(Settings, changed));
+        var tiny = Settings with { Box = new(10, 20, 2, 2) };
+        Assert.Throws<InvalidOperationException>(() => Review.CheckHover(tiny, tiny with { Box = new(13, 20, 2, 2) }));
+    }
+
     private sealed class Clock : TimeProvider
     {
         public long Now { get; set; }

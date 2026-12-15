@@ -127,14 +127,17 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         return string.Join(".", element.GetRuntimeId()) + ":" + box.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    public async Task TypeAsync(string text, string editor, CancellationToken token)
+    public async Task TypeAsync(string text, string editor, Action checkPreview, CancellationToken token)
     {
+        bool started = false;
         foreach (char c in text)
         {
             token.ThrowIfCancellationRequested();
             if (editor != await FocusedEditorAsync(token)) throw new InvalidOperationException("The input field changed.");
             token.ThrowIfCancellationRequested();
             RequireReady();
+            if (!started) checkPreview();
+            started = true;
             Native.Send(Native.Input.Unicode(c, false), Native.Input.Unicode(c, true));
             await Task.Delay(8, token);
         }
@@ -147,13 +150,16 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             throw new InvalidOperationException("Release the mouse and modifier keys, then try again.");
     }
 
-    public async Task PointAsync(Point point, string? scroll, CancellationToken token)
+    public async Task PointAsync(Point point, string? scroll, CancellationToken token,
+                                 Func<Task> validateAfterHover)
     {
         token.ThrowIfCancellationRequested();
         RequireReady();
         if (!Visible(point) || !Native.SetCursorPos((int)point.X, (int)point.Y))
             throw new InvalidOperationException("The target is covered.");
         await Task.Delay(16, token);
+        await validateAfterHover();
+        token.ThrowIfCancellationRequested();
         RequireReady();
         if (!Visible(point) || !Native.GetCursorPos(out var cursor) || cursor.X != (int)point.X || cursor.Y != (int)point.Y)
             throw new InvalidOperationException("Pointer moved. Stopped.");

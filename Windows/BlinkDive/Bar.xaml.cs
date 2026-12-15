@@ -103,7 +103,7 @@ public partial class Bar : Window
         if (msg == 0x312)
         {
             handled = true;
-            if (id == 1) Toggle();
+            if (id == 1 && !executing) Toggle();
             else Cancel("Stopped.");
         }
         return 0;
@@ -161,6 +161,11 @@ public partial class Bar : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
+        if (e.IsRepeat && e.Key is Key.Return or Key.Escape or Key.D)
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             if (running != null || review != null || listener != null) Cancel("Stopped.");
@@ -220,8 +225,13 @@ public partial class Bar : Window
         {
             executing = false;
             Native.UnregisterHotKey(handle, 2);
-            Show();
-            Activate();
+            if (!IsVisible && target?.CurrentOrPanel(handle) == true)
+            {
+                ShowActivated = false;
+                Show();
+                ShowActivated = true;
+            }
+            else if (target?.CurrentOrPanel(handle) == false) Hide();
         }
         Report(message);
     }
