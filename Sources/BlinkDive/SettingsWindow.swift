@@ -112,7 +112,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // Keep the window reusable while allowing standard Close / Minimize / Zoom / Full Screen.
+        // Drop unapplied edits, including the secure field, when the user closes Settings.
+        window = nil
     }
 }
 
@@ -151,8 +152,8 @@ private struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Appearance & Menu Bar") {
-                Picker("Appearance", selection: $preferences.appearance) {
+            Section("Appearance") {
+                Picker("Theme", selection: $preferences.appearance) {
                     ForEach(AppearanceMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
@@ -164,23 +165,19 @@ private struct SettingsView: View {
                         Label(style.title, systemImage: style.symbolName).tag(style)
                     }
                 }
-                .pickerStyle(.segmented)
-
-                Text("Icons adapt automatically to macOS light and dark menu bars.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                .pickerStyle(.menu)
             }
 
-            Section("Voice & Shortcuts") {
+            Section("Voice and Shortcuts") {
                 Toggle("Speak Replies", isOn: $preferences.repliesEnabled)
 
-                LabeledContent("Toggle Command Bar", value: "⌃⌥Space")
-                LabeledContent("Dictate / Finish Speaking", value: "⌘D")
-                LabeledContent("Confirm Proposal", value: "⌘Return")
+                LabeledContent("Show or Hide", value: "⌃⌥Space")
+                LabeledContent("Dictate", value: "⌘D")
+                LabeledContent("Confirm", value: "⌘Return")
                 LabeledContent("Open Settings", value: "⌘,")
             }
 
-            Section("Model Planner") {
+            Section("Model") {
                 Picker("Protocol", selection: $selectedAPI) {
                     ForEach(ModelAPI.allCases, id: \.self) { api in
                         Text(api.title).tag(api)
@@ -203,14 +200,14 @@ private struct SettingsView: View {
                     .textFieldStyle(.roundedBorder)
 
                 SecureField(
-                    requiresKey ? "Re-enter API key to apply changes" : "API Key (optional; kept in memory until quit)",
+                    requiresKey ? "Re-enter API key to apply changes" : "API Key (optional)",
                     text: $apiKey
                 )
                 .textFieldStyle(.roundedBorder)
 
-                Toggle("Plan unmatched requests without “Task”", isOn: $planUnmatched)
+                Toggle("Send unmatched commands to the model", isOn: $planUnmatched)
 
-                Text("The selected server receives your request and window labels only when local matching fails. Keys stay in memory until you quit.")
+                Text("Ask sends your question. Tasks may share visible labels. Keys stay in memory until you quit.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
@@ -221,9 +218,9 @@ private struct SettingsView: View {
                         onTestModel()
                     }
                     .disabled(session.planner == nil || hasUnappliedModelChanges)
-                    .help(hasUnappliedModelChanges ? "Apply model changes before testing" : "Test the active model planner")
+                    .help(hasUnappliedModelChanges ? "Apply model changes before testing" : "Test the connected model")
                     Spacer()
-                    Button("Disable Planner", role: .destructive) { disableModelSettings() }
+                    Button("Disconnect", role: .destructive) { disableModelSettings() }
                 }
                 .padding(.top, 4)
 
@@ -259,7 +256,7 @@ private struct SettingsView: View {
            address == ModelSettings.savedEndpoint(defaults),
            apiKey.isEmpty {
             feedbackIsError = true
-            feedbackMessage = "Re-enter your API key to apply changes, or disable the planner first."
+            feedbackMessage = "Re-enter your API key to apply changes."
             return
         }
         do {
@@ -298,8 +295,8 @@ private struct SettingsView: View {
         planUnmatched = false
         requiresKey = false
         session.planner = nil
-        session.stop("Planner disabled.")
+        session.stop("Model disconnected.")
         feedbackIsError = false
-        feedbackMessage = "Planner disabled."
+        feedbackMessage = "Model disconnected."
     }
 }
