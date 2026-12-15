@@ -62,18 +62,21 @@ internal partial class CodexReview : Window
                 if (FrontWindow.Current() != window || (IsVisible && review?.Expired == true)) work.Cancel();
             };
             timer.Start();
-            Instruction.Text = "Checking the current window…";
+            // Let UI Automation, OCR and the focused editor see the unobscured window.
+            Hide();
             review = await Review.PrepareAsync(command, window, null, work.Token);
+            work.Token.ThrowIfCancellationRequested();
             window.RequireFront();
             using var app = Process.GetProcessById((int)window.Pid);
             Instruction.Text = $"Codex request for {app.ProcessName}";
-            if (review.Initial != null)
-            {
-                if (review.Initial.Name != command.Text)
-                    Instruction.Text += $" · {review.Initial.Name}";
-                if (!window.Visible(review.Initial.Center)) Left = area.Left + 24;
-            }
+            if (review.Initial != null && review.Initial.Name != command.Text)
+                Instruction.Text += $" · {review.Initial.Name}";
             Confirm.Visibility = Visibility.Visible;
+            Show();
+            UpdateLayout();
+            if (review.TargetBounds is Rect target && Native.GetWindowRect(handle, out var panel) &&
+                target.IntersectsWith(new Rect(new Point(panel.Left, panel.Top), new Point(panel.Right, panel.Bottom))))
+                Top = area.Bottom - ActualHeight - 24;
             await WaitForPressAsync(Confirm, work.Token);
             work.Token.ThrowIfCancellationRequested();
             Hide();
