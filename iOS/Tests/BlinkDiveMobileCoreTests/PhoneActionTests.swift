@@ -44,12 +44,25 @@ final class PhoneActionTests: XCTestCase {
         XCTAssertEqual(request.receive("Find tea in Maps actually stop"), .stop)
     }
 
+    func testLiteralCorrectionWordsReachPhoneReview() {
+        for prefix in ["Search for ", "Run shortcut "] {
+            for name in ["Love Actually", "how to actually stop", "how to actually cancel", "What I Mean"] {
+                var request = SpokenRequest()
+                let text = prefix + name
+                XCTAssertEqual(request.receive(text), .command(text))
+                XCTAssertEqual(request.receive(text + "."), .command(text + "."))
+            }
+        }
+    }
+
     func testSpokenCancellationAfterAction() {
         var request = SpokenRequest()
+        XCTAssertEqual(request.receive("Search for tea actually"), .command("Search for tea actually"))
         XCTAssertEqual(request.receive("Search for tea actually cancel."), .stop)
         XCTAssertEqual(request.receive("Run shortcut Home I mean stop please"), .stop)
-        XCTAssertEqual(request.receive("Search for tea actually"), .waiting)
         XCTAssertEqual(request.receive("Search for tea."), .waiting)
+        XCTAssertEqual(request.receive("Search for coffee, actually"), .waiting)
+        XCTAssertEqual(request.receive("Search for coffee."), .waiting)
         XCTAssertEqual(request.receive("Search for when should I actually stop"), .command("Search for when should I actually stop"))
     }
 

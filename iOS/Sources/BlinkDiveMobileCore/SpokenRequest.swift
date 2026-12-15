@@ -15,7 +15,7 @@ public struct SpokenRequest {
 
     public static func pause(after text: String) -> Duration {
         let words = text.lowercased().split(whereSeparator: \.isWhitespace)
-        if let last = words.last, ["and", "or", "then", "for", "to", "in", "with"].contains(last) {
+        if let last = words.last, ["and", "or", "then", "for", "to", "in", "with", "actually"].contains(last) {
             return .milliseconds(1150)
         }
         if case .maps = PhoneAction(text) { return .milliseconds(560) }
@@ -50,17 +50,14 @@ public struct SpokenRequest {
         guard let action = PhoneAction(prior, spoken: true) else { return false }
         if case .maps = action { return true }
 
-        // Searches and shortcut names can contain “actually” as ordinary text.
-        if PhoneAction(revision, spoken: true) != nil || BrowserAgentPlanner.localPlan(for: revision) != nil {
-            return true
-        }
+        // Searches and shortcut names have no explicit end. Keep a trailing
+        // marker as literal text, and keep a verb attached to its subject or “to”.
         let key = revision.trimmingCharacters(in: trim).lowercased()
-        guard key.isEmpty || stopCommands.contains(key) else { return false }
-        if case .search(let query) = action,
-           query.range(of: #"(?i)\b(i|we|you|they|he|she|it)$"#, options: .regularExpression) != nil {
-            // Keep the subject of “when should I actually stop?” with its verb.
-            return false
-        }
-        return true
+        guard !key.isEmpty,
+              action.value.range(of: #"(?i)\b(i|we|you|they|he|she|it|to)$"#,
+                                 options: .regularExpression) == nil else { return false }
+        return stopCommands.contains(key)
+            || PhoneAction(revision, spoken: true) != nil
+            || BrowserAgentPlanner.localPlan(for: revision) != nil
     }
 }
