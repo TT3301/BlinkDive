@@ -167,8 +167,8 @@ final class BrowserController: NSObject, ObservableObject {
         if !candidate.lowercased().hasPrefix("http://") && !candidate.lowercased().hasPrefix("https://") {
             if candidate.contains(".") && !candidate.contains(" ") {
                 candidate = "https://\(candidate)"
-            } else if let encoded = candidate.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                candidate = "https://duckduckgo.com/?q=\(encoded)"
+            } else if let searchURL = PhoneAction.search(candidate).url {
+                candidate = searchURL.absoluteString
             }
         }
         guard let url = URL(string: candidate) else { return }
