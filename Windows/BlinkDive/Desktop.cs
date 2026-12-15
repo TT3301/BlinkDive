@@ -27,12 +27,6 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (Current() != this) throw new InvalidOperationException("Window changed. Preview again.");
     }
 
-    public void Activate()
-    {
-        if (Current() != this) Native.SetForegroundWindow(Handle);
-        RequireFront();
-    }
-
     public bool Visible(Point center)
     {
         var point = new Native.Pixel((int)center.X, (int)center.Y);

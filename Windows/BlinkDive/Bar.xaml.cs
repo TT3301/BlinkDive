@@ -87,6 +87,9 @@ public partial class Bar : Window
     protected override void OnClosed(EventArgs e)
     {
         watch.Stop();
+        // Quit can come from the tray while the panel is hidden during a review.
+        executing = false;
+        Native.UnregisterHotKey(handle, 2);
         Cancel();
         Disconnect();
         Native.UnregisterHotKey(handle, 1);
@@ -297,8 +300,7 @@ public partial class Bar : Window
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
                 throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
             Report(command.Kind == Operation.Task ? "Planning with Codex…   Esc to stop" : "Reading window…");
-            window.Activate();
-            Hide();
+            await RestoreTargetAsync(window, token);
             if (command.Kind == Operation.Task)
                 tray.ShowBalloonTip(3000, "BlinkDive", "Planning with Codex. Press Esc to stop.", Forms.ToolTipIcon.Info);
             var proposal = await Review.PrepareAsync(command, window, codex, token);
@@ -339,8 +341,7 @@ public partial class Bar : Window
         {
             if (!proposal.Window.CurrentOrPanel(handle)) throw new InvalidOperationException("Window changed. Preview again.");
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B)) throw new InvalidOperationException("Escape is unavailable.");
-            proposal.Window.Activate();
-            Hide();
+            await RestoreTargetAsync(proposal.Window, work.Token);
             string result = await proposal.RunAsync(message =>
             {
                 string text = "BlinkDive   ·   " + message;
@@ -350,6 +351,22 @@ public partial class Bar : Window
         }
         catch (Exception error) { if (running == work) Cancel(Describe(error)); }
         finally { tray.Text = $"BlinkDive   ·   {shortcut}"; }
+    }
+
+    private async Task RestoreTargetAsync(FrontWindow window, CancellationToken token)
+    {
+        if (Native.GetForegroundWindow() == handle) Native.SetForegroundWindow(window.Handle);
+        Hide();
+        // Windows can dispatch foreground activation on the target's UI thread.
+        // Wait only during the handoff, never reclaim focus from a different app.
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            nint active = Native.GetForegroundWindow();
+            if (active != 0 && active != handle) break;
+            await Task.Delay(15, token);
+        }
+        token.ThrowIfCancellationRequested();
+        window.RequireFront();
     }
 
     private static string Describe(Exception error) => error switch
