@@ -12,6 +12,7 @@ struct TaskSetup: View {
     @State private var speech = SpeechCheck.checking
     @State private var activities = ActivityAuthorizationInfo().areActivitiesEnabled
     @State private var settings = false
+    @State private var returnedFromSettings = false
 
     private var inBrowser: Bool { app.selectedTab == .browser }
 
@@ -34,6 +35,11 @@ struct TaskSetup: View {
         NavigationStack {
             List {
                 Section {
+                    if let error = app.setupError, !returnedFromSettings {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                     LanguagePicker()
                     LabeledContent("Microphone") {
                         switch mic {
@@ -108,6 +114,7 @@ struct TaskSetup: View {
             .sheet(isPresented: $settings) { SettingsView() }
             .task(id: app.voiceLocale.identifier) { await refresh() }
             .onChange(of: scene) { _, phase in
+                if phase == .background { returnedFromSettings = true }
                 if phase == .active { Task { await refresh() } }
             }
         }

@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 final class LiveActivityManager: ObservableObject {
     @Published private(set) var isActive: Bool = false
+    private(set) var isDesktop = false
     var currentID: String? { currentActivity?.id }
     private var currentActivity: Activity<BlinkDiveActivityAttributes>?
 
@@ -26,7 +27,7 @@ final class LiveActivityManager: ObservableObject {
         requiresApproval: Bool = false
     ) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            isActive = false
+            end()
             return
         }
 
@@ -40,6 +41,7 @@ final class LiveActivityManager: ObservableObject {
             requiresApproval: requiresApproval
         )
 
+        isDesktop = phase == .waitingPC
         state.stopLabel = stopLabel
         state.openLabel = openLabel
         if let activity = currentActivity {
@@ -57,12 +59,14 @@ final class LiveActivityManager: ObservableObject {
                 )
                 isActive = true
             } catch {
+                isDesktop = false
                 isActive = false
             }
         }
     }
 
     func end() {
+        isDesktop = false
         guard let activity = currentActivity else {
             isActive = false
             return

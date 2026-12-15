@@ -49,8 +49,9 @@ struct OpenBlinkDiveVoiceIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        AppState.shared.selectedTab = .talk
-        AppState.shared.showTaskSetup = true
+        let app = AppState.shared
+        app.selectedTab = .talk
+        if !app.voiceTaskActive { app.showTaskSetup = true }
         return .result()
     }
 }

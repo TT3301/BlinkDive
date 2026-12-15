@@ -43,7 +43,11 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
 /// automatic turn-taking when `continuousListening` is enabled, and generation
 /// tokens to drop stale results from cancelled turns.
 public struct VoiceTurnEngine: Sendable {
-    public private(set) var phase: VoicePhase = .idle
+    public private(set) var phase: VoicePhase = .idle {
+        didSet {
+            if phase == .idle { isVoiceTurn = false }
+        }
+    }
     public private(set) var isVoiceTurn = false
     public private(set) var continuousListening: Bool
     public private(set) var liveTranscript: String = ""

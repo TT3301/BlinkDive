@@ -32,16 +32,32 @@ final class AppState: ObservableObject {
         static let speakReplies = "blinkdive.voice.speakReplies"
     }
 
-    @Published var selectedTab: AppTab = .talk
+    @Published var selectedTab: AppTab = .talk {
+        didSet {
+            guard oldValue == .browser, selectedTab != .browser else { return }
+            if isListeningForBrowser {
+                preserveDictation()
+                stopAllVoiceAndActions()
+            } else if isExecutingBrowser {
+                cancelPendingBrowserPlan()
+            }
+        }
+    }
     @Published var showSettings: Bool = false
     @Published var showQRScanner = false
-    @Published var showTaskSetup = false
+    @Published var showTaskSetup = false {
+        didSet { if !showTaskSetup { setupError = nil } }
+    }
+    @Published private(set) var setupError: String?
+    private var readyVoiceTabs: Set<AppTab> = []
     private(set) var isListeningForBrowser = false
     @Published private(set) var voiceTaskActive = false
     @Published var language = AppLanguage(rawValue: UserDefaults.standard.string(forKey: "blinkdive.language") ?? "") ?? .system {
         didSet {
             guard language != oldValue else { return }
             UserDefaults.standard.set(language.rawValue, forKey: "blinkdive.language")
+            readyVoiceTabs.removeAll()
+            setupError = nil
             releasePreparedSession()
             if voiceTaskActive { stopAllVoiceAndActions() }
         }
@@ -90,6 +106,13 @@ final class AppState: ObservableObject {
                 voiceEngine.receiveError("Couldn’t open the app. Check that it’s installed.", generation: generation)
             }
         }
+    }
+
+    func editPhoneAction() {
+        guard phoneAction != nil, draft.isEmpty, let request = voiceEngine.messages.last,
+              request.role == .user else { return }
+        dismissPhoneAction()
+        draft = request.text
     }
 
     func dismissPhoneAction() {
@@ -285,7 +308,7 @@ final class AppState: ObservableObject {
         offline = false
         pairingStatusBanner = reason
         if connectionMode == .pairedPC { connectionMode = .onDevice }
-        if !voiceTaskActive { liveActivity.end() }
+        if liveActivity.isDesktop { liveActivity.end() }
         if selectedTab == .desktop { selectedTab = .talk }
         desktopCommandText = ""
         desktopHistory.removeAll()
@@ -300,27 +323,36 @@ final class AppState: ObservableObject {
     // MARK: - Voice & Chat
 
     func enterBackground() {
+        if liveActivity.isDesktop { return }
         if voiceTaskActive && !isListeningForBrowser && speechController.hasActiveInput { return }
+        if isListeningForBrowser { preserveDictation() }
         if isExecutingBrowser || (phoneAction == nil && pendingBrowserPlan == nil) { stopAllVoiceAndActions() }
     }
 
     func startVoiceTask(inBrowser: Bool) {
         guard UIApplication.shared.applicationState == .active, !voiceTaskActive else { return }
         showTaskSetup = false
+        liveActivity.end()
         selectedTab = inBrowser ? .browser : .talk
         isListeningForBrowser = inBrowser
         cancelPendingBrowserPlan()
         voiceTaskActive = true
-        toggleOrInterruptVoice()
+        phoneAction = nil
+        runVoiceActions(voiceEngine.startOrInterrupt())
     }
 
     func toggleOrInterruptVoice() {
-        if !voiceTaskActive {
+        if voiceTaskActive {
+            if isListeningForBrowser {
+                finishBrowserDictation(voiceEngine.liveTranscript)
+            } else {
+                runVoiceActions(voiceEngine.startOrInterrupt())
+            }
+        } else if readyVoiceTabs.contains(selectedTab) {
+            startVoiceTask(inBrowser: selectedTab == .browser)
+        } else {
             showTaskSetup = true
-            return
         }
-        phoneAction = nil
-        runVoiceActions(voiceEngine.startOrInterrupt())
     }
 
     func stopAllVoiceAndActions() {
@@ -331,7 +363,10 @@ final class AppState: ObservableObject {
     }
 
     func sendTypedMessage(_ text: String) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         finishVoiceTask()
+        liveActivity.end()
+        cancelPendingBrowserPlan()
         if phoneAction != nil { dismissPhoneAction() }
         let actions = voiceEngine.submitTyped(text, modeBadge: localized(connectionBadgeTitle))
         runVoiceActions(actions)
@@ -352,23 +387,46 @@ final class AppState: ObservableObject {
         liveActivity.end()
     }
 
+    private func preserveDictation() {
+        guard voiceEngine.phase == .listening, !voiceEngine.liveTranscript.isEmpty else { return }
+        if isListeningForBrowser {
+            if browserGoalText.isEmpty { browserGoalText = voiceEngine.liveTranscript }
+        } else if draft.isEmpty {
+            draft = voiceEngine.liveTranscript
+        }
+    }
+
+    private func finishBrowserDictation(_ text: String) {
+        runVoiceActions(voiceEngine.stopAll())
+        guard !text.isEmpty else { return }
+        browserGoalText = text
+        planBrowserGoal()
+    }
+
     private func wireSpeechCallbacks(_ speechController: SpeechController) {
         speechController.onInterruption = { [weak self] in
+            self?.preserveDictation()
             self?.stopAllVoiceAndActions()
         }
         speechController.onListening = { [weak self] in
-            self?.syncLiveActivity(headline: "Listening", detail: "Speak now")
+            guard let self, self.voiceTaskActive else { return }
+            self.readyVoiceTabs.insert(self.isListeningForBrowser ? .browser : .talk)
+            self.syncLiveActivity(headline: "Listening", detail: "Speak now")
         }
         speechController.onFailure = { [weak self] message in
-            guard let self else { return }
-            if self.isListeningForBrowser {
+            guard let self, self.voiceTaskActive else { return }
+            let target: AppTab = self.isListeningForBrowser ? .browser : .talk
+            self.preserveDictation()
+            self.readyVoiceTabs.remove(target)
+            self.stopAllVoiceAndActions()
+            if self.selectedTab == target && UIApplication.shared.applicationState != .background {
+                self.setupError = self.localized(message)
+                self.showTaskSetup = true
+            } else if target == .browser {
                 self.browserErrorMessage = self.localized(message)
-                self.runVoiceActions(self.voiceEngine.stopAll())
-                return
+            } else {
+                self.voiceEngine.receiveError(self.localized(message), generation: self.voiceEngine.activeGeneration)
             }
-            self.finishVoiceTask()
-            self.voiceEngine.receiveError(self.localized(message), generation: self.voiceEngine.activeGeneration)
-            self.liveActivity.end()
         }
         speechController.onPartialTranscript = { [weak self] transcript in
             guard let self else { return }
@@ -376,11 +434,9 @@ final class AppState: ObservableObject {
             self.voiceEngine.updatePartialTranscript(transcript)
         }
         speechController.onFinalUtterance = { [weak self] text in
-            guard let self else { return }
+            guard let self, self.voiceTaskActive, self.voiceEngine.phase == .listening else { return }
             if self.isListeningForBrowser {
-                self.runVoiceActions(self.voiceEngine.stopAll())
-                self.browserGoalText = text
-                self.planBrowserGoal()
+                self.finishBrowserDictation(text)
                 return
             }
             let actions = self.voiceEngine.finishUtterance(text, modeBadge: self.localized(self.connectionBadgeTitle))
@@ -545,6 +601,8 @@ final class AppState: ObservableObject {
         let goal = browserGoalText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !voiceTaskActive, !goal.isEmpty, !isPlanningBrowser, !isExecutingBrowser, pendingBrowserPlan == nil else { return }
         if phoneAction != nil { dismissPhoneAction() }
+        if voiceEngine.phase != .idle { runVoiceActions(voiceEngine.stopAll()) }
+        liveActivity.end()
         browserPlanTask?.cancel()
         browserExecutionTask?.cancel()
         browserErrorMessage = nil
@@ -570,7 +628,7 @@ final class AppState: ObservableObject {
                         pageURL: snapshot.pageURL,
                         elements: snapshot.elements
                     )
-                    syncLiveActivity(headline: "Planning browser steps", detail: goal)
+                    syncLiveActivity(phaseOverride: .thinking, headline: "Planning browser steps", detail: goal)
                     let response = try await askBackend(question: prompt, previous: nil)
                     try Task.checkCancellation()
                     plan = try BrowserAgentPlanner.parseAndValidate(rawResponse: response, elements: snapshot.elements)
@@ -629,11 +687,7 @@ final class AppState: ObservableObject {
             }
             var outcomes: [String] = []
             for (index, step) in plan.steps.enumerated() {
-                if Task.isCancelled {
-                    browserStatusMessage = "Cancelled before step \(index + 1)."
-                    liveActivity.end()
-                    return
-                }
+                if Task.isCancelled { return }
                 syncLiveActivity(
                     phaseOverride: .running,
                     headline: "Running",
@@ -668,6 +722,7 @@ final class AppState: ObservableObject {
     }
 
     func cancelPendingBrowserPlan() {
+        guard isPlanningBrowser || isExecutingBrowser || pendingBrowserPlan != nil else { return }
         browserPlanTask?.cancel()
         browserPlanTask = nil
         browserExecutionTask?.cancel()
@@ -693,13 +748,14 @@ final class AppState: ObservableObject {
         }
 
         isSendingDesktopCommand = true
-        if voiceTaskActive { stopAllVoiceAndActions() }
+        stopAllVoiceAndActions()
         syncLiveActivity(
             phaseOverride: .waitingPC,
             headline: "Sending to PC",
             detail: command,
             requiresApproval: true
         )
+        let activityID = liveActivity.currentID
         defer { isSendingDesktopCommand = false }
 
         do {
@@ -709,6 +765,7 @@ final class AppState: ObservableObject {
             if rawCommand == nil && PairingDesktopRequest.normalizeCommand(desktopCommandText) == command {
                 desktopCommandText = ""
             }
+            guard let activityID, activityID == liveActivity.currentID else { return response }
             syncLiveActivity(
                 phaseOverride: .waitingPC,
                 headline: "Confirm on PC",
@@ -724,7 +781,7 @@ final class AppState: ObservableObject {
                 DesktopCommandEntry(command: command, response: error.localizedDescription, succeeded: false),
                 at: 0
             )
-            liveActivity.end()
+            if activityID == liveActivity.currentID { liveActivity.end() }
             return nil
         }
     }

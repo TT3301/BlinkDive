@@ -33,11 +33,6 @@ struct RootView: View {
         }
         .preferredColorScheme(appearance.scheme)
         .environment(\.locale, appState.voiceLocale)
-        .onChange(of: appState.selectedTab) { previous, current in
-            if previous == .browser, current != .browser, appState.isListeningForBrowser {
-                appState.stopAllVoiceAndActions()
-            }
-        }
         .onChange(of: scene) { _, phase in
             if phase == .active { Task { await appState.refreshConnection() } }
             if phase == .background {

@@ -2,6 +2,28 @@ import XCTest
 @testable import BlinkDiveMobileCore
 
 final class VoiceTurnEngineTests: XCTestCase {
+    func testReviewAndStopEndVoiceTurnAndRejectLateCallbacks() {
+        var engine = VoiceTurnEngine()
+        _ = engine.startOrInterrupt()
+        _ = engine.finishUtterance("Find coffee in Maps")
+        engine.awaitLocalReview()
+        XCTAssertFalse(engine.isVoiceTurn)
+        XCTAssertNil(engine.previousExchange)
+
+        _ = engine.startOrInterrupt()
+        _ = engine.finishUtterance("What time is it?")
+        let oldTurn = engine.activeGeneration
+        _ = engine.receiveAnswer("Noon", forQuestion: "What time is it?", generation: oldTurn, speakReplies: true)
+        XCTAssertEqual(engine.stopAll(), [.stopSpeaking])
+        XCTAssertFalse(engine.isVoiceTurn)
+        XCTAssertEqual(engine.startOrInterrupt(), [.startListening])
+        engine.updatePartialTranscript("Try again")
+        XCTAssertEqual(engine.didFinishSpeaking(generation: oldTurn), [])
+        engine.receiveError("Late error", generation: oldTurn)
+        XCTAssertEqual(engine.liveTranscript, "Try again")
+        XCTAssertEqual(engine.phase, .listening)
+    }
+
     func testTypingNeverReopensMicrophoneAfterVoice() {
         var engine = VoiceTurnEngine()
         _ = engine.startOrInterrupt()

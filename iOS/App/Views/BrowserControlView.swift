@@ -12,7 +12,7 @@ struct BrowserControlView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 addressBar
-                    .disabled(appState.isExecutingBrowser)
+                    .disabled(appState.isExecutingBrowser || appState.isListeningForBrowser)
                 Divider()
 
                 ZStack(alignment: .bottom) {
@@ -48,6 +48,10 @@ struct BrowserControlView: View {
                                 Text(appState.voiceEngine.liveTranscript).lineLimit(2)
                             }
                             Spacer()
+                            if appState.isListeningForBrowser && !appState.voiceEngine.liveTranscript.isEmpty {
+                                Button("Finish speaking") { appState.toggleOrInterruptVoice() }
+                                    .frame(minHeight: 44)
+                            }
                             Button("Stop") { appState.stopAllVoiceAndActions() }
                                 .frame(minHeight: 44)
                         }
@@ -71,6 +75,7 @@ struct BrowserControlView: View {
                 urlDraft = newValue
             }
             .onChange(of: browserController.isLoading) { _, loading in
+                if loading && appState.isListeningForBrowser { appState.stopAllVoiceAndActions() }
                 if loading && !appState.isExecutingBrowser && (appState.isPlanningBrowser || appState.pendingBrowserPlan != nil) {
                     appState.cancelPendingBrowserPlan()
                 }
@@ -234,30 +239,31 @@ struct BrowserControlView: View {
                 .onSubmit { appState.planBrowserGoal() }
                 .disabled(appState.isPlanningBrowser || browserController.isLoading)
 
-            Button {
-                appState.showTaskSetup = true
-            } label: {
-                Image(systemName: "mic.fill").frame(width: 44, height: 44)
-            }
-            .disabled(browserController.isLoading || appState.isPlanningBrowser)
-            .accessibilityLabel("Speak a browser request")
+            if appState.isPlanningBrowser {
+                ProgressView()
+                Button("Cancel") { appState.cancelPendingBrowserPlan() }
+                    .frame(minHeight: 44)
+            } else {
+                Button {
+                    appState.toggleOrInterruptVoice()
+                } label: {
+                    Image(systemName: "mic.fill").frame(width: 44, height: 44)
+                }
+                .disabled(browserController.isLoading)
+                .accessibilityLabel("Speak a browser request")
 
-            Button {
-                appState.planBrowserGoal()
-            } label: {
-                if appState.isPlanningBrowser {
-                    ProgressView()
-                        .frame(width: 44, height: 44)
-                } else {
+                Button {
+                    appState.planBrowserGoal()
+                } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .background(Color.blue, in: Circle())
                 }
+                .disabled(browserController.isLoading || appState.browserGoalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("Plan browser actions")
             }
-            .disabled(browserController.isLoading || appState.isPlanningBrowser || appState.browserGoalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .accessibilityLabel("Plan browser actions")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

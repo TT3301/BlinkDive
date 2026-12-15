@@ -56,7 +56,16 @@ struct TalkView: View {
                                 HStack {
                                     Button(LocalizedStringKey(action.title)) { app.openPhoneAction() }
                                         .buttonStyle(.borderedProminent)
+                                    if app.draft.isEmpty {
+                                        Button("Edit Request", systemImage: "pencil") {
+                                            app.editPhoneAction()
+                                            typing = true
+                                        }
+                                        .labelStyle(.iconOnly)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                    }
                                     Button("Cancel") { app.dismissPhoneAction() }
+                                        .frame(minHeight: 44)
                                 }
                                 .controlSize(.large)
                             }
