@@ -465,7 +465,7 @@ final class Session: ObservableObject {
         let voiceRecognition = listening ? recognition : nil
         let correction = editedPreview
         let previewStart = review
-        let fromMicrophone = listening
+        let fromMicrophone = listening || transcriptNeedsReview
         let complete = !transcriptNeedsReview && (!listening || final)
         stop()
         guard intent != .stop, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
