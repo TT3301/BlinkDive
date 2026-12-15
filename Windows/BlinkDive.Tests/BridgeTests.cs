@@ -55,9 +55,9 @@ public class BridgeTests
         Assert.True(unauthorized.Headers.ConnectionClose);
         Assert.Null(offer);
         client.DefaultRequestHeaders.Authorization = new("Bearer", token);
-        var question = new { question = "中文", previous = new { question = "First?", answer = "Hi " } };
+        var question = new { question = "Zoë", previous = new { question = "First?", answer = "Hi " } };
         var response = await client.PostAsJsonAsync("/v1/ask", question);
-        Assert.Equal("Hi 中文", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("answer").GetString());
+        Assert.Equal("Hi Zoë", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("answer").GetString());
         foreach (var invalid in new object[] {
             new { question = new string('a', 1999) + "🌊" },
             new { question = "Next", previous = new { question = "?", answer = new string('a', 4001) } },
