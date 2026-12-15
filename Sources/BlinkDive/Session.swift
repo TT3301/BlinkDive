@@ -341,7 +341,13 @@ final class Session: ObservableObject {
             if final {
                 transcriptNeedsReview = needsReview
                 if needsReview {
-                    stop("Check the words, then press Return to submit.")
+                    // End capture and discard the partial preview, keeping the
+                    // original window under observation until Return or an edit.
+                    finishVoice()
+                    proposal = nil
+                    review = nil
+                    setHighlight(nil)
+                    status = "Check the words, then press Return to submit."
                 } else {
                     submit(final: true)
                 }
@@ -427,6 +433,10 @@ final class Session: ObservableObject {
     func submit() {
         // Return finishes dictation, but only Confirm can consume a staged action.
         guard listening || proposal == nil else { return }
+        if transcriptNeedsReview && !voiceCommand {
+            status = "Dictation stopped. Edit the command or speak again."
+            return
+        }
         submit(final: false)
     }
 
