@@ -1,5 +1,7 @@
 # Verify BlinkDive
 
+GitHub Actions runs these Mac checks on every pull request and on `main`: `swift test`, `./scripts/build.sh`, and `swift run -c release DiveReplay`.
+
 Run these commands from the project root.
 
 ```sh

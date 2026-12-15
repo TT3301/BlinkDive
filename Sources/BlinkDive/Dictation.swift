@@ -1,5 +1,5 @@
 import Accelerate
-import AVFoundation
+@preconcurrency import AVFoundation
 import DiveCore
 import Speech
 
@@ -30,6 +30,21 @@ final class Dictation {
             case .input: return "No microphone input available."
             }
         }
+    }
+
+    /// Close the current request so the recognizer can deliver its final text.
+    /// Do not cancel the task: that drops the final result. A continuous session
+    /// keeps the microphone tap installed.
+    func finishAudio() {
+        tap.lock.lock()
+        let request = tap.request
+        tap.request = nil
+        tap.lock.unlock()
+        request?.endAudio()
+        guard !continuous else { return }
+        if engine.isRunning { engine.stop() }
+        if hasTap { engine.inputNode.removeTap(onBus: 0) }
+        hasTap = false
     }
 
     // End one recognition pass. The audio tap stays installed for the next one.
