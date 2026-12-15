@@ -53,3 +53,15 @@ When macOS supplies network metrics, `planner_http` records whether the last con
 Each planner request also emits `BlinkDive,planner_usage,prompt_tokens,completion_tokens,cached_prompt_tokens`, including failed requests. Counts come from the server's response. A missing count is `unknown`. Cached tokens are part of the prompt total. The trace omits commands, window labels and model replies.
 
 Visual tracking uses a ScreenCaptureKit stream for the selected window during the confirmed run. Only the latest detection is retained. A fresh window capture must confirm a new position before a repeat click. To compare against polling alone on the same build, add `--snapshots` to the launch arguments.
+
+## Live interruption replay
+
+This replay does not open a microphone or call a model. It compares the previous policy, which closes dictation before a run, with the live policy, which keeps one audio session and holds the next action when speech starts. A counter moves only when a press is released.
+
+```sh
+swift test --filter LiveReplayTests
+swift run -c release DiveReplay
+dotnet test Windows/LiveReplay.Tests -c Release
+```
+
+The Windows app tests still run with `dotnet test Windows/BlinkDive.Tests -c Release -r win-x64`.

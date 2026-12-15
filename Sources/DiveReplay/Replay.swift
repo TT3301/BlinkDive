@@ -28,5 +28,6 @@ struct Replay {
         times.sort()
         print(String(format: "Cached exact lookup only (250 labels, 5000 samples): p50 %.2f µs, p95 %.2f µs",
                      times[2500], times[4750]))
+        print(LiveReplay.report())
     }
 }
