@@ -46,7 +46,7 @@ internal sealed class TaskIntent(string pattern, params string[] names)
         new("maximi[sz]e (?:this|the) window|make (?:this|the) window fill the screen", "MAXIMIZE", "MAXIMISE"),
         new("go back", "BACK", "GO BACK"),
         new("go forward", "FORWARD", "GO FORWARD"),
-        new($"{View}previous page|go {Page} back|go back {Page}", "PREVIOUS PAGE", "BACK", "PREVIOUS"),
+        new($"{View}previous page|go {Page} back|go back {Page}", "PREVIOUS PAGE", "PREVIOUS"),
         new($"{View}next page|go {Page} forward|go forward {Page}", "NEXT PAGE", "NEXT"),
         new($"unmute {Mic}|turn {Mic} (?:back )?on|turn on {Mic}", "UNMUTE", "UNMUTE MIC", "UNMUTE MICROPHONE"),
         new($"mute {Mic}|turn {Mic} off|turn off {Mic}", "MUTE", "MUTE MIC", "MUTE MICROPHONE"),

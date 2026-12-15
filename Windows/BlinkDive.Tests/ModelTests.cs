@@ -35,7 +35,7 @@ public class ModelTests
     [InlineData("Would you turn my mic back on?", "Unmute microphone", "Mute")]
     [InlineData("Turn off the microphone", "Mute mic", "Unmute")]
     [InlineData("Can you make the song pause?", "Pause", "Stop")]
-    [InlineData("Go back one page", "Back", "Next")]
+    [InlineData("Go back one page", "Previous page", "Back")]
     [InlineData("Give me another copy of the current file", "Duplicate", "Copy")]
     public void TaskIntentKeepsTheVisibleLabelAndRequiresReview(string goal, string name, string distractor)
     {
@@ -80,6 +80,15 @@ public class ModelTests
         var plan = Review.LocalPlan(goal, [distractor, target], singleButton: true)!;
         Assert.Equal(first, plan.Text);
         Assert.Throws<InvalidOperationException>(() => Review.First(plan, [distractor, target, Button(second, 160)]));
+    }
+
+    [Fact]
+    public void PageNavigationDoesNotLeaveTheDocumentThroughBrowserHistory()
+    {
+        var history = new List<Target> { Button("Back"), Button("Forward", 80) };
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Show previous page", history, true));
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Show next page", history, true));
+        Assert.Equal("Back", Review.LocalPlan("Go back", history, true)?.Text);
     }
 
     [Fact]
