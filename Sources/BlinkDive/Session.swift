@@ -98,7 +98,23 @@ final class Session: ObservableObject {
         }
     }
 
-    private func finish(_ message: String, reply: String? = nil) {
+    private var codexResult: ((String, Bool) -> Void)?
+
+    func previewFromCodex(_ command: String, window: DiveCore.Window,
+                           result: @escaping (String, Bool) -> Void) {
+        stop("")
+        text = command
+        target = window
+        codexResult = result
+        observe(Intent.parse(command), in: window, complete: false)
+    }
+
+    private func finish(_ message: String, reply: String? = nil, succeeded: Bool = false) {
+        if succeeded {
+            let completion = codexResult
+            codexResult = nil
+            completion?(message, false)
+        }
         let spoken = voiceCommand
         stop(message)
         if spoken { speak(reply ?? message) }
@@ -199,6 +215,9 @@ final class Session: ObservableObject {
         busy = false
         status = message
         showPanel(true)
+        let completion = codexResult
+        codexResult = nil
+        completion?(message, true)
     }
 
     // A switch away and back can finish between two window samples. Use the
@@ -562,7 +581,8 @@ final class Session: ObservableObject {
                     case .missing: throw WorkflowError.missing
                     case .unmatched(let goal, let explicitTask):
                         setHighlight(nil)
-                        guard explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
+                        guard codexResult == nil,
+                              explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
                             throw WorkflowError.missing
                         }
                         let mode: Planner.Mode = explicitTask ? .workflow : .target
@@ -755,7 +775,7 @@ final class Session: ObservableObject {
                     outcome = "Action sent."
                 }
                 guard control.ticket == activeTicket, !Task.isCancelled else { return }
-                finish(outcome, reply: workflow?.evidence == nil ? outcome : "I verified the result.")
+                finish(outcome, reply: workflow?.evidence == nil ? outcome : "I verified the result.", succeeded: true)
             } catch {
                 if control.ticket == activeTicket, !Task.isCancelled {
                     finish(error.localizedDescription, reply: "I stopped. Please check the window.")

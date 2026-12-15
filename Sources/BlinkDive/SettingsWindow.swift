@@ -238,15 +238,19 @@ private struct SettingsView: View {
                 .disabled(codexTask != nil)
                 .padding(.top, 4)
 
-                if !feedbackMessage.isEmpty {
-                    Text(feedbackMessage)
-                        .font(.footnote)
-                        .foregroundStyle(feedbackIsError ? Color.red : Color.secondary)
-                        .transition(reduceMotion ? .identity : .opacity)
-                }
             }
         }
         .formStyle(.grouped)
+        .safeAreaInset(edge: .bottom) {
+            if !feedbackMessage.isEmpty {
+                Text(feedbackMessage)
+                    .foregroundStyle(feedbackIsError ? Color.red : Color.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 10)
+                    .background(.regularMaterial)
+            }
+        }
         .onDisappear { codexTask?.cancel() }
         .onChange(of: planUnmatched) { _, enabled in
             if session.planner?.usesCodex == true {
