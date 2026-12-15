@@ -22,7 +22,7 @@
 </picture>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlueSquare.webp">View animation</a> ·
+  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/f3c109ffd321b3817442eb72957f4289b8d374df/docs/media/BlueSquare.webp">View animation</a> ·
   <a href="https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlueSquare.mp4">Download MP4</a> ·
   <a href="#blue-square-demo">Try it</a>
 </p>
