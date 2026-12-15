@@ -120,6 +120,24 @@ public class ModelTests
     }
 
     [Fact]
+    public void SingleButtonSuggestionsPreserveTheSubjectOfStatusRequests()
+    {
+        string[] labels = ["Order status", "History", "Delivery status", "Cancel order", "Status"];
+        const string goal = "Please check my order status.";
+        Assert.Equal("Order status", ChatModel.ButtonPlan(goal, labels, "Order status").Text);
+        foreach (var wrong in labels.Skip(1))
+            Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan(goal, labels, wrong));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Show me flight status", labels, "History"));
+    }
+
+    [Theory]
+    [InlineData("Don't unmute", "Unmute")]
+    [InlineData("Please, do not pause playback", "Pause")]
+    [InlineData("Never open recent files", "Recent")]
+    public void AProhibitionCannotAuthorizeAModelSelection(string goal, string label) =>
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan(goal, [label], label));
+
+    [Fact]
     public void SingleButtonModelMustRespectTheRequestedActionAndScope()
     {
         string[] labels = ["Send", "Send all", "Delete", "Delete all…", "Delete account", "Sent"];
