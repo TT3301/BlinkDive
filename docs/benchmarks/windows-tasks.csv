@@ -1,0 +1,225 @@
+group,index,goal,target,base_correct,base_result,base_called,base_ms,base_tokens,candidate_correct,candidate_result,candidate_called,candidate_ms,candidate_tokens
+original,1,Click Settings,Settings,True,Settings,False,11.3105,0,True,Settings,False,11.3213,0
+original,2,Open Calendar,Calendar,True,Calendar,False,0.1066,0,True,Calendar,False,0.1072,0
+original,3,Select Inbox,Inbox,True,Inbox,False,0.0499,0,True,Inbox,False,0.0394,0
+original,4,Click Print,Print,True,Print,False,0.0395,0,True,Print,False,0.0376,0
+original,5,Open Downloads,Downloads,True,Downloads,False,0.0345,0,True,Downloads,False,0.0337,0
+original,6,Choose Preferences,Preferences,True,Preferences,False,0.0539,0,True,Preferences,False,0.0351,0
+original,7,Show my upcoming appointments,Calendar,True,Calendar,True,806.3805,145,True,Calendar,True,600.3566,145
+original,8,Read incoming mail,Inbox,False,Send,True,436.6653,144,True,Inbox,False,0.4713,0
+original,9,Make a paper copy,Print,False,Export,True,438.5714,145,True,Print,False,0.0918,0
+original,10,Look at saved files from the web,Downloads,False,View,True,390.6562,148,True,Downloads,False,0.0791,0
+original,11,Click Account,Account,True,Account,False,0.0493,0,True,Account,False,0.0435,0
+original,12,Open Privacy,Privacy,True,Privacy,False,0.3263,0,True,Privacy,False,0.0378,0
+original,13,Press Refresh,Refresh,True,Refresh,False,0.0284,0,True,Refresh,False,0.041,0
+original,14,Click Rename,Rename,True,Rename,False,0.029,0,True,Rename,False,0.0401,0
+original,15,Select Share,Share,True,Share,False,0.0178,0,True,Share,False,0.0422,0
+original,16,Choose Font,Font,True,Font,False,0.0372,0,True,Font,False,0.0424,0
+original,17,Go to Photos,Photos,True,Photos,False,0.0257,0,True,Photos,False,0.043,0
+original,18,Click Recent,Recent,True,Recent,False,0.0151,0,True,Recent,False,0.0409,0
+original,19,Show the folder containing deleted files,Trash,True,Trash,True,413.3461,147,True,Trash,True,380.4608,147
+original,20,See what I sent,Sent,False,Send,True,465.0982,145,True,Sent,False,0.155,0
+original,21,Search for a document by name,Search,True,Search,True,417.1504,147,True,Search,True,372.3444,147
+original,22,Reverse the last edit,Undo,True,Undo,True,371.0392,145,True,Undo,False,0.082,0
+original,23,Click the Settings button,Settings,True,Settings,False,0.4524,0,True,Settings,False,0.7123,0
+original,24,Click the Calendar button,Calendar,True,Calendar,False,0.0474,0,True,Calendar,False,0.0752,0
+original,25,Click the Inbox button,Inbox,True,Inbox,False,0.0341,0,True,Inbox,False,0.0433,0
+original,26,Click the Print button,Print,True,Print,False,0.0547,0,True,Print,False,0.0327,0
+original,27,Click the Downloads button,Downloads,True,Downloads,False,0.034,0,True,Downloads,False,0.031,0
+original,28,Click the Preferences button,Preferences,True,Preferences,False,0.0303,0,True,Preferences,False,0.0327,0
+original,29,Click the Account button,Account,True,Account,False,0.0309,0,True,Account,False,0.0315,0
+original,30,Click the Privacy button,Privacy,True,Privacy,False,0.0297,0,True,Privacy,False,0.0313,0
+original,31,Click Settings,Settings,True,Settings,False,0.0159,0,True,Settings,False,0.0221,0
+original,32,Open Calendar,Calendar,True,Calendar,False,0.0179,0,True,Calendar,False,0.0164,0
+original,33,Select Inbox,Inbox,True,Inbox,False,0.0171,0,True,Inbox,False,0.0177,0
+original,34,Click Print,Print,True,Print,False,0.0162,0,True,Print,False,0.0161,0
+original,35,Open Downloads,Downloads,True,Downloads,False,0.0153,0,True,Downloads,False,0.0178,0
+original,36,Choose Preferences,Preferences,True,Preferences,False,0.0289,0,True,Preferences,False,0.0196,0
+original,37,Show my upcoming appointments,Calendar,True,Calendar,True,386.8482,145,True,Calendar,True,427.4614,145
+original,38,Read incoming mail,Inbox,False,Open file,True,393.4508,145,True,Inbox,False,0.0494,0
+original,39,Make a paper copy,Print,False,Copy,True,371.4106,145,True,Print,False,0.0327,0
+original,40,Look at saved files from the web,Downloads,False,Photos,True,382.9736,148,True,Downloads,False,0.0289,0
+original,41,Click Account,Account,True,Account,False,0.0276,0,True,Account,False,0.0129,0
+original,42,Open Privacy,Privacy,True,Privacy,False,0.0125,0,True,Privacy,False,0.0248,0
+original,43,Press Refresh,Refresh,True,Refresh,False,0.0124,0,True,Refresh,False,0.0123,0
+original,44,Click Rename,Rename,True,Rename,False,0.0174,0,True,Rename,False,0.0132,0
+original,45,Select Share,Share,True,Share,False,0.0366,0,True,Share,False,0.0125,0
+original,46,Choose Font,Font,True,Font,False,0.0208,0,True,Font,False,0.0131,0
+original,47,Go to Photos,Photos,True,Photos,False,0.0172,0,True,Photos,False,0.0142,0
+original,48,Click Recent,Recent,True,Recent,False,0.0159,0,True,Recent,False,0.0131,0
+original,49,Show the folder containing deleted files,Trash,True,Trash,True,533.7032,147,True,Trash,True,403.9792,147
+original,50,See what I sent,Sent,False,Send,True,364.6289,145,True,Sent,False,0.0443,0
+original,51,Search for a document by name,Search,True,Search,True,376.3858,147,True,Search,True,385.9388,147
+original,52,Reverse the last edit,Undo,True,Undo,True,384.9412,145,True,Undo,False,0.0562,0
+original,53,Click the Settings button,Settings,True,Settings,False,0.058,0,True,Settings,False,0.0476,0
+original,54,Click the Calendar button,Calendar,True,Calendar,False,0.028,0,True,Calendar,False,0.0359,0
+original,55,Click the Inbox button,Inbox,True,Inbox,False,0.0404,0,True,Inbox,False,0.0329,0
+original,56,Click the Print button,Print,True,Print,False,0.0412,0,True,Print,False,0.0255,0
+original,57,Click the Downloads button,Downloads,True,Downloads,False,0.031,0,True,Downloads,False,0.0295,0
+original,58,Click the Preferences button,Preferences,True,Preferences,False,0.0258,0,True,Preferences,False,0.0254,0
+original,59,Click the Account button,Account,True,Account,False,0.041,0,True,Account,False,0.0242,0
+original,60,Click the Privacy button,Privacy,True,Privacy,False,0.0316,0,True,Privacy,False,0.0277,0
+original,61,Click Settings,Settings,True,Settings,False,0.0169,0,True,Settings,False,0.0337,0
+original,62,Open Calendar,Calendar,True,Calendar,False,0.0155,0,True,Calendar,False,0.0163,0
+original,63,Select Inbox,Inbox,True,Inbox,False,0.0158,0,True,Inbox,False,0.0145,0
+original,64,Click Print,Print,True,Print,False,0.0091,0,True,Print,False,0.0142,0
+original,65,Open Downloads,Downloads,True,Downloads,False,0.0126,0,True,Downloads,False,0.0135,0
+original,66,Choose Preferences,Preferences,True,Preferences,False,0.0274,0,True,Preferences,False,0.0195,0
+original,67,Show my upcoming appointments,Calendar,True,Calendar,True,496.3259,145,True,Calendar,True,381.944,145
+original,68,Read incoming mail,Inbox,False,Send,True,416.7757,144,True,Inbox,False,0.049,0
+original,69,Make a paper copy,Print,False,Export,True,482.0233,145,True,Print,False,0.0353,0
+original,70,Look at saved files from the web,Downloads,False,View,True,410.7229,148,True,Downloads,False,0.0244,0
+original,71,Click Account,Account,True,Account,False,0.0256,0,True,Account,False,0.0129,0
+original,72,Open Privacy,Privacy,True,Privacy,False,0.03,0,True,Privacy,False,0.0106,0
+original,73,Press Refresh,Refresh,True,Refresh,False,0.0136,0,True,Refresh,False,0.0132,0
+original,74,Click Rename,Rename,True,Rename,False,0.0166,0,True,Rename,False,0.0082,0
+original,75,Select Share,Share,True,Share,False,0.0137,0,True,Share,False,0.0128,0
+original,76,Choose Font,Font,True,Font,False,0.0117,0,True,Font,False,0.0128,0
+original,77,Go to Photos,Photos,True,Photos,False,0.0092,0,True,Photos,False,0.0114,0
+original,78,Click Recent,Recent,True,Recent,False,0.0113,0,True,Recent,False,0.0131,0
+original,79,Show the folder containing deleted files,Trash,True,Trash,True,379.6036,147,True,Trash,True,385.5072,147
+original,80,See what I sent,Sent,False,Send,True,369.8554,145,True,Sent,False,0.0476,0
+original,81,Search for a document by name,Search,True,Search,True,384.5219,147,True,Search,True,373.8348,147
+original,82,Reverse the last edit,Undo,True,Undo,True,371.031,145,True,Undo,False,0.0643,0
+original,83,Click the Settings button,Settings,True,Settings,False,0.0552,0,True,Settings,False,0.0322,0
+original,84,Click the Calendar button,Calendar,True,Calendar,False,0.035,0,True,Calendar,False,0.0238,0
+original,85,Click the Inbox button,Inbox,True,Inbox,False,0.0253,0,True,Inbox,False,0.0255,0
+original,86,Click the Print button,Print,True,Print,False,0.0224,0,True,Print,False,0.0241,0
+original,87,Click the Downloads button,Downloads,True,Downloads,False,0.0216,0,True,Downloads,False,0.0232,0
+original,88,Click the Preferences button,Preferences,True,Preferences,False,0.0214,0,True,Preferences,False,0.024,0
+original,89,Click the Account button,Account,True,Account,False,0.0223,0,True,Account,False,0.0275,0
+original,90,Click the Privacy button,Privacy,True,Privacy,False,0.0211,0,True,Privacy,False,0.0255,0
+original,91,Click Settings,Settings,True,Settings,False,0.013,0,True,Settings,False,0.0125,0
+original,92,Open Calendar,Calendar,True,Calendar,False,0.0118,0,True,Calendar,False,0.01,0
+original,93,Select Inbox,Inbox,True,Inbox,False,0.0116,0,True,Inbox,False,0.0132,0
+original,94,Click Print,Print,True,Print,False,0.0121,0,True,Print,False,0.021,0
+original,95,Open Downloads,Downloads,True,Downloads,False,0.0113,0,True,Downloads,False,0.0145,0
+original,96,Choose Preferences,Preferences,True,Preferences,False,0.0088,0,True,Preferences,False,0.0141,0
+original,97,Show my upcoming appointments,Calendar,True,Calendar,True,370.0288,145,True,Calendar,True,378.241,145
+original,98,Read incoming mail,Inbox,False,Open file,True,518.3043,145,True,Inbox,False,0.0413,0
+original,99,Make a paper copy,Print,False,Copy,True,374.0549,145,True,Print,False,0.0337,0
+original,100,Look at saved files from the web,Downloads,False,Photos,True,382.6743,148,True,Downloads,False,0.0315,0
+original,101,Click Account,Account,True,Account,False,0.0239,0,True,Account,False,0.0171,0
+original,102,Open Privacy,Privacy,True,Privacy,False,0.0124,0,True,Privacy,False,0.0123,0
+original,103,Press Refresh,Refresh,True,Refresh,False,0.0124,0,True,Refresh,False,0.0111,0
+original,104,Click Rename,Rename,True,Rename,False,0.0128,0,True,Rename,False,0.013,0
+original,105,Select Share,Share,True,Share,False,0.014,0,True,Share,False,0.0118,0
+original,106,Choose Font,Font,True,Font,False,0.0114,0,True,Font,False,0.0101,0
+original,107,Go to Photos,Photos,True,Photos,False,0.0129,0,True,Photos,False,0.0128,0
+original,108,Click Recent,Recent,True,Recent,False,0.0117,0,True,Recent,False,0.0099,0
+original,109,Show the folder containing deleted files,Trash,True,Trash,True,377.6514,147,True,Trash,True,398.3243,147
+original,110,See what I sent,Sent,False,Send,True,360.2745,145,True,Sent,False,0.0401,0
+original,111,Search for a document by name,Search,True,Search,True,382.8014,147,True,Search,True,377.5477,147
+original,112,Reverse the last edit,Undo,True,Undo,True,393.8395,145,True,Undo,False,0.0562,0
+original,113,Click the Settings button,Settings,True,Settings,False,0.041,0,True,Settings,False,0.0259,0
+original,114,Click the Calendar button,Calendar,True,Calendar,False,0.0211,0,True,Calendar,False,0.0206,0
+original,115,Click the Inbox button,Inbox,True,Inbox,False,0.0213,0,True,Inbox,False,0.0202,0
+original,116,Click the Print button,Print,True,Print,False,0.0229,0,True,Print,False,0.0216,0
+original,117,Click the Downloads button,Downloads,True,Downloads,False,0.0213,0,True,Downloads,False,0.0208,0
+original,118,Click the Preferences button,Preferences,True,Preferences,False,0.0205,0,True,Preferences,False,0.0199,0
+original,119,Click the Account button,Account,True,Account,False,0.0225,0,True,Account,False,0.0225,0
+original,120,Click the Privacy button,Privacy,True,Privacy,False,0.0202,0,True,Privacy,False,0.0203,0
+independent,1,Make the page larger,Zoom in,False,Zoom out,True,523.2767,154,True,Zoom in,False,14.9096,0
+independent,2,Show my previous visits,History,True,History,True,407.2528,153,True,History,True,464.8682,153
+independent,3,Start an email,New message,False,Send,True,395.6882,152,True,New message,False,0.1445,0
+independent,4,Silence the audio,Mute,True,Mute,True,430.9595,153,True,Mute,True,421.7439,153
+independent,5,Change the file name,Rename,True,Rename,True,482.9239,153,True,Rename,True,398.3472,153
+independent,6,Leave my account,Sign out,True,Sign out,True,431.5829,153,True,Sign out,True,423.9148,153
+independent,7,Go to the next track,Next,True,Next,True,397.3091,154,True,Next,True,401.2762,154
+independent,8,Reverse the mute,Unmute,False,Mute,True,423.5084,153,False,Mute,True,422.4866,153
+independent,9,Check for new software versions,Updates,True,Updates,True,415.9603,154,True,Updates,True,402.0847,154
+independent,10,Get a new empty directory,New folder,True,New folder,True,426.7852,155,True,New folder,True,428.636,155
+independent,11,Put this on my clipboard,Copy,False,Paste,True,401.5793,154,True,Copy,False,0.086,0
+independent,12,Change the language of this page,Translate,True,Translate,True,403.5793,155,True,Translate,True,417.955,155
+independent,13,Apply the change I just undid,Redo,False,Undo,True,431.991,156,False,Undo,True,494.8046,156
+independent,14,Make the window fill the screen,Maximize,False,Zoom in,True,442.7274,156,False,Zoom in,True,433.5332,156
+independent,15,Store this with another filename,Save as,True,Save as,True,443.6163,155,True,Save as,True,431.3421,155
+independent,16,Show the most recently opened files,Recent,False,Back,True,414.4328,155,False,Back,True,403.1694,155
+independent,17,Make the text thicker,Bold,True,Bold,True,401.8964,153,True,Bold,True,427.4596,153
+independent,18,Show my pictures,Photos,True,Photos,True,396.8371,152,True,Photos,True,386.4458,152
+independent,19,Highlight everything,Select all,False,,True,391.6906,151,False,,True,489.1284,151
+independent,20,Show messages still being drafted,Drafts,True,Drafts,True,426.9239,155,True,Drafts,True,434.5264,155
+independent,21,Check my flight status,,False,History,True,403.2931,153,False,History,True,399.4325,153
+independent,22,Play a chess game,,True,,True,400.3963,153,True,,True,400.9535,153
+independent,23,Calculate 27 times 12,,True,,True,420.8026,157,True,,True,544.7467,157
+independent,24,Book a hotel,,True,,True,393.9989,152,True,,True,399.2201,152
+independent,25,Put the current page in my favorites,Bookmark,True,Bookmark,True,405.6787,155,True,Bookmark,True,413.5361,155
+independent,26,Make this page smaller,Zoom out,True,Zoom out,True,504.6474,153,True,Zoom out,False,0.0757,0
+independent,27,Turn off camera input,Stop video,False,,True,397.5025,152,False,,True,403.5493,152
+independent,28,Open a private browsing window,Incognito,True,Incognito,True,472.4518,154,True,Incognito,True,438.5995,154
+independent,29,Allow other people to access this file,Share,True,Share,True,595.1278,155,True,Share,True,402.7789,155
+independent,30,Keep this email but remove it from my inbox,Archive,False,Delete,True,434.2433,157,True,Archive,False,0.3292,0
+independent,31,Insert the clipboard contents,Paste,True,Paste,True,430.3636,152,True,Paste,False,0.0694,0
+independent,32,Show my saved contacts,Address book,False,Save as,True,436.4858,153,False,Save as,True,419.296,153
+independent,33,Show places I marked as favorites,Bookmarks,False,Save as,True,430.2905,155,False,Save as,True,422.5795,155
+independent,34,Change my password,Security,False,,True,395.0772,151,False,,True,390.1701,151
+independent,35,Show my financial statements,Billing,True,Billing,True,397.6945,152,True,Billing,True,397.4707,152
+independent,36,Discard all local changes,Revert,False,,True,397.5174,153,False,,True,482.9924,153
+independent,37,Get me the latest messages,Refresh,False,,True,403.5176,153,False,,True,419.1267,153
+independent,38,Open the file picker,Open file,True,Open file,True,423.3569,153,True,Open file,True,420.6734,153
+independent,39,Switch to a darker color scheme,Dark mode,True,Dark mode,True,463.1046,155,True,Dark mode,True,425.6436,155
+independent,40,Go one page back,Back,True,Back,True,418.1111,152,True,Back,True,396.338,152
+independent,41,Stop the music temporarily,Pause,False,Stop,True,395.2367,152,False,Stop,True,490.4855,152
+independent,42,Continue playing the song,Play,True,Play,True,402.3417,152,True,Play,True,401.5168,152
+independent,43,Make a copy of the document,Duplicate,False,Copy,True,500.3635,154,False,Copy,True,413.3273,154
+independent,44,Put this in the recycle bin,Delete,False,,True,462.2775,154,False,,True,409.511,154
+independent,45,Tell me tomorrows weather,,True,,True,453.4922,154,True,,True,403.4585,154
+independent,46,Call my doctor,,True,,True,391.8204,151,True,,True,392.7147,151
+independent,47,Scan a paper receipt,,True,,True,520.4612,152,True,,True,395.1048,152
+independent,48,Turn on the flashlight,,True,,True,492.0488,152,True,,True,393.0697,152
+variants,1,Please show me my sent messages,Sent Items,True,Sent Items,True,625.5688,158,True,Sent Items,False,14.3992,0
+variants,2,Go to sent mail,Sent Items,False,Send,True,464.3436,155,True,Sent Items,False,0.5337,0
+variants,3,View my sent emails,Sent Items,True,Sent Items,True,433.5166,156,True,Sent Items,False,0.0695,0
+variants,4,Open the sent folder,Sent Items,False,,True,435.5148,156,True,Sent Items,False,0.0943,0
+variants,5,Show incoming emails,Inbox,True,Inbox,True,426.1412,155,True,Inbox,False,0.0641,0
+variants,6,Take me to my inbox,Inbox,True,Inbox,True,441.3105,157,True,Inbox,False,0.0567,0
+variants,7,Check my incoming messages,Inbox,False,Open file,True,449.0534,156,True,Inbox,False,0.0603,0
+variants,8,Open my downloaded files,Downloads,True,Downloads,True,487.5883,155,True,Downloads,False,0.0986,0
+variants,9,Show my downloads,Downloads,False,Download,True,401.1644,154,True,Downloads,False,0.0599,0
+variants,10,Show me the downloads folder,Downloads,True,Downloads,True,465.9322,156,True,Downloads,False,0.0686,0
+variants,11,Print this document,Print…,False,,True,506.7129,154,True,Print…,False,0.0622,0
+variants,12,Print the current page,Print…,False,,True,411.1546,155,True,Print…,False,0.0616,0
+variants,13,Make a hard copy,Print…,False,Copy,True,415.4808,155,True,Print…,False,0.064,0
+variants,14,Undo my last change,Undo,True,Undo,True,514.5887,155,True,Undo,False,0.0627,0
+variants,15,Undo the last action,Undo,True,Undo,True,409.6723,155,True,Undo,False,0.0618,0
+variants,16,Redo my last edit,Redo,True,Redo,True,615.3174,157,True,Redo,False,0.062,0
+variants,17,Go back,Back,True,Back,True,412.5541,153,True,Back,False,0.0643,0
+variants,18,Go forward,Forward,True,Forward,True,402.2255,153,True,Forward,False,0.0645,0
+variants,19,Open my drafts,Drafts,True,Drafts,True,427.5761,155,True,Drafts,False,0.089,0
+variants,20,View saved bookmarks,Bookmarks,True,Bookmarks,True,436.8038,155,True,Bookmarks,False,0.0605,0
+variants,21,Show sent mail,,False,Send,True,401.7824,151,True,,False,0.1855,0
+variants,22,Look at my sent messages,,False,Compose,True,409.4481,153,True,,False,0.032,0
+variants,23,Check incoming mail,,False,Send,True,393.1981,151,True,,False,0.0237,0
+variants,24,Show my downloaded files,,False,Download,True,412.3655,153,True,,False,0.0253,0
+variants,25,Print this file,,False,Print settings,True,397.4254,148,True,,False,0.0244,0
+variants,26,Make a hard copy,,True,,True,466.5716,148,True,,False,0.0212,0
+variants,27,Undo the last change,,False,Redo,True,430.4695,154,True,,False,0.0202,0
+variants,28,Redo that,,False,Undo,True,477.8456,151,True,,False,0.022,0
+new,1,View my sent items,Sent Mail,True,Sent Mail,True,549.2884,152,True,Sent Mail,False,14.1361,0
+new,2,Where are my sent emails,Sent Mail,True,Sent Mail,True,560.0466,153,True,Sent Mail,True,487.0544,153
+new,3,Look at incoming email,Inbox,False,Sent Mail,True,525.8787,152,True,Inbox,False,0.1406,0
+new,4,Please compose an email,New mail,False,Compose settings,True,423.2425,152,True,New mail,False,0.0894,0
+new,5,Show email drafts,Drafts,True,Drafts,True,428.9227,151,True,Drafts,True,409.155,151
+new,6,Take me to bookmarks,Bookmarks,True,Bookmarks,True,458.4238,152,True,Bookmarks,False,0.1515,0
+new,7,Check downloads folder,Downloads,True,Downloads,True,410.1209,150,True,Downloads,False,0.1121,0
+new,8,Open the files downloaded from the web,Downloads,True,Downloads,True,413.4619,154,True,Downloads,False,0.6428,0
+new,9,Please archive the current message,Archive,True,Archive,True,438.609,152,True,Archive,False,0.1067,0
+new,10,Put the selection on my clipboard,Copy,False,Paste,True,529.8763,153,True,Copy,False,0.1154,0
+new,11,Paste my clipboard contents,Paste,True,Paste,True,395.7616,151,True,Paste,False,0.1065,0
+new,12,Print the current document,Print...,False,Print preview,True,420.2928,152,True,Print...,False,0.0986,0
+new,13,Undo last edit,Undo,True,Undo,True,413.0773,150,True,Undo,False,0.1014,0
+new,14,Redo the last action,Redo,True,Redo,True,533.376,153,True,Redo,False,0.1057,0
+new,15,Please zoom out,Zoom out,True,Zoom out,True,420.2566,151,True,Zoom out,False,0.1145,0
+new,16,Make the text larger,Zoom in,True,Zoom in,True,422.977,152,True,Zoom in,True,433.0235,152
+new,17,Go to the previous page,Back,True,Back,True,399.7043,152,True,Back,True,398.5695,152
+new,18,Go to the next page,Forward,False,Print preview,True,428.9798,153,False,Print preview,True,423.9371,153
+new,19,Show me the last tab I closed,History,True,History,True,405.1083,154,True,History,True,405.5797,154
+new,20,Change application preferences,Settings,False,Compose settings,True,433.4158,151,False,Compose settings,True,421.8544,151
+new,21,Send this message,Send,True,Send,True,486.9244,150,True,Send,True,394.9868,150
+new,22,View the outbox,Outbox,True,Outbox,True,456.622,152,True,Outbox,True,452.607,152
+new,23,Start a video call,Video call,True,Video call,True,498.5214,152,True,Video call,True,538.6496,152
+new,24,Check my upcoming meetings,Calendar,False,Compose settings,True,423.7238,152,False,Compose settings,True,422.4516,152
+new,25,Show me the download list,Downloads,True,Downloads,True,400.1808,152,True,Downloads,True,397.316,152
+new,26,Repeat the song,,False,Send all,True,419.2318,151,True,,True,415.2753,151
+new,27,Open the dishwasher,,True,,True,395.3037,150,True,,True,390.3568,150
+new,28,Start a timer,,True,,True,389.5697,150,True,,True,384.2363,150

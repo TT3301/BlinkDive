@@ -14,6 +14,7 @@
   <a href="Windows/README.md">Windows&nbsp;preview</a> &ensp;
   <a href="#build-from-source">Build</a> &thinsp;
   <a href="#commands">Commands</a> &thinsp;
+  <a href="docs/benchmarks/">Benchmarks</a> &thinsp;
   <a href="docs/Models.md">Models</a>
   &thinsp; <a href="https://linux.do/"><img src="docs/media/linux-do.svg" align="absmiddle" width="90" height="32" alt="LINUX DO community"></a>
 </p>
