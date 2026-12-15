@@ -377,14 +377,17 @@ public partial class Bar : Window
         SpeechRecognitionEngine? preparing = null;
         try
         {
-            var labels = target != null && target.CurrentOrPanel(handle)
-                ? await target.SpeechLabelsAsync(work.Token) : [];
             var token = work.Token;
-            token.ThrowIfCancellationRequested();
-            await Task.Run(() =>
+            var window = target?.CurrentOrPanel(handle) == true ? target : null;
+            var labelAge = Stopwatch.StartNew();
+            var read = window?.SpeechLabelsAsync(token) ?? Task.FromResult<List<Target>>([]);
+            var labels = await Task.Run(async () =>
             {
                 preparing = new SpeechRecognitionEngine(System.Globalization.CultureInfo.GetCultureInfo("en-US"));
-                SpeechTurn.Configure(preparing, labels.Where(t => t.Role != "Edit").Select(t => t.Name));
+                var initial = await read;
+                token.ThrowIfCancellationRequested();
+                SpeechTurn.Configure(preparing, initial.Where(t => t.Role != "Edit").Select(t => t.Name));
+                return initial;
             }, token);
             token.ThrowIfCancellationRequested();
             var recognizer = preparing!;
@@ -405,16 +408,14 @@ public partial class Bar : Window
                 Fill(args.Result.Text, requireReview: true);
                 Surface.Visibility = Visibility.Visible;
                 if (IsActive) Input.Focus();
-                Target? match = null;
                 try
                 {
                     var command = turn.Receive(args.Result.Text);
                     if (command?.Kind == Operation.Stop) { Fill(""); Cancel("Stopped."); return; }
-                    if (command?.Kind is Operation.Click or Operation.Find && command.Steps == null &&
-                        target?.CurrentOrPanel(handle) == true)
-                        match = Target.Resolve(command.Text, labels, literal: false);
                 }
-                catch (InvalidOperationException) { /* A partial phrase may still be ambiguous. */ }
+                catch (InvalidOperationException) { /* Wait for the next hypothesis. */ }
+                var match = labelAge.Elapsed < SpeechTurn.RefreshInterval && window?.CurrentOrPanel(handle) == true
+                    ? turn.Preview(labels) : null;
                 Highlight(match);
                 UpdateLayout();
                 Position(match?.Box);
@@ -457,9 +458,23 @@ public partial class Bar : Window
             recognizer.RecognizeAsync(RecognizeMode.Single);
             listener = recognizer;
             preparing = null;
-            running = null;
             ShowActivity("Listening", microphone: true);
+            if (window == null)
+            {
+                running = null;
+                return;
+            }
+            await turn.TrackAsync(window.SpeechLabelsAsync, (fresh, match) =>
+            {
+                if (!window.CurrentOrPanel(handle)) { Cancel("Window changed. Preview again."); return; }
+                labels = fresh;
+                labelAge.Restart();
+                if (match?.Box == highlighted) return;
+                Highlight(match);
+                Position(match?.Box);
+            }, token);
         }
+        catch (OperationCanceledException) when (work.IsCancellationRequested) { }
         catch (Exception)
         {
             if (running == work) Cancel("Check your microphone and Windows English (US) speech pack.");

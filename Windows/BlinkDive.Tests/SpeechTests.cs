@@ -5,6 +5,82 @@ namespace BlinkDive.Tests;
 public class SpeechTests
 {
     [Fact]
+    public void PreviewFollowsTheCurrentControlsDuringAPause()
+    {
+        var turn = new SpeechTurn();
+        Target save = new("Save", new(10, 10, 40, 20), "Button");
+        var moved = save with { Box = new(100, 10, 40, 20) };
+        turn.Receive("Click Save");
+        Assert.Null(turn.Preview([]));
+        Assert.Equal(save, turn.Preview([save]));
+        Assert.Equal(moved, turn.Preview([moved]));
+        Assert.Null(turn.Preview([save, moved]));
+        Assert.Null(turn.Preview([]));
+        Assert.Equal(save, turn.Preview([save]));
+    }
+
+    [Theory]
+    [InlineData("Click Save actually")]
+    [InlineData("Ask how to click Save")]
+    [InlineData("Click Save then click Print")]
+    [InlineData("Type Save")]
+    [InlineData("Stop")]
+    [InlineData("")]
+    public void LateReadsCannotRestoreAWithdrawnPreview(string next)
+    {
+        var turn = new SpeechTurn();
+        Target save = new("Save", new(10, 10, 40, 20), "Button");
+        turn.Receive("Click Save");
+        Assert.Equal(save, turn.Preview([save]));
+        turn.Receive(next);
+        Assert.Null(turn.Preview([save]));
+    }
+
+    [Fact]
+    public async Task CorrectionDuringRefreshUsesTheLatestPhraseAndCancellationDropsLateReads()
+    {
+        var turn = new SpeechTurn();
+        Target save = new("Save", new(10, 10, 40, 20), "Button");
+        Target print = new("Print", new(100, 10, 40, 20), "Button");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var read = new TaskCompletionSource<List<Target>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var preview = new TaskCompletionSource<Target?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var late = new TaskCompletionSource<List<Target>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tracking = turn.TrackAsync(_ =>
+        {
+            if (started.TrySetResult()) return read.Task;
+            second.SetResult();
+            return late.Task;
+        }, (_, match) => preview.SetResult(match), stop.Token);
+        Assert.False(started.Task.IsCompleted);
+        turn.Receive("Click Save");
+        await started.Task.WaitAsync(stop.Token);
+        turn.Receive("Click Save actually Print");
+        read.SetResult([save, print]);
+        Assert.Equal(print, await preview.Task.WaitAsync(stop.Token));
+        await second.Task.WaitAsync(stop.Token);
+        stop.Cancel();
+        late.SetResult([save]);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tracking);
+    }
+
+    [Fact]
+    public void PreviewUsesTheCorrectionEvenWhenTheReadStartedEarlier()
+    {
+        var turn = new SpeechTurn();
+        Target save = new("Save", new(10, 10, 40, 20), "Button");
+        Target print = new("Print", new(100, 10, 40, 20), "Button");
+        turn.Receive("Click Save");
+        turn.Receive("Click Save I mean Print");
+        Assert.Null(turn.Preview([save]));
+        Assert.Equal(print, turn.Preview([save, print]));
+        Assert.Throws<InvalidOperationException>(() => turn.Receive("Click Save then scroll up"));
+        Assert.Null(turn.Preview([save, print]));
+    }
+
+    [Fact]
     public void PartialCorrectionRevokesTheEarlierTarget()
     {
         var turn = new SpeechTurn();

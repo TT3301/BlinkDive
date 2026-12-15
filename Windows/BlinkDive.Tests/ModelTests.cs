@@ -20,6 +20,23 @@ public class ModelTests
     [InlineData("Archive this email", "Archive", "Delete")]
     [InlineData("Copy this to the clipboard", "Copy", "Paste")]
     [InlineData("Make this page bigger", "Zoom In", "Zoom Out")]
+    [InlineData("Reapply the edit I undid", "Redo", "Undo")]
+    [InlineData("Undo mute", "Unmute", "Mute")]
+    [InlineData("Stop playback temporarily", "Pause", "Stop")]
+    [InlineData("Make this window fill the screen", "Maximize", "Zoom In")]
+    [InlineData("Show my recently opened documents", "Recent Files", "Back")]
+    [InlineData("View my contacts", "Address Book", "Add contact")]
+    [InlineData("See my upcoming meetings", "Calendar", "New meeting")]
+    [InlineData("Change the app preferences", "Settings", "Compose settings")]
+    [InlineData("Make a copy of this file", "Duplicate", "Copy")]
+    [InlineData("Go to the next page", "Next page", "Print preview")]
+    [InlineData("Go back", "Go Back", "Forward")]
+    [InlineData("Could you please restore what I just undid?", "Redo", "Undo")]
+    [InlineData("Would you turn my mic back on?", "Unmute microphone", "Mute")]
+    [InlineData("Turn off the microphone", "Mute mic", "Unmute")]
+    [InlineData("Can you make the song pause?", "Pause", "Stop")]
+    [InlineData("Go back one page", "Previous page", "Back")]
+    [InlineData("Give me another copy of the current file", "Duplicate", "Copy")]
     public void TaskIntentKeepsTheVisibleLabelAndRequiresReview(string goal, string name, string distractor)
     {
         var task = Command.Parse("Task " + goal);
@@ -39,8 +56,60 @@ public class ModelTests
     [InlineData("Type show sent mail")]
     [InlineData("Show sent mail then click Send")]
     [InlineData("Reverse")]
+    [InlineData("Do not unmute")]
+    [InlineData("Mute everyone except me")]
+    [InlineData("Select everything except the last item")]
+    [InlineData("Pause the music then play the next song")]
+    [InlineData("Make a copy of the document and email it")]
     public void PartialOrCompoundGoalsStayWithThePlanner(string goal) =>
-        Assert.Null(Review.LocalPlan(goal, [Button("Sent"), Button("Back", 80)]));
+        Assert.Null(Review.LocalPlan(goal, [Button("Sent"), Button("Back", 80)], singleButton: true));
+
+    [Theory]
+    [InlineData("Reverse the mute", "Mute", "Unmute", "Unmute audio")]
+    [InlineData("Pause music", "Stop", "Pause", "Pause playback")]
+    [InlineData("Pause music", "Pause video", "Pause music", "Pause")]
+    [InlineData("Make the video pause", "Pause music", "Pause video", "Pause playback")]
+    [InlineData("Stop the song temporarily", "Stop", "Pause song", "Pause")]
+    [InlineData("Put the video on hold", "Stop", "Pause", "Pause video")]
+    [InlineData("Open the program preferences", "Account settings", "Settings", "Program preferences")]
+    [InlineData("Show me events on my schedule", "Create event", "Calendar", "Appointments")]
+    [InlineData("Make a second copy of the file", "Copy", "Duplicate", "Make a copy")]
+    [InlineData("Make this document fill the screen", "Zoom in", "Full screen", "Enter full screen")]
+    [InlineData("Go to the preceding page", "Next page", "Previous page", "Previous")]
+    [InlineData("Open my recent files", "Back", "Recent", "Recent documents")]
+    [InlineData("Show my contacts", "Save as", "Contacts", "Address book")]
+    [InlineData("Change application settings", "Inbox settings", "Settings", "Preferences")]
+    [InlineData("Can you turn my microphone back on?", "Mute", "Unmute", "Unmute mic")]
+    [InlineData("Restore what I undid", "Undo", "Redo", "Redo…")]
+    public void SingleControlTasksRejectMissingAndCompetingTargets(string goal, string wrong, string first, string second)
+    {
+        var distractor = Button(wrong);
+        var target = Button(first, 80);
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan(goal, [distractor], singleButton: true));
+        var plan = Review.LocalPlan(goal, [distractor, target], singleButton: true)!;
+        Assert.Equal(first, plan.Text);
+        Assert.Throws<InvalidOperationException>(() => Review.First(plan, [distractor, target, Button(second, 160)]));
+    }
+
+    [Fact]
+    public void OpeningACopyDoesNotCreateOne()
+    {
+        List<Target> controls = [Button("Duplicate"), Button("Make a copy", 80), Button("Copy", 160)];
+        const string goal = "Open a copy of the file";
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan(goal, controls, true));
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Open a second copy of the file", controls, true));
+        controls.Add(Button("Open a copy", 240));
+        Assert.Equal("Open a copy", Review.LocalPlan(goal, controls, true)?.Text);
+    }
+
+    [Fact]
+    public void PageNavigationDoesNotLeaveTheDocumentThroughBrowserHistory()
+    {
+        var history = new List<Target> { Button("Back"), Button("Forward", 80) };
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Show previous page", history, true));
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Show next page", history, true));
+        Assert.Equal("Back", Review.LocalPlan("Go back", history, true)?.Text);
+    }
 
     [Fact]
     public void RecheckAllIntentAlternativesAfterPreview()
@@ -85,6 +154,59 @@ public class ModelTests
         Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Show my sent mail", labels, singleButton: true));
         Assert.Null(Review.LocalPlan("Show my sent mail", labels));
         Assert.Null(Review.LocalPlan("Email a copy to Pat", labels, singleButton: true));
+    }
+
+    [Fact]
+    public void ModelSelectionsNeedEvidenceForThemeAndEditDirection()
+    {
+        string[] labels = ["Light mode", "Dark mode", "Undo", "Redo"];
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Turn on the flashlight", labels, "Light mode"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Show my previous tab", labels, "Undo"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Undo my typing", labels, "Redo"));
+        Assert.Equal("Dark mode", ChatModel.ButtonPlan("Choose a darker theme", labels, "Dark mode").Text);
+        Assert.Equal("Undo", ChatModel.ButtonPlan("Undo my typing", labels, "Undo").Text);
+    }
+
+    [Fact]
+    public void SingleButtonSuggestionsPreserveTheSubjectOfStatusRequests()
+    {
+        string[] labels = ["Order status", "History", "Delivery status", "Cancel order", "Status"];
+        const string goal = "Please check my order status.";
+        Assert.Equal("Order status", ChatModel.ButtonPlan(goal, labels, "Order status").Text);
+        foreach (var wrong in labels.Skip(1))
+            Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan(goal, labels, wrong));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Show me flight status", labels, "History"));
+    }
+
+    [Theory]
+    [InlineData("Show my order status")]
+    [InlineData("Show me the order status")]
+    [InlineData("My order status")]
+    [InlineData("Check the order status")]
+    public void StatusLabelsKeepTheSameSubjectAcrossPhrasings(string label)
+    {
+        const string goal = "Could you check my order status?";
+        Assert.Equal(label, ChatModel.ButtonPlan(goal, [label], label).Text);
+        var wrong = label.Replace("order", "flight");
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan(goal, [wrong], wrong));
+    }
+
+    [Theory]
+    [InlineData("Don't unmute", "Unmute")]
+    [InlineData("Please, do not pause playback", "Pause")]
+    [InlineData("Never open recent files", "Recent")]
+    [InlineData("Could you please never play this song", "Play")]
+    [InlineData("Play music but don't unmute", "Unmute")]
+    public void AProhibitionCannotAuthorizeAModelSelection(string goal, string label) =>
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan(goal, [label], label));
+
+    [Fact]
+    public void NegationInAnExplicitSongTitleIsPartOfItsName()
+    {
+        string[] labels = ["Never Say Never", "Play Don't Stop", "Stop"];
+        Assert.Equal(labels[0], ChatModel.ButtonPlan("Play Never Say Never", labels, labels[0]).Text);
+        Assert.Equal(labels[1], ChatModel.ButtonPlan("Please play Don't Stop", labels, labels[1]).Text);
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Play Don't Stop", labels, "Stop"));
     }
 
     [Fact]

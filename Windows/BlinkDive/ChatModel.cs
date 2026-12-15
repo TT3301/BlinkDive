@@ -52,8 +52,29 @@ internal sealed class ChatModel : TextModel
     {
         if (!labels.Contains(name))
             throw new InvalidOperationException("No matching button. Try the visible label.");
-        // A small model can choose Send for an unrelated request, even with NONE available.
+        var request = Regex.Replace(Target.ActionKey(goal), @"^(?:(?:CAN|COULD|WOULD) YOU )?(?:PLEASE[, ]+)?", "");
         var action = Target.ActionKey(name);
+        // A title like "Never Say Never" must match in full to qualify.
+        var playTitle = request.StartsWith("PLAY ", StringComparison.Ordinal) &&
+            (request == action || request == "PLAY " + action);
+        if (!playTitle && Regex.IsMatch(request, @"\b(?:DO NOT|DON['’]T|NEVER)\b"))
+            throw new InvalidOperationException("Specify the action you want to take.");
+        // A generic history or status page can refer to a different subject.
+        const string statusVerb = @"(?:(?:CHECK|SHOW(?: ME)?|VIEW|OPEN|SEE) )";
+        const string statusSubject = @"(?:MY |THE )?([A-Z]+ STATUS)$";
+        var status = Regex.Match(request, "^" + statusVerb + statusSubject);
+        if (status.Success &&
+            Regex.Match(action, "^" + statusVerb + "?" + statusSubject).Groups[1].Value != status.Groups[1].Value)
+            throw new InvalidOperationException("No matching button. Try the visible label.");
+        if (action is "LIGHT MODE" or "DARK MODE")
+        {
+            var shade = action == "LIGHT MODE" ? "LIGHT" : "DARK";
+            if (!Regex.IsMatch(request, $@"\b{shade}(?:ER)?\b"))
+                throw new InvalidOperationException("Check the theme. Specify the exact button label.");
+        }
+        if (action is "UNDO" or "REDO" && !Regex.IsMatch(request, $@"\b{action}\b"))
+            throw new InvalidOperationException("Check the edit. Specify the exact button label.");
+        // A small model can choose Send for an unrelated request, even with NONE available.
         if (Regex.IsMatch(action, @"^(?:SEND|DELETE)\b") && !MatchesAction(goal, labels, name, action))
             throw new InvalidOperationException("Check the action. Specify the exact button label.");
         return Command.Sequence([name], null);
