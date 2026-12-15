@@ -425,6 +425,8 @@ final class Session: ObservableObject {
     }
 
     func submit() {
+        // Return finishes dictation, but only Confirm can consume a staged action.
+        guard listening || proposal == nil else { return }
         submit(final: false)
     }
 
