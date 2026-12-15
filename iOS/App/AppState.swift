@@ -446,7 +446,7 @@ final class AppState: ObservableObject {
     // MARK: - Desktop Remote (/v1/desktop)
 
     func sendDesktopCommand(_ rawCommand: String? = nil) async -> String? {
-        let command = (rawCommand ?? desktopCommandText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let command = PairingDesktopRequest.normalizeCommand(rawCommand ?? desktopCommandText)
         guard !command.isEmpty else { return nil }
         guard let client = pairedClient, !client.isDisconnected else {
             let msg = PairingError.notPaired.localizedDescription

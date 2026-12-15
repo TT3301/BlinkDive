@@ -98,4 +98,25 @@ final class PairingProtocolTests: XCTestCase {
             XCTAssertEqual(error as? PairingError, .commandTooLong(length: 501, limit: 500))
         }
     }
+
+    func testPreservesTrailingSpacesForTypeDesktopCommands() throws {
+        let req1 = try PairingDesktopRequest(command: "Type hello ")
+        XCTAssertEqual(req1.command, "Type hello ")
+
+        let req2 = try PairingDesktopRequest(command: "  please type hello   \n")
+        XCTAssertEqual(req2.command, "please type hello   ")
+
+        let reqOther = try PairingDesktopRequest(command: "  Click Save  ")
+        XCTAssertEqual(reqOther.command, "Click Save")
+
+        XCTAssertThrowsError(try PairingDesktopRequest(command: "   \t\n  ")) { error in
+            XCTAssertEqual(error as? PairingError, .emptyInput)
+        }
+
+        let typeOver500 = "Type " + String(repeating: "x", count: 495) + " "
+        XCTAssertEqual(typeOver500.utf16.count, 501)
+        XCTAssertThrowsError(try PairingDesktopRequest(command: typeOver500)) { error in
+            XCTAssertEqual(error as? PairingError, .commandTooLong(length: 501, limit: 500))
+        }
+    }
 }

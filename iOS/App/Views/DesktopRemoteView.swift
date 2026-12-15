@@ -5,7 +5,7 @@ struct DesktopRemoteView: View {
     @EnvironmentObject private var appState: AppState
 
     private var commandUTF16Count: Int {
-        appState.desktopCommandText.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+        PairingDesktopRequest.normalizeCommand(appState.desktopCommandText).utf16.count
     }
 
     private var isOverLimit: Bool {

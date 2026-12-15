@@ -179,18 +179,32 @@ public struct PairingAskRequest: Codable, Equatable, Sendable {
 public struct PairingDesktopRequest: Codable, Equatable, Sendable {
     public let command: String
 
+    /// Normalizes a desktop command while preserving trailing spaces for `Type ...` and
+    /// `please type ...` commands (matching Windows BlinkDive's `/v1/desktop` behavior).
+    public static func normalizeCommand(_ raw: String) -> String {
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return ""
+        }
+        let withoutLeading = raw.drop(while: { $0.isWhitespace || $0.isNewline })
+        let lower = withoutLeading.lowercased()
+        if lower.hasPrefix("type ") || lower.hasPrefix("please type ") {
+            return String(withoutLeading.reversed().drop(while: { $0.isNewline }).reversed())
+        }
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public init(command: String) throws {
-        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        let normalized = Self.normalizeCommand(command)
+        guard !normalized.isEmpty else {
             throw PairingError.emptyInput
         }
-        guard trimmed.utf16.count <= PairingPayload.maxDesktopCommandUTF16 else {
+        guard normalized.utf16.count <= PairingPayload.maxDesktopCommandUTF16 else {
             throw PairingError.commandTooLong(
-                length: trimmed.utf16.count,
+                length: normalized.utf16.count,
                 limit: PairingPayload.maxDesktopCommandUTF16
             )
         }
-        self.command = trimmed
+        self.command = normalized
     }
 }
 
