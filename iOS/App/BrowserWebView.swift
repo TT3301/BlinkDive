@@ -467,6 +467,15 @@ final class BrowserController: NSObject, ObservableObject {
             el.textContent = spec.fillText;
             el.dispatchEvent(new InputEvent('input', { bubbles: true, data: spec.fillText, inputType: 'insertText' }));
             el.dispatchEvent(new Event('change', { bubbles: true }));
+          } else if (el instanceof HTMLSelectElement) {
+            const matches = Array.from(el.options).filter(option =>
+              option.label.trim() === spec.fillText || option.value === spec.fillText);
+            if (el.multiple || matches.length !== 1 || matches[0].matches(':disabled')) {
+              return 'no unique enabled option matches';
+            }
+            el.selectedIndex = matches[0].index;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
           } else if ('value' in el) {
             const proto = Object.getPrototypeOf(el);
             const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
