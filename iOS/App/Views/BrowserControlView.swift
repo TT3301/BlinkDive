@@ -188,11 +188,13 @@ struct BrowserControlView: View {
         HStack(spacing: 8) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(isError ? .red : .green)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-            Spacer()
+            ViewThatFits(in: .vertical) {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+                ScrollView { Text(text).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+            .font(.callout)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, maxHeight: 160, alignment: .leading)
             Button {
                 appState.browserErrorMessage = nil
                 appState.browserStatusMessage = nil
