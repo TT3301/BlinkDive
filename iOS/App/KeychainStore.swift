@@ -46,7 +46,7 @@ enum KeychainStore {
         return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
 
-    static private static func deleteAPIKey(for url: URL) {
+    private static func deleteAPIKey(for url: URL) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
