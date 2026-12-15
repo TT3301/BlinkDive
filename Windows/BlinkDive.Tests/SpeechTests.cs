@@ -62,6 +62,9 @@ public class SpeechTests
         Target calendar = new("Calendar", new(10, 10, 40, 20), "Button");
         var turn = new SpeechTurn();
         Assert.Equal("Open Calendar", turn.ReviewSuggestion("Open Calendar", "open calendar", [calendar]));
+        const string qualified = "Click Calendar button";
+        Assert.Equal(qualified, turn.ReviewSuggestion(qualified, qualified, [calendar]));
+        Assert.Null(turn.ReviewSuggestion(qualified, qualified, [calendar with { Role = "Hyperlink" }]));
         Assert.Null(turn.ReviewSuggestion("Open Calendar", "Open Calculator", [calendar]));
         Assert.Null(turn.ReviewSuggestion("Open Calendar", "Open Calendar", []));
         Assert.Null(turn.ReviewSuggestion("Type Calendar", "Type Calendar", [calendar]));

@@ -62,7 +62,7 @@ internal sealed class SpeechTurn
             Correction.IsMatch(rejected)) return null;
         var command = Receive(rejected);
         if (command?.Kind is not (Operation.Click or Operation.Find) || command.Steps != null) return null;
-        var target = Target.Resolve(command.Text, labels);
+        var target = Target.Resolve(command.Text, labels, literal: false);
         return target != null && target.Role != "Edit" ? rejected : null;
     }
 
