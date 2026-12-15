@@ -19,6 +19,22 @@ public class ModelTests
     }
 
     [Fact]
+    public void ButtonPhrasesNeedOneLiteralStepAndRespectLiteralLabels()
+    {
+        var button = new Target("Settings", new Rect(0, 0, 50, 20), "Button");
+        var link = new Target("Settings", new Rect(80, 0, 50, 20), "Hyperlink");
+        const string goal = "Click the Settings button";
+        Assert.Equal("Settings", Review.LocalPlan(goal, [button])?.Text);
+        Assert.Equal("Settings", Review.LocalPlan("Open Settings button", [button])?.Text);
+        Assert.Null(Review.LocalPlan(goal, [link]));
+        Assert.Null(Review.LocalPlan("Click Set button", [button]));
+        Assert.Null(Review.LocalPlan("Click the Settings button then click Dark", [button]));
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan(goal, [button, link]));
+        var literal = link with { Name = "The Settings button" };
+        Assert.Equal(literal.Name, Review.LocalPlan(goal, [button, literal])?.Text);
+    }
+
+    [Fact]
     public void UsageCountsCachedTokensWithinTheInput()
     {
         var codex = Codex.ParseReply("""
