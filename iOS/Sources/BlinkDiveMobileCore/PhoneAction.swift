@@ -6,10 +6,23 @@ public enum PhoneAction: Equatable, Sendable {
     case search(String)
     case shortcut(String)
 
+    private static let sentencePunctuation = CharacterSet(charactersIn: ".。!?！？")
+
+    private static func isShortcut(_ input: String) -> Bool {
+        input.lowercased().hasPrefix("run shortcut ") || input.hasPrefix("运行快捷指令") || input.hasPrefix("執行捷徑")
+    }
+
+    // An edited or saved voice request will be submitted as typed text.
+    static func editableRequest(_ input: String, spoken: Bool) -> String {
+        guard spoken, isShortcut(input) else { return input }
+        return input.trimmingCharacters(in: sentencePunctuation).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public init?(_ request: String, spoken: Bool = false) {
         let input = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isShortcut = input.lowercased().hasPrefix("run shortcut ") || input.hasPrefix("运行快捷指令") || input.hasPrefix("執行捷徑")
-        let text = isShortcut && !spoken ? input : input.trimmingCharacters(in: CharacterSet(charactersIn: ".。!?！？"))
+        let text = Self.isShortcut(input)
+            ? Self.editableRequest(input, spoken: spoken)
+            : input.trimmingCharacters(in: Self.sentencePunctuation)
         let lower = text.lowercased()
         func argument(after prefix: String, before suffix: String = "") -> String? {
             guard lower.hasPrefix(prefix), lower.hasSuffix(suffix) else { return nil }

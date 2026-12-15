@@ -467,7 +467,7 @@ final class AppState: ObservableObject {
                 inFlightTask = nil
                 partialAnswer = ""
             case .submitPrompt(let text, let previous, let generation):
-                phoneAction = PhoneAction(text, spoken: voiceEngine.isVoiceTurn)
+                phoneAction = PhoneAction(text)
                 if phoneAction != nil {
                     voiceEngine.awaitLocalReview()
                     voiceTaskActive = false

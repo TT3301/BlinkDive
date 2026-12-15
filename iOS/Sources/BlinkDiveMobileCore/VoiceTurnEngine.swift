@@ -153,7 +153,8 @@ public struct VoiceTurnEngine: Sendable {
 
     /// Finalizes a spoken or typed user utterance and dispatches it to the assistant backend.
     public mutating func finishUtterance(_ rawText: String, modeBadge: String? = nil) -> [Action] {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let input = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = PhoneAction.editableRequest(input, spoken: isVoiceTurn)
         var actions: [Action] = []
         if phase == .listening {
             actions.append(.stopListening)

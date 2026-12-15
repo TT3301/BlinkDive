@@ -24,6 +24,19 @@ final class VoiceTurnEngineTests: XCTestCase {
         XCTAssertEqual(engine.phase, .listening)
     }
 
+    func testEditingShortcutKeepsTheReviewedName() throws {
+        var engine = VoiceTurnEngine()
+        for command in ["Run shortcut Home.", "运行快捷指令 回家。", "執行捷徑 回家！"] {
+            _ = engine.startOrInterrupt()
+            _ = engine.finishUtterance(command)
+            engine.awaitLocalReview()
+            let edited = try XCTUnwrap(engine.messages.last?.text)
+            XCTAssertEqual(PhoneAction(edited), PhoneAction(command, spoken: true))
+        }
+        _ = engine.submitTyped("Run shortcut Home!")
+        XCTAssertEqual(engine.messages.last?.text, "Run shortcut Home!")
+    }
+
     func testTypingNeverReopensMicrophoneAfterVoice() {
         var engine = VoiceTurnEngine()
         _ = engine.startOrInterrupt()
