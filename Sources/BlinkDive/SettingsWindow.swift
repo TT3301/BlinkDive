@@ -258,14 +258,13 @@ private struct SettingsView: View {
                             Text(api.title).tag(Optional(api))
                         }
                     }
-                    .onChange(of: selectedAPI) { oldValue, newValue in
+                    .onChange(of: selectedAPI) { _, newValue in
                         if newValue == savedAPI, let savedModel = defaults.string(forKey: "PlannerModel") {
                             endpoint = ModelSettings.savedEndpoint(defaults)
                             modelName = savedModel
                         } else {
                             endpoint = newValue?.defaultEndpoint ?? ""
-                            if newValue == .jev { modelName = "jev-1.14.0" }
-                            else if oldValue == .jev { modelName = "" }
+                            modelName = newValue == .jev ? "jev-1.14.0" : ""
                         }
                         apiKey = ""
                         planUnmatched = false
