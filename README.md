@@ -118,8 +118,8 @@ The compact bar shows the click count. Use the pencil to stop and edit, the micr
 
 Install [Codex CLI](https://developers.openai.com/codex/cli/) and open **Settings…** in BlinkDive.
 
-- **Connect Codex** lets BlinkDive use your CLI login for questions, follow-ups and task planning. Sign in through Codex in your browser if prompted. Start with **Codex default** or select a listed model. Disconnect the current model first if needed.
-- **Add to Codex** registers this copy of BlinkDive as a local MCP server. Start a new Codex session and ask “Use BlinkDive to click Settings.” Switch to the target window and choose **Preview**. Check the action, then choose **Confirm** within 12 seconds. Use **Cancel** or **Esc** to stop.
+- Under **Models**, choose **Codex → Connect Codex** to use your CLI login for questions, follow-ups and task planning. Sign in through Codex in your browser if prompted. Start with **Codex default** or select a listed model. Disconnect the current model first if needed.
+- **Connections → Add to Codex** registers this copy of BlinkDive as a local MCP server. Start a new Codex session and ask “Use BlinkDive to click Settings.” Switch to the target window and choose **Preview**. Check the action, then choose **Confirm** within 12 seconds. Use **Cancel** or **Esc** to stop.
 
 Codex can request clicks, click sequences, scrolling and short text entry through `desktop_action`. Each request requires local confirmation, even with **Confirm before running** off. The tool returns a status message. Check the window before retrying an interrupted sequence.
 
@@ -144,7 +144,7 @@ Restart the client and check for `desktop_action`. Clients with resource support
 
 ## Connect a model
 
-Choose **Settings…** from the menu bar icon or press **⌘,** in the command bar. Enter the protocol, full endpoint, model ID and any required key. Use **Test Model with Sample Labels** to check the connection with three sample labels.
+Choose **Settings… → Models** from the menu bar icon or press **⌘,** in the command bar and open **Models**. Select a provider, fill in the fields shown and choose **Apply**. Use **Test Model** to check the connection with three sample labels.
 
 | Example | Sent to the configured provider |
 | --- | --- |

@@ -89,8 +89,8 @@ Install [Codex CLI](https://developers.openai.com/codex/cli/) on your PATH and r
 
 | Button | What it connects | Try it |
 | --- | --- | --- |
-| **Connect Codex** | BlinkDive uses your CLI login. Sign in through Codex if prompted, then choose **Codex default** or an available model. | `Ask How do I switch themes?` then `Follow up Give me a shorter version` |
-| **Add to Codex** | Registers this executable as a local MCP server. | Start a new Codex session and ask “Use BlinkDive to click Settings.” |
+| **Models → Codex → Connect Codex** | BlinkDive uses your CLI login. Sign in through Codex if prompted, then choose **Codex default** or an available model. | `Ask How do I switch themes?` then `Follow up Give me a shorter version` |
+| **Connections → Add to Codex** | Registers this executable as a local MCP server. | Start a new Codex session and ask “Use BlinkDive to click Settings.” |
 
 For an MCP request, bring the intended window forward, choose **Preview**, check the window and action, then choose **Confirm** or **Cancel**. The tool returns a status message. Register again if you move the executable. Run `codex mcp remove blinkdive` to remove the tool. **Disconnect** ends the model connection and revokes phone pairing.
 
@@ -98,7 +98,7 @@ Claude Desktop, Cursor and VS Code can launch `BlinkDive.exe --mcp` over stdio. 
 
 ## Compatible models
 
-For Chat Completions, set the following environment variables before starting BlinkDive. Open **Settings… → Model APIs** and choose **Use compatible API**. For a model that selects one label at a time, enable **Limit API tasks to one button** before connecting.
+For Chat Completions, set the following environment variables before starting BlinkDive. Open **Settings… → Models**, select **Compatible API** and choose **Use compatible API**. For a model that selects one label at a time, enable **Limit API tasks to one button** before connecting.
 
 | Variable | Value |
 | --- | --- |
@@ -112,13 +112,13 @@ With **Limit API tasks to one button** enabled, a recognized request stops if it
 
 ### TypeSafe Jev
 
-Set `TYPESAFE_API_KEY` in the app's environment and restart BlinkDive. In **Settings… → Model APIs**, choose **Use TypeSafe Jev**. Disconnect the current provider first if one is active.
+Open **Settings… → Models** and select **TypeSafe Jev**. Disconnect the current provider first if one is active. Enter your TypeSafe API key and choose **Use TypeSafe Jev**. BlinkDive keeps the entered key in memory for this connection. If you set `TYPESAFE_API_KEY` before launching BlinkDive, leave the field empty to use it.
 
 Jev selects one visible control for a `Task`. Local matching runs first. The request to TypeSafe uses `jev-1.14.0`, the goal and up to 150 control names. Check the highlighted control before confirming. Choose a chat model for questions and multi-step planning. [How Jev selection works](../docs/Models.md#typesafe-jev)
 
 ## Pair an iPhone
 
-1. Connect the devices to the same private network. In BlinkDive **Settings…**, choose **Pair iPhone** and select your computer’s Wi-Fi address. Allow private network access if Windows asks.
+1. Connect the devices to the same private network. In BlinkDive **Settings… → Connections**, choose **Pair iPhone** and select your computer’s Wi-Fi address. Allow private network access if Windows asks.
 2. Scan the code in BlinkDive on iPhone. Keep the code private. It grants access to desktop command requests and, while Codex is connected, questions.
 3. Review incoming commands on the PC. Bring the intended window forward and reopen the bar if needed. Local commands work with Codex disconnected.
 

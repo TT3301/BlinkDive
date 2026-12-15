@@ -45,15 +45,23 @@ public partial class Bar
             }
             catch (InvalidOperationException error) { Report(error.Message); }
         };
-        var jevKey = Environment.GetEnvironmentVariable("TYPESAFE_API_KEY");
-        settings.UseJev.IsEnabled = JevModel.ValidKey(jevKey);
-        settings.JevStatus.Text = settings.UseJev.IsEnabled
-            ? "Jev selects one visible control for Task requests."
-            : "Set TYPESAFE_API_KEY and reopen BlinkDive to use Jev for single-control tasks.";
+        var environmentKey = Environment.GetEnvironmentVariable("TYPESAFE_API_KEY");
+        settings.JevStatus.Text = JevModel.ValidKey(environmentKey)
+            ? "Leave blank to use TYPESAFE_API_KEY, or enter a key for this connection."
+            : "The key stays in memory until you disconnect or quit.";
         settings.UseJev.Click += (_, _) =>
         {
+            string? key = settings.JevKey.Password;
+            if (key.Length == 0) key = environmentKey;
+            if (!JevModel.ValidKey(key))
+            {
+                Report("Enter a TypeSafe API key without spaces.");
+                settings.JevKey.Focus();
+                return;
+            }
             Cancel();
-            Connected(new JevModel(jevKey!));
+            Connected(new JevModel(key!));
+            settings.JevKey.Clear();
             Report("Jev ready for single-control tasks.");
         };
         UpdateTrayIcon();
@@ -62,9 +70,7 @@ public partial class Bar
     private void Connected(ModelClient client)
     {
         model = client;
-        settings.Provider.Text = client.Name;
-        settings.Alternative.Visibility = Visibility.Collapsed;
-        settings.Connect.Content = "Disconnect";
+        settings.ShowProvider(client);
         requestCount = unknownCount = missingCache = 0;
         inputTokens = cachedTokens = outputTokens = 0;
         client.RequestFinished += usage => Dispatcher.InvokeAsync(() =>
@@ -132,7 +138,7 @@ public partial class Bar
         }
         settings.Connect.IsEnabled = !register;
         settings.AddCodex.IsEnabled = register;
-        settings.Alternative.IsEnabled = false;
+        settings.ModelSetup.IsEnabled = false;
         var button = register ? settings.AddCodex : settings.Connect;
         var original = button.Content;
         button.Content = "Cancel";
@@ -165,7 +171,7 @@ public partial class Bar
             if (running == work) running = null;
             if (button.Content as string == "Cancel") button.Content = original;
             settings.Connect.IsEnabled = settings.AddCodex.IsEnabled = true;
-            settings.Alternative.IsEnabled = true;
+            settings.ModelSetup.IsEnabled = true;
         }
     }
 
@@ -174,13 +180,11 @@ public partial class Bar
         previous = null;
         model?.Dispose();
         model = null;
-        settings.Provider.Text = "Use your Codex login.";
-        settings.Alternative.Visibility = Visibility.Visible;
+        settings.ShowProvider(null);
         settings.Usage.Visibility = Visibility.Collapsed;
         settings.Usage.Text = "";
         settings.Models.ItemsSource = null;
         settings.Models.Visibility = Visibility.Collapsed;
-        settings.Connect.Content = "Connect Codex";
         StopPhone();
     }
 

@@ -1,6 +1,6 @@
 # Connect a model
 
-Open **Settings…** from the menu bar icon or press **⌘,** in the command bar. Select the protocol, enter the full POST endpoint and model ID, then apply. Use the exact ID from the server, including any provider prefix. Earlier local port settings load as Chat Completions. Select **Test Model with Sample Labels** to try a synthetic request for a blank document. This sends three sample labels and reports the selection without reading a window or clicking.
+Open **Settings…** from the menu bar icon or press **⌘,** in the command bar. Under **Models**, select a provider, fill in the fields shown and choose **Apply**. Use the exact model ID from the server, including any provider prefix. Earlier local port settings load as Chat Completions. Select **Test Model** to try a synthetic request for a blank document. This sends three sample labels and reports the selection without reading a window or clicking.
 
 | Protocol | Example endpoint | Key header |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ For a hosted Chat Completions endpoint, use a full URL such as `https://api.comm
 
 ## TypeSafe Jev
 
-On macOS, select **TypeSafe Jev (one control)**, enter a TypeSafe API key and apply. The default model is `jev-1.14.0`. Select **Test Model with Sample Labels** to check the connection with a synthetic goal. On Windows, follow the [Jev setup instructions](../Windows/README.md#typesafe-jev).
+On macOS, open **Settings… → Models**, select **TypeSafe Jev (one control)**, enter a TypeSafe API key and choose **Apply**. The default model is `jev-1.14.0`. Select **Test Model** to check the connection with a synthetic goal. On Windows, follow the [Jev setup instructions](../Windows/README.md#typesafe-jev).
 
 Try `Task Start a blank document` in a window containing **New Document**. If local matching needs help, BlinkDive sends the goal as `state` and visible control names as options in one [System One Choice question](https://docs.typesafe.ai/primitives/choice). The endpoint is fixed. Screenshots and microphone audio stay out of the request.
 

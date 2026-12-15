@@ -18,7 +18,7 @@ internal sealed class JevModel : ModelClient
 
     internal JevModel(string key, HttpClient? client = null)
     {
-        if (!ValidKey(key)) throw new InvalidOperationException("Set TYPESAFE_API_KEY and reopen BlinkDive.");
+        if (!ValidKey(key)) throw new InvalidOperationException("Enter a TypeSafe API key without spaces.");
         this.client = client ?? ChatModel.Client;
         authorization = new AuthenticationHeaderValue("Bearer", key);
     }
