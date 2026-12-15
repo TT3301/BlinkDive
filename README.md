@@ -16,11 +16,14 @@
   <a href="docs/Models.md">Models</a>
 </p>
 
-[![BlinkDive tracking a blue square in the macOS reaction test](docs/media/preview.png)](https://cdn.jsdelivr.net/gh/byte271/BlinkDive@df7691d36f04/docs/media/BlueSquare.mp4)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/preview.png">
+  <img src="docs/media/BlueSquare.webp" alt="BlinkDive tracking a blue square in the macOS reaction test">
+</picture>
 
 <p align="center">
-  <a href="https://cdn.jsdelivr.net/gh/byte271/BlinkDive@df7691d36f04/docs/media/BlueSquare.mp4"><strong>Watch recording</strong></a> ·
-  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlueSquare.mp4">MP4</a> ·
+  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlueSquare.webp">View animation</a> ·
+  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlueSquare.mp4">Download MP4</a> ·
   <a href="#blue-square-demo">Try it</a>
 </p>
 
