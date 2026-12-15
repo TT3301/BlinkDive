@@ -55,6 +55,22 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         return controls;
     }
 
+    public async Task<List<Target>> SpeechLabelsAsync(CancellationToken token)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(100);
+        try
+        {
+            var readToken = budget.Token;
+            return await Task.Run(() => Controls(readToken), readToken).WaitAsync(readToken);
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            // A slow or unavailable UIA provider must not block dictation.
+            return [];
+        }
+    }
+
     private List<Target> Controls(CancellationToken token)
     {
         var root = AutomationElement.FromHandle(Handle);

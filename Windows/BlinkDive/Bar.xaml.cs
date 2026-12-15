@@ -60,7 +60,7 @@ public partial class Bar : Window
         watch.Tick += (_, _) =>
         {
             if (phone?.Expired == true) StopPhone();
-            if ((running != null || review != null) && target != null && !target.CurrentOrPanel(handle))
+            if ((running != null || review != null || listener != null) && target != null && !target.CurrentOrPanel(handle))
                 Cancel("Window changed. Preview again.");
             else if (review?.Expired == true) Cancel("Preview expired.");
         };
@@ -236,38 +236,80 @@ public partial class Bar : Window
         Report(message);
     }
 
-    private void Dictate(object sender, RoutedEventArgs e)
+    private async void Dictate(object sender, RoutedEventArgs e)
     {
         if (listener != null) { listener.RecognizeAsyncStop(); return; }
         Cancel();
         ShowSettings(false);
+        using var work = new CancellationTokenSource();
+        running = work;
+        Report("Preparing microphone…");
+        SpeechRecognitionEngine? preparing = null;
         try
         {
-            var recognizer = new SpeechRecognitionEngine(new System.Globalization.CultureInfo("en-US"));
-            listener = recognizer;
-            recognizer.LoadGrammar(new DictationGrammar());
+            var labels = target != null && target.CurrentOrPanel(handle)
+                ? await target.SpeechLabelsAsync(work.Token) : [];
+            var token = work.Token;
+            token.ThrowIfCancellationRequested();
+            await Task.Run(() =>
+            {
+                preparing = new SpeechRecognitionEngine(System.Globalization.CultureInfo.GetCultureInfo("en-US"));
+                SpeechTurn.Configure(preparing, labels.Where(t => t.Role != "Edit").Select(t => t.Name));
+            }, token);
+            token.ThrowIfCancellationRequested();
+            var recognizer = preparing!;
             recognizer.SetInputToDefaultAudioDevice();
+            var turn = new SpeechTurn();
             recognizer.SpeechHypothesized += (_, args) => Dispatcher.InvokeAsync(() =>
             {
-                if (listener == recognizer) Fill(args.Result.Text);
+                if (listener != recognizer) return;
+                ring.Hide();
+                Fill(args.Result.Text);
+                try
+                {
+                    var command = turn.Receive(args.Result.Text);
+                    if (command?.Kind == Operation.Stop) { Fill(""); Cancel("Stopped."); return; }
+                    if (command?.Kind is Operation.Click or Operation.Find && command.Steps == null &&
+                        target?.CurrentOrPanel(handle) == true &&
+                        Target.Resolve(command.Text, labels, literal: false) is { } match)
+                        Highlight(match);
+                }
+                catch (InvalidOperationException) { /* A partial phrase may still be ambiguous. */ }
             });
             recognizer.RecognizeCompleted += (_, args) => Dispatcher.InvokeAsync(() =>
             {
                 if (listener != recognizer) return;
-                string? words = args.Error == null && !args.Cancelled ? args.Result?.Text : null;
+                var result = args.Error == null && !args.Cancelled ? args.Result : null;
                 Cancel();
-                if (string.IsNullOrWhiteSpace(words)) { Report("No speech recognized. Try again."); return; }
-                Fill(words);
-                Preview(sender, e);
+                Fill("");
+                if (result == null) { Report("No speech recognized. Try again."); return; }
+                try
+                {
+                    var command = turn.Receive(result.Text);
+                    if (command == null) { Report("Please repeat the corrected command."); return; }
+                    if (command.Kind == Operation.Stop) { Report("Stopped."); return; }
+                    Fill(result.Text);
+                    if (result.Confidence < 0.4f)
+                    {
+                        Report("Check the transcript, then press Enter to preview.");
+                        return;
+                    }
+                    Preview(sender, e);
+                }
+                catch (InvalidOperationException error) { Report(error.Message); }
             });
+            recognizer.RecognizeAsync(RecognizeMode.Single);
+            listener = recognizer;
+            preparing = null;
+            running = null;
             Voice.Content = "\uE71A";
             Report("Listening…");
-            recognizer.RecognizeAsync(RecognizeMode.Single);
         }
         catch (Exception)
         {
-            Cancel("Check your microphone and Windows English (US) speech pack.");
+            if (running == work) Cancel("Check your microphone and Windows English (US) speech pack.");
         }
+        finally { preparing?.Dispose(); }
     }
 
     private async void Preview(object sender, RoutedEventArgs e)
