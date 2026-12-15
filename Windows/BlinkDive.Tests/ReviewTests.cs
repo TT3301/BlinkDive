@@ -26,6 +26,17 @@ public class ReviewTests
         Assert.Throws<InvalidOperationException>(() => Command.Parse(text));
 
     [Fact]
+    public void ExactLabelsTakePriorityOverRoleAndPositionHints()
+    {
+        var add = Settings with { Name = "Add" };
+        var button = Settings with { Name = "Add button", Box = new(100, 30, 50, 18) };
+        Assert.Equal(button, Review.First(Command.Parse("Click Add button"), [add, button]));
+        Assert.Equal(add, Review.First(Command.Parse("Click Add button"), [add]));
+        var left = button with { Name = "Add on the left" };
+        Assert.Equal(left, Review.First(Command.Parse("Click Add on the left"), [add, left]));
+    }
+
+    [Fact]
     public void WorkflowRequiresNewTargetsAndEvidence()
     {
         var command = Command.Parse("Click Settings then click Dark then verify Dark mode enabled");

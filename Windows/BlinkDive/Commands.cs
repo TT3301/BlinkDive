@@ -99,7 +99,7 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
         string name = query;
         string? side = null;
         bool? desired = null;
-        if (!literal)
+        if (!literal && !labels.Any(t => Key(t.Name) == Key(query)))
         {
             var toggle = Regex.Match(name, "^turn (on|off) (.+)$", RegexOptions.IgnoreCase);
             if (toggle.Success)
