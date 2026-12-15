@@ -494,6 +494,17 @@ final class BrowserController: NSObject, ObservableObject {
     }
 }
 
+extension BrowserController: WKUIDelegate {
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil, navigationAction.navigationType == .linkActivated,
+           let scheme = navigationAction.request.url?.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+            webView.load(navigationAction.request)
+        }
+        return nil
+    }
+}
+
 extension BrowserController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         isLoading = true
@@ -526,6 +537,7 @@ struct BrowserWebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = controller
+        webView.uiDelegate = controller
         webView.allowsBackForwardNavigationGestures = true
         controller.webView = webView
         if !controller.currentURLString.isEmpty, let url = URL(string: controller.currentURLString) {
