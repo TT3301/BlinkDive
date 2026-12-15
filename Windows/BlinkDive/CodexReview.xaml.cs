@@ -36,6 +36,21 @@ internal partial class CodexReview : Window
         }
     }
 
+    internal static Point ConfirmationPosition(Rect area, Size size, Rect target)
+    {
+        var right = area.Right - size.Width - 24;
+        var left = area.Left + 24;
+        var top = area.Top + 24;
+        var bottom = area.Bottom - size.Height - 24;
+        Point[] corners = [new(right, top), new(right, bottom), new(left, top), new(left, bottom)];
+        foreach (var corner in corners)
+        {
+            var panel = new Rect(corner, size);
+            if (area.Contains(panel) && !panel.IntersectsWith(target)) return corner;
+        }
+        throw new InvalidOperationException("No room to review the target. Move the window and try again.");
+    }
+
     public async Task<string> RunAsync(Command command, CancellationToken token)
     {
         using var work = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -74,9 +89,18 @@ internal partial class CodexReview : Window
             Confirm.Visibility = Visibility.Visible;
             Show();
             UpdateLayout();
-            if (review.TargetBounds is Rect target && Native.GetWindowRect(handle, out var panel) &&
-                target.IntersectsWith(new Rect(new Point(panel.Left, panel.Top), new Point(panel.Right, panel.Bottom))))
-                Top = area.Bottom - ActualHeight - 24;
+            if (review.TargetBounds is Rect target)
+            {
+                // UI Automation returns pixels. The panel and primary work area use WPF units.
+                var fromPixels = HwndSource.FromHwnd(handle).CompositionTarget.TransformFromDevice;
+                var position = ConfirmationPosition(area, new Size(ActualWidth, ActualHeight),
+                    Rect.Transform(target, fromPixels));
+                Left = position.X;
+                Top = position.Y;
+                if (!Native.GetWindowRect(handle, out var panel) ||
+                    target.IntersectsWith(new Rect(new Point(panel.Left, panel.Top), new Point(panel.Right, panel.Bottom))))
+                    throw new InvalidOperationException("The review covers the target. Move the window and try again.");
+            }
             await WaitForPressAsync(Confirm, work.Token);
             work.Token.ThrowIfCancellationRequested();
             Hide();

@@ -1,11 +1,24 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Windows;
 using Xunit;
 
 namespace BlinkDive.Tests;
 
 public class CodexToolsTests
 {
+    [Fact]
+    public void TallConfirmationUsesTheOtherSideWhenBothRightCornersCoverTheTarget()
+    {
+        var area = new Rect(0, 0, 1024, 600);
+        var size = new Size(440, 320);
+        var target = new Rect(820, 275, 110, 50);
+        var position = CodexReview.ConfirmationPosition(area, size, target);
+        Assert.Equal(new Point(24, 24), position);
+        Assert.Throws<InvalidOperationException>(() =>
+            CodexReview.ConfirmationPosition(area, size, new Rect(380, 275, 260, 50)));
+    }
+
     [Fact]
     public async Task StdioDiscoveryAndRejectedCallsDoNotRequireADesktop()
     {
