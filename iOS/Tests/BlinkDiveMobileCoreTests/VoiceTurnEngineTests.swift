@@ -2,6 +2,21 @@ import XCTest
 @testable import BlinkDiveMobileCore
 
 final class VoiceTurnEngineTests: XCTestCase {
+    func testAPIEditKeepsCompletedTurnsWithoutSharingThemWithTheNextModel() {
+        var engine = VoiceTurnEngine()
+        _ = engine.submitTyped("First")
+        _ = engine.receiveAnswer("Answer", forQuestion: "First", generation: engine.activeGeneration, speakReplies: false)
+        _ = engine.submitTyped("Second")
+        let generation = engine.activeGeneration
+        XCTAssertEqual(engine.clearConversation(keepingHistory: true), [.cancelInFlightRequest])
+        _ = engine.receiveAnswer("Late", forQuestion: "Second", generation: generation, speakReplies: false)
+        _ = engine.clearConversation(keepingHistory: true)
+        XCTAssertEqual(engine.messages.map(\.text), ["First", "Answer"])
+        XCTAssertNil(engine.previousExchange)
+        _ = engine.clearConversation()
+        XCTAssertTrue(engine.messages.isEmpty)
+    }
+
     func testReviewAndStopEndVoiceTurnAndRejectLateCallbacks() {
         var engine = VoiceTurnEngine()
         _ = engine.startOrInterrupt()
@@ -35,6 +50,27 @@ final class VoiceTurnEngineTests: XCTestCase {
         }
         _ = engine.submitTyped("Run shortcut Home!")
         XCTAssertEqual(engine.messages.last?.text, "Run shortcut Home!")
+    }
+
+    func testRetryUsesLastSuccessfulExchangeOnlyAndStaysSilent() {
+        var engine = VoiceTurnEngine()
+        _ = engine.submitTyped("First")
+        _ = engine.receiveAnswer("One", forQuestion: "First", generation: engine.activeGeneration, speakReplies: false)
+        _ = engine.startOrInterrupt()
+        _ = engine.finishUtterance("Second")
+        let failedGeneration = engine.activeGeneration
+        engine.receiveError("Offline", generation: failedGeneration)
+        XCTAssertEqual(engine.failedQuestion, "Second")
+        let retry = engine.retryFailedQuestion()
+        XCTAssertEqual(retry, [.submitPrompt(text: "Second", previous: PairingExchange(question: "First", answer: "One"),
+                                            generation: engine.activeGeneration)])
+        XCTAssertEqual(engine.retryFailedQuestion(), [])
+        XCTAssertFalse(engine.isVoiceTurn)
+        engine.receiveError("Late failure", generation: failedGeneration)
+        XCTAssertEqual(engine.phase, .thinking)
+        XCTAssertEqual(engine.receiveAnswer("Two", forQuestion: "Second", generation: engine.activeGeneration, speakReplies: false), [])
+        XCTAssertEqual(engine.messages.map(\.text), ["First", "One", "Second", "Two"])
+        XCTAssertNil(engine.failedQuestion)
     }
 
     func testTypingNeverReopensMicrophoneAfterVoice() {

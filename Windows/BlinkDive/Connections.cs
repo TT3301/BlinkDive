@@ -15,6 +15,14 @@ public partial class Bar
     private long cachedTokens;
     private int missingCache;
     private PhoneBridge? phone;
+    private CommandReceipt? phoneReceipt;
+
+    private void FinishPhoneCommand(CommandStatus status)
+    {
+        if (phoneReceipt == null) return;
+        phoneReceipt.Status = status;
+        phoneReceipt = null;
+    }
 
     private void SetupPreferences()
     {
@@ -263,14 +271,15 @@ public partial class Bar
         return await client.AskAsync(question, prior, token);
     }
 
-    private async Task<bool> OfferCommand(string command, CancellationToken token) =>
+    private async Task<bool> OfferCommand(string command, CommandReceipt receipt, CancellationToken token) =>
         await Dispatcher.InvokeAsync(() =>
         {
             token.ThrowIfCancellationRequested();
-            if (running != null || review != null || listener != null || settings.IsVisible ||
+            if (phoneReceipt != null || running != null || review != null || listener != null || settings.IsVisible ||
                 (IsVisible && Input.Text.Length != 0)) return false;
             Present();
             Fill(command, requireReview: true);
+            phoneReceipt = receipt;
             Report("From iPhone   ·   Review the command, then press Enter to preview.");
             return true;
         });

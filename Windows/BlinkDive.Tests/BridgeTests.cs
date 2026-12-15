@@ -25,11 +25,13 @@ public class BridgeTests
     {
         var host = PhoneBridge.Addresses().First();
         string? offer = null;
+        CommandReceipt? receipt = null;
         await using var bridge = new PhoneBridge(host,
             (question, previous, _) => Task.FromResult<string?>(previous?.Answer + question),
-            (command, _) =>
+            (command, request, _) =>
             {
                 if (offer != null) return Task.FromResult(false);
+                receipt = request;
                 offer = command;
                 return Task.FromResult(true);
             });
@@ -71,17 +73,33 @@ public class BridgeTests
         var tooLong = await client.PostAsJsonAsync("/v1/desktop", new { command = new string('x', 501) });
         Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
         Assert.Null(offer);
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/v1/desktop", command)).StatusCode);
+        var sent = await client.PostAsJsonAsync("/v1/desktop", command);
+        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+        var receiptId = (await sent.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("receiptId").GetGuid();
+        Assert.NotNull(receipt);
+        Assert.Equal(receipt.Id, receiptId);
+        async Task<string?> ReadStatus()
+        {
+            var result = await client.PostAsJsonAsync("/v1/desktop/status", new { receiptId });
+            return (await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("answer").GetString();
+        }
+        Assert.Equal("pending", await ReadStatus());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/v1/desktop/status",
+            new { receiptId = Guid.NewGuid() })).StatusCode);
         Assert.Equal(command.command, offer);
         var nextCommand = new { command = "Type hello " };
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/v1/desktop", nextCommand)).StatusCode);
         Assert.Equal(command.command, offer);
+        receipt.Status = CommandStatus.Running;
+        Assert.Equal("running", await ReadStatus());
+        receipt.Status = CommandStatus.Completed;
         offer = null;
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/v1/desktop", nextCommand)).StatusCode);
         Assert.Equal(nextCommand.command, offer);
+        Assert.Equal("completed", await ReadStatus());
 
         await using var replacement = new PhoneBridge(host, (_, _, _) => Task.FromResult<string?>(null),
-            (_, _) => Task.FromResult(false));
+            (_, _, _) => Task.FromResult(false));
         await replacement.StartAsync();
         using var next = JsonDocument.Parse(replacement.PairingCode);
         var nextUri = new Uri($"https://{host}:{next.RootElement.GetProperty("port").GetInt32()}/v1/ask");

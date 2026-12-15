@@ -63,6 +63,32 @@ final class DirectOpenAIClientTests: XCTestCase {
         }
     }
 
+    func testUnknownFinishReasonCannotCompleteAResponse() {
+        let body = #"{"choices":[{"message":{"content":"partial"},"finish_reason":"error"}]}"#
+        XCTAssertThrowsError(try DirectOpenAIClient.extractAnswer(from: Data(body.utf8))) { error in
+            XCTAssertEqual(error as? DirectAPIError, .invalidResponse)
+        }
+    }
+
+    func testCutOffReplyCannotBecomeConversationHistory() async {
+        let body = #"{"choices":[{"message":{"content":"cut off"},"finish_reason":"length"}]}"#
+        XCTAssertThrowsError(try DirectOpenAIClient.extractAnswer(from: Data(body.utf8))) { error in
+            XCTAssertEqual(error as? DirectAPIError, .incompleteResponse)
+        }
+        let lines = AsyncStream<String> { stream in
+            stream.yield(#"data: {"choices":[{"delta":{"content":"cut off"}}]}"#)
+            stream.yield(#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#)
+            stream.yield("data: [DONE]")
+            stream.finish()
+        }
+        do {
+            _ = try await DirectOpenAIClient.readStream(lines) { _ in }
+            XCTFail("Truncated stream should fail")
+        } catch {
+            XCTAssertEqual(error as? DirectAPIError, .incompleteResponse)
+        }
+    }
+
     func testExtractsChatCompletionsAnswer() throws {
         let sample = """
         {

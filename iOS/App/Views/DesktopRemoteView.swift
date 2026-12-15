@@ -94,15 +94,36 @@ struct DesktopRemoteView: View {
         }
     }
 
+    @ViewBuilder
+    private func statusIcon(_ status: DesktopCommandStatus) -> some View {
+        switch status {
+        case .pending: Image(systemName: "paperplane").foregroundStyle(.secondary)
+        case .running: Image(systemName: "clock").foregroundStyle(.blue)
+        case .completed: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .cancelled: Image(systemName: "xmark.circle").foregroundStyle(.secondary)
+        case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+        }
+    }
+
     private var historySection: some View {
         Section("Recent Desktop Commands") {
             ForEach(appState.desktopHistory) { entry in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Image(systemName: entry.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(entry.succeeded ? .green : .red)
+                        statusIcon(entry.status)
                         Text(entry.command)
                             .font(.subheadline.weight(.medium))
+                        Spacer()
+                        if entry.canRefresh && appState.isPaired {
+                            Button {
+                                Task { await appState.refreshDesktopCommand(entry.id) }
+                            } label: {
+                                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Refresh status")
+                            .buttonStyle(.borderless)
+                            .disabled(entry.checking)
+                        }
                     }
                     Text(entry.response)
                         .font(.caption)

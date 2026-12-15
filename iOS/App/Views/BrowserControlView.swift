@@ -22,6 +22,19 @@ struct BrowserControlView: View {
                     } else {
                         BrowserWebView(controller: browserController)
                             .ignoresSafeArea(.keyboard, edges: .bottom)
+                            .allowsHitTesting(!appState.isExecutingBrowser && browserController.loadError == nil)
+                        if let error = browserController.loadError {
+                            ContentUnavailableView {
+                                Label("Page didn’t load", systemImage: "safari")
+                            } description: {
+                                Text(error)
+                            } actions: {
+                                Button("Try Again") { browserController.reload() }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.large)
+                            }
+                            .background(Color(.systemBackground))
+                        }
                     }
                     if let plan = appState.pendingBrowserPlan {
                         ScrollView { planReviewCard(plan) }
@@ -33,6 +46,21 @@ struct BrowserControlView: View {
                 }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: appState.pendingBrowserPlan != nil)
 
+                if let clarification = appState.browserClarification, !appState.isPlanningBrowser, !appState.voiceTaskActive {
+                    HStack {
+                        ScrollView { Text(clarification.answer).frame(maxWidth: .infinity, alignment: .leading) }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .frame(maxHeight: 100)
+                            .font(.callout)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Cancel") {
+                            appState.cancelPendingBrowserPlan()
+                            appState.dismissBrowserQuestion()
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .padding(.horizontal)
+                }
                 if let error = appState.browserErrorMessage {
                     statusStrip(text: error, isError: true)
                 } else if let status = appState.browserStatusMessage {
@@ -57,7 +85,7 @@ struct BrowserControlView: View {
                         }
                         .padding(.horizontal)
                     } else {
-                        goalComposer
+                        goalComposer.disabled(browserController.loadError != nil)
                     }
                 }
             }
@@ -73,12 +101,6 @@ struct BrowserControlView: View {
             }
             .onChange(of: browserController.currentURLString) { _, newValue in
                 urlDraft = newValue
-            }
-            .onChange(of: browserController.isLoading) { _, loading in
-                if loading && appState.isListeningForBrowser { appState.stopAllVoiceAndActions() }
-                if loading && !appState.isExecutingBrowser && (appState.isPlanningBrowser || appState.pendingBrowserPlan != nil) {
-                    appState.cancelPendingBrowserPlan()
-                }
             }
             .onChange(of: appState.pendingBrowserPlan) { _, _ in
                 sensitiveConfirmed = false
@@ -121,6 +143,7 @@ struct BrowserControlView: View {
                 }
             }
             .frame(width: 44, height: 44)
+            .disabled(browserController.isLoading || browserController.currentURLString.isEmpty)
             .accessibilityLabel("Reload")
         }
         .padding(.horizontal, 12)
@@ -179,7 +202,7 @@ struct BrowserControlView: View {
                 .frame(maxWidth: .infinity)
 
                 Button {
-                    appState.confirmPendingBrowserPlan()
+                    appState.confirmPendingBrowserPlan(extraApproval: sensitiveConfirmed)
                 } label: {
                     if appState.isExecutingBrowser {
                         ProgressView().tint(.white)
@@ -213,7 +236,8 @@ struct BrowserControlView: View {
             }
             .font(.callout)
             .textSelection(.enabled)
-            .frame(maxWidth: .infinity, maxHeight: 160, alignment: .leading)
+            .frame(maxHeight: 160, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button {
                 appState.browserErrorMessage = nil
                 appState.browserStatusMessage = nil
@@ -230,7 +254,8 @@ struct BrowserControlView: View {
 
     private var goalComposer: some View {
         HStack(spacing: 8) {
-            TextField("Try “Scroll down”", text: $appState.browserGoalText)
+            TextField(LocalizedStringKey(appState.browserClarification == nil ? "Try “Scroll down”" : "Your answer"),
+                      text: $appState.browserGoalText)
                 .font(.subheadline)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)

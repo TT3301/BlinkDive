@@ -208,8 +208,20 @@ public struct PairingDesktopRequest: Codable, Equatable, Sendable {
     }
 }
 
+public enum DesktopCommandStatus: String, Sendable {
+    case pending, running, completed, cancelled, failed
+
+    public var isFinal: Bool { self != .pending && self != .running }
+}
+
 public struct PairingSuccessResponse: Codable, Equatable, Sendable {
     public let answer: String
+    public let receiptId: UUID?
+
+    public init(answer: String, receiptId: UUID? = nil) {
+        self.answer = answer
+        self.receiptId = receiptId
+    }
 }
 
 public struct PairingErrorResponse: Codable, Equatable, Sendable {

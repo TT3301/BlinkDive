@@ -27,6 +27,15 @@ final class BrowserAgentTests: XCTestCase {
         XCTAssertTrue(prompt.contains("e1[button]"))
     }
 
+    func testGoalKeepsFinalInstructionOrFailsBeforePlanning() throws {
+        let goal = String(repeating: "abc ", count: 90) + "Only read the page"
+        let prompt = try BrowserAgentPlanner.buildPlanningPrompt(goal: goal, pageTitle: "", pageURL: "", elements: [])
+        XCTAssertTrue(prompt.contains(goal))
+        XCTAssertThrowsError(try BrowserAgentPlanner.buildPlanningPrompt(
+            goal: String(repeating: goal, count: 3), pageTitle: "", pageURL: "", elements: []
+        )) { XCTAssertEqual($0 as? BrowserPlanError, .goalTooLong) }
+    }
+
     func testParsesFencedJSONAndValidatesSteps() throws {
         let raw = """
         ```json

@@ -41,7 +41,7 @@ final class SpeechController: NSObject, ObservableObject {
 
     override init() {
         super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(interrupted),
+        NotificationCenter.default.addObserver(self, selector: #selector(audioInterrupted(_:)),
             name: AVAudioSession.interruptionNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted),
             name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
@@ -52,6 +52,11 @@ final class SpeechController: NSObject, ObservableObject {
     @objc nonisolated private func routeChanged(_ notice: Notification) {
         let reason = notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
         if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { interrupted() }
+    }
+
+    @objc nonisolated private func audioInterrupted(_ notice: Notification) {
+        let type = notice.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        if type == AVAudioSession.InterruptionType.began.rawValue { interrupted() }
     }
 
     @objc nonisolated private func interrupted() {
@@ -221,7 +226,16 @@ final class SpeechController: NSObject, ObservableObject {
             }
             hasTap = true
             audioEngine.prepare()
-            try audioEngine.start()
+        }
+        if !audioEngine.isRunning {
+            do {
+                try audioEngine.start()
+            } catch {
+                receiver.withLockUnchecked { $0 = nil }
+                node.removeTap(onBus: 0)
+                hasTap = false
+                throw error
+            }
         }
         preparation = nil
         onListening?()

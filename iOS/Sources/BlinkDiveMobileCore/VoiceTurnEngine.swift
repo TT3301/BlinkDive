@@ -51,6 +51,7 @@ public struct VoiceTurnEngine: Sendable {
     public private(set) var isVoiceTurn = false
     public private(set) var continuousListening: Bool
     public private(set) var liveTranscript: String = ""
+    public private(set) var failedQuestion: String?
     public private(set) var previousExchange: PairingExchange?
     public private(set) var activeGeneration: UInt64 = 0
     public private(set) var messages: [ChatMessage] = []
@@ -72,16 +73,23 @@ public struct VoiceTurnEngine: Sendable {
         continuousListening = enabled
     }
 
-    public mutating func clearConversation() -> [Action] {
+    public mutating func clearConversation(keepingHistory: Bool = false) -> [Action] {
+        // An interrupted prompt is restored to the composer. Completed turns stay
+        // visible on API edits but must never be sent to a different endpoint.
+        if !keepingHistory {
+            messages.removeAll()
+        } else if phase == .thinking, messages.last?.role == .user {
+            messages.removeLast()
+        }
         let actions = stopAll()
+        failedQuestion = nil
         previousExchange = nil
-        messages.removeAll()
-        liveTranscript = ""
         return actions
     }
 
     /// Starts listening or interrupts current speech/thinking immediately (barge-in).
     public mutating func startOrInterrupt() -> [Action] {
+        failedQuestion = nil
         isVoiceTurn = true
         var actions: [Action] = []
         switch phase {
@@ -153,6 +161,7 @@ public struct VoiceTurnEngine: Sendable {
 
     /// Finalizes a spoken or typed user utterance and dispatches it to the assistant backend.
     public mutating func finishUtterance(_ rawText: String, modeBadge: String? = nil) -> [Action] {
+        failedQuestion = nil
         let input = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmed = PhoneAction.editableRequest(input, spoken: isVoiceTurn)
         var actions: [Action] = []
@@ -233,9 +242,20 @@ public struct VoiceTurnEngine: Sendable {
     /// Called when the backend fails. Records a system error message and returns to idle.
     public mutating func receiveError(_ message: String, generation: UInt64) {
         guard generation == activeGeneration else { return }
+        failedQuestion = phase == .thinking && messages.last?.role == .user ? messages.last?.text : nil
         phase = .idle
         liveTranscript = ""
         messages.append(ChatMessage(role: .system, text: message))
+    }
+
+    /// Reuse the question bubble and last successful exchange. Retry is always text-only.
+    public mutating func retryFailedQuestion() -> [Action] {
+        guard phase == .idle, let question = failedQuestion, messages.last?.role == .system else { return [] }
+        failedQuestion = nil
+        messages.removeLast()
+        activeGeneration &+= 1
+        phase = .thinking
+        return [.submitPrompt(text: question, previous: previousExchange, generation: activeGeneration)]
     }
 
     public mutating func setExternalPhase(_ newPhase: VoicePhase) {

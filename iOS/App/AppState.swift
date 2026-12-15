@@ -12,9 +12,13 @@ enum AppTab: Hashable {
 struct DesktopCommandEntry: Identifiable, Equatable {
     let id = UUID()
     let command: String
-    let response: String
-    let succeeded: Bool
-    let timestamp = Date()
+    var response: String
+    var status: DesktopCommandStatus
+    var receipt: UUID?
+    var activityID: String?
+    var checking = false
+
+    var canRefresh: Bool { receipt != nil && !status.isFinal }
 }
 
 /// Central application coordinator connecting Pairing Protocol v1, Direct OpenAI-compatible HTTPS API,
@@ -36,9 +40,9 @@ final class AppState: ObservableObject {
         didSet {
             guard oldValue == .browser, selectedTab != .browser else { return }
             if isListeningForBrowser {
-                preserveDictation()
+                preservePendingInput()
                 stopAllVoiceAndActions()
-            } else if isExecutingBrowser {
+            } else if isExecutingBrowser || isPlanningBrowser {
                 cancelPendingBrowserPlan()
             }
         }
@@ -59,7 +63,11 @@ final class AppState: ObservableObject {
             readyVoiceTabs.removeAll()
             setupError = nil
             releasePreparedSession()
-            if voiceTaskActive { stopAllVoiceAndActions() }
+            if isPlanningBrowser { cancelPendingBrowserPlan() }
+            if voiceTaskActive || voiceEngine.phase == .thinking {
+                preservePendingInput()
+                stopAllVoiceAndActions()
+            }
         }
     }
     var voiceLocale: Locale { language.locale() }
@@ -103,7 +111,8 @@ final class AppState: ObservableObject {
             let generation = voiceEngine.activeGeneration
             Task {
                 guard !(await UIApplication.shared.open(url)), generation == voiceEngine.activeGeneration else { return }
-                voiceEngine.receiveError("Couldn’t open the app. Check that it’s installed.", generation: generation)
+                voiceEngine.receiveError(localized("Couldn’t open the app. Check that it’s installed."), generation: generation)
+                if draft.isEmpty { draft = voiceEngine.messages.dropLast().last?.text ?? "" }
             }
         }
     }
@@ -137,6 +146,8 @@ final class AppState: ObservableObject {
     // MARK: - Direct OpenAI-Compatible HTTPS API
     @Published var directConfig: DirectAPIConfig {
         didSet {
+            guard oldValue != directConfig else { return }
+            if connectionMode == .directAPI { resetAssistant(keepingHistory: true) }
             if oldValue.endpoint != directConfig.endpoint {
                 directAPIKey = KeychainStore.loadAPIKey(for: try? directConfig.validatedURL())
             }
@@ -147,6 +158,7 @@ final class AppState: ObservableObject {
     @Published var directAPIKey: String {
         didSet {
             if oldValue != directAPIKey {
+                if connectionMode == .directAPI { resetAssistant(keepingHistory: true) }
                 let url = try? directConfig.validatedURL()
                 if KeychainStore.loadAPIKey(for: url) != directAPIKey {
                     KeychainStore.saveAPIKey(directAPIKey, for: url)
@@ -184,6 +196,7 @@ final class AppState: ObservableObject {
     @Published var pendingBrowserPlan: BrowserActionPlan?
     @Published var browserStatusMessage: String?
     @Published var browserErrorMessage: String?
+    @Published private(set) var browserClarification: PairingExchange?
     private var pendingBrowserDocToken: String = ""
     private var pendingBrowserPageURL: String = ""
     private var browserPlanTask: Task<Void, Never>?
@@ -192,7 +205,7 @@ final class AppState: ObservableObject {
     // MARK: - Desktop Remote
     @Published var desktopCommandText: String = ""
     @Published var isSendingDesktopCommand: Bool = false
-    @Published var desktopHistory: [DesktopCommandEntry] = []
+    @Published private(set) var desktopHistory: [DesktopCommandEntry] = []
 
     init() {
         let savedMode = UserDefaults.standard.string(forKey: DefaultsKey.mode)
@@ -209,6 +222,7 @@ final class AppState: ObservableObject {
         self.continuousListening = savedContinuous
         self.speakReplies = savedSpeak
         self.voiceEngine = VoiceTurnEngine(continuousListening: savedContinuous)
+        browserController.onPageChange = { [weak self] in self?.browserPageChanged() }
     }
 
     var isPaired: Bool {
@@ -314,10 +328,14 @@ final class AppState: ObservableObject {
         desktopHistory.removeAll()
     }
 
-    private func resetAssistant() {
+    private func resetAssistant(keepingHistory: Bool = false) {
+        dismissBrowserQuestion()
+        preservePendingInput()
+        if draft.isEmpty, let question = voiceEngine.failedQuestion { draft = question }
         releasePreparedSession()
-        stopAllVoiceAndActions()
-        clearChat()
+        cancelPendingBrowserPlan()
+        phoneAction = nil
+        runVoiceActions(voiceEngine.clearConversation(keepingHistory: keepingHistory))
     }
 
     // MARK: - Voice & Chat
@@ -325,12 +343,16 @@ final class AppState: ObservableObject {
     func enterBackground() {
         if liveActivity.isDesktop { return }
         if voiceTaskActive && !isListeningForBrowser && speechController.hasActiveInput { return }
-        if isListeningForBrowser { preserveDictation() }
+        preservePendingInput()
         if isExecutingBrowser || (phoneAction == nil && pendingBrowserPlan == nil) { stopAllVoiceAndActions() }
     }
 
     func startVoiceTask(inBrowser: Bool) {
         guard UIApplication.shared.applicationState == .active, !voiceTaskActive else { return }
+        if inBrowser && browserController.pageUnavailable {
+            showTaskSetup = false
+            return
+        }
         showTaskSetup = false
         liveActivity.end()
         selectedTab = inBrowser ? .browser : .talk
@@ -372,6 +394,13 @@ final class AppState: ObservableObject {
         runVoiceActions(actions)
     }
 
+    func retryFailedQuestion() {
+        guard voiceEngine.failedQuestion != nil, !voiceTaskActive else { return }
+        cancelPendingBrowserPlan()
+        liveActivity.end()
+        runVoiceActions(voiceEngine.retryFailedQuestion())
+    }
+
     func clearChat() {
         phoneAction = nil
         let actions = voiceEngine.clearConversation()
@@ -387,7 +416,10 @@ final class AppState: ObservableObject {
         liveActivity.end()
     }
 
-    private func preserveDictation() {
+    private func preservePendingInput() {
+        if voiceEngine.phase == .thinking, draft.isEmpty, let last = voiceEngine.messages.last, last.role == .user {
+            draft = last.text
+        }
         guard voiceEngine.phase == .listening, !voiceEngine.liveTranscript.isEmpty else { return }
         if isListeningForBrowser {
             if browserGoalText.isEmpty { browserGoalText = voiceEngine.liveTranscript }
@@ -405,8 +437,9 @@ final class AppState: ObservableObject {
 
     private func wireSpeechCallbacks(_ speechController: SpeechController) {
         speechController.onInterruption = { [weak self] in
-            self?.preserveDictation()
-            self?.stopAllVoiceAndActions()
+            guard let self, self.voiceTaskActive else { return }
+            self.preservePendingInput()
+            self.stopAllVoiceAndActions()
         }
         speechController.onListening = { [weak self] in
             guard let self, self.voiceTaskActive else { return }
@@ -416,7 +449,7 @@ final class AppState: ObservableObject {
         speechController.onFailure = { [weak self] message in
             guard let self, self.voiceTaskActive else { return }
             let target: AppTab = self.isListeningForBrowser ? .browser : .talk
-            self.preserveDictation()
+            self.preservePendingInput()
             self.readyVoiceTabs.remove(target)
             self.stopAllVoiceAndActions()
             if self.selectedTab == target && UIApplication.shared.applicationState != .background {
@@ -443,7 +476,8 @@ final class AppState: ObservableObject {
             self.runVoiceActions(actions)
         }
         speechController.onSpokenStop = { [weak self] in
-            self?.stopAllVoiceAndActions()
+            guard let self, self.voiceTaskActive, self.voiceEngine.phase == .listening else { return }
+            self.stopAllVoiceAndActions()
         }
         speechController.onFinishedSpeaking = { [weak self] gen in
             guard let self else { return }
@@ -533,6 +567,7 @@ final class AppState: ObservableObject {
         previous: PairingExchange?,
         onPartial: (@MainActor @Sendable (String) -> Void)? = nil
     ) async throws -> String {
+        try Task.checkCancellation()
         switch connectionMode {
         case .pairedPC:
             guard let client = pairedClient, !client.isDisconnected else {
@@ -556,7 +591,7 @@ final class AppState: ObservableObject {
             preparedSession = nil
             let context = previous.map { "Previous question: \($0.question)\nReply: \($0.answer)\n" } ?? ""
             guard let onPartial else {
-                return try await session.respond(to: context + question).content
+                return try await Self.nonemptyReply(session.respond(to: context + question).content)
             }
             var answer = ""
             var nextUpdate = ContinuousClock.now
@@ -568,11 +603,18 @@ final class AppState: ObservableObject {
                     nextUpdate = .now + .milliseconds(50)
                 }
             }
-            return answer
+            return try Self.nonemptyReply(answer)
         case .directAPI:
             let client = try DirectOpenAIClient(config: directConfig, apiKey: directAPIKey)
             return try await client.ask(question: question, previous: previous, systemOverride: assistantPrompt, onPartial: onPartial)
         }
+    }
+
+    private static func nonemptyReply(_ answer: String) throws -> String {
+        try Task.checkCancellation()
+        let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw OnDeviceError.emptyReply }
+        return text
     }
 
     func testDirectAPIConnection() async -> Result<String, Error> {
@@ -597,9 +639,29 @@ final class AppState: ObservableObject {
 
     // MARK: - Built-in Browser Automation (Review & Confirm)
 
+    private func browserPageChanged() {
+        guard !isExecutingBrowser else { return }
+        if isListeningForBrowser {
+            preservePendingInput()
+            stopAllVoiceAndActions()
+        }
+        cancelPendingBrowserPlan()
+        dismissBrowserQuestion()
+        browserStatusMessage = nil
+        browserErrorMessage = nil
+    }
+
+    func dismissBrowserQuestion() {
+        guard let clarification = browserClarification else { return }
+        if browserGoalText.isEmpty { browserGoalText = clarification.question }
+        browserClarification = nil
+    }
+
     func planBrowserGoal() {
         let goal = browserGoalText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !voiceTaskActive, !goal.isEmpty, !isPlanningBrowser, !isExecutingBrowser, pendingBrowserPlan == nil else { return }
+        guard !voiceTaskActive, !goal.isEmpty, !browserController.pageUnavailable,
+              !isPlanningBrowser, !isExecutingBrowser, pendingBrowserPlan == nil else { return }
+        let clarification = browserClarification
         if phoneAction != nil { dismissPhoneAction() }
         if voiceEngine.phase != .idle { runVoiceActions(voiceEngine.stopAll()) }
         liveActivity.end()
@@ -613,9 +675,14 @@ final class AppState: ObservableObject {
         isPlanningBrowser = true
 
         browserPlanTask = Task {
-            defer { if !Task.isCancelled { isPlanningBrowser = false } }
+            defer {
+                if !Task.isCancelled {
+                    isPlanningBrowser = false
+                    browserPlanTask = nil
+                }
+            }
             do {
-                let local = BrowserAgentPlanner.localPlan(for: goal)
+                let local = clarification == nil ? BrowserAgentPlanner.localPlan(for: goal) : nil
                 let snapshot = try await browserController.inspectDOM(includeControls: local == nil)
                 try Task.checkCancellation()
                 let plan: BrowserActionPlan
@@ -629,12 +696,19 @@ final class AppState: ObservableObject {
                         elements: snapshot.elements
                     )
                     syncLiveActivity(phaseOverride: .thinking, headline: "Planning browser steps", detail: goal)
-                    let response = try await askBackend(question: prompt, previous: nil)
+                    let response = try await askBackend(question: prompt, previous: clarification)
                     try Task.checkCancellation()
                     plan = try BrowserAgentPlanner.parseAndValidate(rawResponse: response, elements: snapshot.elements)
                 }
                 if let question = plan.question {
-                    browserStatusMessage = question
+                    let request = clarification.map {
+                        "\($0.question)\nAssistant: \($0.answer)\nUser: \(goal)"
+                    } ?? goal
+                    guard request.utf16.count <= PairingPayload.maxAskQuestionUTF16 else {
+                        throw BrowserPlanError.goalTooLong
+                    }
+                    browserClarification = PairingExchange(question: request, answer: question)
+                    browserGoalText = ""
                     liveActivity.end()
                     return
                 }
@@ -642,6 +716,10 @@ final class AppState: ObservableObject {
                 if !highlightIDs.isEmpty {
                     await browserController.highlightElements(ids: highlightIDs)
                     try Task.checkCancellation()
+                }
+                if let clarification {
+                    browserGoalText = clarification.question + "\n" + goal
+                    browserClarification = nil
                 }
                 pendingBrowserDocToken = snapshot.documentToken
                 pendingBrowserPageURL = snapshot.pageURL
@@ -654,18 +732,17 @@ final class AppState: ObservableObject {
                     totalSteps: plan.steps.count,
                     requiresApproval: true
                 )
-            } catch is CancellationError {
-                return
             } catch {
                 guard !Task.isCancelled else { return }
                 liveActivity.end()
-                browserErrorMessage = error.localizedDescription
+                browserErrorMessage = localized(error.localizedDescription)
             }
         }
     }
 
-    func confirmPendingBrowserPlan() {
-        guard !isExecutingBrowser, let plan = pendingBrowserPlan else { return }
+    func confirmPendingBrowserPlan(extraApproval: Bool = false) {
+        guard !browserController.pageUnavailable, !isExecutingBrowser, let plan = pendingBrowserPlan,
+              !plan.requiresExtraApproval || extraApproval else { return }
         let expectedDocToken = pendingBrowserDocToken
         let expectedPageURL = pendingBrowserPageURL
         browserExecutionTask?.cancel()
@@ -705,8 +782,6 @@ final class AppState: ObservableObject {
                         isLast: index == plan.steps.count - 1
                     )
                     outcomes.append(result)
-                } catch is CancellationError {
-                    return
                 } catch {
                     guard !Task.isCancelled else { return }
                     browserErrorMessage = "Stopped at step \(index + 1): \(error.localizedDescription)"
@@ -738,13 +813,12 @@ final class AppState: ObservableObject {
 
     // MARK: - Desktop Remote (/v1/desktop)
 
-    func sendDesktopCommand(_ rawCommand: String? = nil) async -> String? {
+    func sendDesktopCommand(_ rawCommand: String? = nil) async -> String {
         let command = PairingDesktopRequest.normalizeCommand(rawCommand ?? desktopCommandText)
-        guard !isSendingDesktopCommand, !command.isEmpty else { return nil }
+        guard !isSendingDesktopCommand else { return localized("A command is already being sent.") }
+        guard !command.isEmpty else { return PairingError.emptyInput.localizedDescription }
         guard let client = pairedClient, isPaired else {
-            let msg = PairingError.notPaired.localizedDescription
-            desktopHistory.insert(DesktopCommandEntry(command: command, response: msg, succeeded: false), at: 0)
-            return nil
+            return offline ? localized("Reconnect to your computer.") : PairingError.notPaired.localizedDescription
         }
 
         isSendingDesktopCommand = true
@@ -752,37 +826,95 @@ final class AppState: ObservableObject {
         syncLiveActivity(
             phaseOverride: .waitingPC,
             headline: "Sending to PC",
-            detail: command,
-            requiresApproval: true
+            detail: "Waiting for a response"
         )
         let activityID = liveActivity.currentID
         defer { isSendingDesktopCommand = false }
 
         do {
-            let response = try await client.sendDesktopCommand(command)
-            guard pairedClient === client else { return nil }
-            desktopHistory.insert(DesktopCommandEntry(command: command, response: response, succeeded: true), at: 0)
+            let result = try await client.offerDesktopCommand(command)
+            guard pairedClient === client else { return PairingError.sessionExpired.localizedDescription }
+            let entry = DesktopCommandEntry(command: command, response: localized(result.answer), status: .pending,
+                                            receipt: result.receiptId, activityID: activityID)
+            desktopHistory.insert(entry, at: 0)
             if rawCommand == nil && PairingDesktopRequest.normalizeCommand(desktopCommandText) == command {
                 desktopCommandText = ""
             }
-            guard let activityID, activityID == liveActivity.currentID else { return response }
-            syncLiveActivity(
-                phaseOverride: .waitingPC,
-                headline: "Confirm on PC",
-                detail: response,
-                requiresApproval: true
-            )
-            return response
+            if entry.canRefresh {
+                if let activityID, activityID == liveActivity.currentID {
+                    syncLiveActivity(phaseOverride: .waitingPC, headline: "Confirm on PC",
+                                     detail: "Review and confirm the command on your PC.", requiresApproval: true)
+                }
+                followDesktopCommand(entry.id)
+            } else if activityID == liveActivity.currentID {
+                liveActivity.end()
+            }
+            return entry.response
         } catch {
-            guard pairedClient === client else { return nil }
+            let message: String
+            if case PairingError.serverError(409, let detail) = error {
+                message = localized(detail)
+            } else {
+                message = localized(error.localizedDescription)
+            }
+            guard pairedClient === client else { return message }
             handleBackendError(error)
-            guard pairedClient === client else { return nil }
-            desktopHistory.insert(
-                DesktopCommandEntry(command: command, response: error.localizedDescription, succeeded: false),
-                at: 0
-            )
+            guard pairedClient === client else { return message }
+            desktopHistory.insert(DesktopCommandEntry(command: command, response: message, status: .failed), at: 0)
             if activityID == liveActivity.currentID { liveActivity.end() }
-            return nil
+            return message
+        }
+    }
+
+    // Bound automatic refresh. A manual refresh only reads the receipt, never resends a command.
+    private func followDesktopCommand(_ id: UUID) {
+        Task { [weak self] in
+            for _ in 0..<60 {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self, self.desktopHistory.contains(where: { $0.id == id && $0.canRefresh }) else { return }
+                guard self.isPaired else { break }
+                await self.refreshDesktopCommand(id)
+            }
+            guard let self, let entry = self.desktopHistory.first(where: { $0.id == id }),
+                  let activityID = entry.activityID, activityID == self.liveActivity.currentID else { return }
+            self.liveActivity.end()
+        }
+    }
+
+    func refreshDesktopCommand(_ id: UUID) async {
+        guard let client = pairedClient, isPaired,
+              let index = desktopHistory.firstIndex(where: { $0.id == id && $0.canRefresh && !$0.checking }),
+              let receipt = desktopHistory[index].receipt else { return }
+        desktopHistory[index].checking = true
+        do {
+            let status = try await client.desktopStatus(for: receipt)
+            guard client === pairedClient, let index = desktopHistory.firstIndex(where: { $0.id == id }) else { return }
+            var entry = desktopHistory[index]
+            let changed = entry.status != status
+            entry.checking = false
+            entry.status = status
+            switch status {
+            case .pending: entry.response = localized("Review and confirm the command on your PC.")
+            case .running: entry.response = localized("Running on PC")
+            case .completed: entry.response = localized("Completed on PC")
+            case .cancelled: entry.response = localized("Cancelled on PC")
+            case .failed: entry.response = localized("Failed on PC. Check BlinkDive on your computer.")
+            }
+            desktopHistory[index] = entry
+            guard changed, let activityID = entry.activityID, liveActivity.currentID == activityID else { return }
+            if status.isFinal {
+                liveActivity.end()
+            } else if status == .running {
+                syncLiveActivity(phaseOverride: .waitingPC, headline: "Running on PC", detail: "Waiting for a response")
+            }
+        } catch {
+            guard client === pairedClient, let index = desktopHistory.firstIndex(where: { $0.id == id }) else { return }
+            desktopHistory[index].checking = false
+            guard !Task.isCancelled else { return }
+            desktopHistory[index].response = localized("Check the result on your computer.")
+            if case PairingError.serverError(404, _) = error { desktopHistory[index].receipt = nil }
+            if let activityID = desktopHistory[index].activityID, liveActivity.currentID == activityID { liveActivity.end() }
+            handleBackendError(error)
         }
     }
 
@@ -797,10 +929,10 @@ final class AppState: ObservableObject {
         liveActivity.update(
             phase: phaseOverride ?? voiceEngine.phase,
             headline: localized(headline),
-            detail: phaseOverride == .waitingPC ? localized("Confirm on PC") : localized(detail),
-            connectionLabel: localized(connectionBadgeTitle),
+            detail: localized(detail),
+            connectionLabel: localized(phaseOverride == .waitingPC ? "Computer" : connectionBadgeTitle),
             openLabel: localized("Open"),
-            stopLabel: localized("Stop"),
+            stopLabel: localized(phaseOverride == .waitingPC ? "Dismiss" : "Stop"),
             stepIndex: stepIndex,
             totalSteps: totalSteps,
             requiresApproval: requiresApproval
@@ -809,8 +941,9 @@ final class AppState: ObservableObject {
 }
 
 private enum OnDeviceError: LocalizedError {
-    case unavailable
+    case unavailable, emptyReply
     var errorDescription: String? {
-        "Apple Intelligence is unavailable. Try “Find coffee in Maps” or choose another assistant in Settings."
+        if self == .emptyReply { return "No reply came back. Try again." }
+        return "Apple Intelligence is unavailable. Try “Find coffee in Maps” or choose another assistant in Settings."
     }
 }

@@ -18,7 +18,11 @@ struct StopTaskIntent: LiveActivityIntent {
         #if !WIDGET_EXTENSION
         let app = AppState.shared
         if app.liveActivity.currentID == activityID {
-            app.stopAllVoiceAndActions()
+            if app.liveActivity.isDesktop {
+                app.liveActivity.end()
+            } else {
+                app.stopAllVoiceAndActions()
+            }
         }
         #endif
         return .result()
