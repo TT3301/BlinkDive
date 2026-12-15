@@ -101,7 +101,9 @@ Set the following environment variables before starting BlinkDive. Open **Settin
 | `BLINKDIVE_MODEL` | The model ID served by the endpoint |
 | `BLINKDIVE_API_KEY` | Optional bearer token supplied through the process environment |
 
-**What reaches the model?** `Ask` sends your question. `Follow up` includes the last exchange. Hide the bar to clear it. For `Task` commands, BlinkDive checks for an exact local action first. A goal such as `Task Enable dark mode` may send the goal and up to 150 actionable control names, which can contain private text. Screenshots stay local. Settings shows request counts and the token usage your provider reports. [Model guide](../docs/Models.md)
+**What reaches the model?** `Ask` sends your question. `Follow up` includes the last exchange. Hide the bar to clear it. For `Task` commands, BlinkDive checks exact labels and common English requests first. For example, `Task Show my sent mail` can preview a unique **Sent Items** tab locally. If both **Sent** and **Sent Items** are visible, specify the exact label. A goal such as `Task Enable dark mode` may send the goal and up to 150 actionable control names, which can contain private text. Screenshots stay local. Settings shows request counts and the token usage your provider reports. [Model guide](../docs/Models.md)
+
+With **Limit API tasks to one button** enabled, a recognized request stops if its matching control is missing. If the model suggests a label starting with **Send** or **Delete**, the request must explicitly name that action. You can always use the visible label, for example `Task Click Send`, and review the preview.
 
 ## Pair an iPhone
 

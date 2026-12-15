@@ -10,6 +10,8 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly Regex ClickVerb = new(@"^(click(?: on)?|open|choose|select|press|go to|switch to)\s+", Options);
 
+    internal string? LocalGoal { get; init; }
+
     public static Command Parse(string input)
     {
         string text = Regex.Replace(input.TrimStart(), @"^(?:please[,\s]+)", "", Options);

@@ -6,6 +6,93 @@ namespace BlinkDive.Tests;
 
 public class ModelTests
 {
+    private static Target Button(string name, int x = 0) => new(name, new Rect(x, 0, 50, 20), "Button");
+
+    [Theory]
+    [InlineData("Please show me my sent messages.", "Sent Items", "Send")]
+    [InlineData("Read incoming mail", "Inbox", "Send")]
+    [InlineData("See what I sent", "Sent", "Send")]
+    [InlineData("Open my downloaded files", "Downloads", "Download")]
+    [InlineData("Make a paper copy", "Print…", "Copy")]
+    [InlineData("Undo my last edit", "Undo", "Redo")]
+    [InlineData("Go back", "Back", "Forward")]
+    [InlineData("Start a new email", "Compose", "Send")]
+    [InlineData("Archive this email", "Archive", "Delete")]
+    [InlineData("Copy this to the clipboard", "Copy", "Paste")]
+    [InlineData("Make this page bigger", "Zoom In", "Zoom Out")]
+    public void TaskIntentKeepsTheVisibleLabelAndRequiresReview(string goal, string name, string distractor)
+    {
+        var task = Command.Parse("Task " + goal);
+        var target = Button(name, 80);
+        List<Target> labels = [Button(distractor), target];
+        var plan = Assert.IsType<Command>(Review.LocalPlan(task.Text, labels));
+        Assert.Equal(name, Assert.Single(plan.Steps!));
+        Assert.Same(target, Review.First(plan, labels));
+        Assert.False(task.CanRunDirectly(false, false));
+    }
+
+    [Theory]
+    [InlineData("Do not show sent mail")]
+    [InlineData("Show sent messages from Pat")]
+    [InlineData("Open my sent mail and delete everything")]
+    [InlineData("Show my sent mail, actually go back")]
+    [InlineData("Type show sent mail")]
+    [InlineData("Show sent mail then click Send")]
+    [InlineData("Reverse")]
+    public void PartialOrCompoundGoalsStayWithThePlanner(string goal) =>
+        Assert.Null(Review.LocalPlan(goal, [Button("Sent"), Button("Back", 80)]));
+
+    [Fact]
+    public void RecheckAllIntentAlternativesAfterPreview()
+    {
+        var sent = Button("Sent") with { Role = "TabItem" };
+        var other = Button("Sent Items", 80);
+        var plan = Review.LocalPlan("Show sent mail", [sent])!;
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Show sent mail", [sent, other]));
+        Assert.Throws<InvalidOperationException>(() => Review.First(plan, [sent, other]));
+        Assert.Throws<InvalidOperationException>(() => Review.First(plan, [other]));
+        Assert.Throws<InvalidOperationException>(() => Review.First(plan, [sent, Button("Cover")]));
+        Assert.Throws<InvalidOperationException>(() => Review.First(plan, [sent, Button("Sent", 80)]));
+    }
+
+    [Fact]
+    public void IntentRespectsLiteralTargetsAndExcludesTogglesAndText()
+    {
+        var sent = Button("Sent");
+        var literal = Button("Sent Mail", 80);
+        Assert.Equal("Sent Mail", Review.LocalPlan("Open Sent Mail", [sent, literal])?.Text);
+        var plan = Review.LocalPlan("Open Sent Mail", [sent])!;
+        Assert.Throws<InvalidOperationException>(() => Review.First(plan, [sent, literal]));
+        Assert.Null(Review.LocalPlan("Show sent mail", [sent with { Checked = false }]));
+        foreach (var role in new[] { "CheckBox", "RadioButton", "Edit", "Text", "OCR" })
+            Assert.Null(Review.LocalPlan("Show sent mail", [sent with { Role = role }]));
+    }
+
+    [Fact]
+    public void SingleButtonModeWontGuessAnOppositeWhenTheDestinationIsMissing()
+    {
+        List<Target> labels = [Button("Send"), Button("Compose", 80)];
+        Assert.Throws<InvalidOperationException>(() => Review.LocalPlan("Show my sent mail", labels, singleButton: true));
+        Assert.Null(Review.LocalPlan("Show my sent mail", labels));
+        Assert.Null(Review.LocalPlan("Email a copy to Pat", labels, singleButton: true));
+    }
+
+    [Fact]
+    public void SingleButtonModelMustRespectTheRequestedActionAndScope()
+    {
+        string[] labels = ["Send", "Send all", "Delete", "Delete all…", "Delete account", "Sent"];
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Repeat the song", labels, "Send all"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Don't send", labels, "Send"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Send this", labels, "Send all"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Send all", labels, "Send"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Delete one", labels, "Delete all…"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Delete one", labels, "Delete account"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Archive it", labels, "Delete"));
+        Assert.Equal("Send", ChatModel.ButtonPlan("Please, send this message", labels, "Send").Text);
+        Assert.Equal("Sent", ChatModel.ButtonPlan("Check yesterday's mail", labels, "Sent").Text);
+        Assert.Equal("Delete all…", ChatModel.ButtonPlan("Delete all drafts", labels, "Delete all…").Text);
+    }
+
     [Fact]
     public void OnlyExactUnambiguousActionsCanSkipPlanning()
     {

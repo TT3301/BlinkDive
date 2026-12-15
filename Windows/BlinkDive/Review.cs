@@ -20,7 +20,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         var labels = await window.ObserveAsync(command, token);
         if (command.Kind == Operation.Task)
         {
-            var local = LocalPlan(command.Text, labels);
+            var local = LocalPlan(command.Text, labels, model is ChatModel { SingleButton: true });
             if (local != null) return new(local, window, First(local, labels), null);
             if (model == null) throw new InvalidOperationException("Connect a model to plan this task.");
             // Only actionable names go to the model. Never include pixels or edit values.
@@ -40,7 +40,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     private static bool Actionable(Target target) =>
         target.Role is "Button" or "Hyperlink" or "TabItem" or "CheckBox" or "RadioButton" or "MenuItem" or "SplitButton";
 
-    internal static Command? LocalPlan(string goal, List<Target> labels)
+    internal static Command? LocalPlan(string goal, List<Target> labels, bool singleButton = false)
     {
         Command direct;
         try { direct = Command.Parse(goal); }
@@ -49,7 +49,19 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             // A free-form Task need not conform to the direct command grammar.
             return null;
         }
-        if (direct.Kind != Operation.Click || direct.Steps != null) return null;
+        if (direct.Steps != null) return null;
+        if (direct.Kind == Operation.Click && ExactPlan(direct, labels) is { } exact) return exact;
+        var intent = TaskIntent.Parse(goal);
+        if (intent == null) return null;
+        if (intent.Resolve(labels) is { } target)
+            return Command.Sequence([target.Name], null) with { LocalGoal = goal };
+        // A workflow can reveal a hidden destination. A one-button plan would have to guess.
+        if (singleButton) throw new InvalidOperationException("No matching button. Try the visible label.");
+        return null;
+    }
+
+    private static Command? ExactPlan(Command direct, List<Target> labels)
+    {
         var phrase = Target.Key(direct.Text);
         var target = Target.Resolve(direct.Text, labels);
         if (target == null && phrase.EndsWith(" BUTTON", StringComparison.Ordinal))
@@ -74,6 +86,8 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         var match = Target.Resolve(command.Text, labels, command.Kind == Operation.Find,
             command.Steps != null || command.Kind == Operation.Follow)
             ?? throw new InvalidOperationException("No match. Try the full visible label.");
+        if (command.LocalGoal != null && LocalPlan(command.LocalGoal, labels)?.Text != match.Name)
+            throw new InvalidOperationException("Target changed. Preview again.");
         if (command.Steps != null)
         {
             foreach (string later in command.Steps.Skip(1).Append(command.Evidence).OfType<string>())
