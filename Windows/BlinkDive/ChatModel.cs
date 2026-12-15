@@ -52,15 +52,27 @@ internal sealed class ChatModel : ModelClient
             throw new InvalidOperationException("No matching button. Try the visible label.");
         // A small model can choose Send for an unrelated request, even with NONE available.
         var action = Target.ActionKey(name);
-        if (Regex.IsMatch(action, @"^(?:SEND|DELETE)\b"))
-        {
-            var request = Regex.Replace(Target.ActionKey(goal), @"^PLEASE[, ]+", "");
-            bool matches = request == action || request.StartsWith(action + " ", StringComparison.Ordinal);
-            bool missingAll = action is "SEND" or "DELETE" && Regex.IsMatch(request, @"^(?:SEND|DELETE) ALL\b");
-            if (!matches || missingAll)
-                throw new InvalidOperationException("Check the action. Specify the exact button label.");
-        }
+        if (Regex.IsMatch(action, @"^(?:SEND|DELETE)\b") && !MatchesAction(goal, labels, name, action))
+            throw new InvalidOperationException("Check the action. Specify the exact button label.");
         return Command.Sequence([name], null);
+    }
+
+    private static bool MatchesAction(string goal, string[] labels, string name, string action)
+    {
+        var literal = Regex.Replace(goal.Trim(), @"^please[,\s]+", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        // An ellipsis can distinguish a dialog from an immediate action.
+        if (literal.Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
+        var request = Target.ActionKey(literal);
+        bool Matches(string key) => request == key || request.StartsWith(key + " ", StringComparison.Ordinal);
+        if (!Matches(action)) return false;
+        if (action is "SEND" or "DELETE" && Regex.IsMatch(request, @"^(?:SEND|DELETE) ALL\b")) return false;
+        foreach (var label in labels)
+        {
+            if (label == name) continue;
+            var other = Target.ActionKey(label);
+            if (other.Length >= action.Length && Matches(other)) return false;
+        }
+        return true;
     }
 
     protected override async Task<ModelReply> SendAsync(string system, string prompt, CancellationToken token)

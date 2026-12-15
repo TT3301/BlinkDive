@@ -105,6 +105,18 @@ public class ModelTests
     }
 
     [Fact]
+    public void ModelCannotSubstituteASimilarlyNamedAction()
+    {
+        string[] labels = ["Delete all…", "Delete all", "Delete", "Delete account"];
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Please delete all…", labels, "Delete all"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Delete all", labels, "Delete all…"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Delete account", labels, "Delete"));
+        Assert.Throws<InvalidOperationException>(() => ChatModel.ButtonPlan("Delete all drafts", labels, "Delete all"));
+        Assert.Equal("Delete all…", ChatModel.ButtonPlan("Please delete all…", labels, "Delete all…").Text);
+        Assert.Equal("Delete all", ChatModel.ButtonPlan("Delete all", labels, "Delete all").Text);
+    }
+
+    [Fact]
     public void OnlyExactUnambiguousActionsCanSkipPlanning()
     {
         var button = new Target("Settings", new Rect(0, 0, 50, 20), "Button");
