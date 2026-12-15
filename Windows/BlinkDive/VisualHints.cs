@@ -106,8 +106,13 @@ internal sealed class VisualHints(Vision.Frame frame)
         int left = (int)(start - frame.Bounds.X) + 2;
         int right = (int)(end - frame.Bounds.X) - 2;
         int y = (int)(caption.Center.Y - frame.Bounds.Y);
+        // A softened edge can distribute its contrast across several pixels.
         for (int x = left + 1; x < right; x++)
-            if (Math.Abs(Light(x, y) - Light(x - 1, y)) >= 32) return false;
+        {
+            int light = Light(x, y);
+            for (int previous = Math.Max(left, x - 4); previous < x; previous++)
+                if (Math.Abs(light - Light(previous, y)) >= 32) return false;
+        }
         return true;
     }
 

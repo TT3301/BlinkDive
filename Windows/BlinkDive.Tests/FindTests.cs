@@ -121,6 +121,9 @@ public class FindTests
         var caption = new Target("Show ruler", new Rect(-210, 42, 75, 16), "OCR");
         var hint = FindHint.Parse("Show ruler checkbox")!;
         Assert.Single(VisualHints.Locate(frame, [caption], hint, default));
+        Paint(frame, 74, 0, 3, frame.Height, 56);
+        Paint(frame, 75, 0, 1, frame.Height, 76);
+        Assert.Empty(VisualHints.Locate(frame, [caption], hint, default));
         Paint(frame, 75, 0, 1, frame.Height, 160);
         Assert.Empty(VisualHints.Locate(frame, [caption], hint, default));
     }
