@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://github.com/byte271/BlinkDive/releases/tag/v0.4.2"><strong>Download&nbsp;for&nbsp;Mac</strong></a> &ensp;
   <a href="Windows/README.md">Windows&nbsp;preview</a> &ensp;
+  <a href="iOS/README.md">iPhone&nbsp;beta</a> &ensp;
   <a href="#build-from-source">Build</a> &thinsp;
   <a href="#commands">Commands</a> &thinsp;
   <a href="docs/benchmarks/">Benchmarks</a> &thinsp;
@@ -35,7 +36,7 @@
 
 **BlinkDive** runs in the macOS menu bar or the Windows system tray. It reads the front window and recognizes missing labels on device. Direct commands work offline. Connect a model for planning, questions and spoken replies.
 
-The [iPhone app](iOS/README.md) works on its own with voice, Maps, Shortcuts and a built-in browser. You can also pair it with a Windows PC.
+The [iPhone beta](iOS/README.md) works on its own with voice, Maps, Shortcuts and a built-in browser. You can also pair it with a Windows PC.
 
 On Windows 10 (2004+) and Windows 11 x64, the [Windows preview](Windows/README.md) uses your local Codex CLI login for optional model features. It also accepts questions and desktop requests from a paired iPhone. The instructions below cover macOS 14 and later.
 

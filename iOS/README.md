@@ -1,4 +1,4 @@
-# BlinkDive for iPhone
+# BlinkDive for iPhone (Beta)
 
 Open **BlinkDive.xcodeproj** in Xcode 26 or newer, select **BlinkDiveiOS** and run on an iPhone or simulator with iOS 17 or later. For a physical device, select your signing team for the app and widget. This folder includes the Swift package, assets and widget.
 
