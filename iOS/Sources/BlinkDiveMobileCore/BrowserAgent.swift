@@ -397,7 +397,10 @@ public enum BrowserAgentPlanner {
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         // Extract first balanced JSON object if surrounded by explanatory prose.
-        if !text.hasPrefix("{"), let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}") {
+        if !text.hasPrefix("{"),
+           let start = text.firstIndex(of: "{"),
+           let end = text.lastIndex(of: "}"),
+           start <= end {
             text = String(text[start...end])
         }
         return text

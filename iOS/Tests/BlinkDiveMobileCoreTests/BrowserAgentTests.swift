@@ -103,5 +103,10 @@ final class BrowserAgentTests: XCTestCase {
         XCTAssertThrowsError(try BrowserAgentPlanner.parseAndValidate(rawResponse: unknownEl, elements: sampleElements)) { error in
             XCTAssertEqual(error as? BrowserPlanError, .unknownElement("e99"))
         }
+
+        // Reversed braces must not crash stripCodeFences; should throw invalidJSON.
+        XCTAssertThrowsError(try BrowserAgentPlanner.parseAndValidate(rawResponse: "oops } then {", elements: sampleElements)) { error in
+            XCTAssertEqual(error as? BrowserPlanError, .invalidJSON)
+        }
     }
 }
