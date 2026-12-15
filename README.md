@@ -10,24 +10,31 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/byte271/BlinkDive/releases/tag/v0.4.2"><strong>Download</strong></a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="#commands">Commands</a> ·
   <a href="docs/Models.md">Models</a>
 </p>
 
-![BlinkDive selects Settings and Dark, then verifies the result.](docs/media/preview.gif)
+[![BlinkDive tracking a blue square in the macOS reaction test](docs/media/preview.png)](https://cdn.jsdelivr.net/gh/byte271/BlinkDive@c68d9b89d705/docs/media/BlueSquare.mp4)
+
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/byte271/BlinkDive@c68d9b89d705/docs/media/BlueSquare.mp4"><strong>Watch recording</strong></a> ·
+  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlueSquare.mp4">MP4</a> ·
+  <a href="#blue-square-demo">Try it</a>
+</p>
 
 **BlinkDive** is a native menu bar app for macOS 14 and later. It reads the front window through Accessibility and recognizes missing labels on device. Direct commands work offline. Connect a model for planning, questions and spoken replies.
 
-## Try it in one window
+## Get started
 
-[Build and open BlinkDive](#build-from-source) on your Mac.
+Download the [Apple silicon preview](https://github.com/byte271/BlinkDive/releases/tag/v0.4.2), unzip it and move BlinkDive to Applications. This preview is ad hoc signed and has no Apple notarization. If macOS blocks it, [build locally](#build-from-source).
 
 1. Launch BlinkDive and bring a window with a **Settings** button to the front. The [Appearance example](Benchmarks/Appearance.html) works in a browser after you download the source.
 2. Choose **Show BlinkDive** from the bird icon in the menu bar. Type `Find Settings` and press <kbd>Return</kbd>. A ring marks the match for five seconds.
 3. Try `Click Settings`. Review the highlighted button and press **Confirm**, or edit the command to change the target.
 
-When prompted, open **System Settings → Privacy & Security**. Accessibility lets BlinkDive inspect and operate controls. Screen Recording lets it recognize text in the target window. Reopen the app if macOS asks.
+When prompted, open **System Settings → Privacy & Security**. Accessibility lets BlinkDive inspect and operate controls. Screen Recording lets it recognize text and track the blue square in the target window. Reopen the app if macOS asks.
 
 | Shortcut | Action |
 | --- | --- |
@@ -35,6 +42,20 @@ When prompted, open **System Settings → Privacy & Security**. Accessibility le
 | <kbd>⌘</kbd> <kbd>D</kbd> | Start dictation |
 | <kbd>⌘</kbd> <kbd>Return</kbd> | Confirm a preview |
 | <kbd>Esc</kbd> | Stop |
+
+## Blue square demo
+
+From your local copy of the repository, open the [reaction test](Benchmarks/Reaction.html) in visual mode.
+
+```sh
+open "file://$PWD/Benchmarks/Reaction.html#visual"
+```
+
+Keep the grid visible. Choose **Show BlinkDive** from the menu bar and type the command from the recording.
+
+> Follow blue square for 20 seconds
+
+Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. Each click moves the square. BlinkDive finds its new position and clicks again. Select **Stop** or press <kbd>Esc</kbd> to end tracking early.
 
 ## Commands
 
@@ -53,7 +74,7 @@ Use the full visible label for text recognized only by OCR, such as `Click Expor
 
 ### Run a sequence
 
-Open or reload the [Appearance example](Benchmarks/Appearance.html) in a browser and enter the command from the demo.
+Open or reload the [Appearance example](Benchmarks/Appearance.html) in a browser and enter this command.
 
 > Click Settings then click Dark then verify Dark mode enabled
 
@@ -77,7 +98,7 @@ Say `Stop` during dictation. Press <kbd>Esc</kbd> or use **Stop** afterward. Cho
 <details>
 <summary><strong>Tracking moving targets</strong></summary>
 
-Follow runs for 1–60 seconds after confirmation. Named controls use Accessibility. Try `Follow blue square for 10 seconds` in the [visual example](Benchmarks/Reaction.html) with `#visual` appended to the local URL. Visual tracking supports a single solid blue, red or green square.
+Follow runs for 1–60 seconds after confirmation. Named controls use Accessibility. Visual tracking supports a single solid blue, red or green square.
 
 The compact bar shows the click count. Use the pencil to stop and edit, the microphone to start dictation or <kbd>Esc</kbd> to stop.
 
