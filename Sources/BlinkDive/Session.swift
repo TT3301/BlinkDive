@@ -36,6 +36,7 @@ final class Session: ObservableObject {
     private var previousExchange: Planner.Exchange?
     private var voiceCommand = false
     private var finalSpeech = false
+    private var awaitingFinal: Task<Void, Never>?
 
     private let speech = Dictation()
     private var turn = SpeechTurn()
@@ -151,6 +152,8 @@ final class Session: ObservableObject {
     }
 
     private func finishVoice() {
+        awaitingFinal?.cancel()
+        awaitingFinal = nil
         voiceTicket = nil
         voiceWork?.cancel()
         voiceWork = nil
@@ -270,6 +273,10 @@ final class Session: ObservableObject {
 
     private func receiveSpeech(_ words: String, final: Bool) {
         // Only a synchronous submission from the final callback may run hands-free.
+        if final {
+            awaitingFinal?.cancel()
+            awaitingFinal = nil
+        }
         finalSpeech = final
         defer { finalSpeech = false }
         let received = Timings()
@@ -369,6 +376,20 @@ final class Session: ObservableObject {
             if listening { finishVoice() }
             return
         }
+        let preferences = AppPreferencesStore()
+        if let ticket = voiceTicket, !finalSpeech, !preferences.confirmBeforeRunning {
+            guard awaitingFinal == nil else { return }
+            guard !text.isEmpty else { stop(); return }
+            silence?.cancel()
+            status = "Finishing dictation…"
+            speech.finishAudio()
+            awaitingFinal = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled, let self, self.voiceTicket == ticket else { return }
+                self.stop("No final transcript. Try again.")
+            }
+            return
+        }
         let intent = Intent.parse(text)
         let previous = target
         let prepared = spokenClick
@@ -376,7 +397,7 @@ final class Session: ObservableObject {
         let correction = editedPreview
         let previewStart = review
         let fromMicrophone = listening
-        let runDirectly = AppPreferencesStore().canRunDirectly(intent, complete: !listening || finalSpeech)
+        let complete = !listening || finalSpeech
         stop()
         guard intent != .stop, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if case .ask(let question, let followUp) = intent {
@@ -402,10 +423,12 @@ final class Session: ObservableObject {
             // scratch and resolves the original goal before sending a click.
             if let prepared, previous == window {
                 stage(.click(prepared.label), in: window, ticket: control.ticket,
-                      localGoal: prepared.goal, runDirectly: runDirectly, previewStart: previewStart)
+                      localGoal: prepared.goal,
+                      runDirectly: preferences.canRunDirectly(intent, complete: complete, resolvedLocally: true),
+                      previewStart: previewStart)
                 return
             }
-            observe(intent, in: window, runDirectly: runDirectly)
+            observe(intent, in: window, complete: complete)
         } catch { stop(error.localizedDescription) }
     }
 
@@ -429,7 +452,7 @@ final class Session: ObservableObject {
         }
     }
 
-    private func observe(_ intent: Intent, in window: DiveCore.Window, runDirectly: Bool) {
+    private func observe(_ intent: Intent, in window: DiveCore.Window, complete: Bool) {
         let submitted = Timings()
         let ticket = control.ticket
         busy = true
@@ -509,8 +532,10 @@ final class Session: ObservableObject {
                 }
                 try Task.checkCancellation()
                 guard try Desktop.current() == window else { stop("Window changed."); return }
+                let runDirectly = AppPreferencesStore().canRunDirectly(
+                    intent, complete: complete, resolvedLocally: !usedModel)
                 stage(action, in: window, ticket: ticket, localGoal: localGoal, modelGoal: modelGoal,
-                      runDirectly: runDirectly && !usedModel)
+                      runDirectly: runDirectly)
                 submitted.record("preview")
             } catch {
                 if control.ticket == ticket {

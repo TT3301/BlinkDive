@@ -83,10 +83,10 @@ public struct AppPreferencesStore {
         nonmutating set { defaults.set(!newValue, forKey: Self.runDirectCommandsKey) }
     }
 
-    public func canRunDirectly(_ intent: Intent, complete: Bool) -> Bool {
-        guard complete, !confirmBeforeRunning else { return false }
+    public func canRunDirectly(_ intent: Intent, complete: Bool, resolvedLocally: Bool) -> Bool {
+        guard complete, resolvedLocally, !confirmBeforeRunning else { return false }
         switch intent {
-        case .click, .type, .scrollDown, .scrollUp, .follow, .sequence: return true
+        case .point, .click, .type, .scrollDown, .scrollUp, .follow, .sequence: return true
         default: return false
         }
     }

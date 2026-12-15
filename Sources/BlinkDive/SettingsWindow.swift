@@ -215,7 +215,7 @@ private struct SettingsView: View {
                     .textFieldStyle(.roundedBorder)
 
                 SecureField(
-                    requiresKey ? "Re-enter API key to apply changes" : "API Key (optional)",
+                    requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional)",
                     text: $apiKey
                 )
                 .textFieldStyle(.roundedBorder)
@@ -268,27 +268,26 @@ private struct SettingsView: View {
     private func applyModelSettings() {
         let name = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-        if defaults.bool(forKey: "PlannerRequiresKey"),
-           address == ModelSettings.savedEndpoint(defaults),
-           apiKey.isEmpty {
-            feedbackIsError = true
-            feedbackMessage = "Re-enter your API key to apply changes."
-            return
-        }
+        let reuseKey = requiresKey && apiKey.isEmpty && address == ModelSettings.savedEndpoint(defaults)
         do {
-            let planner = try Planner(
-                model: name,
-                api: selectedAPI,
-                endpoint: address,
-                apiKey: apiKey,
-                onTiming: Timings.network
-            )
+            let planner: Planner
+            if reuseKey {
+                guard let current = session.planner, current.api == selectedAPI else {
+                    feedbackIsError = true
+                    feedbackMessage = "Re-enter your API key to apply changes."
+                    return
+                }
+                planner = try current.updatingModel(name, api: selectedAPI, endpoint: address, onTiming: Timings.network)
+            } else {
+                planner = try Planner(model: name, api: selectedAPI, endpoint: address,
+                                      apiKey: apiKey, onTiming: Timings.network)
+            }
             defaults.set(name, forKey: "PlannerModel")
             defaults.set(selectedAPI.rawValue, forKey: "PlannerAPI")
             defaults.set(address, forKey: "PlannerEndpoint")
-            defaults.set(!apiKey.isEmpty, forKey: "PlannerRequiresKey")
+            requiresKey = reuseKey || !apiKey.isEmpty
+            defaults.set(requiresKey, forKey: "PlannerRequiresKey")
             defaults.set(planUnmatched, forKey: "PlanUnmatchedRequests")
-            requiresKey = !apiKey.isEmpty
             apiKey = ""
             session.planner = planner
             session.stop("Ready to use \(name).")

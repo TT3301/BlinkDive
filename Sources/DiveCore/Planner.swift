@@ -36,6 +36,13 @@ public struct Planner: Sendable {
         port = UInt16(url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80))
     }
 
+    /// Reuse the active connection only for edits to the model at the same endpoint.
+    public func updatingModel(_ name: String, api: ModelAPI, endpoint: String,
+                              onTiming: (@Sendable (NetworkTiming) -> Void)? = nil) throws -> Planner {
+        guard api == self.api, endpoint == self.endpoint else { throw WorkflowError.endpoint }
+        return try Planner(model: name, api: api, endpoint: endpoint, apiKey: apiKey, onTiming: onTiming)
+    }
+
     /// Only durations and connection state leave the URLSession delegate.
     public struct NetworkTiming: Sendable {
         public let reused: Bool

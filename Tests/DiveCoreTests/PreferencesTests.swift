@@ -39,15 +39,27 @@ final class PreferencesTests: XCTestCase {
         let defaults = makeIsolatedDefaults()
         let store = AppPreferencesStore(defaults: defaults)
         let click = Intent.click("Settings")
-        XCTAssertFalse(store.canRunDirectly(click, complete: true))
+        XCTAssertFalse(store.canRunDirectly(click, complete: true, resolvedLocally: true))
         store.confirmBeforeRunning = false
         let reloaded = AppPreferencesStore(defaults: defaults)
-        XCTAssertTrue(reloaded.canRunDirectly(click, complete: true))
-        XCTAssertFalse(reloaded.canRunDirectly(click, complete: false))
-        XCTAssertFalse(reloaded.canRunDirectly(.task("Enable dark mode"), complete: true))
-        XCTAssertFalse(reloaded.canRunDirectly(.point("Settings"), complete: true))
+        XCTAssertTrue(reloaded.canRunDirectly(click, complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(click, complete: false, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.task("Enable dark mode"), complete: true, resolvedLocally: true))
+        let focus = Intent.parse("Focus the search field")
+        XCTAssertTrue(reloaded.canRunDirectly(focus, complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(focus, complete: true, resolvedLocally: false))
+        XCTAssertFalse(reloaded.canRunDirectly(click, complete: true, resolvedLocally: false))
         reloaded.confirmBeforeRunning = true
-        XCTAssertFalse(store.canRunDirectly(click, complete: true))
+        XCTAssertFalse(store.canRunDirectly(click, complete: true, resolvedLocally: true))
+    }
+
+    func testModelEditIsBoundToCurrentConnection() throws {
+        let endpoint = "https://example.com/v1/chat/completions"
+        let current = try Planner(model: "first", api: .chat, endpoint: endpoint)
+        let edited = try current.updatingModel("second", api: .chat, endpoint: endpoint)
+        XCTAssertEqual(edited.model, "second")
+        XCTAssertThrowsError(try edited.updatingModel("third", api: .chat, endpoint: endpoint + "/other"))
+        XCTAssertThrowsError(try edited.updatingModel("", api: .chat, endpoint: endpoint))
     }
 
     func testInvalidStoredValuesFallBackSafely() {
