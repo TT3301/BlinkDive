@@ -47,7 +47,7 @@ internal static class Vision
     internal static async Task<List<Target>> ReadAsync(Frame frame, Command command, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var hint = command.Kind == Operation.Find ? FindHint.Parse(command.Text) : null;
+        var hint = FindHint.For(command);
         var labels = await RecognizeAsync(frame, token);
         if (hint == null || labels.Any(t => Target.Key(t.Name) == Target.Key(command.Text))) return labels;
 
@@ -62,7 +62,7 @@ internal static class Vision
         if (hint.Shape != null)
         {
             var boxes = VisualHints.Locate(frame, labels, hint, token).ToList();
-            foreach (var box in boxes) labels.Add(new Target(command.Text, box, "Visual"));
+            foreach (var box in boxes) labels.Add(new Target(hint.Label, box, "Visual"));
         }
         return labels;
     }

@@ -7,6 +7,9 @@ internal enum Glyph { Stop, Sliders, CheckBox }
 // Descriptions used only for highlighting. OCR cannot establish a control's role for a click.
 internal sealed record FindHint(string Label, string Role, Glyph? Shape = null)
 {
+    public static FindHint? For(Command command) =>
+        command.Kind == Operation.Find ? Parse(Target.SplitPosition(command.Text).Name) : null;
+
     public static FindHint? Parse(string query)
     {
         var key = Target.Key(query);
@@ -29,6 +32,7 @@ internal sealed record FindHint(string Label, string Role, Glyph? Shape = null)
 
     public bool Accepts(Target target)
     {
+        if (target.Role == "Visual") return Shape != null && Target.Key(target.Name) == Label;
         if (target.Role != "OCR")
             return (target.Role == Role || (Role == "Button" && target.Role == "SplitButton")) &&
                 (Shape == null || Target.Key(target.Name) == Label);

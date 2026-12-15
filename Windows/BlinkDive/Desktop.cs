@@ -52,11 +52,11 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
 
     internal static void AddWords(Command command, List<Target> controls, IEnumerable<Target> words)
     {
-        var hint = command.Kind == Operation.Find ? FindHint.Parse(command.Text) : null;
+        var hint = FindHint.For(command);
         foreach (var word in words)
         {
             // A row or static caption cannot satisfy a role-specific Find.
-            var blockers = hint != null && (word.Role == "Visual" || hint.Accepts(word))
+            var blockers = hint?.Accepts(word) == true
                 ? controls.Where(t => t.Role is not ("Text" or "ListItem" or "TreeItem"))
                 : controls;
             if (!blockers.Any(t => t.Box.Contains(word.Center) ||

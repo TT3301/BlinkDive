@@ -6,7 +6,7 @@ namespace BlinkDive.Tests;
 public class FindTests
 {
     [Theory]
-    [InlineData("Stop icon", "Stop icon", "Visual", "ListItem")]
+    [InlineData("Stop icon", "STOP", "Visual", "ListItem")]
     [InlineData("Downloads tab", "Downloads", "OCR", "Text")]
     public void DescribedFindKeepsHintsInsideRowsAndStaticText(string query, string name, string role, string container)
     {
@@ -113,6 +113,25 @@ public class FindTests
         Paint(frame, 30, 30, 16, 16, 230);
         Assert.Equal(new Rect(-270, 42, 16, 16), Assert.Single(VisualHints.Locate(frame, [], hint, default)));
         Assert.Throws<OperationCanceledException>(() => VisualHints.Locate(frame, [], hint, new(true)).ToList());
+    }
+
+    [Fact]
+    public async Task PositionSelectsBetweenDetectedIcons()
+    {
+        var frame = Image();
+        var left = Command.Parse("Find stop icon on the left");
+        var right = Command.Parse("Find stop icon at the right");
+        Paint(frame, 15, 15, 46, 46, 60);
+        Paint(frame, 30, 30, 16, 16, 230);
+        var one = await Vision.ReadAsync(frame, left, default);
+        Assert.Throws<InvalidOperationException>(() => Review.First(left, one));
+        Paint(frame, 155, 15, 46, 46, 60);
+        Paint(frame, 170, 30, 16, 16, 230);
+        var both = await Vision.ReadAsync(frame, left, default);
+        Assert.Equal(new Rect(-270, 42, 16, 16), Review.First(left, both).Box);
+        Assert.Equal(new Rect(-130, 42, 16, 16), Review.First(right, both).Box);
+        Assert.Throws<InvalidOperationException>(() => Review.First(Command.Parse("Find stop icon"), both));
+        Assert.Throws<InvalidOperationException>(() => Review.First(Command.Parse("Click Stop"), both));
     }
 
     [Fact]

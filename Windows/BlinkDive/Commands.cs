@@ -120,6 +120,14 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
         Id == other.Id && Math.Abs(Box.Left - other.Box.Left) <= 3 && Math.Abs(Box.Top - other.Box.Top) <= 3 &&
         Math.Abs(Box.Right - other.Box.Right) <= 3 && Math.Abs(Box.Bottom - other.Box.Bottom) <= 3;
 
+    internal static (string Name, string? Side) SplitPosition(string query)
+    {
+        var position = Regex.Match(query, @"^(.+) (?:on the |at the )(left|right|top|bottom)$", RegexOptions.IgnoreCase);
+        return position.Success
+            ? (position.Groups[1].Value, position.Groups[2].Value.ToLowerInvariant())
+            : (query, null);
+    }
+
     public static Target? Resolve(string query, IReadOnlyList<Target> labels, bool find = false, bool literal = true)
     {
         var choices = find ? labels.AsEnumerable() : labels.Where(t => t.Role != "Visual");
@@ -134,12 +142,7 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
                 name = toggle.Groups[2].Value;
                 choices = choices.Where(t => t.Role == "CheckBox");
             }
-            var position = Regex.Match(name, @"^(.+) (?:on the |at the )(left|right|top|bottom)$", RegexOptions.IgnoreCase);
-            if (position.Success)
-            {
-                side = position.Groups[2].Value.ToLowerInvariant();
-                name = position.Groups[1].Value;
-            }
+            (name, side) = SplitPosition(name);
             if (find && FindHint.Parse(name) is { } hint)
             {
                 name = hint.Label;
