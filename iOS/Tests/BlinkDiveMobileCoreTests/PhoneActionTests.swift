@@ -12,6 +12,8 @@ final class PhoneActionTests: XCTestCase {
     }
 
     func testShortcutNameIsOneParameter() throws {
+        XCTAssertEqual(PhoneAction("Run shortcut Home!"), .shortcut("Home!"))
+        XCTAssertEqual(PhoneAction("Run shortcut Home.", spoken: true), .shortcut("Home"))
         let action = PhoneAction("Run shortcut C++ & tea?#")
         let url = try XCTUnwrap(action?.url)
         XCTAssertEqual(url.scheme, "shortcuts")

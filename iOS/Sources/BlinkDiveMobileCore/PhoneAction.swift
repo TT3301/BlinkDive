@@ -6,9 +6,10 @@ public enum PhoneAction: Equatable, Sendable {
     case search(String)
     case shortcut(String)
 
-    public init?(_ request: String) {
-        let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".。!?！？"))
+    public init?(_ request: String, spoken: Bool = false) {
+        let input = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isShortcut = input.lowercased().hasPrefix("run shortcut ") || input.hasPrefix("运行快捷指令")
+        let text = isShortcut && !spoken ? input : input.trimmingCharacters(in: CharacterSet(charactersIn: ".。!?！？"))
         let lower = text.lowercased()
         func argument(after prefix: String, before suffix: String = "") -> String? {
             guard lower.hasPrefix(prefix), lower.hasSuffix(suffix) else { return nil }

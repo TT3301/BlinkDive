@@ -342,7 +342,7 @@ final class AppState: ObservableObject {
                 inFlightTask = nil
                 partialAnswer = ""
             case .submitPrompt(let text, let previous, let generation):
-                phoneAction = PhoneAction(text)
+                phoneAction = PhoneAction(text, spoken: voiceEngine.isVoiceTurn)
                 if phoneAction != nil {
                     voiceEngine.awaitLocalReview()
                     continue
