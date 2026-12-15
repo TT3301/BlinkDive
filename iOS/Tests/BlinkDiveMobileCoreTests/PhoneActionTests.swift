@@ -36,6 +36,9 @@ final class PhoneActionTests: XCTestCase {
         for question in ["When should I actually stop?", "What do I mean by stop?", "Do I actually need a ticket?"] {
             XCTAssertEqual(request.receive(question), .command(question))
         }
+        XCTAssertEqual(request.receive("Search for when should I actually stop?"),
+                       .command("Search for when should I actually stop?"))
+        XCTAssertEqual(request.receive("Search for tea actually search for coffee"), .command("search for coffee"))
         XCTAssertEqual(request.receive("Find tea in Maps actually"), .waiting)
         XCTAssertEqual(request.receive("Find tea in Maps"), .waiting)
         XCTAssertEqual(request.receive("Find tea in Maps actually stop"), .stop)

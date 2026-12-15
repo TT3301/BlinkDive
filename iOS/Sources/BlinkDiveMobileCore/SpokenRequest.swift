@@ -30,15 +30,16 @@ public struct SpokenRequest {
         let marker = #"(?i)(?:[,，]\s*|\s+)(?:actually|i mean)\b[,\s…]*"#
         if let range = text.range(of: marker, options: .regularExpression) {
             let prior = text[..<range.lowerBound].trimmingCharacters(in: trim)
-            // Without punctuation, require a complete command with a clear end.
-            // “When should I actually stop?” is still a question.
+            let correction = String(text[range.upperBound...])
+            // Without a pause, only split at a clear command boundary. A search
+            // can itself contain a question such as “when should I actually stop?”.
             if ![",", "，"].contains(text[range.lowerBound]) {
-                guard prior.lowercased().hasSuffix(" in maps"), case .maps = PhoneAction(prior) else {
-                    return .command(text)
+                guard let original = PhoneAction(prior, spoken: true) else { return .command(text) }
+                if PhoneAction(correction, spoken: true) == nil {
+                    guard case .maps = original else { return .command(text) }
                 }
             }
             withdrawn.insert(prior.lowercased())
-            let correction = String(text[range.upperBound...])
             guard !correction.trimmingCharacters(in: trim).isEmpty else { return .waiting }
             return receive(correction)
         }
