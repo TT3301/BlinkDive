@@ -410,8 +410,8 @@ final class Session: ObservableObject {
                         return
                     }
                     try Task.checkCancellation()
-                    guard let window, previewAvailable, !busy, !turn.asking, !live.held, !tracking else {
-                        try await Task.sleep(for: .milliseconds(140))
+                    guard let window, !useGemini, previewAvailable, !busy, !turn.asking, !live.held, !tracking else {
+                        try await Task.sleep(for: .milliseconds(useGemini ? 300 : 140))
                         continue
                     }
                     let labels = try? await Desktop.labels(in: window, recognition: recognition, mode: .fast) { accessible in
@@ -1071,6 +1071,7 @@ final class Session: ObservableObject {
             geminiToolVoiceTiming = nil
         }
         completeGeminiTools(status: "cancelled", detail: "Superseded by a newer desktop tool call.")
+        target = (try? Desktop.current(streamBadge: streamBadge)) ?? target
         pendingGeminiTools[id] = name
         geminiToolTiming = Timings()
         geminiToolPreviewRecorded = false
