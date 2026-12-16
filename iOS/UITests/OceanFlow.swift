@@ -4,6 +4,34 @@ import BlinkDiveMobileCore
 
 /// Fresh Simulator only. Audio is replaced by test utterances and completion callbacks.
 final class OceanFlow: XCTestCase {
+    // Run the same production Runner in a separate session. The simulator is
+    // the only test owner here, so there is no app microphone or pairing file.
+    private func session(for route: LiveNavigation) throws -> (DeviceTicket, Task<DeviceReceipt, Error>) {
+        let listener = try DeviceListener(interrupted: { false })
+        let worker = Task.detached {
+            try listener.receive(plan: route.plan, owner: "com.byte271.blinkdive.ios", live: route) { _ in }
+        }
+        return (listener.ticket, worker)
+    }
+
+    @MainActor
+    func testLaunchSettingsFromHomeAndSpotlight() async throws {
+        continueAfterFailure = false
+        for phrase in ["在桌面找设置", "下拉搜索设置"] {
+            let route = try XCTUnwrap(LiveNavigation.parse(phrase))
+            XCTAssertNotEqual(route.launch, .direct)
+            let (ticket, worker) = try session(for: route)
+            try PhoneRunner.perform(ticket)
+            let receipt = try await worker.value
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "Launch-" + route.launch.rawValue
+            shot.lifetime = .keepAlways
+            add(shot)
+            XCTAssertTrue(receipt.verifies(route.plan), receipt.fault ?? "Unverified Settings page")
+            XCTAssertEqual(XCUIApplication(bundleIdentifier: "com.apple.Preferences").state, .runningForeground)
+        }
+    }
+
     @MainActor
     func testIntroAndReviewedPhoneTask() throws {
         continueAfterFailure = false
@@ -122,7 +150,16 @@ final class OceanFlow: XCTestCase {
         var turns = [LiveNavigation.Destination]()
         try PhoneRunner.perform(live, completed: { destination in
             turns.append(destination)
-            if destination == .general { capture("Live-general") }
+            if destination == .general {
+                capture("Live-general")
+                // Touch the bird in the compact Island on the CI iPhone Pro.
+                // Dismiss the system presentation by tapping the empty area
+                // below the General header, without activating a row.
+                settings.coordinate(withNormalizedOffset: CGVector(dx: 0.318, dy: 0.037))
+                    .press(forDuration: 1.1)
+                capture("Live-island")
+                settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.424)).tap()
+            }
         })
         XCTAssertEqual(turns, [.settings, .general, .about, .serial])
         XCTAssertEqual(settings.state, .runningForeground, "Live stole focus from Settings")
