@@ -73,6 +73,12 @@ final class OceanLiveTests: XCTestCase {
         XCTAssertEqual(log, ["initialize", "notifications/initialized", "do", "finish", "DELETE"])
     }
 
+    func testReturnMustBeConfirmedByThePeer() {
+        XCTAssertFalse(PhoneSession.returnedToBlinkDive("finish: Settings, where the task began, is in front"))
+        XCTAssertFalse(PhoneSession.returnedToBlinkDive("finish: BlinkDive, where the task began, could not be brought back"))
+        XCTAssertTrue(PhoneSession.returnedToBlinkDive("finish: BlinkDive, where the task began, is in front"))
+    }
+
     func testMissingEvidenceOnlyReadsAgain() async throws {
         let wire = Fixture(mode: .late)
         let result = try await PhoneSession(transport: wire).run(PhonePlan.local("Check iOS version"))
@@ -139,10 +145,36 @@ private actor Fixture: PhoneTransport {
             var text = "app: Settings   read: now\n"
             if mode != .partial { text += "did: path: 3 steps in 0.2 s, end check passed\n" }
             if mode != .late || name == "look" { text += " 2 StaticText \"iOS Version = 27.3\" [1,2,30,44]" }
+            if name == "finish" { text = "finish: back in BlinkDive Beta, where the task began" }
             result = ["content":[["type":"text","text":text]], "isError":false]
         }
         let id = mode == .wrongID ? 901 : object["id"] as! Int
         let data = try JSONSerialization.data(withJSONObject: ["jsonrpc":"2.0","id":id,"result":result])
         return PhonePacket(session: "test", body: data)
+    }
+}
+
+extension OceanLiveTests {
+    func testExactBrowserTapWithRenderedOutcome() throws {
+        let target = WebElement(id: "e1", tag: "button", role: "button", label: "展开")
+        let plan = try XCTUnwrap(BrowserAgentPlanner.localTap(for: "点击展开，验证详细说明。", elements: [target]))
+        XCTAssertEqual(plan.expectedText, "详细说明")
+        XCTAssertEqual(plan.steps, [.tap(elementID: "e1", label: "展开", snapshot: .init(element: target))])
+        XCTAssertFalse(plan.requiresExtraApproval)
+        XCTAssertNil(try BrowserAgentPlanner.localTap(for: "Summarize this", elements: [target]))
+        XCTAssertThrowsError(try BrowserAgentPlanner.localTap(for: "点击展开，验证", elements: [target]))
+        XCTAssertThrowsError(try BrowserAgentPlanner.localTap(for: "点击展开，验证文字", elements: []))
+        XCTAssertThrowsError(try BrowserAgentPlanner.localTap(for: "点击展开", elements: [target, target]))
+    }
+
+    func testLocalBrowserTapRetainsPrivacyAndReview() throws {
+        let pin = WebElement(id: "e1", tag: "input", role: "textbox", label: "验证码", inputType: "text")
+        XCTAssertThrowsError(try BrowserAgentPlanner.localTap(for: "点击验证码", elements: [pin]))
+        for (text, command) in [("Delete", "Tap delete then verify Removed"), ("删除", "点击删除，验证成功")] {
+            let item = WebElement(id: "e2", tag: "button", role: "button", label: text)
+            let plan = try XCTUnwrap(BrowserAgentPlanner.localTap(for: command, elements: [item]))
+            XCTAssertTrue(plan.requiresExtraApproval)
+            XCTAssertNotNil(plan.expectedText)
+        }
     }
 }

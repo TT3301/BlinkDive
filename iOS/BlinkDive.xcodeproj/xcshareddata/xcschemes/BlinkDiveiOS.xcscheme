@@ -24,15 +24,15 @@
          </BuildActionEntry>
          <BuildActionEntry
             buildForTesting = "YES"
-            buildForRunning = "YES"
-            buildForProfiling = "YES"
-            buildForArchiving = "YES"
-            buildForAnalyzing = "YES">
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "07299025F3B61788957FD744"
-               BuildableName = "BlinkDive.app"
-               BlueprintName = "BlinkDiveiOS"
+               BlueprintIdentifier = "A072EA9BDFE14FBC513A45DE"
+               BuildableName = "BlinkDiveUITests.xctest"
+               BlueprintName = "BlinkDiveUITests"
                ReferencedContainer = "container:BlinkDive.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -54,6 +54,15 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "A072EA9BDFE14FBC513A45DE"
+               BuildableName = "BlinkDiveUITests.xctest"
+               BlueprintName = "BlinkDiveUITests"
+               ReferencedContainer = "container:BlinkDive.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

@@ -39,6 +39,7 @@ struct TideDock: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(info.0)
+                .accessibilityIdentifier("dock." + String(describing: item))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

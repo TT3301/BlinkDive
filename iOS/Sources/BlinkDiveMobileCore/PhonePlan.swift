@@ -224,6 +224,16 @@ public actor PhoneSession {
         return nil
     }
 
+    // A successful RPC can also report that the phone stayed in another app.
+    static func returnedToBlinkDive(_ response: String) -> Bool {
+        response.components(separatedBy: .newlines).contains { line in
+            let text = line.lowercased()
+            guard text.hasPrefix("finish: "), text.contains("blinkdive") else { return false }
+            return (text.hasPrefix("finish: back in ") && text.hasSuffix(", where the task began")) ||
+                text.hasSuffix(", where the task began, is in front")
+        }
+    }
+
     private func end() async {
         if let session, !Task.isCancelled {
             _ = try? await transport.exchange(PhonePacket(method: "DELETE", session: session, body: Data()))
@@ -250,7 +260,7 @@ public actor PhoneSession {
                 // Only a complete path may be verified. Stopping part way can still produce a screen.
                 let marker = "path: \(plan.steps.count) steps"
                 let completed = result.components(separatedBy: .newlines).contains {
-                    $0.hasPrefix("did:") && $0.contains(marker) && $0.contains("end check passed")
+                    $0.hasPrefix("did: " + marker + " in ") && $0.contains(", end check passed")
                 }
                 if completed {
                     proof = Self.evidence(result, expected: plan.expected)
@@ -262,7 +272,9 @@ public actor PhoneSession {
                 }
                 if proof != nil {
                     await progress(.returning)
-                    returned = (try? await tool("do", ["actions": [], "finish": true, "picture": false])) != nil
+                    if let result = try? await tool("do", ["actions": [], "finish": true, "picture": false]) {
+                        returned = Self.returnedToBlinkDive(result)
+                    }
                 }
             } else {
                 _ = try await tool("status", [:])

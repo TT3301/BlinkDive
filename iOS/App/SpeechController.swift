@@ -273,7 +273,8 @@ final class SpeechController: NSObject, ObservableObject {
         receiver.withLockUnchecked { receiver in
             receiver = { [weak self] buffer in
                 let level = Self.computeLevel(buffer: buffer)
-                guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
+                guard !buffer.format.isInterleaved, buffer.frameLength > 0,
+                      let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
                       let from = buffer.floatChannelData, let to = copy.floatChannelData else { return }
                 copy.frameLength = buffer.frameLength
                 for channel in 0..<Int(buffer.format.channelCount) {

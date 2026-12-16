@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		025073C3AD4FDB03960D405D /* OceanFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A17EE12AF46BF41B8D1831 /* OceanFlow.swift */; };
 		04839A7A103990EA9EEAB132 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2FB73F230FC48585E02AC42 /* QRScannerView.swift */; };
 		0675BE8F0D75E493AF9686E1 /* BlinkDiveMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 712ADE3447AF50F5EA3D9B22 /* BlinkDiveMobileCore */; };
 		0BC606A0130CF6E199258DCC /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59CA57EBE743EACE4AD70FE6 /* SettingsView.swift */; };
@@ -41,6 +42,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		29A6A5174613012623970FDD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1D0C4DB064FBDDFCE8AC563B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 07299025F3B61788957FD744;
+			remoteInfo = BlinkDiveiOS;
+		};
 		D0D48AF3462D0BE294546F33 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 1D0C4DB064FBDDFCE8AC563B /* Project object */;
@@ -65,6 +73,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		B0A17EE12AF46BF41B8D1831 /* OceanFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/OceanFlow.swift; sourceTree = "<group>"; };
+		05FCA54F8CFB54DEE70CAF4B /* BlinkDiveUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BlinkDiveUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0D153F1033653D461F01C26B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		178EA88DBCFB40E212F65369 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		2B359F79A6FB37CA6725BB44 /* DesktopRemoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopRemoteView.swift; sourceTree = "<group>"; };
@@ -99,6 +109,12 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		191D7A371F5257EEA9219273 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		88C76F5EB7915585AF8A1E6E /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -130,6 +146,7 @@
 		5711BA611CF60E3887780667 = {
 			isa = PBXGroup;
 			children = (
+				B0A17EE12AF46BF41B8D1831 /* OceanFlow.swift */,
 				BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */,
 				BBBBBBBBBBBBBBBBBBBBB020 /* TaskSetup.swift */,
 				BBBBBBBBBBBBBBBBBBBBB030 /* Renewal.swift */,
@@ -177,6 +194,7 @@
 		B820267824A1D3D661830D7D /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				05FCA54F8CFB54DEE70CAF4B /* BlinkDiveUITests.xctest */,
 				79A3C9486D9174300414F04D /* BlinkDive.app */,
 				38977F5F16AF3E69F3AF2774 /* BlinkDiveWidgets.appex */,
 			);
@@ -206,6 +224,20 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		A072EA9BDFE14FBC513A45DE /* BlinkDiveUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B3F223D12591B848C23704DC;
+			buildPhases = (
+				169E96C0B4B7B769E679A88C /* Sources */,
+				191D7A371F5257EEA9219273 /* Frameworks */,
+			);
+			buildRules = ();
+			dependencies = (2B533436481B15A09D63D7F5,);
+			name = BlinkDiveUITests;
+			productName = BlinkDiveUITests;
+			productReference = 05FCA54F8CFB54DEE70CAF4B /* BlinkDiveUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		07299025F3B61788957FD744 /* BlinkDiveiOS */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A1054717C3B2A8A7CCB60505 /* Build configuration list for PBXNativeTarget "BlinkDiveiOS" */;
@@ -256,6 +288,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					A072EA9BDFE14FBC513A45DE = {
+						TestTargetID = 07299025F3B61788957FD744;
+					};
 					07299025F3B61788957FD744 = {
 						ProvisioningStyle = Automatic;
 					};
@@ -284,6 +319,7 @@
 			projectRoot = "";
 			targets = (
 				07299025F3B61788957FD744 /* BlinkDiveiOS */,
+				A072EA9BDFE14FBC513A45DE /* BlinkDiveUITests */,
 				A8AAD2F371154E158BB49363 /* BlinkDiveWidgets */,
 			);
 		};
@@ -322,6 +358,12 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		169E96C0B4B7B769E679A88C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (025073C3AD4FDB03960D405D /* OceanFlow.swift in Sources */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DF4E5DB47F9E5E28B4AF203A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -364,6 +406,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		2B533436481B15A09D63D7F5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 07299025F3B61788957FD744 /* BlinkDiveiOS */;
+			targetProxy = 29A6A5174613012623970FDD /* PBXContainerItemProxy */;
+		};
 		FBDE1D40BA0AB11C4EB63E08 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = A8AAD2F371154E158BB49363 /* BlinkDiveWidgets */;
@@ -372,6 +419,34 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		4C6D9B78576045EEF09C6001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = BlinkDiveiOS;
+			};
+			name = Release;
+		};
+		C73B7D8EFB4BFB620CCDAD21 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = BlinkDiveiOS;
+			};
+			name = Debug;
+		};
 		7C15DD6623110872C85C6022 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -590,6 +665,12 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		B3F223D12591B848C23704DC /* Build configuration list for BlinkDiveUITests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (C73B7D8EFB4BFB620CCDAD21 /* Debug */, 4C6D9B78576045EEF09C6001 /* Release */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		59B1DF08CD9389A0C1D40777 /* Build configuration list for PBXProject "BlinkDive" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

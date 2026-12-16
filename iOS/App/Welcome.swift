@@ -37,6 +37,7 @@ struct Welcome: View {
                             .overlay(Capsule().strokeBorder(.white.opacity(0.35)))
                             .frame(minHeight: 44)
                     }
+                    .accessibilityIdentifier("intro.skip")
                     .disabled(last).accessibilityHidden(last).opacity(last ? 0 : 1)
                 }
                 ScrollView {
@@ -83,6 +84,7 @@ struct Welcome: View {
                             .background(.white.opacity(0.84), in: Capsule())
                             .overlay(Capsule().strokeBorder(.white.opacity(0.52)))
                     }
+                    .accessibilityIdentifier("intro.next.\(page)")
                 }
             }
             .foregroundStyle(ink).buttonStyle(.plain)

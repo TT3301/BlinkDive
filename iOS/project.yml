@@ -58,10 +58,26 @@ targets:
     dependencies:
       - package: BlinkDiveMobileCore
 
+  BlinkDiveUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.byte271.blinkdive.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: BlinkDiveiOS
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+    dependencies:
+      - target: BlinkDiveiOS
+
 schemes:
   BlinkDiveiOS:
     build:
       targets:
         BlinkDiveiOS: all
+    test:
+      targets: [BlinkDiveUITests]
     run:
       config: Debug

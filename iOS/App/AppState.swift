@@ -729,6 +729,9 @@ final class AppState: ObservableObject {
                 let plan: BrowserActionPlan
                 if let local {
                     plan = local
+                } else if clarification == nil,
+                          let tap = try BrowserAgentPlanner.localTap(for: goal, elements: snapshot.elements) {
+                    plan = tap
                 } else {
                     let prompt = try BrowserAgentPlanner.buildPlanningPrompt(
                         goal: goal,
@@ -820,7 +823,8 @@ final class AppState: ObservableObject {
                         expectedDocToken: expectedDocToken,
                         expectedPageURL: expectedPageURL,
                         isFirst: index == 0,
-                        isLast: index == plan.steps.count - 1
+                        isLast: index == plan.steps.count - 1,
+                        expectedText: plan.expectedText
                     )
                     outcomes.append(result)
                 } catch {

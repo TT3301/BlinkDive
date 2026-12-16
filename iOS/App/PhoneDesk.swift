@@ -248,13 +248,16 @@ struct PhoneDesk: View {
                             Text("These steps go to Poki on this iPhone. Keep its approvals on.").font(.footnote)
                         }
                         Button("Run approved steps") { tasks.confirm() }.disabled(tasks.busy)
+                            .accessibilityIdentifier("phone.run")
                         Button("Cancel", role: .cancel) { tasks.reset() }
+                            .accessibilityIdentifier("phone.cancel")
                     }
                 }
                 if !tasks.busy && tasks.review == nil {
                     Section("Try a task") {
                         ForEach(["Add reminder Buy milk", "Check iOS version", "Open Settings, tap General, tap About, verify Model Name"], id: \.self) { name in
                             Button(app.localized(name)) { tasks.prepare(app.localized(name)) }
+                                .accessibilityIdentifier("example." + name)
                         }
                     }
                 }
