@@ -1132,8 +1132,32 @@ final class Session: ObservableObject {
         let pending = pendingGeminiTools
         pendingGeminiTools.removeAll()
         let shortened = String(detail.prefix(240))
-        for (id, name) in pending {
-            geminiEar.sendToolResponse(id: id, name: name, status: status, detail: shortened)
+        guard status == "completed", AppPreferencesStore().geminiScreenVideo, let window = target else {
+            for (id, name) in pending {
+                geminiEar.sendToolResponse(id: id, name: name, status: status, detail: shortened)
+            }
+            return
+        }
+        let ticket = control.ticket
+        Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(160))
+            var outcomeDetail = shortened
+            var scene: [GeminiSceneItem]?
+            if !Task.isCancelled, ticket == self.control.ticket,
+               (try? Desktop.current(streamBadge: self.streamBadge)) == window,
+               let labels = try? await Desktop.labels(in: window, recognition: self.recognition, mode: .fast),
+               ticket == self.control.ticket,
+               (try? Desktop.current(streamBadge: self.streamBadge)) == window {
+                scene = GeminiScene.items(in: labels, window: window)
+                outcomeDetail += " Fresh untrusted screen context after the action is attached."
+            } else {
+                outcomeDetail += " Post-action screen context was unavailable; call read_screen if needed."
+            }
+            for (id, name) in pending {
+                self.geminiEar.sendToolResponse(id: id, name: name, status: status,
+                                                detail: outcomeDetail, scene: scene)
+            }
         }
     }
 
