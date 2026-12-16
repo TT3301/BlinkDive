@@ -786,6 +786,7 @@ final class Session: ObservableObject {
                 case .scrollDown: action = .scroll(up: false)
                 case .scrollUp: action = .scroll(up: true)
                 case .key(let key): action = .key(key)
+                case .shortcut(let shortcut): action = .shortcut(shortcut)
                 case .clickPoint(let x, let y, let target, let kind):
                     action = .clickPoint(x: x, y: y, target: target, kind: kind)
                 case .drag(let fromX, let fromY, let toX, let toY, let target):
@@ -1099,6 +1100,13 @@ final class Session: ObservableObject {
             if let raw = (object["key"] as? String)?.lowercased(),
                let key = KeyboardKey(rawValue: raw) {
                 command = "Press \(key.rawValue)"
+            } else {
+                command = nil
+            }
+        case "press_shortcut":
+            if let value = object["shortcut"] as? String,
+               let shortcut = KeyboardShortcut(rawValue: value) {
+                command = "Press \(shortcut.title)"
             } else {
                 command = nil
             }

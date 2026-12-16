@@ -47,6 +47,38 @@ public enum KeyboardKey: String, Equatable, Sendable {
     }
 }
 
+public enum KeyboardShortcut: String, Equatable, Sendable {
+    case commandSpace = "command_space"
+    case commandA = "command_a"
+    case commandC = "command_c"
+    case commandV = "command_v"
+    case commandX = "command_x"
+    case commandZ = "command_z"
+    case commandShiftZ = "command_shift_z"
+    case commandF = "command_f"
+    case commandS = "command_s"
+    case commandN = "command_n"
+    case commandO = "command_o"
+
+    public var title: String {
+        switch self {
+        case .commandSpace: return "Command Space"
+        case .commandA: return "Command A"
+        case .commandC: return "Command C"
+        case .commandV: return "Command V"
+        case .commandX: return "Command X"
+        case .commandZ: return "Command Z"
+        case .commandShiftZ: return "Command Shift Z"
+        case .commandF: return "Command F"
+        case .commandS: return "Command S"
+        case .commandN: return "Command N"
+        case .commandO: return "Command O"
+        }
+    }
+
+    public var usesShift: Bool { self == .commandShiftZ }
+}
+
 public enum PointClickKind: String, Equatable, Sendable {
     case single
     case double
@@ -66,6 +98,7 @@ public enum Action: Equatable, Sendable {
     case scroll(up: Bool)
     case type(String)
     case key(KeyboardKey)
+    case shortcut(KeyboardShortcut)
     case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
     case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: String?)
 
@@ -75,6 +108,7 @@ public enum Action: Equatable, Sendable {
         case .scroll(let up): return up ? "Scroll up" : "Scroll down"
         case .type(let value): return "Type “\(value)”"
         case .key(let key): return "Press \(key.title)"
+        case .shortcut(let shortcut): return "Press \(shortcut.title)"
         case .clickPoint(_, _, let target, let kind):
             if let target { return "\(kind.verb) visual target “\(target)”" }
             return "\(kind.verb) the highlighted point"

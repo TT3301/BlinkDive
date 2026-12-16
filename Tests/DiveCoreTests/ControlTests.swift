@@ -90,6 +90,8 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(Intent.parse("Press Return"), .key(.return))
         XCTAssertEqual(Intent.parse("Press escape"), .key(.escape))
         XCTAssertEqual(Intent.parse("Press right arrow"), .key(.right))
+        XCTAssertEqual(Intent.parse("Press command space"), .shortcut(.commandSpace))
+        XCTAssertEqual(Intent.parse("Press command shift z"), .shortcut(.commandShiftZ))
         XCTAssertEqual(Intent.parse("Click point 500 250 for blue square"),
                        .clickPoint(x: 500, y: 250, target: "blue square", kind: .single))
         XCTAssertEqual(Intent.parse("Double click point 500 250 for file icon"),

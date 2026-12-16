@@ -7,6 +7,7 @@ public enum Intent: Equatable {
     case stop, scrollDown, scrollUp
     case point(String), click(String), type(String), task(String), sequence(String)
     case key(KeyboardKey)
+    case shortcut(KeyboardShortcut)
     case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
     case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: String?)
     case pressInOrder(String)
@@ -27,6 +28,7 @@ public enum Intent: Equatable {
         if key == "scrolldown" { return .scrollDown }
         if key == "scrollup" { return .scrollUp }
         if let keyboardKey = Self.keyboardKeys[key] { return .key(keyboardKey) }
+        if let shortcut = Self.keyboardShortcuts[key] { return .shortcut(shortcut) }
 
         if let point = parseClickPoint(text) { return point }
         if let drag = parseDragPoint(text) { return drag }
@@ -124,6 +126,31 @@ public enum Intent: Equatable {
         }
         return .drag(fromX: from.0, fromY: from.1, toX: to.0, toY: to.1, target: target)
     }
+
+    private static let keyboardShortcuts: [String: KeyboardShortcut] = [
+        "presscommandspace": .commandSpace,
+        "presscmdspace": .commandSpace,
+        "presscommanda": .commandA,
+        "presscmda": .commandA,
+        "presscommandc": .commandC,
+        "presscmdc": .commandC,
+        "presscommandv": .commandV,
+        "presscmdv": .commandV,
+        "presscommandx": .commandX,
+        "presscmdx": .commandX,
+        "presscommandz": .commandZ,
+        "presscmdz": .commandZ,
+        "presscommandshiftz": .commandShiftZ,
+        "presscmdshiftz": .commandShiftZ,
+        "presscommandf": .commandF,
+        "presscmdf": .commandF,
+        "presscommands": .commandS,
+        "presscmds": .commandS,
+        "presscommandn": .commandN,
+        "presscmdn": .commandN,
+        "presscommando": .commandO,
+        "presscmdo": .commandO
+    ]
 
     private static let keyboardKeys: [String: KeyboardKey] = [
         "pressreturn": .return,

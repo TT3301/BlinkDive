@@ -167,7 +167,7 @@ public enum GeminiLive {
     Never claim a tool action is complete before its tool response.
     If the target is ambiguous or missing, ask one short question instead of guessing.
     Never type passwords, authentication codes or other secrets with a tool.
-    Never use press_key to submit purchases, delete data, authenticate or send messages.
+    Never use press_key or press_shortcut to submit purchases, delete data, authenticate or send messages.
     For ordinary conversation, answer naturally and do not call a desktop tool.
     Keep spoken responses brief.
     """
@@ -279,6 +279,20 @@ public enum GeminiLive {
                                     ]
                                 ],
                                 "required": ["key"]
+                            ]
+                        ],
+                        [
+                            "name": "press_shortcut",
+                            "description": "Press one whitelisted Command-key shortcut after local validation. Useful for Spotlight, clipboard editing, find, save, new and open actions.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "shortcut": [
+                                        "type": "STRING",
+                                        "enum": ["command_space", "command_a", "command_c", "command_v", "command_x", "command_z", "command_shift_z", "command_f", "command_s", "command_n", "command_o"]
+                                    ]
+                                ],
+                                "required": ["shortcut"]
                             ]
                         ],
                         [

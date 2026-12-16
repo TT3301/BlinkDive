@@ -143,6 +143,8 @@ enum Desktop {
             try await type(text, in: window, editor: editor)
         case .key(let key):
             try await press(key, in: window)
+        case .shortcut(let shortcut):
+            try await press(shortcut, in: window)
         case .clickPoint(let x, let y, _, let kind):
             try await clickPoint(x: x, y: y, kind: kind, in: window, streamBadge: streamBadge)
         case .drag(let fromX, let fromY, let toX, let toY, _):
@@ -615,6 +617,37 @@ enum Desktop {
         down.post(tap: .cghidEventTap)
         await pause(5)
         up.post(tap: .cghidEventTap)
+    }
+
+    private static func press(_ shortcut: KeyboardShortcut, in window: DiveCore.Window) async throws {
+        try validate(window)
+        guard !secureInputFocused(in: window.pid) else { throw Failure.secureInputFocused }
+        let source = CGEventSource(stateID: .combinedSessionState)
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: shortcutKeyCode(shortcut), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: shortcutKeyCode(shortcut), keyDown: false)
+        else { throw Failure.invalidText }
+        var flags: CGEventFlags = .maskCommand
+        if shortcut.usesShift { flags.insert(.maskShift) }
+        down.flags = flags
+        up.flags = flags
+        down.post(tap: .cghidEventTap)
+        await pause(8)
+        up.post(tap: .cghidEventTap)
+    }
+
+    private static func shortcutKeyCode(_ shortcut: KeyboardShortcut) -> CGKeyCode {
+        switch shortcut {
+        case .commandA: return 0
+        case .commandS: return 1
+        case .commandF: return 3
+        case .commandZ, .commandShiftZ: return 6
+        case .commandX: return 7
+        case .commandC: return 8
+        case .commandV: return 9
+        case .commandO: return 31
+        case .commandN: return 45
+        case .commandSpace: return 49
+        }
     }
 
     private static func keyCode(_ key: KeyboardKey) -> CGKeyCode {
