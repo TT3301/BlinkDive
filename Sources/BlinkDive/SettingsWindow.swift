@@ -242,10 +242,10 @@ private struct SettingsView: View {
                 if preferences.liveVoice == .gemini {
                     SecureField("Gemini API key", text: $session.geminiKey)
                         .textFieldStyle(.roundedBorder)
-                    Toggle("Share screen video with Gemini", isOn: $preferences.geminiScreenVideo)
+                    Toggle("Share screen context with Gemini", isOn: $preferences.geminiScreenVideo)
                     Text(preferences.geminiScreenVideo
-                         ? "While listening, one compressed window frame per second is sent to Google. Turn this off to keep all screen content on this Mac."
-                         : "The key stays in memory until you quit. Gemini Live sends microphone audio to Google while it is listening. Screen video stays off unless enabled.")
+                         ? "While listening, compressed window frames and concise visible text/control metadata can be sent to Google. Turn this off to keep screen content on this Mac."
+                         : "The key stays in memory until you quit. Gemini Live sends microphone audio to Google while it is listening. Screen context stays off unless enabled.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {

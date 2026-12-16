@@ -80,9 +80,11 @@ final class GeminiEar {
         videoQueue.push(GeminiLive.videoFrame(jpeg))
     }
 
-    func sendToolResponse(id: String, name: String, status: String, detail: String) {
+    func sendToolResponse(id: String, name: String, status: String, detail: String,
+                          scene: [GeminiSceneItem]? = nil) {
         guard socket != nil else { return }
-        controlQueue.push(GeminiLive.toolResponse(id: id, name: name, status: status, detail: detail))
+        controlQueue.push(GeminiLive.toolResponse(id: id, name: name, status: status,
+                                                  detail: detail, scene: scene))
     }
 
     func sendContext(_ text: String) {

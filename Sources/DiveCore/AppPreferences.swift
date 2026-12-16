@@ -138,8 +138,8 @@ public struct AppPreferencesStore {
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.liveVoiceKey) }
     }
 
-    /// Off by default. When enabled, compressed window frames leave this Mac
-    /// only while a Gemini Live microphone session is open.
+    /// Off by default. When enabled, compressed window frames and concise
+    /// visible screen metadata may leave this Mac during Gemini Live sessions.
     public var geminiScreenVideo: Bool {
         get { defaults.bool(forKey: Self.geminiScreenVideoKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.geminiScreenVideoKey) }

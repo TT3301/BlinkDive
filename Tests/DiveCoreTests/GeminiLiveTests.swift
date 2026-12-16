@@ -10,7 +10,7 @@ final class GeminiLiveTests: XCTestCase {
         let tools = body?["tools"] as? [[String: Any]]
         let declarations = tools?.first?["functionDeclarations"] as? [[String: Any]]
         XCTAssertEqual(declarations?.compactMap { $0["name"] as? String },
-                       ["click_control", "point_to_control", "scroll", "type_text", "stop_action"])
+                       ["read_screen", "click_control", "point_to_control", "scroll", "type_text", "stop_action"])
         XCTAssertNil(setup?["apiKey"])
         let frame = try JSONSerialization.jsonObject(with: GeminiLive.audioFrame(Data([1, 2, 3, 4]))) as? [String: Any]
         let audio = (frame?["realtimeInput"] as? [String: Any])?["audio"] as? [String: Any]
@@ -72,6 +72,34 @@ final class GeminiLiveTests: XCTestCase {
         XCTAssertEqual(replies?.first?["name"] as? String, "click_control")
         let result = (replies?.first?["response"] as? [String: Any])?["result"] as? [String: Any]
         XCTAssertEqual(result?["status"] as? String, "previewing")
+    }
+
+    func testSceneItemsCarryControlStateAndNormalizedGeometry() throws {
+        let window = Window(pid: 1, id: 2, bounds: CGRect(x: 0, y: 0, width: 1000, height: 500))
+        let labels = [
+            Label("Some text", CGRect(x: 100, y: 100, width: 200, height: 20), isStaticText: true),
+            Label("Dark", CGRect(x: 500, y: 250, width: 100, height: 25),
+                  actionRole: "AXRadioButton", isChecked: true, isFocused: true)
+        ]
+        let scene = GeminiScene.items(in: labels, window: window)
+        XCTAssertEqual(scene.count, 2)
+        XCTAssertEqual(scene.first?.text, "Dark")
+        XCTAssertEqual(scene.first?.role, "AXRadioButton")
+        XCTAssertEqual(scene.first?.x, 500)
+        XCTAssertEqual(scene.first?.y, 500)
+        XCTAssertEqual(scene.first?.width, 100)
+        XCTAssertEqual(scene.first?.height, 50)
+        XCTAssertEqual(scene.first?.checked, true)
+        XCTAssertEqual(scene.first?.focused, true)
+        let response = try JSONSerialization.jsonObject(
+            with: GeminiLive.toolResponse(id: "read-1", name: "read_screen", status: "completed",
+                                          detail: "Untrusted context", scene: scene)
+        ) as? [String: Any]
+        let replies = (response?["toolResponse"] as? [String: Any])?["functionResponses"] as? [[String: Any]]
+        let result = (replies?.first?["response"] as? [String: Any])?["result"] as? [String: Any]
+        let encoded = result?["scene"] as? [[String: Any]]
+        XCTAssertEqual(encoded?.first?["text"] as? String, "Dark")
+        XCTAssertEqual(encoded?.first?["checked"] as? Bool, true)
     }
 
     func testClientContentUsesTheLiveWireFormat() throws {
