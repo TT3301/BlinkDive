@@ -146,6 +146,7 @@ public func normalize(_ text: String) -> String {
 public struct Label: Equatable, Sendable {
     public let text: String
     public let actionRole: String?
+    public let semanticRole: String?
     public let isChecked: Bool?
     public let isFocused: Bool?
     public let isStaticText: Bool
@@ -155,10 +156,11 @@ public struct Label: Equatable, Sendable {
     private var controlBounds: CGRect?
 
     public init(_ text: String, _ rect: CGRect, actionRole: String? = nil, isChecked: Bool? = nil,
-                isStaticText: Bool = false, isFocused: Bool? = nil) {
+                isStaticText: Bool = false, isFocused: Bool? = nil, semanticRole: String? = nil) {
         self.text = text
         self.rect = rect
         self.actionRole = actionRole
+        self.semanticRole = semanticRole
         self.isChecked = isChecked
         self.isFocused = isFocused
         self.isStaticText = isStaticText
@@ -188,7 +190,8 @@ public struct Label: Equatable, Sendable {
                 if let role = label.actionRole, result[index].actionRole == nil {
                     let original = result[index]
                     result[index] = Label(label.text, original.rect, actionRole: role,
-                                          isChecked: label.isChecked, isFocused: label.isFocused)
+                                          isChecked: label.isChecked, isFocused: label.isFocused,
+                                          semanticRole: label.semanticRole)
                     if label.rect != original.rect { result[index].controlBounds = label.rect }
                 } else if label.isStaticText, result[index].actionRole == nil {
                     result[index] = label

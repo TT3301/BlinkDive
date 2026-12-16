@@ -104,7 +104,7 @@ public enum GeminiScene {
         guard !text.isEmpty else { return nil }
         return GeminiSceneItem(
             text: text,
-            role: label.actionRole ?? (label.isStaticText ? "text" : "label"),
+            role: label.semanticRole ?? label.actionRole ?? (label.isStaticText ? "text" : "label"),
             x: unit(label.rect.minX, of: window.bounds.width),
             y: unit(label.rect.minY, of: window.bounds.height),
             width: unit(label.rect.width, of: window.bounds.width),

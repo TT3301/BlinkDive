@@ -366,12 +366,13 @@ enum Desktop {
                     if let text = search ? "Search" : labelText(element) {
                         let enabled = boolAttribute(element, kAXEnabledAttribute) == true
                         let actionRole = (actionRoles.contains(role) || search) && enabled ? role : nil
-                        let focused = search ? boolAttribute(element, kAXFocusedAttribute) : nil
+                        let focused = boolAttribute(element, kAXFocusedAttribute)
                         let local = visible.offsetBy(dx: -window.bounds.minX, dy: -window.bounds.minY)
                         let supportsCheck = actionRole == "AXCheckBox" || actionRole == "AXRadioButton"
                         let checked = supportsCheck && !controlsOnly ? checkState(element) : nil
                         labels.append(DiveCore.Label(text, local, actionRole: actionRole, isChecked: checked,
-                                                     isStaticText: role == "AXStaticText", isFocused: focused))
+                                                     isStaticText: role == "AXStaticText", isFocused: focused,
+                                                     semanticRole: role))
                     }
                 }
             }

@@ -109,10 +109,12 @@ final class GeminiLiveTests: XCTestCase {
         let labels = [
             Label("Some text", CGRect(x: 100, y: 100, width: 200, height: 20), isStaticText: true),
             Label("Dark", CGRect(x: 500, y: 250, width: 100, height: 25),
-                  actionRole: "AXRadioButton", isChecked: true, isFocused: true)
+                  actionRole: "AXRadioButton", isChecked: true, isFocused: true),
+            Label("Username", CGRect(x: 50, y: 300, width: 200, height: 24),
+                  isFocused: true, semanticRole: "AXTextField")
         ]
         let scene = GeminiScene.items(in: labels, window: window)
-        XCTAssertEqual(scene.count, 2)
+        XCTAssertEqual(scene.count, 3)
         XCTAssertEqual(scene.first?.text, "Dark")
         XCTAssertEqual(scene.first?.role, "AXRadioButton")
         XCTAssertEqual(scene.first?.x, 500)
@@ -121,6 +123,8 @@ final class GeminiLiveTests: XCTestCase {
         XCTAssertEqual(scene.first?.height, 50)
         XCTAssertEqual(scene.first?.checked, true)
         XCTAssertEqual(scene.first?.focused, true)
+        XCTAssertEqual(scene.last?.role, "AXTextField")
+        XCTAssertEqual(scene.last?.focused, true)
         let response = try JSONSerialization.jsonObject(
             with: GeminiLive.toolResponse(id: "read-1", name: "read_screen", status: "completed",
                                           detail: "Untrusted context", scene: scene)
