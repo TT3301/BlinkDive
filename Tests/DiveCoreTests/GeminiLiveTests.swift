@@ -73,4 +73,17 @@ final class GeminiLiveTests: XCTestCase {
         let result = (replies?.first?["response"] as? [String: Any])?["result"] as? [String: Any]
         XCTAssertEqual(result?["status"] as? String, "previewing")
     }
+
+    func testClientContentUsesTheLiveWireFormat() throws {
+        let update = try JSONSerialization.jsonObject(
+            with: GeminiLive.clientContent("Execution completed", turnComplete: true)
+        ) as? [String: Any]
+        let content = update?["clientContent"] as? [String: Any]
+        let turns = content?["turns"] as? [[String: Any]]
+        XCTAssertEqual(content?["turnComplete"] as? Bool, true)
+        XCTAssertEqual(turns?.count, 1)
+        XCTAssertEqual(turns?.first?["role"] as? String, "user")
+        let parts = turns?.first?["parts"] as? [[String: Any]]
+        XCTAssertEqual(parts?.first?["text"] as? String, "Execution completed")
+    }
 }

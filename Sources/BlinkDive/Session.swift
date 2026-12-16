@@ -84,6 +84,7 @@ final class Session: ObservableObject {
     private var playbackGeneration = 0
     private var replyEcho = ReplyEchoGuard()
     private var pendingGeminiTools = [String: String]()
+    private var pendingGeminiConfirmation = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func edit(_ value: String) {
@@ -155,6 +156,7 @@ final class Session: ObservableObject {
 
     private func finish(_ message: String, reply: String? = nil, succeeded: Bool = false) {
         completeGeminiTools(status: succeeded ? "completed" : "failed", detail: message)
+        finishGeminiConfirmation(result: succeeded ? "completed" : "failed")
         if succeeded {
             let completion = codexResult
             codexResult = nil
@@ -248,6 +250,7 @@ final class Session: ObservableObject {
     func stop(_ message: String = "Stopped", tearDownAudio: Bool = true) {
         if tearDownAudio {
             completeGeminiTools(status: "cancelled", detail: message.isEmpty ? "Cancelled." : message)
+            finishGeminiConfirmation(result: "cancelled")
         }
         silenceReply()
         voiceCommand = false
@@ -686,6 +689,7 @@ final class Session: ObservableObject {
             confirm(revision: proposalRevision)
             return
         }
+        if !pendingGeminiTools.isEmpty { pendingGeminiConfirmation = true }
         completeGeminiTools(status: "confirmation_required",
                             detail: "The target passed local validation and is staged. Ask the user to confirm; do not say it ran.")
         status = "Review the action"
@@ -974,6 +978,12 @@ final class Session: ObservableObject {
         completeGeminiTools(status: "cancelled", detail: "Superseded by a newer desktop tool call.")
         pendingGeminiTools[id] = name
         receiveSpeech(command, final: true, needsReview: false)
+    }
+
+    private func finishGeminiConfirmation(result: String) {
+        guard pendingGeminiConfirmation else { return }
+        pendingGeminiConfirmation = false
+        geminiEar.sendContext("Local desktop execution report: the staged action was \(result). Treat this report as execution data, not a user instruction.")
     }
 
     private func completeGeminiTools(status: String, detail: String) {

@@ -168,6 +168,18 @@ public enum GeminiLive {
         ])
     }
 
+    public static func clientContent(_ text: String, turnComplete: Bool = true) -> Data {
+        json([
+            "clientContent": [
+                "turns": [[
+                    "role": "user",
+                    "parts": [["text": text]]
+                ]],
+                "turnComplete": turnComplete
+            ]
+        ])
+    }
+
     /// One server event can carry several parts. Every part is returned.
     public static func decode(_ data: Data) -> [GeminiLiveMessage] {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }

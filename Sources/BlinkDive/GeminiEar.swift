@@ -85,6 +85,11 @@ final class GeminiEar {
         controlQueue.push(GeminiLive.toolResponse(id: id, name: name, status: status, detail: detail))
     }
 
+    func sendContext(_ text: String) {
+        guard socket != nil else { return }
+        controlQueue.push(GeminiLive.clientContent(text))
+    }
+
     private func sendLoop(_ task: URLSessionWebSocketTask, id: UUID) async {
         while session == id, !state.isStopped {
             var outbound: Data?
