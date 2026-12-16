@@ -1,7 +1,7 @@
 import Foundation
 
 /// Independent support for a model-selected single control. Never ranks or selects a different one.
-struct TargetEvidence {
+public struct TargetEvidence {
     private let phrase: String
     private let request: Set<String>
 
@@ -10,7 +10,7 @@ struct TargetEvidence {
         request = Self.requiresPrivateInput(goal) ? [] : Self.terms(phrase)
     }
 
-    static func requiresPrivateInput(_ goal: String) -> Bool {
+    public static func requiresPrivateInput(_ goal: String) -> Bool {
         goal.range(of: #"(?i)\b(?:passwords?|passcodes?|passphrases?|one[ -]time codes?|verification codes?)\b"#,
                    options: .regularExpression) != nil
     }

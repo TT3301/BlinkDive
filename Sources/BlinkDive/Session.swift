@@ -956,7 +956,12 @@ final class Session: ObservableObject {
             default: command = nil
             }
         case "type_text":
-            command = cleanToolText(object["text"], limit: 128).map { "Type \($0)" }
+            if let typed = cleanToolText(object["text"], limit: 128),
+               !TargetEvidence.requiresPrivateInput(typed) {
+                command = "Type \(typed)"
+            } else {
+                command = nil
+            }
         default:
             command = nil
         }
