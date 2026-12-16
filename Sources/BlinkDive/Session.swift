@@ -65,6 +65,7 @@ final class Session: ObservableObject {
     private var target: DiveCore.Window?
     private var highlightedRect: CGRect?
     private var playbackGeneration = 0
+    private var replyEcho = ReplyEchoGuard()
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func edit(_ value: String) {
@@ -96,16 +97,23 @@ final class Session: ObservableObject {
         playbackGeneration += 1
         if speaking { stopPlayback() }
         speaking = false
+        live.playback(false)
+        replyEcho.stop()
     }
 
     private func speak(_ message: String) {
-        guard repliesEnabled, !listening, let playReply else { return }
+        guard repliesEnabled, let playReply else { return }
+        guard !listening || liveAudio && speech.usesVoiceProcessing else { return }
         silenceReply()
         let generation = playbackGeneration
         speaking = true
+        live.playback(true)
+        replyEcho.start(message)
         playReply(message) { [weak self] in
             guard let self, self.playbackGeneration == generation else { return }
             self.speaking = false
+            self.live.playback(false)
+            self.replyEcho.stop()
         }
     }
 
@@ -131,7 +139,7 @@ final class Session: ObservableObject {
         let keepEar = liveAudio
         stop(message, tearDownAudio: !keepEar)
         if keepEar { reopenEar() }
-        if spoken, !keepEar { speak(reply ?? message) }
+        if spoken, !keepEar || speech.usesVoiceProcessing { speak(reply ?? message) }
     }
 
     private func ask(_ question: String, followUp: Bool) {
@@ -385,6 +393,11 @@ final class Session: ObservableObject {
     }
 
     private func receiveSpeech(_ words: String, final: Bool, needsReview: Bool) {
+        if replyEcho.isEcho(words) {
+            if final { reopenEar() }
+            return
+        }
+        if speaking, liveAudio { silenceReply() }
         // Only a synchronous submission from the final callback may run hands-free.
         if final {
             awaitingFinal?.cancel()

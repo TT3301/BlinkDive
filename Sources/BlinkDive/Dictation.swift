@@ -18,6 +18,7 @@ final class Dictation {
     private var continuous = false
     private var levelHandler: ((Float, TimeInterval) -> Void)?
     private(set) var pause = SpeechPause()
+    var usesVoiceProcessing: Bool { capture.usesVoiceProcessing }
 
     var onLevel: ((Float, TimeInterval) -> Void)? {
         get { levelHandler }
