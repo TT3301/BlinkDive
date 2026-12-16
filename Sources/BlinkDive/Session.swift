@@ -998,6 +998,10 @@ final class Session: ObservableObject {
             handleGeminiScreenRead(id: id)
             return
         }
+        if name == "wait" {
+            handleGeminiWait(id: id, arguments: arguments)
+            return
+        }
         if name == "stop_action" {
             geminiEar.sendToolResponse(id: id, name: name, status: "completed", detail: "Stopped.")
             stop()
@@ -1071,6 +1075,25 @@ final class Session: ObservableObject {
         geminiToolTiming = Timings()
         geminiToolPreviewRecorded = false
         receiveSpeech(command, final: true, needsReview: false)
+    }
+
+    private func handleGeminiWait(id: String, arguments: String) {
+        let object = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] ?? [:]
+        guard let milliseconds = (object["durationMs"] as? NSNumber)?.intValue,
+              (100...2000).contains(milliseconds) else {
+            geminiEar.sendToolResponse(id: id, name: "wait", status: "rejected",
+                                       detail: "durationMs must be an integer from 100 to 2000.")
+            return
+        }
+        pendingGeminiTools[id] = "wait"
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(milliseconds))
+            guard let self, !Task.isCancelled,
+                  self.pendingGeminiTools[id] == "wait" else { return }
+            self.pendingGeminiTools.removeValue(forKey: id)
+            self.geminiEar.sendToolResponse(id: id, name: "wait", status: "completed",
+                                            detail: "Waited \(milliseconds) ms.")
+        }
     }
 
     private func handleGeminiScreenRead(id: String) {

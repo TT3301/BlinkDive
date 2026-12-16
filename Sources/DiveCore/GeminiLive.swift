@@ -163,6 +163,7 @@ public enum GeminiLive {
     If the user asks you to operate the computer, use at most one desktop action tool after any needed read_screen call.
     Prefer click_control for named controls. Use click_point only when the intended visual target has no reliable control label.
     For multi-step work, call read_screen again after each completed action before choosing the next step.
+    Use wait sparingly when a window clearly needs time to load or animate.
     Never claim a tool action is complete before its tool response.
     If the target is ambiguous or missing, ask one short question instead of guessing.
     Never type passwords, authentication codes or other secrets with a tool.
@@ -274,6 +275,17 @@ public enum GeminiLive {
                                     "text": ["type": "STRING", "description": "Plain text, at most 128 characters"]
                                 ],
                                 "required": ["text"]
+                            ]
+                        ],
+                        [
+                            "name": "wait",
+                            "description": "Wait briefly before the next visual check or desktop action. Use only when the screen clearly needs time to load or animate.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "durationMs": ["type": "INTEGER", "minimum": 100, "maximum": 2000]
+                                ],
+                                "required": ["durationMs"]
                             ]
                         ],
                         [
