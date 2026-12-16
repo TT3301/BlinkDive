@@ -118,6 +118,21 @@ enum PhoneRunner {
         return try settingsPage(target, goal: goal)
     }
 
+    // During a Settings transition XCTest may expose a button with a null
+    // frame. Asking for isHittable then records a failure instead of returning
+    // false. Keep the hit test lazy, even for elements that already exist.
+    static func hitTest(frame: CGRect, _ evaluate: () -> Bool) -> Bool {
+        guard !frame.isInfinite, frame.origin.x.isFinite, frame.origin.y.isFinite,
+              frame.size.width.isFinite, frame.size.height.isFinite,
+              frame.size.width > 0, frame.size.height > 0 else { return false }
+        return evaluate()
+    }
+
+    private static func ready(_ button: XCUIElement) -> Bool {
+        guard button.exists, let snapshot = try? button.snapshot(), snapshot.isEnabled else { return false }
+        return hitTest(frame: snapshot.frame) { button.isHittable }
+    }
+
     /// Reuse a known foreground page, including between separate spoken turns.
     /// Only navigate backwards on a confirmed Settings > General > About path.
     private static func settingsPage(_ target: XCUIApplication, goal: Int) throws -> Int {
@@ -128,24 +143,35 @@ enum PhoneRunner {
             return target.navigationBars.matching(
                 NSPredicate(format: "identifier IN %@ OR label IN %@", aliases, aliases)).firstMatch
         }
-        for _ in 0...2 {
+        let root = target.buttons["com.apple.settings.general"]
+        let about = bar("About"), general = bar("General")
+        var previousDepth = 3
+        var deadline = ProcessInfo.processInfo.systemUptime + 2
+        repeat {
             try requireTarget(target)
-            let root = target.buttons["com.apple.settings.general"]
-            if root.exists && root.isHittable { return 0 }
-            let about = bar("About"), general = bar("General")
+            if ready(root) { return 0 }
             let depth = about.exists ? 2 : (general.exists ? 1 : 0)
-            if depth == 0 { break }
-            if goal >= depth { return depth }
-            let nav = depth == 2 ? about : general
-            let button = nav.buttons.firstMatch
-            let labels = depth == 2 ? PhonePlan.settingsTerms("General") : ["Settings", "设置", "設定"]
-            guard button.exists, button.isHittable, button.isEnabled,
-                  (labels + ["Back", "返回", "上一頁"]).contains(button.label) else { break }
-            try requireTarget(target)
-            button.tap()
-        }
+            // Re-query while the new page settles. Never tap Back twice on
+            // the same page, even if its navigation bar lingers after a tap.
+            if depth > 0, depth < previousDepth {
+                if goal >= depth { return depth }
+                let nav = depth == 2 ? about : general
+                let labels = depth == 2 ? PhonePlan.settingsTerms("General") : ["Settings", "设置", "設定"]
+                let allowed = labels + ["Back", "返回", "上一頁"]
+                let button = nav.buttons.matching(NSPredicate(format: "label IN %@", allowed)).firstMatch
+                if ready(button) {
+                    try requireTarget(target)
+                    button.tap()
+                    previousDepth = depth
+                    deadline = ProcessInfo.processInfo.systemUptime + 2
+                    continue
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.08)
+        } while ProcessInfo.processInfo.systemUptime < deadline
         // A different, unrelated pane must not receive the next approved tap.
         // Launch a clean Settings view and re-check the expected controls.
+        try requireTarget(target)
         target.launch()
         return 0
     }

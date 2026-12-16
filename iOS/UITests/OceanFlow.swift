@@ -4,6 +4,25 @@ import BlinkDiveMobileCore
 
 /// Fresh Simulator only. Audio is replaced by test utterances and completion callbacks.
 final class OceanFlow: XCTestCase {
+    @MainActor
+    func testSettingsSkipsHitTestingDuringLayout() {
+        var calls = 0
+        func check() -> Bool { calls += 1; return true }
+        let invalid: [CGRect] = [
+            .null, .zero, .infinite, CGRect(x: CGFloat.infinity, y: CGFloat.infinity, width: 0, height: 0),
+            CGRect(x: 0, y: 0, width: 44, height: 0),
+            CGRect(x: CGFloat.nan, y: 0, width: 44, height: 44)
+        ]
+        for frame in invalid {
+            XCTAssertFalse(PhoneRunner.hitTest(frame: frame, check))
+        }
+        XCTAssertEqual(calls, 0)
+        let visible = CGRect(x: 8, y: 60, width: 44, height: 44)
+        XCTAssertTrue(PhoneRunner.hitTest(frame: visible, check))
+        XCTAssertEqual(calls, 1)
+        XCTAssertFalse(PhoneRunner.hitTest(frame: visible) { false })
+    }
+
     // Run the same production Runner in a separate session. The simulator is
     // the only test owner here, so there is no app microphone or pairing file.
     private func session(for route: LiveNavigation) throws -> (DeviceTicket, Task<DeviceReceipt, Error>) {
@@ -21,6 +40,12 @@ final class OceanFlow: XCTestCase {
         let general = settings.descendants(matching: .any).matching(
             NSPredicate(format: "label IN %@", ["General", "通用", "一般"])
         ).firstMatch
+        // Exercise both Back transitions even when this test runs alone.
+        let about = LiveNavigation(.about)
+        let (start, setup) = try session(for: about)
+        try PhoneRunner.perform(start)
+        let initial = try await setup.value
+        XCTAssertTrue(initial.verifies(about.plan), initial.fault ?? "Could not open About")
         for phrase in ["在桌面找设置", "下拉搜索设置"] {
             let route = try XCTUnwrap(LiveNavigation.parse(phrase))
             XCTAssertNotEqual(route.launch, .direct)
