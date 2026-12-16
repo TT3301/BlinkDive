@@ -47,12 +47,26 @@ public enum KeyboardKey: String, Equatable, Sendable {
     }
 }
 
+public enum PointClickKind: String, Equatable, Sendable {
+    case single
+    case double
+    case secondary
+
+    public var verb: String {
+        switch self {
+        case .single: return "Click"
+        case .double: return "Double-click"
+        case .secondary: return "Secondary-click"
+        }
+    }
+}
+
 public enum Action: Equatable, Sendable {
     case click(Label)
     case scroll(up: Bool)
     case type(String)
     case key(KeyboardKey)
-    case clickPoint(x: Int, y: Int, target: String?)
+    case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
 
     public var description: String {
         switch self {
@@ -60,9 +74,9 @@ public enum Action: Equatable, Sendable {
         case .scroll(let up): return up ? "Scroll up" : "Scroll down"
         case .type(let value): return "Type “\(value)”"
         case .key(let key): return "Press \(key.title)"
-        case .clickPoint(_, _, let target):
-            if let target { return "Click visual target “\(target)”" }
-            return "Click the highlighted point"
+        case .clickPoint(_, _, let target, let kind):
+            if let target { return "\(kind.verb) visual target “\(target)”" }
+            return "\(kind.verb) the highlighted point"
         }
     }
 }

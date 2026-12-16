@@ -91,7 +91,11 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(Intent.parse("Press escape"), .key(.escape))
         XCTAssertEqual(Intent.parse("Press right arrow"), .key(.right))
         XCTAssertEqual(Intent.parse("Click point 500 250 for blue square"),
-                       .clickPoint(x: 500, y: 250, target: "blue square"))
+                       .clickPoint(x: 500, y: 250, target: "blue square", kind: .single))
+        XCTAssertEqual(Intent.parse("Double click point 500 250 for file icon"),
+                       .clickPoint(x: 500, y: 250, target: "file icon", kind: .double))
+        XCTAssertEqual(Intent.parse("Right click point 500 250"),
+                       .clickPoint(x: 500, y: 250, target: nil, kind: .secondary))
         XCTAssertEqual(Intent.parse("Click point 1001 250"), .click("point 1001 250"))
         XCTAssertEqual(Intent.parse("Type hello World"), .type("hello World"))
         XCTAssertEqual(Intent.parse("Stop!"), .stop)

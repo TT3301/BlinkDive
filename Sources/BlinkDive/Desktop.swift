@@ -143,8 +143,8 @@ enum Desktop {
             try await type(text, in: window, editor: editor)
         case .key(let key):
             try await press(key, in: window)
-        case .clickPoint(let x, let y, _):
-            try await clickPoint(x: x, y: y, in: window, streamBadge: streamBadge)
+        case .clickPoint(let x, let y, _, let kind):
+            try await clickPoint(x: x, y: y, kind: kind, in: window, streamBadge: streamBadge)
         }
     }
 
@@ -469,7 +469,7 @@ enum Desktop {
         try await clickAt(center, in: window, streamBadge: streamBadge)
     }
 
-    private static func clickPoint(x: Int, y: Int, in window: DiveCore.Window,
+    private static func clickPoint(x: Int, y: Int, kind: PointClickKind, in window: DiveCore.Window,
                                    streamBadge: DiveCore.Window?) async throws {
         guard (0...1000).contains(x), (0...1000).contains(y) else { throw Failure.targetNotVisible }
         let center = CGPoint(
@@ -477,16 +477,16 @@ enum Desktop {
             y: window.bounds.minY + window.bounds.height * CGFloat(y) / 1000
         )
         guard streamBadge?.bounds.contains(center) != true else { throw Failure.targetNotVisible }
-        try await clickAt(center, in: window, streamBadge: streamBadge)
+        try await clickAt(center, kind: kind, in: window, streamBadge: streamBadge)
     }
 
-    private static func clickAt(_ center: CGPoint, in window: DiveCore.Window,
+    private static func clickAt(_ center: CGPoint, kind: PointClickKind = .single,
+                                in window: DiveCore.Window,
                                 streamBadge: DiveCore.Window?) async throws {
         try ensureActionPoint(center, in: window)
         let source = CGEventSource(stateID: .combinedSessionState)
-        guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: center, mouseButton: .left),
-              let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: center, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: center, mouseButton: .left)
+        guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                                 mouseCursorPosition: center, mouseButton: .left)
         else { throw Failure.targetNotVisible }
         let before = CGEvent(source: nil)?.location
         move.post(tap: .cghidEventTap)
@@ -500,14 +500,28 @@ enum Desktop {
         try validate(window, streamBadge: streamBadge)
         try ensureActionPoint(center, in: window)
         try Task.checkCancellation()
-        down.post(tap: .cghidEventTap)
-        let pressed = ProcessInfo.processInfo.systemUptime
-        // Once the button is down, always release it, including on cancellation.
-        await pause(6)
-        up.post(tap: .cghidEventTap)
-        let released = ProcessInfo.processInfo.systemUptime
-        Timings.event("mouse_down", at: pressed)
-        Timings.event("mouse_up", at: released)
+        let button: CGMouseButton = kind == .secondary ? .right : .left
+        let downType: CGEventType = kind == .secondary ? .rightMouseDown : .leftMouseDown
+        let upType: CGEventType = kind == .secondary ? .rightMouseUp : .leftMouseUp
+        let clickCount = kind == .double ? 2 : 1
+        for clickIndex in 1...clickCount {
+            guard let down = CGEvent(mouseEventSource: source, mouseType: downType,
+                                     mouseCursorPosition: center, mouseButton: button),
+                  let up = CGEvent(mouseEventSource: source, mouseType: upType,
+                                   mouseCursorPosition: center, mouseButton: button)
+            else { throw Failure.targetNotVisible }
+            down.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))
+            up.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))
+            down.post(tap: .cghidEventTap)
+            let pressed = ProcessInfo.processInfo.systemUptime
+            // Once the button is down, always release it, including on cancellation.
+            await pause(6)
+            up.post(tap: .cghidEventTap)
+            let released = ProcessInfo.processInfo.systemUptime
+            Timings.event("mouse_down", at: pressed)
+            Timings.event("mouse_up", at: released)
+            if clickIndex < clickCount { await pause(35) }
+        }
         try Task.checkCancellation()
     }
 

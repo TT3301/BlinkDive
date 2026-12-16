@@ -190,7 +190,9 @@ public enum GeminiLive {
                                 "properties": [
                                     "x": ["type": "INTEGER", "minimum": 0, "maximum": 1000],
                                     "y": ["type": "INTEGER", "minimum": 0, "maximum": 1000],
-                                    "target": ["type": "STRING", "description": "Short visible target description shown to the user during confirmation"]
+                                    "target": ["type": "STRING", "description": "Short visible target description shown to the user during confirmation"],
+                                    "clickCount": ["type": "INTEGER", "minimum": 1, "maximum": 2],
+                                    "button": ["type": "STRING", "enum": ["left", "right"]]
                                 ],
                                 "required": ["x", "y"]
                             ]

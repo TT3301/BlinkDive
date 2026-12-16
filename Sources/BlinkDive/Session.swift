@@ -694,7 +694,7 @@ final class Session: ObservableObject {
             geminiToolPreviewRecorded = true
         }
         if case .click(let label) = action { highlight(label, in: window) }
-        if case .clickPoint(let x, let y, _) = action {
+        if case .clickPoint(let x, let y, _, _) = action {
             let center = CGPoint(
                 x: window.bounds.minX + window.bounds.width * CGFloat(x) / 1000,
                 y: window.bounds.minY + window.bounds.height * CGFloat(y) / 1000
@@ -749,7 +749,8 @@ final class Session: ObservableObject {
                 case .scrollDown: action = .scroll(up: false)
                 case .scrollUp: action = .scroll(up: true)
                 case .key(let key): action = .key(key)
-                case .clickPoint(let x, let y, let target): action = .clickPoint(x: x, y: y, target: target)
+                case .clickPoint(let x, let y, let target, let kind):
+                    action = .clickPoint(x: x, y: y, target: target, kind: kind)
                 case .stop, .ask: stop(); return
                 case .follow(let query, let seconds):
                     if let detector = SquareDetector(query: query) {
@@ -1004,10 +1005,21 @@ final class Session: ObservableObject {
                let yNumber = object["y"] as? NSNumber {
                 let x = xNumber.intValue
                 let y = yNumber.intValue
-                if let target = cleanToolText(object["target"], limit: 80) {
-                    command = "Click point \(x) \(y) for \(target)"
+                let clickCount = (object["clickCount"] as? NSNumber)?.intValue ?? 1
+                let right = (object["button"] as? String)?.lowercased() == "right"
+                let prefix: String?
+                if right && clickCount == 1 { prefix = "Right click point" }
+                else if !right && clickCount == 2 { prefix = "Double click point" }
+                else if !right && clickCount == 1 { prefix = "Click point" }
+                else { prefix = nil }
+                if let prefix {
+                    if let target = cleanToolText(object["target"], limit: 80) {
+                        command = "\(prefix) \(x) \(y) for \(target)"
+                    } else {
+                        command = "\(prefix) \(x) \(y)"
+                    }
                 } else {
-                    command = "Click point \(x) \(y)"
+                    command = nil
                 }
             } else {
                 command = nil

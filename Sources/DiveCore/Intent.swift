@@ -7,7 +7,7 @@ public enum Intent: Equatable {
     case stop, scrollDown, scrollUp
     case point(String), click(String), type(String), task(String), sequence(String)
     case key(KeyboardKey)
-    case clickPoint(x: Int, y: Int, target: String?)
+    case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
     case pressInOrder(String)
     case ask(String, followUp: Bool)
     case follow(String, seconds: Int)
@@ -69,8 +69,14 @@ public enum Intent: Equatable {
 
     private static func parseClickPoint(_ text: String) -> Intent? {
         let lower = text.lowercased()
-        guard lower.hasPrefix("click point ") else { return nil }
-        let rest = text.dropFirst(12).trimmingCharacters(in: .whitespaces)
+        let forms: [(prefix: String, kind: PointClickKind)] = [
+            ("click point ", .single),
+            ("double click point ", .double),
+            ("right click point ", .secondary),
+            ("secondary click point ", .secondary)
+        ]
+        guard let form = forms.first(where: { lower.hasPrefix($0.prefix) }) else { return nil }
+        let rest = text.dropFirst(form.prefix.count).trimmingCharacters(in: .whitespaces)
         let pieces = rest.components(separatedBy: " for ")
         guard let first = pieces.first else { return nil }
         let tokens = first.replacingOccurrences(of: ",", with: " ")
@@ -86,7 +92,7 @@ public enum Intent: Equatable {
                   value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
             target = value
         }
-        return .clickPoint(x: x, y: y, target: target)
+        return .clickPoint(x: x, y: y, target: target, kind: form.kind)
     }
 
     private static let keyboardKeys: [String: KeyboardKey] = [
