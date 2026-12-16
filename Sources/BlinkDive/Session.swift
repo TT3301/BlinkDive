@@ -808,7 +808,7 @@ final class Session: ObservableObject {
                         follow = try Follow(initial: label, seconds: seconds)
                         action = .click(label)
                     }
-                case .typeIn(let value, let targetName):
+                case .typeIn(let value, let targetName, let submit):
                     guard !value.isEmpty, value.utf16.count <= 128,
                           value.rangeOfCharacter(from: .controlCharacters) == nil,
                           !TargetEvidence.requiresPrivateInput(value)
@@ -822,7 +822,7 @@ final class Session: ObservableObject {
                     switch TargetPreview.resolve(request, in: labels) {
                     case .click(let label, let goal) where label.isEditableTarget:
                         localGoal = goal
-                        action = .typeIn(label, value)
+                        action = .typeIn(label, value, submit: submit)
                     case .click, .highlight:
                         throw WorkflowError.unsupportedTarget
                     case .alreadySet: finish("Already set as requested.", succeeded: true); return

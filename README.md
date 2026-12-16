@@ -82,7 +82,7 @@ Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. E
 | `Click Save, actually click Print` | Discard Save and preview Print. |
 | `Focus the search field` | Select the search field or leave the cursor there if it already has focus. |
 | `Type Draft 1` | Insert one line into a focused, non-secure text field. |
-| `Type invoice in the search field` | Focus a validated editable field and type one non-private line into it. |
+| `Type invoice in the search field` | Focus a validated editable field and type one non-private line into it; add `then press Return` to submit after review. |
 | `Scroll down` | Preview a scroll in the current window. |
 | `Press Return` / `Press Escape` | Send one whitelisted key after validation; key presses stay blocked in secure password fields. |
 | `Press Command Space` / `Press Command Shift Z` | Send one whitelisted Command-key shortcut after validation. |

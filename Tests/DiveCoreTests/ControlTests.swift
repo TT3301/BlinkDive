@@ -66,12 +66,12 @@ final class ControlTests: XCTestCase {
         let moved = Label("Search", close.rect, actionRole: "AXTextField")
         let button = Label("Search", save.rect, actionRole: "AXButton")
         var control = Control()
-        control.stage(.typeIn(field, "hello"), in: window, ticket: control.ticket, now: 0)
+        control.stage(.typeIn(field, "hello", submit: false), in: window, ticket: control.ticket, now: 0)
         XCTAssertEqual(control.take(ticket: control.ticket, in: window, labels: [field], now: 1),
-                       .typeIn(field, "hello"))
-        control.stage(.typeIn(field, "hello"), in: window, ticket: control.ticket, now: 0)
+                       .typeIn(field, "hello", submit: false))
+        control.stage(.typeIn(field, "hello", submit: false), in: window, ticket: control.ticket, now: 0)
         XCTAssertNil(control.take(ticket: control.ticket, in: window, labels: [moved], now: 1))
-        control.stage(.typeIn(field, "hello"), in: window, ticket: control.ticket, now: 0)
+        control.stage(.typeIn(field, "hello", submit: false), in: window, ticket: control.ticket, now: 0)
         XCTAssertNil(control.take(ticket: control.ticket, in: window, labels: [button], now: 1))
     }
 
@@ -118,7 +118,8 @@ final class ControlTests: XCTestCase {
                        .drag(fromX: 100, fromY: 200, toX: 800, toY: 700, target: "file icon"))
         XCTAssertEqual(Intent.parse("Click point 1001 250"), .click("point 1001 250"))
         XCTAssertEqual(Intent.parse("Type hello World"), .type("hello World"))
-        XCTAssertEqual(Intent.parse("Type hello in the search field"), .typeIn("hello", target: "the search field"))
+        XCTAssertEqual(Intent.parse("Type hello in the search field"), .typeIn("hello", target: "the search field", submit: false))
+        XCTAssertEqual(Intent.parse("Type hello in the search field then press return"), .typeIn("hello", target: "the search field", submit: true))
         XCTAssertEqual(Intent.parse("Stop!"), .stop)
         XCTAssertEqual(Intent.parse("Save"), .point("Save"))
         XCTAssertEqual(Intent.parse("Click "), .point("Click"))

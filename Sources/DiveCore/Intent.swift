@@ -5,7 +5,7 @@ import CoreGraphics
 
 public enum Intent: Equatable {
     case stop, scrollDown, scrollUp
-    case point(String), click(String), type(String), typeIn(String, target: String), task(String), sequence(String)
+    case point(String), click(String), type(String), typeIn(String, target: String, submit: Bool), task(String), sequence(String)
     case key(KeyboardKey)
     case shortcut(KeyboardShortcut)
     case openApplication(String)
@@ -105,7 +105,16 @@ public enum Intent: Equatable {
     }
 
     private static func parseTypeIn(_ text: String) -> Intent? {
-        let rest = text.dropFirst(5)
+        var rest = Substring(text.dropFirst(5))
+        var submit = false
+        let submitSuffixes = [
+            " then press return", " and press return", " then hit return", " and hit return",
+            " then press enter", " and press enter", " then hit enter", " and hit enter"
+        ]
+        if let suffix = submitSuffixes.first(where: { rest.lowercased().hasSuffix($0) }) {
+            rest = rest.dropLast(suffix.count)
+            submit = true
+        }
         guard let separator = rest.range(of: " in ", options: .backwards) else { return nil }
         let value = rest[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
         let target = rest[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -117,7 +126,7 @@ public enum Intent: Equatable {
               !target.isEmpty, target.utf16.count <= 80,
               target.rangeOfCharacter(from: .controlCharacters) == nil, namesField
         else { return nil }
-        return .typeIn(value, target: target)
+        return .typeIn(value, target: target, submit: submit)
     }
 
     private static func parseOpenApplication(_ text: String) -> Intent? {

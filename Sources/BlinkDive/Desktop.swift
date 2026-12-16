@@ -141,12 +141,16 @@ enum Desktop {
             try scroll(up: up, in: window)
         case .type(let text):
             try await type(text, in: window, editor: editor)
-        case .typeIn(let label, let text):
+        case .typeIn(let label, let text, let submit):
             try await click(label, in: window, streamBadge: streamBadge)
             await pause(35)
             try validate(window, streamBadge: streamBadge)
             guard editableFocusMatches(label, in: window) else { throw Failure.noEditableFocus }
             try await type(text, in: window, editor: editor)
+            if submit {
+                guard editableFocusMatches(label, in: window) else { throw Failure.noEditableFocus }
+                try await press(.return, in: window)
+            }
         case .key(let key):
             try await press(key, in: window)
         case .shortcut(let shortcut):
