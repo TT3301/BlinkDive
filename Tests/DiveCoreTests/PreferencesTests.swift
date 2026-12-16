@@ -70,6 +70,7 @@ final class PreferencesTests: XCTestCase {
                                                complete: true, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(.shortcut(.commandSpace), complete: true, resolvedLocally: true))
         XCTAssertTrue(reloaded.canRunDirectly(.openApplication("Safari"), complete: true, resolvedLocally: true))
+        XCTAssertTrue(reloaded.canRunDirectly(.typeIn("hello", target: "search field"), complete: true, resolvedLocally: true))
         reloaded.confirmBeforeRunning = true
         XCTAssertFalse(store.canRunDirectly(click, complete: true, resolvedLocally: true))
     }

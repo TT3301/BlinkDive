@@ -5,7 +5,7 @@ import CoreGraphics
 
 public enum Intent: Equatable {
     case stop, scrollDown, scrollUp
-    case point(String), click(String), type(String), task(String), sequence(String)
+    case point(String), click(String), type(String), typeIn(String, target: String), task(String), sequence(String)
     case key(KeyboardKey)
     case shortcut(KeyboardShortcut)
     case openApplication(String)
@@ -34,7 +34,10 @@ public enum Intent: Equatable {
 
         if let point = parseClickPoint(text) { return point }
         if let drag = parseDragPoint(text) { return drag }
-        if text.lowercased().hasPrefix("type ") { return .type(String(text.dropFirst(5))) }
+        if text.lowercased().hasPrefix("type ") {
+            if let typed = parseTypeIn(text) { return typed }
+            return .type(String(text.dropFirst(5)))
+        }
         if text.range(of: #"(?i)\b(?:actually|i mean)[, ]+(?:stop|cancel)[.!?]*$"#,
                       options: .regularExpression) != nil { return .stop }
         if text.lowercased().hasPrefix("task ") { return .task(String(text.dropFirst(5))) }
@@ -99,6 +102,22 @@ public enum Intent: Equatable {
             target = value
         }
         return .clickPoint(x: x, y: y, target: target, kind: form.kind)
+    }
+
+    private static func parseTypeIn(_ text: String) -> Intent? {
+        let rest = text.dropFirst(5)
+        guard let separator = rest.range(of: " in ", options: .backwards) else { return nil }
+        let value = rest[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = rest[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetKey = target.lowercased()
+        let namesField = ["search", "field", "box", "input", "editor", "text area", "textarea", "address bar"]
+            .contains { targetKey.contains($0) }
+        guard !value.isEmpty, value.utf16.count <= 128,
+              value.rangeOfCharacter(from: .controlCharacters) == nil,
+              !target.isEmpty, target.utf16.count <= 80,
+              target.rangeOfCharacter(from: .controlCharacters) == nil, namesField
+        else { return nil }
+        return .typeIn(value, target: target)
     }
 
     private static func parseOpenApplication(_ text: String) -> Intent? {
@@ -268,6 +287,10 @@ public struct Label: Equatable, Sendable {
         self.isChecked = isChecked
         self.isFocused = isFocused
         self.isStaticText = isStaticText
+    }
+
+    public var isEditableTarget: Bool {
+        ["AXTextField", "AXTextArea", "AXComboBox"].contains(semanticRole ?? actionRole)
     }
 
     func sameLocation(as other: Label) -> Bool {

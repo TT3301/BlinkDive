@@ -808,6 +808,28 @@ final class Session: ObservableObject {
                         follow = try Follow(initial: label, seconds: seconds)
                         action = .click(label)
                     }
+                case .typeIn(let value, let targetName):
+                    guard !value.isEmpty, value.utf16.count <= 128,
+                          value.rangeOfCharacter(from: .controlCharacters) == nil,
+                          !TargetEvidence.requiresPrivateInput(value)
+                    else { stop("Use 1–128 non-private characters on one line."); return }
+                    let request = "Click \(targetName)"
+                    let labels = try await readForPreview(window, ticket: ticket, submitted: submitted) { accessible in
+                        if case .click(let label, _) = TargetPreview.resolve(request, in: accessible),
+                           label.isEditableTarget { return label }
+                        return nil
+                    }
+                    switch TargetPreview.resolve(request, in: labels) {
+                    case .click(let label, let goal) where label.isEditableTarget:
+                        localGoal = goal
+                        action = .typeIn(label, value)
+                    case .click, .highlight:
+                        throw WorkflowError.unsupportedTarget
+                    case .alreadySet: finish("Already set as requested.", succeeded: true); return
+                    case .unknownState: finish("Could not read the field state."); return
+                    case .ambiguous: throw WorkflowError.ambiguous
+                    case .missing, .unmatched: throw WorkflowError.missing
+                    }
                 case .pressInOrder(let list):
                     let controls = try await readControls(window)
                     let sequence = try ButtonSequence(list, in: controls)

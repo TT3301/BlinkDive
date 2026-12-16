@@ -141,6 +141,12 @@ enum Desktop {
             try scroll(up: up, in: window)
         case .type(let text):
             try await type(text, in: window, editor: editor)
+        case .typeIn(let label, let text):
+            try await click(label, in: window, streamBadge: streamBadge)
+            await pause(35)
+            try validate(window, streamBadge: streamBadge)
+            guard editableFocusMatches(label, in: window) else { throw Failure.noEditableFocus }
+            try await type(text, in: window, editor: editor)
         case .key(let key):
             try await press(key, in: window)
         case .shortcut(let shortcut):
@@ -703,6 +709,17 @@ enum Desktop {
         case .down: return 125
         case .up: return 126
         }
+    }
+
+    private static func editableFocusMatches(_ label: DiveCore.Label, in window: DiveCore.Window) -> Bool {
+        guard let focused = focusedEditableControl(in: window.pid),
+              let position: CGPoint = copyValueAttribute(focused, kAXPositionAttribute),
+              let size: CGSize = copyValueAttribute(focused, kAXSizeAttribute)
+        else { return false }
+        let focus = CGRect(origin: position, size: size)
+        let target = label.rect.offsetBy(dx: window.bounds.minX, dy: window.bounds.minY).insetBy(dx: -3, dy: -3)
+        return target.contains(CGPoint(x: focus.midX, y: focus.midY)) ||
+            focus.contains(CGPoint(x: target.midX, y: target.midY))
     }
 
     private static func type(_ text: String, in window: DiveCore.Window, editor: AXUIElement?) async throws {

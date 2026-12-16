@@ -97,6 +97,7 @@ public enum Action: Equatable, Sendable {
     case click(Label)
     case scroll(up: Bool)
     case type(String)
+    case typeIn(Label, String)
     case key(KeyboardKey)
     case shortcut(KeyboardShortcut)
     case openApplication(String)
@@ -108,6 +109,7 @@ public enum Action: Equatable, Sendable {
         case .click(let label): return "Click “\(label.text)”"
         case .scroll(let up): return up ? "Scroll up" : "Scroll down"
         case .type(let value): return "Type “\(value)”"
+        case .typeIn(let label, let value): return "Type “\(value)” in “\(label.text)”"
         case .key(let key): return "Press \(key.title)"
         case .shortcut(let shortcut): return "Press \(shortcut.title)"
         case .openApplication(let name): return "Open \(name)"
@@ -175,6 +177,14 @@ public struct Control {
             else { return nil }
             if let modelGoal, !Planner.supportsTarget(fresh, goal: modelGoal, in: labels) { return nil }
             return .click(fresh)
+        }
+        if case .typeIn(let old, let text) = action {
+            let match = LabelIndex(labels).match(old.text, allowSubstring: false)
+            guard case .found(let fresh) = match, normalize(old.text) == normalize(fresh.text),
+                  old.sameLocation(as: fresh), old.isChecked == fresh.isChecked,
+                  !fresh.hasCompetingControl(in: labels), fresh.isEditableTarget
+            else { return nil }
+            return .typeIn(fresh, text)
         }
         return action
     }
