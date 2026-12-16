@@ -156,33 +156,49 @@ enum PhoneRunner {
         XCUIDevice.shared.press(.home)
         guard board.wait(for: .runningForeground, timeout: 4) else { throw Halt("target") }
         try requireTarget(board)
-        // SpringBoard can resume on the App Library page. Its search box
-        // is not Spotlight and it has no more pages to the right.
+        // The first press returns to the previously used page. A second
+        // press on the Home Screen returns to page one, even if the owner
+        // started from a folder or a later page.
         let library = board.searchFields["dewey-search-field"]
-        if library.exists && library.isHittable {
+        if via == .home || (library.exists && library.isHittable) {
             XCUIDevice.shared.press(.home)
             try requireTarget(board)
         }
         let match = NSPredicate(format: "label IN %@", app.names)
+        var surface = board
         if via == .spotlight {
             let start = board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37))
             start.press(forDuration: 0.12, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)))
-            let fields = resolve(board.searchFields, timeout: 2).filter { $0.isHittable }
-            guard fields.count == 1, fields[0].isEnabled else { throw Halt("missing") }
-            try requireTarget(board)
-            fields[0].tap()
-            guard board.secureTextFields.count == 0 else { throw Halt("blocked") }
-            let term = app.title(Locale.current)
-            guard (fields[0].value as? String ?? "").isEmpty || fields[0].value as? String == fields[0].placeholderValue else {
+            let search = XCUIApplication(bundleIdentifier: "com.apple.Spotlight")
+            if search.state == .runningForeground { surface = search }
+            try requireTarget(surface)
+            let fields = resolve(surface.searchFields, timeout: 1).filter { $0.isHittable && $0.identifier != "dewey-search-field" }
+            guard fields.count <= 1 else { throw Halt("ambiguous") }
+            // First-run keyboard tips and some iOS versions expose no
+            // editable Spotlight field. Never dismiss onboarding or type
+            // blindly. The only fallback is the requested system bundle.
+            guard let field = fields.first, field.isEnabled,
+                  surface.keyboards.keys.firstMatch.exists || board.keyboards.keys.firstMatch.exists else {
+                #if targetEnvironment(simulator)
+                recordLaunchPage(via, page: 0)
+                #endif
+                try requireTarget(surface)
+                target.activate()
+                return
+            }
+            guard surface.secureTextFields.count == 0,
+                  (field.value as? String ?? "").isEmpty || field.value as? String == field.placeholderValue else {
                 throw Halt("blocked")
             }
-            fields[0].typeText(term)
+            try requireTarget(surface)
+            field.tap()
+            field.typeText(app.title(Locale.current))
         }
         let pages = via == .home ? 3 : 1
         for page in 0..<pages {
-            try requireTarget(board)
-            let bounds = board.frame
-            let query = board.icons.matching(match)
+            try requireTarget(surface)
+            let bounds = surface.frame
+            let query = surface.icons.matching(match)
             // A matching off-screen icon exists even before Spotlight shows
             // its first results. Wait for a visible match, not mere existence.
             let deadline = ProcessInfo.processInfo.systemUptime + (via == .spotlight ? 1.8 : 0.35)
@@ -190,9 +206,6 @@ enum PhoneRunner {
             repeat {
                 icons = query.allElementsBoundByAccessibilityElement.filter { icon in
                     let frame = icon.frame
-                    #if targetEnvironment(simulator)
-                    print("Icon candidate", via.rawValue, page, bounds, frame, icon.isHittable)
-                    #endif
                     guard !frame.isEmpty, bounds.contains(CGPoint(x: frame.midX, y: frame.midY)),
                           icon.isEnabled else { return false }
                     return icon.isHittable
@@ -205,7 +218,7 @@ enum PhoneRunner {
             #endif
             guard icons.count <= 1 else { throw Halt("ambiguous") }
             if let icon = icons.first {
-                try requireTarget(board)
+                try requireTarget(surface)
                 guard icon.exists, icon.isHittable, app.names.contains(icon.label) else { throw Halt("missing") }
                 icon.tap()
                 guard target.wait(for: .runningForeground, timeout: 5) else { throw Halt("target") }
@@ -214,7 +227,7 @@ enum PhoneRunner {
             if page + 1 < pages { board.swipeLeft() }
         }
         // App Library-only apps and OS versions without accessible icons.
-        try requireTarget(board)
+        try requireTarget(surface)
         target.activate()
     }
 
