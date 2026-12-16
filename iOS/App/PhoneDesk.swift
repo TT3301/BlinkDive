@@ -197,109 +197,138 @@ struct PhoneDesk: View {
     @Environment(\.scenePhase) private var scene
     @Environment(\.locale) private var locale
 
+    @ViewBuilder private func reviewActions(_ review: PhoneTasks.Review) -> some View {
+        HStack(spacing: 12) {
+            Button("Cancel", role: .cancel) { tasks.reset() }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("phone.cancel")
+            if case .path = review, !device.verified {
+                Button { setup = true } label: {
+                    Text("Set up and test cross-app control").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("phone.configure")
+            } else {
+                Button { tasks.confirm() } label: {
+                    Label("Run approved steps", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(tasks.busy || device.busy)
+                .accessibilityIdentifier("phone.run")
+            }
+        }
+        .controlSize(.large)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Button { typing = false; setup = true } label: {
-                        HStack {
-                            Image(systemName: device.verified ? "checkmark.seal.fill" : "slider.horizontal.3")
-                                .foregroundStyle(.teal)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Device setup").font(.headline)
-                                Text(device.verified ? "Control verified" : "Set up and test cross-app control")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.caption)
-                        }
-                    }
-                    .disabled(tasks.busy)
-                    .accessibilityIdentifier("phone.setup")
-                }
-                Section {
-                    TextField("What should your iPhone do?", text: $tasks.draft, axis: .vertical)
-                        .lineLimit(2...6).focused($typing).disabled(tasks.busy)
-                    HStack {
-                        Button {
-                            typing = false
-                            app.showTaskSetup = true
-                        } label: { Label("BlinkDive Live", systemImage: "waveform") }
-                        .disabled(tasks.busy)
-                        Spacer()
-                        if tasks.busy {
-                            Button("Stop", role: .destructive) { tasks.stop() }
-                        } else {
-                            Button("Preview") {
-                                typing = false
-                                tasks.prepare(tasks.draft)
-                            }
-                            .disabled(tasks.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                } footer: {
-                    Text("Use exact labels for a fast local plan. Other requests need Apple Intelligence.")
-                }
-                if !tasks.status.isEmpty {
-                    Section {
-                        HStack {
-                            if tasks.busy { ProgressView() }
-                            else { Image(systemName: tasks.issue ? "exclamationmark.circle" : "checkmark.circle.fill")
-                                .foregroundStyle(tasks.issue ? Color.orange : Color.green) }
-                            Text(LocalizedStringKey(tasks.status))
-                            Spacer()
-                            if !tasks.timing.isEmpty { Text(tasks.timing).font(.caption.monospacedDigit()) }
-                        }
-                        if tasks.issue, let code = tasks.deviceFailure {
-                            Text(DeviceSetup.explanation(code, chinese: locale.language.languageCode?.identifier == "zh"))
-                                .font(.callout).foregroundStyle(.orange)
-                        }
-                        if !tasks.evidence.isEmpty { Text(tasks.evidence).textSelection(.enabled).accessibilityIdentifier("phone.evidence") }
-                    }
-                }
-                if let review = tasks.review {
-                    Section("Review") {
-                        switch review {
-                        case .reminder(let title):
-                            LabeledContent("Add reminder", value: title)
-                            Text("Title only, in the default list. No alert or date.").font(.footnote)
-                        case .path(let plan):
-                            ForEach(plan.steps.indices, id: \.self) { i in
-                                let step = plan.steps[i]
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(LocalizedStringKey(step.kind.title)).font(.caption).foregroundStyle(.secondary)
-                                    if let field = step.field { Text(field).bold() }
-                                    Text(step.value).fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 0) {
+                List {
+                    if tasks.review == nil {
+                        Section {
+                            Button { typing = false; setup = true } label: {
+                                HStack {
+                                    Image(systemName: device.verified ? "checkmark.seal.fill" : "slider.horizontal.3")
+                                        .foregroundStyle(.teal)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("Device setup").font(.headline)
+                                        Text(device.verified ? "Control verified" : "Set up and test cross-app control")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.caption)
                                 }
                             }
-                            LabeledContent("Verify", value: plan.expected)
-                            Text("BlinkDive Runner will execute only these steps. Stop cannot undo actions already sent.").font(.footnote)
+                            .disabled(tasks.busy)
+                            .accessibilityIdentifier("phone.setup")
                         }
-                        if case .path = review, !device.verified {
-                            Button("Set up and test cross-app control") { setup = true }
-                                .accessibilityIdentifier("phone.configure")
-                        } else {
-                            Button("Run approved steps") { tasks.confirm() }.disabled(tasks.busy || device.busy)
-                                .accessibilityIdentifier("phone.run")
+                        Section {
+                            TextField("What should your iPhone do?", text: $tasks.draft, axis: .vertical)
+                                .lineLimit(2...6).focused($typing).disabled(tasks.busy)
+                            HStack {
+                                Button {
+                                    typing = false
+                                    app.showTaskSetup = true
+                                } label: { Label("BlinkDive Live", systemImage: "waveform") }
+                                .disabled(tasks.busy)
+                                Spacer()
+                                if tasks.busy {
+                                    Button("Stop", role: .destructive) { tasks.stop() }
+                                } else {
+                                    Button("Preview") {
+                                        typing = false
+                                        tasks.prepare(tasks.draft)
+                                    }
+                                    .disabled(tasks.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                        } footer: {
+                            Text("Use exact labels for a fast local plan. Other requests need Apple Intelligence.")
                         }
-                        Button("Cancel", role: .cancel) { tasks.reset() }
-                            .accessibilityIdentifier("phone.cancel")
+                    } else {
+                        Section {
+                            Text(tasks.draft).font(.headline)
+                        }
+                    }
+                    if !tasks.status.isEmpty {
+                        Section {
+                            HStack {
+                                if tasks.busy { ProgressView() }
+                                else { Image(systemName: tasks.issue ? "exclamationmark.circle" : "checkmark.circle.fill")
+                                    .foregroundStyle(tasks.issue ? Color.orange : Color.green) }
+                                Text(LocalizedStringKey(tasks.status))
+                                Spacer()
+                                if !tasks.timing.isEmpty { Text(tasks.timing).font(.caption.monospacedDigit()) }
+                            }
+                            if tasks.issue, let code = tasks.deviceFailure {
+                                Text(DeviceSetup.explanation(code, chinese: locale.language.languageCode?.identifier == "zh"))
+                                    .font(.callout).foregroundStyle(.orange)
+                            }
+                            if !tasks.evidence.isEmpty { Text(tasks.evidence).textSelection(.enabled).accessibilityIdentifier("phone.evidence") }
+                        }
+                    }
+                    if let review = tasks.review {
+                        Section("Review") {
+                            switch review {
+                            case .reminder(let title):
+                                LabeledContent("Add reminder", value: title)
+                                Text("Title only, in the default list. No alert or date.").font(.footnote)
+                            case .path(let plan):
+                                ForEach(plan.steps.indices, id: \.self) { i in
+                                    let step = plan.steps[i]
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(LocalizedStringKey(step.kind.title)).font(.caption).foregroundStyle(.secondary)
+                                        if let field = step.field { Text(field).bold() }
+                                        Text(step.value).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                                LabeledContent("Verify", value: plan.expected)
+                                Text("BlinkDive Runner will execute only these steps. Stop cannot undo actions already sent.").font(.footnote)
+                            }
+                        }
+                    }
+                    if !tasks.busy && tasks.review == nil {
+                        Section("Try a task") {
+                            ForEach(["Add reminder Buy milk", "Check iOS version", "Open Settings, tap General, tap About, verify Model Name"], id: \.self) { name in
+                                Button(app.localized(name)) { tasks.prepare(app.localized(name)) }
+                                    .accessibilityIdentifier("example." + name)
+                            }
+                        }
                     }
                 }
-                if !tasks.busy && tasks.review == nil {
-                    Section("Try a task") {
-                        ForEach(["Add reminder Buy milk", "Check iOS version", "Open Settings, tap General, tap About, verify Model Name"], id: \.self) { name in
-                            Button(app.localized(name)) { tasks.prepare(app.localized(name)) }
-                                .accessibilityIdentifier("example." + name)
-                        }
-                    }
+                .scrollDismissesKeyboard(.interactively)
+                if let review = tasks.review {
+                    reviewActions(review)
                 }
             }
+            .padding(.bottom, TideDock.reservedHeight)
+            .background(Color(uiColor: .systemGroupedBackground))
             .sheet(isPresented: $setup) { DeviceSetup(device: device) }
             .onChange(of: scene) { _, phase in if phase == .active { device.resumed() } }
-            .scrollDismissesKeyboard(.interactively)
-            .safeAreaPadding(.bottom, TideDock.reservedHeight)
             .navigationTitle("iPhone tasks")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -59,9 +59,10 @@ final class OceanFlow: XCTestCase {
         XCTAssertTrue(example.waitForExistence(timeout: 15))
         example.tap()
         let run = app.buttons["phone.run"]
-        if !run.isHittable { app.swipeUp() }
         XCTAssertTrue(run.waitForExistence(timeout: 10))
         XCTAssertTrue(run.isEnabled)
+        XCTAssertTrue(run.isHittable)
+        XCTAssertLessThanOrEqual(run.frame.maxY, phone.frame.minY, "Dock obscures the approval button")
         capture("Phone-review")
         run.tap()
         try PhoneRunner.perform(review, capture: { capture("Review-" + $0) })

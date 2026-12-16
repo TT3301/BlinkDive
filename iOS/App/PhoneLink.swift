@@ -315,7 +315,7 @@ struct DeviceSetup: View {
         let failure = device.failure ?? 0
         let failed = (code == failure || (code == 7 && failure == 8) || (code == 9 && failure >= 9))
         let done = code == 2 ? device.hasRecord : (code == 9 ? device.verified :
-                        (device.checked || device.stage > code || (failure > code && failure <= 9)))
+                        (!device.simulated && (device.checked || device.stage > code || (failure > code && failure <= 9))))
         return HStack(alignment: .top, spacing: 12) {
             if device.busy && device.stage == code {
                 ProgressView().controlSize(.small)
