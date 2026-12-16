@@ -4148,6 +4148,108 @@
           }
         }
       }
+    },
+    "Interrupt": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打断"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打斷"
+          }
+        }
+      }
+    },
+    "Hands-free navigation": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音直接操作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音直接操作"
+          }
+        }
+      }
+    },
+    "Keep listening": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "持续聆听"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "持續聆聽"
+          }
+        }
+      }
+    },
+    "Voice and device setup": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音与控制环境"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音與控制環境"
+          }
+        }
+      }
+    },
+    "Ask for the serial number with BlinkDive Live.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 BlinkDive Live 中用语音询问序列号。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在 BlinkDive Live 中用語音詢問序號。"
+          }
+        }
+      }
+    },
+    "After device verification, say “Open Settings”, “General”, then “About”. Live can speak the serial number aloud. Other actions require review.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过控制验证后，直接说「打开设置」「通用」「关于本机」。询问序列号时会在本机朗读，请留意周围环境。其他操作仍需确认。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通過控制驗證後，直接說「打開設定」「一般」「關於本機」。詢問序號時會在本機朗讀，請留意周遭環境。其他操作仍需確認。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

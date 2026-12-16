@@ -21,6 +21,7 @@ public struct SpokenRequest {
         if ["然后", "接着", "改成", "不对", "不對", "以及", "接著", "and then"].contains(where: { text.hasSuffix($0) }) {
             return .milliseconds(1250)
         }
+        if LiveNavigation.parse(text) != nil { return .milliseconds(470) }
         if BrowserAgentPlanner.localPlan(for: text) != nil { return .milliseconds(390) }
         if case .maps = PhoneAction(text) { return .milliseconds(420) }
         if text.last.map({ ".!?。！？".contains($0) }) == true { return .milliseconds(620) }
@@ -36,7 +37,7 @@ public struct SpokenRequest {
         if let range = text.range(of: #"[，,]\s*(?:不对|不對|我是说|我是說|改成)[，,\s…]*"#, options: .regularExpression) {
             let previous = text[..<range.lowerBound].trimmingCharacters(in: trim)
             let update = String(text[range.upperBound...])
-            if PhoneAction(previous) != nil || BrowserAgentPlanner.localPlan(for: previous) != nil ||
+            if LiveNavigation.parse(previous) != nil || PhoneAction(previous) != nil || BrowserAgentPlanner.localPlan(for: previous) != nil ||
                 PhonePlan.stripped(previous) != nil {
                 withdrawn.insert(previous.lowercased())
                 return update.isEmpty ? .waiting : receive(update)
@@ -59,7 +60,7 @@ public struct SpokenRequest {
 
     private static func isCorrection(after prior: String, revision: String) -> Bool {
         // A complete browser command or “in Maps” has an unambiguous end.
-        if BrowserAgentPlanner.localPlan(for: prior) != nil { return true }
+        if LiveNavigation.parse(prior) != nil || BrowserAgentPlanner.localPlan(for: prior) != nil { return true }
         guard let action = PhoneAction(prior, spoken: true) else { return false }
         if case .maps = action { return true }
 

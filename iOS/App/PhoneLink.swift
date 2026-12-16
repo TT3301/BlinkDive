@@ -105,7 +105,30 @@ final class DeviceControl: ObservableObject {
     @Published private(set) var lastCheck: Date?
     @Published private(set) var step = 0
     @Published private(set) var stage = 0
+    private struct Standby {
+        let run: HostRun
+        let listener: DeviceListener
+        let started: TimeInterval
+        let expires: TimeInterval
+    }
+    private var warm: Standby?
+    private var idleClose: Task<Void, Never>?
+    private var isLiveRun = false
     private var active: HostRun?
+    private let approvalKey = "blinkdive.verified.local.navigation"
+    var canNavigate: Bool { verified || (hasRecord && UserDefaults.standard.bool(forKey: approvalKey)) }
+
+    func closeLive() {
+        idleClose?.cancel()
+        idleClose = nil
+        warm?.run.stop()
+        warm = nil
+        if isLiveRun, let run = active {
+            run.stop()
+            end(run)
+        }
+    }
+
     func advance(_ id: UInt64, _ stage: Int) {
         guard active?.id == id else { return }
         self.stage = max(self.stage, stage)
@@ -135,6 +158,8 @@ final class DeviceControl: ObservableObject {
                   (64...524288).contains(size) else { throw PhoneIssue.invalid }
             let data = try Data(contentsOf: url)
             guard launchHost(record: data, owner: owner, channel: "", id: 0) == 0 else { throw PhoneIssue.invalid }
+            closeLive()
+            UserDefaults.standard.removeObject(forKey: approvalKey)
             try PairingRecord.store(data)
             hasRecord = true
             invalidate()
@@ -144,6 +169,8 @@ final class DeviceControl: ObservableObject {
 
     func forget() {
         guard !busy else { return }
+        closeLive()
+        UserDefaults.standard.removeObject(forKey: approvalKey)
         PairingRecord.remove()
         hasRecord = PairingRecord.read() != nil
         invalidate()
@@ -163,12 +190,14 @@ final class DeviceControl: ObservableObject {
         if !busy, let lastCheck, Date().timeIntervalSince(lastCheck) > 300 { invalidate() }
     }
 
-    private func begin() throws -> (HostRun, Data) {
+    private func begin(reusing: HostRun? = nil, live: Bool = false) throws -> (HostRun, Data) {
         guard !busy else { throw PhoneIssue.busy }
+        if !live { closeLive() }
         let data = PairingRecord.read() ?? Data()
         guard !data.isEmpty || harness != nil else { invalidate(); failure = simulated ? 12 : 1; throw PhoneIssue.disconnected }
         sequence &+= 1
-        let run = HostRun(sequence)
+        let run = reusing ?? HostRun(sequence)
+        isLiveRun = live
         active = run
         stage = 2
         failure = nil
@@ -184,6 +213,7 @@ final class DeviceControl: ObservableObject {
     private func end(_ run: HostRun) {
         guard active === run else { return }
         active = nil
+        isLiveRun = false
         stage = 0
         busy = false
         if background != .invalid { UIApplication.shared.endBackgroundTask(background); background = .invalid }
@@ -221,27 +251,47 @@ final class DeviceControl: ObservableObject {
         _ = try? await execute(.verification, qualifying: true)
     }
 
-    func execute(_ plan: PhonePlan, qualifying: Bool = false) async throws -> DeviceReceipt {
+    func execute(_ plan: PhonePlan, qualifying: Bool = false, navigation: LiveNavigation? = nil,
+                 onProgress: (@MainActor @Sendable (Int) -> Void)? = nil) async throws -> DeviceReceipt {
         resumed()
-        guard checked && (qualifying ? plan == .verification : verified) else { throw PhoneIssue.disconnected }
-        let (run, data) = try begin()
+        guard !busy else { throw PhoneIssue.busy }
+        if let navigation {
+            guard !qualifying, canNavigate, navigation.plan == plan else { throw PhoneIssue.disconnected }
+        } else {
+            guard checked && (qualifying ? plan == .verification : verified) else { throw PhoneIssue.disconnected }
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let prior = warm, navigation == nil || prior.run.error != 0 || prior.expires <= now || now - prior.started > 175 {
+            closeLive()
+        }
+        let prior = warm
+        let (run, data) = try begin(reusing: prior?.run, live: navigation != nil)
+        idleClose?.cancel()
+        warm = nil
         defer { end(run) }
-        let bundle = owner, simulation = qualifying ? harness : (reviewHarness ?? harness)
+        let bundle = owner
+        var simulation = qualifying ? harness : (reviewHarness ?? harness)
+        #if targetEnvironment(simulator)
+        if navigation != nil {
+            simulation = ProcessInfo.processInfo.environment["BLINK_LIVE_CHANNEL"].flatMap(DeviceTicket.init)
+        }
+        #endif
         if qualifying { verified = false }
         do {
-            let listener = try DeviceListener(ticket: simulation, interrupted: { run.error != 0 })
-            if simulation == nil {
-                let text = listener.ticket.text
+            let listener = try prior?.listener ?? DeviceListener(ticket: simulation, interrupted: { run.error != 0 })
+            if simulation == nil && prior == nil {
+                let text = (navigation == nil ? "" : "live|") + listener.ticket.text
                 Task.detached {
                     let code = launchHost(record: data, owner: bundle, channel: text, id: run.id)
-                    if code != 0 { run.fail(code) }
+                    if code != 0 || navigation != nil { run.fail(code == 0 ? 9 : code) }
                 }
             }
             let receipt = try await Task.detached {
-                try listener.receive(plan: plan, owner: bundle) { index in
+                try listener.receive(plan: plan, owner: bundle, live: navigation) { index in
                     Task { @MainActor in
                         guard DeviceControl.shared.active === run else { return }
                         DeviceControl.shared.step = index + 1
+                        onProgress?(index)
                     }
                 }
             }.value
@@ -251,7 +301,19 @@ final class DeviceControl: ObservableObject {
                 failure = ["ambiguous": 14, "missing": 15, "blocked": 16, "target": 17][receipt.fault ?? ""] ?? 13
                 throw PhoneIssue.rejected
             }
-            result = receipt.label + (receipt.value.isEmpty ? "" : " · " + receipt.value)
+            if let navigation {
+                let expires = ProcessInfo.processInfo.systemUptime + 38
+                warm = Standby(run: run, listener: listener, started: prior?.started ?? now, expires: expires)
+                idleClose = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(38)) } catch { return }
+                    guard let self, self.warm?.expires == expires else { return }
+                    self.closeLive()
+                }
+                checked = true
+                if navigation.destination != .serial { result = receipt.label }
+            } else {
+                result = receipt.label + (receipt.value.isEmpty ? "" : " · " + receipt.value)
+            }
             if qualifying {
                 for _ in 0..<25 where receipt.returned && UIApplication.shared.applicationState != .active {
                     try await Task.sleep(for: .milliseconds(80))
@@ -262,13 +324,15 @@ final class DeviceControl: ObservableObject {
                     throw PhoneIssue.rejected
                 }
                 verified = true
+                if !simulated { UserDefaults.standard.set(true, forKey: approvalKey) }
             }
             return receipt
         } catch {
             if active === run {
                 verified = false
                 if failure == nil {
-                    failure = run.error == 0 ? 9 : run.error
+                    failure = run.error == 0 ? ((error as? PhoneIssue) == .timeout ? 10 : 9) : run.error
+                    if [2, 4, 7, 8].contains(run.error) { UserDefaults.standard.removeObject(forKey: approvalKey) }
                     checked = false
                 }
                 run.stop()

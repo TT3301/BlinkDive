@@ -2,7 +2,7 @@
 import XCTest
 import BlinkDiveMobileCore
 
-/// Runs on a fresh simulator. Reads only the system version in Settings.
+/// Fresh Simulator only. Audio is replaced by test utterances and completion callbacks.
 final class OceanFlow: XCTestCase {
     @MainActor
     func testIntroAndReviewedPhoneTask() throws {
@@ -25,6 +25,8 @@ final class OceanFlow: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified"]
         let ticket = DeviceTicket(port: UInt16.random(in: 50000...60000))
         let review = DeviceTicket(port: UInt16.random(in: 40000...49000))
+        let live = DeviceTicket(port: UInt16.random(in: 30000...39000))
+        app.launchEnvironment["BLINK_LIVE_CHANNEL"] = live.text
         app.launchEnvironment["BLINK_UI_CHANNEL"] = ticket.text
         app.launchEnvironment["BLINK_REVIEW_CHANNEL"] = review.text
         app.launch()
@@ -109,6 +111,24 @@ final class OceanFlow: XCTestCase {
         XCTAssertFalse(run.exists)
         app.buttons["dock.skills"].tap()
         XCTAssertTrue(app.buttons["dock.skills"].isSelected)
+
+        app.buttons["dock.talk"].tap()
+        let start = app.buttons["live.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 12))
+        start.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["live.step"].waitForExistence(timeout: 15), app.debugDescription)
+        capture("Live-start")
+        var turns = [LiveNavigation.Destination]()
+        try PhoneRunner.perform(live, completed: { destination in
+            turns.append(destination)
+            if destination == .general { capture("Live-general") }
+        })
+        XCTAssertEqual(turns, [.settings, .general, .about, .serial])
+        XCTAssertEqual(settings.state, .runningForeground, "Live stole focus from Settings")
+        app.activate()
+        let redacted = app.staticTexts["已在本机朗读序列号"]
+        XCTAssertTrue(redacted.waitForExistence(timeout: 15), app.debugDescription)
+        capture("Live-receipt")
     }
 }
 #endif

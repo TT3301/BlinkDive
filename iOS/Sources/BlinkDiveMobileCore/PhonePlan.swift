@@ -143,7 +143,7 @@ public struct PhonePlan: Equatable, Sendable, Codable {
     public static func settingsTerms(_ label: String) -> [String] {
         for choices in [["General","通用","一般"],["About","关于本机","關於本機"],
                         ["iOS Version","iOS 版本","软件版本","軟體版本","Software Version"],
-                        ["Model Name","型号名称","機型名稱"]] where choices.contains(label) { return choices }
+                        ["Model Name","型号名称","機型名稱"],["Serial Number","序列号","序列號","序號"]] where choices.contains(label) { return choices }
         return [label]
     }
 

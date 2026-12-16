@@ -21,6 +21,9 @@ public struct DeviceReceipt: Codable, Sendable, Equatable {
     public func verifies(_ plan: PhonePlan) -> Bool {
         guard fault == nil, plan.steps.count == count, plan.alternatives(plan.expected).contains(label),
               value.count <= 180, value.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+        if plan.steps[0].value == "com.apple.Preferences", plan.alternatives(plan.expected).contains("Serial Number") {
+            return value.range(of: #"^[A-Za-z0-9]{8,16}$"#, options: .regularExpression) != nil
+        }
         if plan.steps[0].value == "com.apple.Preferences", plan.alternatives(plan.expected).contains("Model Name") {
             return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -56,7 +59,10 @@ public struct DeviceTicket: Sendable {
 public struct DeviceOrder: Codable, Sendable {
     public let plan: PhonePlan
     public let owner: String
+    public let live: LiveNavigation?
+    fileprivate let id: UUID
     fileprivate let challenge: String
+    fileprivate var valid: Bool { live == nil || live?.plan == plan }
 }
 
 private final class LocalStream {
@@ -150,11 +156,14 @@ private final class LocalStream {
 }
 
 private struct RunnerEvent: Codable {
+    let order: UUID
     let index: Int
     var receipt: DeviceReceipt? = nil
 }
 
-/// One plan, one connection, one receipt. Call on a worker thread.
+/// Manual orders are one-shot. A live session can reuse its authenticated
+/// peer only for another whitelisted navigation order from the same owner.
+/// Each command has an independent ID, monotonic step checks and a receipt.
 public final class DeviceListener: @unchecked Sendable {
     private let socket: LocalStream
     public let ticket: DeviceTicket
@@ -163,20 +172,39 @@ public final class DeviceListener: @unchecked Sendable {
         let port = try socket.address(ticket?.port ?? 0, listenHere: true)
         self.ticket = ticket ?? DeviceTicket(port: port)
     }
-    public func receive(plan: PhonePlan, owner: String, progress: (Int) -> Void) throws -> DeviceReceipt {
+    private let serial = NSLock()
+    private var parked: (LocalStream, String)?
+    private var consumed = false
+
+    public func receive(plan: PhonePlan, owner: String, live: LiveNavigation? = nil, progress: (Int) -> Void) throws -> DeviceReceipt {
+        guard serial.try() else { throw PhoneIssue.busy }
+        defer { serial.unlock() }
+        let order = DeviceOrder(plan: plan, owner: owner, live: live, id: UUID(), challenge: ticket.server)
+        guard order.valid else { throw PhoneIssue.rejected }
         let deadline = ProcessInfo.processInfo.systemUptime + 95
-        try socket.readable(until: deadline)
-        let peer = try LocalStream(accepted: accept(socket.fd, nil, nil), interrupted: socket.interrupted)
-        guard try peer.get(String.self, until: ProcessInfo.processInfo.systemUptime + 4) == ticket.client
-        else { throw PhoneIssue.untrusted }
-        try peer.put(DeviceOrder(plan: plan, owner: owner, challenge: ticket.server))
+        let peer: LocalStream
+        if let (prior, app) = parked {
+            guard live != nil, app == owner else { throw PhoneIssue.rejected }
+            peer = prior
+            parked = nil
+        } else {
+            guard !consumed else { throw PhoneIssue.rejected }
+            consumed = true
+            try socket.readable(until: deadline)
+            peer = try LocalStream(accepted: accept(socket.fd, nil, nil), interrupted: socket.interrupted)
+            guard try peer.get(String.self, until: ProcessInfo.processInfo.systemUptime + 4) == ticket.client
+            else { throw PhoneIssue.untrusted }
+        }
+        try peer.put(order)
         var next = 0
         while true {
             let event = try peer.get(RunnerEvent.self, until: deadline)
+            guard event.order == order.id else { throw PhoneIssue.untrusted }
             if let receipt = event.receipt {
                 guard event.index == next, receipt.count <= next,
                       receipt.fault != nil || (next == plan.steps.count && receipt.verifies(plan))
                 else { throw PhoneIssue.rejected }
+                if live != nil && receipt.fault == nil { parked = (peer, owner) }
                 return receipt
             }
             guard event.index == next, next < plan.steps.count else { throw PhoneIssue.rejected }
@@ -189,23 +217,35 @@ public final class DeviceListener: @unchecked Sendable {
 
 public final class RunnerChannel {
     private let socket: LocalStream
-    public let order: DeviceOrder
+    public private(set) var order: DeviceOrder
+    private var finished = false
     private var next = 0
     public init(ticket: DeviceTicket) throws {
         socket = try LocalStream(interrupted: { false })
         _ = try socket.address(ticket.port, listenHere: false)
         try socket.put(ticket.client)
         order = try socket.get(DeviceOrder.self, until: ProcessInfo.processInfo.systemUptime + 6)
-        guard order.challenge == ticket.server else { throw PhoneIssue.untrusted }
+        guard order.valid, order.challenge == ticket.server else { throw PhoneIssue.untrusted }
     }
     public func authorize(_ index: Int) throws {
-        guard index == next, index < order.plan.steps.count else { throw PhoneIssue.rejected }
-        try socket.put(RunnerEvent(index: index))
+        guard !finished, index == next, index < order.plan.steps.count else { throw PhoneIssue.rejected }
+        try socket.put(RunnerEvent(order: order.id, index: index))
         guard try socket.get(Int.self, until: ProcessInfo.processInfo.systemUptime + 5) == index
         else { throw PhoneIssue.rejected }
         next += 1
     }
     public func finish(_ receipt: DeviceReceipt) throws {
-        try socket.put(RunnerEvent(index: next, receipt: receipt))
+        guard !finished else { throw PhoneIssue.rejected }
+        try socket.put(RunnerEvent(order: order.id, index: next, receipt: receipt))
+        finished = true
+    }
+    public func nextLiveOrder() throws {
+        guard finished, order.live != nil else { throw PhoneIssue.rejected }
+        let following = try socket.get(DeviceOrder.self, until: ProcessInfo.processInfo.systemUptime + 48)
+        guard following.id != order.id, following.live != nil, following.valid,
+              following.owner == order.owner, following.challenge == order.challenge else { throw PhoneIssue.untrusted }
+        order = following
+        finished = false
+        next = 0
     }
 }

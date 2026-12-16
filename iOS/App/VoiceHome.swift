@@ -42,7 +42,7 @@ struct VoiceHome: View {
                 }
             } else {
                 Button {
-                    app.showTaskSetup = true
+                    app.startFromHome()
                 } label: {
                     Label("Start a task", systemImage: "waveform")
                         .font(.headline)
@@ -50,6 +50,12 @@ struct VoiceHome: View {
                         .frame(minHeight: 54)
                         .background(Color(.label), in: Capsule())
                         .foregroundStyle(Color(.systemBackground))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("live.start")
+                Button { app.showTaskSetup = true } label: {
+                    Label("Voice and device setup", systemImage: "slider.horizontal.3")
+                        .font(.subheadline.weight(.medium))
                 }
                 .buttonStyle(.plain)
             }

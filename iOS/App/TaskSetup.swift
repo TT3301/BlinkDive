@@ -12,6 +12,8 @@ struct TaskSetup: View {
     @State private var speech = SpeechCheck.checking
     @State private var activities = ActivityAuthorizationInfo().areActivitiesEnabled
     @State private var settings = false
+    @State private var deviceSetup = false
+    @ObservedObject private var device = DeviceControl.shared
     @State private var returnedFromSettings = false
 
     private var inBrowser: Bool { app.selectedTab == .browser }
@@ -65,7 +67,18 @@ struct TaskSetup: View {
                     }
                 }
                 Section {
-                    if !inBrowser { Label("Maps, web searches and Shortcuts", systemImage: "iphone") }
+                    if !inBrowser {
+                        if app.blinkLive {
+                            Toggle("Keep listening", isOn: $app.continuousListening)
+                            Toggle("Speak replies", isOn: $app.speakReplies)
+                            Toggle("Hands-free navigation", isOn: $app.handsFreeNavigation)
+                            Button { deviceSetup = true } label: {
+                                Label(device.canNavigate ? "Control verified" : "Device setup",
+                                      systemImage: device.canNavigate ? "checkmark.seal.fill" : "iphone.gen3")
+                            }
+                        }
+                        Label("Maps, web searches and Shortcuts", systemImage: "iphone")
+                    }
                     Label("Review steps in the browser", systemImage: "safari")
                 } header: {
                     Text("On this iPhone")
@@ -73,7 +86,7 @@ struct TaskSetup: View {
                     if inBrowser {
                         Text("For custom steps, your assistant receives the page title, address and visible control labels.")
                     } else {
-                        Text("Say “Phone task” before a request for another app. Review it before running.")
+                        Text("After device verification, say “Open Settings”, “General”, then “About”. Live can speak the serial number aloud. Other actions require review.")
                     }
                 }
                 Section {
@@ -112,6 +125,7 @@ struct TaskSetup: View {
                 .padding()
                 .background(.bar)
             }
+            .sheet(isPresented: $deviceSetup) { DeviceSetup(device: device) }
             .sheet(isPresented: $settings) { SettingsView() }
             .task(id: app.voiceLocale.identifier) { await refresh() }
             .onChange(of: scene) { _, phase in

@@ -24,10 +24,16 @@ struct BlinkDiveLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.state.connectionLabel)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if let start = context.state.startedAt {
+                        Text(start, style: .timer)
+                            .monospacedDigit().font(.caption.weight(.semibold))
+                            .foregroundStyle(.mint).multilineTextAlignment(.trailing)
+                            .frame(width: 68)
+                    } else {
+                        Text(context.state.connectionLabel)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -54,6 +60,17 @@ struct BlinkDiveLiveActivity: Widget {
                                 .background(tintColor(for: context.state.phase).opacity(0.2), in: Capsule())
                             }
 
+                            if context.state.voiceActive == true,
+                               [.thinking, .speaking, .running].contains(context.state.phase) {
+                                Button(intent: InterruptLiveIntent(activityID: context.activityID)) {
+                                    Label(context.state.interruptLabel ?? "Interrupt", systemImage: "mic.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.mint)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .background(Color.mint.opacity(0.18), in: Capsule())
+                                }
+                            }
                             Button(intent: StopTaskIntent(activityID: context.activityID)) {
                                 Label(context.state.stopLabel ?? "Stop", systemImage: "stop.fill")
                                     .font(.caption.weight(.semibold))
@@ -67,12 +84,17 @@ struct BlinkDiveLiveActivity: Widget {
                     .padding(.top, 4)
                 }
             } compactLeading: {
-                Image(systemName: iconName(for: context.state.phase))
+                Image(systemName: context.state.voiceActive == true ? "bird.fill" : iconName(for: context.state.phase))
                     .foregroundStyle(tintColor(for: context.state.phase))
             } compactTrailing: {
                 if context.state.totalSteps > 0 {
                     Text("\(context.state.stepIndex)/\(context.state.totalSteps)")
                         .font(.caption2.monospacedDigit().weight(.semibold))
+                } else if context.state.voiceActive == true {
+                    Image(systemName: context.state.phase == .speaking ? "speaker.wave.2.fill" :
+                            context.state.phase == .thinking ? "ellipsis" : "waveform")
+                        .foregroundStyle(tintColor(for: context.state.phase))
+                        .contentTransition(.symbolEffect(.replace))
                 } else {
                     Text(context.state.headline)
                         .font(.caption2.weight(.semibold))
@@ -139,7 +161,7 @@ struct BlinkDiveLiveActivity: Widget {
         case .thinking: return "sparkles"
         case .speaking: return "speaker.wave.2.fill"
         case .reviewing: return "checkmark.shield.fill"
-        case .running: return "safari.fill"
+        case .running: return "hand.tap.fill"
         case .waitingPC: return "desktopcomputer"
         case .idle: return "mic.fill"
         }
@@ -147,8 +169,8 @@ struct BlinkDiveLiveActivity: Widget {
 
     private func tintColor(for phase: VoicePhase) -> Color {
         switch phase {
-        case .listening: return .red
-        case .thinking: return .indigo
+        case .listening: return .mint
+        case .thinking: return .cyan
         case .speaking: return .orange
         case .reviewing: return .blue
         case .running: return .green

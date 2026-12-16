@@ -20,12 +20,23 @@ enum PhoneRunner {
         init(_ reason: String) { self.reason = reason }
     }
 
-    static func perform(_ ticket: DeviceTicket, capture: ((String) -> Void)? = nil) throws {
+    static func perform(_ ticket: DeviceTicket, capture: ((String) -> Void)? = nil,
+                        completed: ((LiveNavigation.Destination) -> Void)? = nil) throws {
         let link = try RunnerChannel(ticket: ticket)
+        repeat {
+            let ok = try run(link, capture: capture)
+            guard ok, let live = link.order.live else { return }
+            completed?(live.destination)
+            do { try link.nextLiveOrder() } catch { return }
+        } while true
+    }
+
+    private static func run(_ link: RunnerChannel, capture: ((String) -> Void)?) throws -> Bool {
         let order = link.order, plan = order.plan
         let home = XCUIApplication(bundleIdentifier: order.owner)
         let target = XCUIApplication(bundleIdentifier: plan.steps[0].value)
         var count = 0
+        var depth = 0
         var label = "", value = ""
         var fault: String?
         do {
@@ -35,11 +46,16 @@ enum PhoneRunner {
                 if index > 0 { try requireTarget(target) }
                 switch step.kind {
                 case .launch:
-                    if step.value == "com.apple.Preferences" { target.launch() }
+                    if let live = order.live {
+                        depth = try open(live, target)
+                    } else if step.value == "com.apple.Preferences" { target.launch() }
                     else { target.activate() }
                     guard target.wait(for: .runningForeground, timeout: 6) else { throw Halt("target") }
                     try requireTarget(target)
                 case .tap, .scroll_to:
+                    // A follow-up may start on General or About. Only skip
+                    // navigation proven by the current front page.
+                    if order.live != nil, index <= depth { break }
                     let terms = plan.alternatives(step.value)
                     let scrolls = step.kind == .scroll_to ? 5 : (plan.steps[0].value == "com.apple.Preferences" ? 2 : 0)
                     let control = try locate(target, terms: terms, scrolls: scrolls)
@@ -61,21 +77,95 @@ enum PhoneRunner {
                 count += 1
             }
             try requireTarget(target)
-            capture?("External")
-            (label, value) = try read(target, plan: plan)
+            if order.live == nil { capture?("External") }
+            if let live = order.live, live.destination.settingsDepth == nil {
+                // Known app launch only. The foreground state above is the evidence.
+                label = plan.expected
+            } else {
+                (label, value) = try read(target, plan: plan)
+            }
         } catch let stop as Halt {
             #if targetEnvironment(simulator)
-            capture?("Stopped-\(count)-" + stop.reason)
-            if capture != nil { print(target.debugDescription.prefix(7500)) }
+            if order.live == nil {
+                capture?("Stopped-\(count)-" + stop.reason)
+            } else {
+                print("Live stopped after \(count) steps: " + stop.reason)
+            }
             #endif
             fault = stop.reason
         } catch {
             // Cancellation or loss of the owner stops the sequence immediately.
-            return
+            return false
         }
-        home.activate()
-        let returned = home.wait(for: .runningForeground, timeout: 7)
+        var returned = false
+        if order.live == nil {
+            home.activate()
+            returned = home.wait(for: .runningForeground, timeout: 7)
+        }
         try link.finish(DeviceReceipt(count: count, label: label, value: value, returned: returned, fault: fault))
+        return fault == nil
+    }
+
+    private static func open(_ live: LiveNavigation, _ target: XCUIApplication) throws -> Int {
+        let goal = live.destination.settingsDepth
+        if live.launch != .direct {
+            let app: LiveNavigation.Destination = goal == nil ? live.destination : .settings
+            try launchFromHome(app, via: live.launch, target: target)
+            if goal == nil { return 0 }
+        }
+        guard let goal else { target.activate(); return 0 }
+        if target.state == .runningForeground {
+            try requireTarget(target)
+            let about = target.navigationBars.matching(
+                NSPredicate(format: "identifier IN %@ OR label IN %@", PhonePlan.settingsTerms("About"), PhonePlan.settingsTerms("About")))
+            let general = target.navigationBars.matching(
+                NSPredicate(format: "identifier IN %@ OR label IN %@", PhonePlan.settingsTerms("General"), PhonePlan.settingsTerms("General")))
+            if goal == 2 && about.firstMatch.exists { return 2 }
+            if goal >= 1 && general.firstMatch.exists { return 1 }
+            if target.buttons["com.apple.settings.general"].exists { return 0 }
+        }
+        target.launch()
+        return 0
+    }
+
+    private static func launchFromHome(_ app: LiveNavigation.Destination, via: LiveNavigation.Launch,
+                                       target: XCUIApplication) throws {
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        guard board.wait(for: .runningForeground, timeout: 4) else { throw Halt("target") }
+        try requireTarget(board)
+        let match = NSPredicate(format: "label IN %@", app.names)
+        if via == .spotlight {
+            let start = board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37))
+            start.press(forDuration: 0.12, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)))
+            let fields = resolve(board.searchFields, timeout: 2).filter { $0.isHittable }
+            guard fields.count == 1, fields[0].isEnabled else { throw Halt("missing") }
+            try requireTarget(board)
+            fields[0].tap()
+            guard board.secureTextFields.count == 0 else { throw Halt("blocked") }
+            let term = app.title(Locale.current)
+            guard (fields[0].value as? String ?? "").isEmpty || fields[0].value as? String == fields[0].placeholderValue else {
+                throw Halt("blocked")
+            }
+            fields[0].typeText(term)
+        }
+        let pages = via == .home ? 3 : 1
+        for page in 0..<pages {
+            try requireTarget(board)
+            let query = board.icons.matching(match)
+            let icons = (via == .spotlight ? resolve(query, timeout: 2) : query.allElementsBoundByIndex)
+                .filter { $0.isHittable && board.frame.contains($0.frame) }
+            guard icons.count <= 1 else { throw Halt("ambiguous") }
+            if let icon = icons.first {
+                icon.tap()
+                guard target.wait(for: .runningForeground, timeout: 5) else { throw Halt("target") }
+                return
+            }
+            if page + 1 < pages { board.swipeLeft() }
+        }
+        // App Library-only apps and OS versions without accessible icons.
+        try requireTarget(board)
+        target.activate()
     }
 
     private static func requireTarget(_ app: XCUIApplication) throws {
@@ -137,7 +227,7 @@ enum PhoneRunner {
             var fieldValue = ""
             if plan.steps[0].value == "com.apple.Preferences" {
                 fieldValue = tail.isEmpty ? (element.value as? String ?? "") : tail
-                if fieldValue.isEmpty, labels.contains("iOS Version") || labels.contains("Model Name") {
+                if fieldValue.isEmpty, labels.contains("iOS Version") || labels.contains("Model Name") || labels.contains("Serial Number") {
                     let rect = element.frame
                     let adjacent = app.staticTexts.allElementsBoundByIndex.filter {
                         let other = $0.frame
@@ -146,7 +236,7 @@ enum PhoneRunner {
                     if adjacent.count == 1 { fieldValue = adjacent[0].label }
                 }
             }
-            let value = String(fieldValue.prefix(180))
+            let value = String(fieldValue.prefix(180)).trimmingCharacters(in: .whitespacesAndNewlines)
             if DeviceReceipt(count: plan.steps.count, label: name, value: value, returned: true).verifies(plan) {
                 return (name, value)
             }

@@ -144,12 +144,18 @@ async fn device(
         return Ok(());
     }
     stage(job, 9);
+    let stream = channel.strip_prefix("live|");
+    let channel = stream.unwrap_or(channel);
     let mut env = Dictionary::new();
     env.insert("BLINK_CHANNEL".into(), Value::String(channel.to_string()));
     config.runner_env = Some(env);
     let service = XCUITestService::new(provider);
     service
-        .run(config, &mut NoLogs, Some(Duration::from_secs(75)))
+        .run(
+            config,
+            &mut NoLogs,
+            Some(Duration::from_secs(if stream.is_some() { 300 } else { 75 })),
+        )
         .await
         .map_err(|_| 9)
 }
@@ -176,7 +182,7 @@ pub unsafe extern "C" fn bd_device(
         if job==0{return 0} // Validate before storing the file.
         let Ok(runtime)=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() else{return 9};
         let result=runtime.block_on(async {
-            let limit=if channel.is_empty(){23}else{105};
+            let limit=if channel.is_empty(){23}else if channel.starts_with("live|"){330}else{105};
             tokio::select!{
                 result=timeout(Duration::from_secs(limit),device(pair,owner,channel,job,stage))=>match result {
                     Ok(Ok(()))=>0, Ok(Err(code))=>code, Err(_)=>10,

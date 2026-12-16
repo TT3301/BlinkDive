@@ -74,6 +74,18 @@ final class AppState: ObservableObject {
     }
     let phone = PhoneTasks()
     private var phoneDictation = false
+    @Published private(set) var liveStep = ""
+    @Published private(set) var needsControlSetup = false
+    @Published var handsFreeNavigation = UserDefaults.standard.object(forKey: "blinkdive.live.navigate") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(handsFreeNavigation, forKey: "blinkdive.live.navigate")
+            if !handsFreeNavigation { stopAllVoiceAndActions() }
+        }
+    }
+    #if targetEnvironment(simulator)
+    private let liveTest = ProcessInfo.processInfo.environment["BLINK_LIVE_CHANNEL"] != nil
+    private var testTurns = ["打开设置", "滑到通用", "点开本机", "我要看一下序列号"]
+    #endif
     @Published var liveLanguage = LiveLanguage(rawValue: UserDefaults.standard.string(forKey: "blinkdive.live.locale") ?? "") ?? .interface {
         didSet {
             guard oldValue != liveLanguage else { return }
@@ -293,7 +305,7 @@ final class AppState: ObservableObject {
         case "voice":
             selectedTab = .talk
         case "task":
-            if phone.running { selectedTab = .phone; return }
+            if phone.running || phone.review != nil { selectedTab = .phone; return }
             selectedTab = isListeningForBrowser || pendingBrowserPlan != nil || isPlanningBrowser ? .browser : .talk
         case "browser":
             selectedTab = .browser
@@ -366,6 +378,9 @@ final class AppState: ObservableObject {
     // MARK: - Voice & Chat
 
     func enterBackground() {
+        #if targetEnvironment(simulator)
+        if liveTest && voiceTaskActive { return }
+        #endif
         if phone.running { return }
         if liveActivity.isDesktop { return }
         if voiceTaskActive && !isListeningForBrowser && speechController.hasActiveInput { return }
@@ -381,6 +396,7 @@ final class AppState: ObservableObject {
         }
         showTaskSetup = false
         liveActivity.end()
+        needsControlSetup = false
         phoneDictation = selectedTab == .phone && !inBrowser
         speechController.liveEnabled = blinkLive && !inBrowser
         selectedTab = inBrowser ? .browser : .talk
@@ -388,7 +404,19 @@ final class AppState: ObservableObject {
         cancelPendingBrowserPlan()
         voiceTaskActive = true
         phoneAction = nil
+        syncLiveActivity(phaseOverride: .listening, headline: "BlinkDive Live", detail: "Preparing microphone…")
         runVoiceActions(voiceEngine.startOrInterrupt())
+    }
+
+    func startFromHome() {
+        #if targetEnvironment(simulator)
+        if liveTest { startVoiceTask(inBrowser: false); return }
+        #endif
+        if phone.device.canNavigate && blinkLive {
+            startVoiceTask(inBrowser: false)
+        } else {
+            toggleOrInterruptVoice()
+        }
     }
 
     func toggleOrInterruptVoice() {
@@ -442,6 +470,8 @@ final class AppState: ObservableObject {
 
     private func finishVoiceTask() {
         guard voiceTaskActive else { return }
+        phone.device.closeLive()
+        liveStep = ""
         voiceTaskActive = false
         isListeningForBrowser = false
         speechController.stopListening()
@@ -470,7 +500,7 @@ final class AppState: ObservableObject {
     private func wireSpeechCallbacks(_ speechController: SpeechController) {
         speechController.onBargeIn = { [weak self] in
             guard let self, self.voiceTaskActive, self.blinkLive, !self.isListeningForBrowser,
-                  self.voiceEngine.phase == .thinking || self.voiceEngine.phase == .speaking else { return }
+                  self.voiceEngine.phase == .thinking || self.voiceEngine.phase == .speaking || self.voiceEngine.phase == .running else { return }
             self.runVoiceActions(self.voiceEngine.bargeIn())
         }
         speechController.onInterruption = { [weak self] in
@@ -502,6 +532,15 @@ final class AppState: ObservableObject {
             guard let self else { return }
             guard transcript != self.voiceEngine.liveTranscript else { return }
             self.voiceEngine.updatePartialTranscript(transcript)
+            // Only show a known label, never a dictation or identifier.
+            if self.handsFreeNavigation, self.blinkLive, !self.isListeningForBrowser,
+               let route = LiveNavigation.parse(transcript), !route.destination.isField {
+                let label = route.destination.title(self.language.locale())
+                if self.liveStep != label {
+                    self.liveStep = label
+                    self.syncLiveActivity(headline: "Listening", detail: label)
+                }
+            }
         }
         speechController.onFinalUtterance = { [weak self] text in
             guard let self, self.voiceTaskActive, self.voiceEngine.phase == .listening else { return }
@@ -523,10 +562,75 @@ final class AppState: ObservableObject {
         }
     }
 
+    // Live uses the existing BlinkDive microphone and interruption gate.
+    // Only a local, whitelisted path can bypass the ordinary review page.
+    private func runNavigation(_ route: LiveNavigation, generation: UInt64) {
+        guard voiceEngine.beginLocalRun(generation: generation) else { return }
+        phoneDictation = false
+        let plan = route.plan
+        let device = phone.device
+        needsControlSetup = !device.canNavigate
+        updateNavigation(route, index: 0)
+        inFlightTask?.cancel()
+        inFlightTask = Task { [weak self] in
+            guard let self, generation == voiceEngine.activeGeneration, !Task.isCancelled else { return }
+            var answer: (speech: String, history: String)?
+            do {
+                guard device.canNavigate, UIApplication.shared.isProtectedDataAvailable else { throw PhoneIssue.disconnected }
+                let receipt = try await device.execute(plan, navigation: route) { [weak self] index in
+                    guard let self, generation == self.voiceEngine.activeGeneration, self.voiceEngine.phase == .running else { return }
+                    self.updateNavigation(route, index: index)
+                }
+                if UIApplication.shared.isProtectedDataAvailable {
+                    answer = route.reply(receipt, locale: voiceLocale)
+                }
+            } catch {
+                // The failure is spoken below. Never send this utterance or its
+                // evidence to the fallback chat provider and never retry taps.
+            }
+            guard !Task.isCancelled, generation == voiceEngine.activeGeneration, voiceEngine.phase == .running else { return }
+            inFlightTask = nil
+            liveStep = ""
+            let failed = answer == nil
+            let zh = voiceLocale.language.languageCode?.identifier == "zh"
+            if failed {
+                needsControlSetup = !device.canNavigate
+                let reason = needsControlSetup ? (zh ? "请先在控制环境中验证这台手机。" : "Verify this iPhone in Device setup first.") :
+                    DeviceSetup.explanation(device.failure, chinese: zh)
+                answer = (reason, reason)
+            }
+            guard let answer else { return }
+            let actions = voiceEngine.finishLocalRun(history: answer.history, speech: answer.speech,
+                generation: generation, speak: speakReplies, failed: failed)
+            runVoiceActions(actions)
+        }
+    }
+
+    private func updateNavigation(_ route: LiveNavigation, index: Int) {
+        liveStep = route.progress(index, locale: language.locale())
+        syncLiveActivity(phaseOverride: .running, headline: "BlinkDive Live", detail: liveStep,
+                         stepIndex: index + 1, totalSteps: route.plan.steps.count)
+    }
+
     private func runVoiceActions(_ actions: [VoiceTurnEngine.Action]) {
         for action in actions {
             switch action {
             case .startListening:
+                liveStep = ""
+                #if targetEnvironment(simulator)
+                if liveTest {
+                    // Drive the real turn engine with deterministic ASR finals
+                    // only in Xcode UI tests. All external actions are real.
+                    speechController.onListening?()
+                    if testTurns.isEmpty { stopAllVoiceAndActions(); return }
+                    let command = testTurns.removeFirst()
+                    Task { @MainActor in
+                        await Task.yield()
+                        self.speechController.onFinalUtterance?(command)
+                    }
+                    continue
+                }
+                #endif
                 speechController.startListening(locale: voiceLocale)
                 prepareForQuestion()
             case .stopListening:
@@ -534,10 +638,28 @@ final class AppState: ObservableObject {
             case .stopSpeaking:
                 speechController.stopSpeaking()
             case .cancelInFlightRequest:
+                phone.device.closeLive()
+                liveStep = ""
                 inFlightTask?.cancel()
                 inFlightTask = nil
                 partialAnswer = ""
             case .submitPrompt(let text, let previous, let generation):
+                liveStep = ""
+                if voiceEngine.isVoiceTurn, blinkLive, handsFreeNavigation,
+                   let route = LiveNavigation.parse(text) {
+                    runNavigation(route, generation: generation)
+                    continue
+                }
+                // An identifier request may never fall through to a model.
+                if LiveNavigation.mentionsSerial(text) {
+                    voiceEngine.awaitLocalReview()
+                    finishVoiceTask()
+                    if let request = voiceEngine.messages.last?.id {
+                        voiceEngine.recordLocalReceipt(for: request, text: localized("Ask for the serial number with BlinkDive Live."),
+                                                       badge: "BlinkDive", failed: true)
+                    }
+                    continue
+                }
                 let requested = PhonePlan.stripped(text)
                 if phoneDictation || requested != nil || PersonalRequest.reminder(text) != nil || PhonePlan.local(text) != nil {
                     phoneDictation = false
@@ -545,11 +667,16 @@ final class AppState: ObservableObject {
                     finishVoiceTask()
                     selectedTab = .phone
                     phone.prepare(requested ?? text, requestID: voiceEngine.messages.last?.id)
+                    if UIApplication.shared.applicationState == .active {
+                        syncLiveActivity(phaseOverride: .reviewing, headline: "Ready to review",
+                                         detail: "Open BlinkDive to confirm.", requiresApproval: true)
+                    }
                     continue
                 }
                 phoneAction = PhoneAction(text)
                 if phoneAction != nil {
                     voiceEngine.awaitLocalReview()
+                    phone.device.closeLive()
                     voiceTaskActive = false
                     speechController.stopListening()
                     syncLiveActivity(phaseOverride: .reviewing, headline: "Ready to review",
@@ -585,12 +712,18 @@ final class AppState: ObservableObject {
                 }
             case .speak(let text, let generation):
                 syncLiveActivity(headline: "Speaking", detail: "Tap Stop to end the task.")
+                #if targetEnvironment(simulator)
+                if liveTest {
+                    speechController.onFinishedSpeaking?(generation)
+                    continue
+                }
+                #endif
                 speechController.speak(text, generation: generation)
             }
         }
         if voiceEngine.phase == .idle {
             finishVoiceTask()
-            if phoneAction == nil && pendingBrowserPlan == nil { liveActivity.end() }
+            if phoneAction == nil && pendingBrowserPlan == nil && phone.review == nil { liveActivity.end() }
         }
     }
 
@@ -980,12 +1113,15 @@ final class AppState: ObservableObject {
             phase: phaseOverride ?? voiceEngine.phase,
             headline: localized(headline),
             detail: localized(detail),
-            connectionLabel: localized(phaseOverride == .waitingPC ? "Computer" : connectionBadgeTitle),
+            connectionLabel: localized(phaseOverride == .waitingPC ? "Computer" :
+                voiceTaskActive && blinkLive ? "BlinkDive Live" : connectionBadgeTitle),
             openLabel: localized("Open"),
             stopLabel: localized(phaseOverride == .waitingPC ? "Dismiss" : "Stop"),
             stepIndex: stepIndex,
             totalSteps: totalSteps,
-            requiresApproval: requiresApproval
+            requiresApproval: requiresApproval,
+            voiceActive: voiceTaskActive && !isListeningForBrowser,
+            interruptLabel: localized("Interrupt")
         )
     }
 }

@@ -9,6 +9,9 @@ public struct BlinkDiveActivityAttributes: ActivityAttributes {
     public struct ContentState: Codable, Hashable, Sendable {
         public var openLabel: String?
         public var stopLabel: String?
+        public var voiceActive: Bool?
+        public var interruptLabel: String?
+        public var startedAt: Date?
         public var phase: VoicePhase
         public var headline: String
         public var detail: String
