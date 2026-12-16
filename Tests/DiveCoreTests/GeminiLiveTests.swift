@@ -48,6 +48,13 @@ final class GeminiLiveTests: XCTestCase {
         XCTAssertEqual(turn.receive(GeminiLiveMessage(.turnComplete)), .ignore)
     }
 
+    func testTranscriptFragmentsMergeWithoutDuplication() {
+        XCTAssertEqual(GeminiTranscriptMerge.merging("Click", with: "Click Print"), "Click Print")
+        XCTAssertEqual(GeminiTranscriptMerge.merging("Click", with: "Print"), "Click Print")
+        XCTAssertEqual(GeminiTranscriptMerge.merging("hello wor", with: "world"), "hello world")
+        XCTAssertEqual(GeminiTranscriptMerge.merging("Click Print", with: "Print"), "Click Print")
+    }
+
     func testInterimTranscriptCancellationAndVoiceActivityDecode() {
         let interim = Data(#"""
         {"serverContent":{"interimInputTranscription":{"text":"Click Set"}}}

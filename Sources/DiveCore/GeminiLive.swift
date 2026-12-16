@@ -65,6 +65,37 @@ public struct GeminiLiveTurn: Sendable {
     }
 }
 
+public enum GeminiTranscriptMerge {
+    /// Merge API transcript fragments without assuming whether the service
+    /// sends cumulative revisions or incremental chunks.
+    public static func merging(_ base: String, with fragment: String) -> String {
+        let cleanFragment = fragment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanFragment.isEmpty else { return base }
+        guard !base.isEmpty else { return cleanFragment }
+        if cleanFragment == base || base.hasSuffix(cleanFragment) { return base }
+        if cleanFragment.hasPrefix(base) { return cleanFragment }
+        if base.hasPrefix(cleanFragment) { return base }
+        let fragmentScalars = Array(cleanFragment)
+        let baseScalars = Array(base)
+        let limit = min(baseScalars.count, fragmentScalars.count)
+        var overlap = 0
+        if limit > 0 {
+            for count in stride(from: limit, through: 1, by: -1) {
+                if Array(baseScalars.suffix(count)) == Array(fragmentScalars.prefix(count)) {
+                    overlap = count
+                    break
+                }
+            }
+        }
+        let addition = String(fragmentScalars.dropFirst(overlap))
+        guard !addition.isEmpty else { return base }
+        let needsSpace = overlap == 0 && !(base.last?.isWhitespace ?? true) &&
+            !(addition.first?.isWhitespace ?? true) &&
+            !(addition.first?.isPunctuation ?? false)
+        return base + (needsSpace ? " " : "") + addition
+    }
+}
+
 public struct GeminiSceneItem: Equatable, Sendable {
     public let text: String
     public let role: String
