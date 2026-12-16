@@ -7,6 +7,7 @@ public enum Intent: Equatable {
     case stop, scrollDown, scrollUp
     case point(String), click(String), type(String), task(String), sequence(String)
     case key(KeyboardKey)
+    case clickPoint(x: Int, y: Int, target: String?)
     case pressInOrder(String)
     case ask(String, followUp: Bool)
     case follow(String, seconds: Int)
@@ -26,6 +27,7 @@ public enum Intent: Equatable {
         if key == "scrollup" { return .scrollUp }
         if let keyboardKey = Self.keyboardKeys[key] { return .key(keyboardKey) }
 
+        if let point = parseClickPoint(text) { return point }
         if text.lowercased().hasPrefix("type ") { return .type(String(text.dropFirst(5))) }
         if text.range(of: #"(?i)\b(?:actually|i mean)[, ]+(?:stop|cancel)[.!?]*$"#,
                       options: .regularExpression) != nil { return .stop }
@@ -63,6 +65,28 @@ public enum Intent: Equatable {
             return makeIntent(value)
         }
         return .point(text)
+    }
+
+    private static func parseClickPoint(_ text: String) -> Intent? {
+        let lower = text.lowercased()
+        guard lower.hasPrefix("click point ") else { return nil }
+        let rest = text.dropFirst(12).trimmingCharacters(in: .whitespaces)
+        let pieces = rest.components(separatedBy: " for ")
+        guard let first = pieces.first else { return nil }
+        let tokens = first.replacingOccurrences(of: ",", with: " ")
+            .split { $0.isWhitespace }
+            .map(String.init)
+        guard tokens.count == 2, let x = Int(tokens[0]), let y = Int(tokens[1]),
+              (0...1000).contains(x), (0...1000).contains(y) else { return nil }
+        var target: String?
+        if pieces.count > 1 {
+            let value = pieces.dropFirst().joined(separator: " for ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, value.utf16.count <= 80,
+                  value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            target = value
+        }
+        return .clickPoint(x: x, y: y, target: target)
     }
 
     private static let keyboardKeys: [String: KeyboardKey] = [

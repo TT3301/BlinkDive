@@ -143,6 +143,8 @@ enum Desktop {
             try await type(text, in: window, editor: editor)
         case .key(let key):
             try await press(key, in: window)
+        case .clickPoint(let x, let y, _):
+            try await clickPoint(x: x, y: y, in: window, streamBadge: streamBadge)
         }
     }
 
@@ -464,6 +466,22 @@ enum Desktop {
         let center = CGPoint(x: window.bounds.minX + label.rect.midX,
                              y: window.bounds.minY + label.rect.midY)
         guard streamBadge?.bounds.contains(center) != true else { throw Failure.targetNotVisible }
+        try await clickAt(center, in: window, streamBadge: streamBadge)
+    }
+
+    private static func clickPoint(x: Int, y: Int, in window: DiveCore.Window,
+                                   streamBadge: DiveCore.Window?) async throws {
+        guard (0...1000).contains(x), (0...1000).contains(y) else { throw Failure.targetNotVisible }
+        let center = CGPoint(
+            x: window.bounds.minX + window.bounds.width * CGFloat(x) / 1000,
+            y: window.bounds.minY + window.bounds.height * CGFloat(y) / 1000
+        )
+        guard streamBadge?.bounds.contains(center) != true else { throw Failure.targetNotVisible }
+        try await clickAt(center, in: window, streamBadge: streamBadge)
+    }
+
+    private static func clickAt(_ center: CGPoint, in window: DiveCore.Window,
+                                streamBadge: DiveCore.Window?) async throws {
         try ensureActionPoint(center, in: window)
         let source = CGEventSource(stateID: .combinedSessionState)
         guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: center, mouseButton: .left),

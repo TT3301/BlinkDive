@@ -90,6 +90,9 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(Intent.parse("Press Return"), .key(.return))
         XCTAssertEqual(Intent.parse("Press escape"), .key(.escape))
         XCTAssertEqual(Intent.parse("Press right arrow"), .key(.right))
+        XCTAssertEqual(Intent.parse("Click point 500 250 for blue square"),
+                       .clickPoint(x: 500, y: 250, target: "blue square"))
+        XCTAssertEqual(Intent.parse("Click point 1001 250"), .click("point 1001 250"))
         XCTAssertEqual(Intent.parse("Type hello World"), .type("hello World"))
         XCTAssertEqual(Intent.parse("Stop!"), .stop)
         XCTAssertEqual(Intent.parse("Save"), .point("Save"))

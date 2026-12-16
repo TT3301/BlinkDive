@@ -52,6 +52,7 @@ public enum Action: Equatable, Sendable {
     case scroll(up: Bool)
     case type(String)
     case key(KeyboardKey)
+    case clickPoint(x: Int, y: Int, target: String?)
 
     public var description: String {
         switch self {
@@ -59,6 +60,9 @@ public enum Action: Equatable, Sendable {
         case .scroll(let up): return up ? "Scroll up" : "Scroll down"
         case .type(let value): return "Type “\(value)”"
         case .key(let key): return "Press \(key.title)"
+        case .clickPoint(_, _, let target):
+            if let target { return "Click visual target “\(target)”" }
+            return "Click the highlighted point"
         }
     }
 }

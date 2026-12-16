@@ -694,6 +694,13 @@ final class Session: ObservableObject {
             geminiToolPreviewRecorded = true
         }
         if case .click(let label) = action { highlight(label, in: window) }
+        if case .clickPoint(let x, let y, _) = action {
+            let center = CGPoint(
+                x: window.bounds.minX + window.bounds.width * CGFloat(x) / 1000,
+                y: window.bounds.minY + window.bounds.height * CGFloat(y) / 1000
+            )
+            setHighlight(CGRect(x: center.x - 14, y: center.y - 14, width: 28, height: 28))
+        }
         proposal = buttonSequence?.summary ?? follow?.summary ?? workflow?.summary ?? action.description
         review = previewStart ?? Timings()
         busy = false
@@ -742,6 +749,7 @@ final class Session: ObservableObject {
                 case .scrollDown: action = .scroll(up: false)
                 case .scrollUp: action = .scroll(up: true)
                 case .key(let key): action = .key(key)
+                case .clickPoint(let x, let y, let target): action = .clickPoint(x: x, y: y, target: target)
                 case .stop, .ask: stop(); return
                 case .follow(let query, let seconds):
                     if let detector = SquareDetector(query: query) {
@@ -991,6 +999,19 @@ final class Session: ObservableObject {
         switch name {
         case "click_control":
             command = cleanToolText(object["label"], limit: 120).map { "Click \($0)" }
+        case "click_point":
+            if let xNumber = object["x"] as? NSNumber,
+               let yNumber = object["y"] as? NSNumber {
+                let x = xNumber.intValue
+                let y = yNumber.intValue
+                if let target = cleanToolText(object["target"], limit: 80) {
+                    command = "Click point \(x) \(y) for \(target)"
+                } else {
+                    command = "Click point \(x) \(y)"
+                }
+            } else {
+                command = nil
+            }
         case "point_to_control":
             command = cleanToolText(object["label"], limit: 120).map { "Find \($0)" }
         case "scroll":
