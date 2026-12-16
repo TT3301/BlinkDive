@@ -845,16 +845,22 @@ final class Session: ObservableObject {
                     case .ambiguous: throw WorkflowError.ambiguous
                     case .missing: throw WorkflowError.missing
                     case .unmatched(let goal, let explicitTask):
-                        setHighlight(nil)
-                        guard codexResult == nil,
-                              explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
-                            throw WorkflowError.missing
+                        if case .click(let query) = intent,
+                           text.lowercased().hasPrefix("open "),
+                           Desktop.exactApplication(named: query) != nil {
+                            action = .openApplication(query)
+                        } else {
+                            setHighlight(nil)
+                            guard codexResult == nil,
+                                  explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
+                                throw WorkflowError.missing
+                            }
+                            let mode: Planner.Mode = explicitTask && planner?.api != .jev ? .workflow : .target
+                            usedModel = true
+                            if mode == .target { modelGoal = goal }
+                            guard let planned = try await plan(goal, in: labels, mode: mode) else { return }
+                            action = planned
                         }
-                        let mode: Planner.Mode = explicitTask && planner?.api != .jev ? .workflow : .target
-                        usedModel = true
-                        if mode == .target { modelGoal = goal }
-                        guard let planned = try await plan(goal, in: labels, mode: mode) else { return }
-                        action = planned
                     }
                 }
                 try Task.checkCancellation()

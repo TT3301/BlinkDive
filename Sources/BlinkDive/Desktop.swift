@@ -621,6 +621,11 @@ enum Desktop {
         up.post(tap: .cghidEventTap)
     }
 
+    static func exactApplication(named name: String) -> String? {
+        guard ApplicationMatch.validRequest(name) else { return nil }
+        return ApplicationMatch.exactMatch(name, in: installedApplications().map(\.name))
+    }
+
     private static func openApplication(named name: String, in window: DiveCore.Window) async throws {
         try validate(window)
         guard ApplicationMatch.validRequest(name) else { throw Failure.invalidText }

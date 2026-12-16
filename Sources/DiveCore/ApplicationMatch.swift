@@ -9,6 +9,13 @@ public enum ApplicationMatch {
             !value.contains("/") && !value.contains("\\")
     }
 
+    public static func exactMatch(_ request: String, in applications: [String]) -> String? {
+        let wanted = key(request)
+        guard !wanted.isEmpty else { return nil }
+        return applications.map { $0.deletingAppSuffix }
+            .first { key($0) == wanted }
+    }
+
     public static func match(_ request: String, in applications: [String]) -> String? {
         let wanted = key(request)
         guard !wanted.isEmpty else { return nil }

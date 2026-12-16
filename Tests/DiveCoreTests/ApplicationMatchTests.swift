@@ -9,6 +9,8 @@ final class ApplicationMatchTests: XCTestCase {
         XCTAssertEqual(ApplicationMatch.match("Visual Studio", in: apps), "Visual Studio Code")
         XCTAssertNil(ApplicationMatch.match("a", in: apps))
         XCTAssertNil(ApplicationMatch.match("missing", in: apps))
+        XCTAssertEqual(ApplicationMatch.exactMatch("Safari", in: apps), "Safari")
+        XCTAssertNil(ApplicationMatch.exactMatch("Chrome", in: apps))
     }
 
     func testRejectsPathsAndControlCharacters() {
