@@ -118,6 +118,11 @@ final class AppState: ObservableObject {
         }
     }
 
+    func recordPhoneReceipt(_ id: UUID, status: String, evidence: String, failed: Bool) {
+        let message = localized(status) + (evidence.isEmpty ? "" : "\n" + evidence)
+        voiceEngine.recordLocalReceipt(for: id, text: message, badge: localized("iPhone tasks"), failed: failed)
+    }
+
     func openPhoneAction() {
         guard let action = phoneAction, let url = action.url else { return }
         dismissPhoneAction()
@@ -539,7 +544,7 @@ final class AppState: ObservableObject {
                     voiceEngine.awaitLocalReview()
                     finishVoiceTask()
                     selectedTab = .phone
-                    phone.prepare(requested ?? text)
+                    phone.prepare(requested ?? text, requestID: voiceEngine.messages.last?.id)
                     continue
                 }
                 phoneAction = PhoneAction(text)
@@ -700,7 +705,7 @@ final class AppState: ObservableObject {
 
     func planBrowserGoal() {
         let goal = browserGoalText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !voiceTaskActive, !goal.isEmpty, !browserController.pageUnavailable,
+        guard !voiceTaskActive, !phone.running, !goal.isEmpty, !browserController.pageUnavailable,
               !isPlanningBrowser, !isExecutingBrowser, pendingBrowserPlan == nil else { return }
         let clarification = browserClarification
         if phoneAction != nil { dismissPhoneAction() }
@@ -785,7 +790,7 @@ final class AppState: ObservableObject {
     }
 
     func confirmPendingBrowserPlan(extraApproval: Bool = false) {
-        guard !browserController.pageUnavailable, !isExecutingBrowser, let plan = pendingBrowserPlan,
+        guard !phone.running, !browserController.pageUnavailable, !isExecutingBrowser, let plan = pendingBrowserPlan,
               !plan.requiresExtraApproval || extraApproval else { return }
         let expectedDocToken = pendingBrowserDocToken
         let expectedPageURL = pendingBrowserPageURL

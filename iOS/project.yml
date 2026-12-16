@@ -16,6 +16,8 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Shared
+      - path: ../Sources/DiveCore/LiveGate.swift
+      - path: ../Sources/DiveCore/SpeechPause.swift
       - path: App
         excludes:
           - Info.plist

@@ -34,7 +34,7 @@ public struct LiveOnset: Sendable {
         guard !triggered, level.isFinite, level >= 0, duration.isFinite, duration > 0 else { return false }
         let dt = min(duration, 0.05)
         if !armed {
-            quiet = level < 0.075 ? quiet + dt : 0
+            quiet = level < 0.04 ? quiet + dt : 0
             armed = quiet >= 0.10
             return false
         }

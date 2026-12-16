@@ -23,6 +23,8 @@
 		AA27DAEA0B21C4C43282DC28 /* BlinkDiveMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = C736C33CA1771F712F6D596A /* BlinkDiveMobileCore */; };
 		AD7D1E1EF871AE58F6DA99F3 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */; };
 		AAAAAAAAAAAAAAAAAAAAAA01 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */; };
+		2A69EF9F52D6E167AFCE294D /* SpeechPause.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3D0D8F00E7DB48D8161FFF /* SpeechPause.swift */; };
+		66B7814B7C275D244CAD7B25 /* LiveGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10D758D4C112AA1FF1FD7BE /* LiveGate.swift */; };
 		40AE7A00AB3BAA9D1295DAE6 /* TideDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAA65B47EB87870050AC604 /* TideDock.swift */; };
 		7C9525CE9A1E138928A34121 /* PhoneLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAFE46C0FD6E2E3081673F08 /* PhoneLink.swift */; };
 		05EFE3CC11AF64AD8F6757A2 /* PhoneDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16DB2BC95D192C4D7268C054 /* PhoneDesk.swift */; };
@@ -95,6 +97,8 @@
 		E315712ED0BB37074DAA4B5C /* BrowserControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserControlView.swift; sourceTree = "<group>"; };
 		FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
+		FC3D0D8F00E7DB48D8161FFF /* SpeechPause.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/DiveCore/SpeechPause.swift"; sourceTree = SOURCE_ROOT; };
+		D10D758D4C112AA1FF1FD7BE /* LiveGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Sources/DiveCore/LiveGate.swift"; sourceTree = SOURCE_ROOT; };
 		ADAA65B47EB87870050AC604 /* TideDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TideDock.swift; sourceTree = "<group>"; };
 		BAFE46C0FD6E2E3081673F08 /* PhoneLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLink.swift; sourceTree = "<group>"; };
 		16DB2BC95D192C4D7268C054 /* PhoneDesk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDesk.swift; sourceTree = "<group>"; };
@@ -173,6 +177,8 @@
 			children = (
 				FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */,
 				AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */,
+				FC3D0D8F00E7DB48D8161FFF /* SpeechPause.swift */,
+				D10D758D4C112AA1FF1FD7BE /* LiveGate.swift */,
 				ADAA65B47EB87870050AC604 /* TideDock.swift */,
 				BAFE46C0FD6E2E3081673F08 /* PhoneLink.swift */,
 				16DB2BC95D192C4D7268C054 /* PhoneDesk.swift */,
@@ -374,6 +380,8 @@
 				BBBBBBBBBBBBBBBBBBBBB041 /* VoiceHome.swift in Sources */,
 				AD7D1E1EF871AE58F6DA99F3 /* AppState.swift in Sources */,
 				AAAAAAAAAAAAAAAAAAAAAA01 /* Welcome.swift in Sources */,
+				2A69EF9F52D6E167AFCE294D /* SpeechPause.swift in Sources */,
+				66B7814B7C275D244CAD7B25 /* LiveGate.swift in Sources */,
 				40AE7A00AB3BAA9D1295DAE6 /* TideDock.swift in Sources */,
 				7C9525CE9A1E138928A34121 /* PhoneLink.swift in Sources */,
 				05EFE3CC11AF64AD8F6757A2 /* PhoneDesk.swift in Sources */,

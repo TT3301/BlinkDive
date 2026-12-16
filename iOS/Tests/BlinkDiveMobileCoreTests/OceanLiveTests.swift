@@ -178,3 +178,21 @@ extension OceanLiveTests {
         }
     }
 }
+
+extension OceanLiveTests {
+    func testReceiptStaysInLocalConversationAndCannotBeReplayed() throws {
+        var engine = VoiceTurnEngine()
+        _ = engine.submitTyped("phone: Check iOS version")
+        let id = try XCTUnwrap(engine.messages.last?.id)
+        engine.awaitLocalReview()
+        engine.recordLocalReceipt(for: id, text: "iOS Version = 27.3", badge: "iPhone", failed: false)
+        engine.recordLocalReceipt(for: id, text: "Late receipt", badge: "iPhone", failed: false)
+        XCTAssertEqual(engine.messages.last?.text, "iOS Version = 27.3")
+        XCTAssertNil(engine.previousExchange)
+        _ = engine.submitTyped("New question")
+        engine.awaitLocalReview()
+        engine.recordLocalReceipt(for: id, text: "Old receipt", badge: "iPhone", failed: true)
+        XCTAssertEqual(engine.messages.last?.text, "New question")
+        XCTAssertNil(engine.failedQuestion)
+    }
+}

@@ -192,6 +192,14 @@ public struct VoiceTurnEngine: Sendable {
         liveTranscript = ""
     }
 
+    /// A reviewed local action can finish after the owner switches tabs or clears
+    /// the thread. Never attach a receipt to another turn or include it in model context.
+    public mutating func recordLocalReceipt(for request: UUID, text: String, badge: String, failed: Bool) {
+        guard phase == .idle, messages.last?.id == request, messages.last?.role == .user,
+              !text.isEmpty else { return }
+        messages.append(ChatMessage(role: failed ? .system : .assistant, text: text, modeBadge: badge))
+    }
+
     /// Called when the assistant backend returns an answer. Drops stale responses if interrupted.
     public mutating func receiveAnswer(
         _ answer: String,

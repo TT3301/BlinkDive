@@ -23,6 +23,7 @@ final class PhoneTasks: ObservableObject {
     private var backgroundID = UIBackgroundTaskIdentifier.invalid
     private var activeLink: LocalPhoneLink?
     private var submitted = false
+    private var origin: UUID?
     private let store = EKEventStore()
 
     private func endBackgroundTime() {
@@ -48,6 +49,7 @@ final class PhoneTasks: ObservableObject {
         work?.cancel()
         release()
         review = nil
+        origin = nil
         issue = false
         connectionOK = false
         evidence = ""
@@ -56,16 +58,21 @@ final class PhoneTasks: ObservableObject {
     }
 
     func stop() {
+        let request = origin
         let mayHaveRun = submitted
         reset()
         issue = true
         status = mayHaveRun ? "Stopped waiting. Check the phone before repeating any step." : "Stopped"
+        if let request {
+            AppState.shared.recordPhoneReceipt(request, status: status, evidence: "", failed: true)
+        }
     }
 
-    func prepare(_ request: String) {
+    func prepare(_ request: String, requestID: UUID? = nil) {
         guard !running else { return }
         reset()
         draft = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        origin = requestID
         guard !draft.isEmpty, draft.utf16.count <= 500 else { status = "Name the app, controls and final visible text."; issue = true; return }
         if let name = PersonalRequest.reminder(draft) { review = .reminder(name); return }
         if let plan = PhonePlan.local(draft) { review = .path(plan); return }
@@ -79,7 +86,8 @@ final class PhoneTasks: ObservableObject {
         status = "Planning on this iPhone…"
         work = Task {
             do {
-                let session = LanguageModelSession(instructions: PhonePlan.instructions)
+                let uiLanguage = Locale.preferredLanguages.first ?? Locale.current.identifier
+                let session = LanguageModelSession(instructions: PhonePlan.instructions + "\nDevice UI locale: " + uiLanguage)
                 let result = try await session.respond(to: draft)
                 guard token == generation, !Task.isCancelled else { return }
                 let plan = try PhonePlan.decode(result.content)
@@ -117,9 +125,16 @@ final class PhoneTasks: ObservableObject {
 
     private func begin(_ action: Review?) {
         let app = AppState.shared
-        guard !busy, !app.isSendingDesktopCommand, UIApplication.shared.applicationState == .active else { return }
+        guard !busy, UIApplication.shared.applicationState == .active else { return }
+        guard !app.isSendingDesktopCommand else {
+            issue = true
+            status = "A command is already being sent."
+            return
+        }
+        let requestID = origin
         app.stopAllVoiceAndActions()
         reset()
+        origin = requestID
         let token = generation
         busy = true
         running = true
@@ -131,7 +146,15 @@ final class PhoneTasks: ObservableObject {
         }
         work = Task {
             guard token == generation, !Task.isCancelled else { return }
-            defer { if token == generation { release() } }
+            defer {
+                if token == generation {
+                    if action != nil, let origin {
+                        app.recordPhoneReceipt(origin, status: status, evidence: evidence, failed: issue)
+                    }
+                    origin = nil
+                    release()
+                }
+            }
             do {
                 switch action {
                 case .reminder(let title):
