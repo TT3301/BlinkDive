@@ -37,7 +37,7 @@ final class PhoneTasks: ObservableObject {
     private func release() {
         if controlsPhone && device.busy { device.cancel() }
         controlsPhone = false
-        if running { AppState.shared.liveActivity.end() }
+        if running || review != nil && !AppState.shared.voiceTaskActive { AppState.shared.liveActivity.end() }
         running = false
         busy = false
         submitted = false
@@ -75,6 +75,11 @@ final class PhoneTasks: ObservableObject {
         draft = request.trimmingCharacters(in: .whitespacesAndNewlines)
         origin = requestID
         guard !draft.isEmpty, draft.utf16.count <= 500 else { status = "Name the app, controls and final visible text."; issue = true; return }
+        if LiveNavigation.mentionsSerial(draft) {
+            status = "Ask for the serial number with BlinkDive Live."
+            issue = true
+            return
+        }
         if let name = PersonalRequest.reminder(draft) { review = .reminder(name); return }
         if let plan = PhonePlan.local(draft) { review = .path(plan); return }
         guard #available(iOS 26, *), SystemLanguageModel.default.isAvailable else {
@@ -92,6 +97,7 @@ final class PhoneTasks: ObservableObject {
                 let result = try await session.respond(to: draft)
                 guard token == generation, !Task.isCancelled else { return }
                 let plan = try PhonePlan.decode(result.content)
+                guard !LiveNavigation.mentionsSerial(plan.expected) else { throw PhoneIssue.invalid }
                 review = .path(plan)
                 status = ""
             } catch {

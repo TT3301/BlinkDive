@@ -95,6 +95,8 @@ public struct LiveNavigation: Equatable, Codable, Sendable {
         let raw = PhonePlan.stripped(text) ?? text
         guard raw.utf16.count <= 180 else { return nil }
         var s = raw.lowercased().filter { !$0.isWhitespace && !"，,。！!、？?；;.".contains($0) }
+        // Preserve negations and any unrecognized material. The full
+        // utterance must match a literal route before it can be run.
         var launch: Launch = .direct
         func consume(_ words: [String]) -> Bool {
             guard let word = words.first(where: { s.hasPrefix($0) }) else { return false }
@@ -102,17 +104,21 @@ public struct LiveNavigation: Equatable, Codable, Sendable {
             return true
         }
         _ = consume(["请帮我","請幫我","帮我","幫我","请","請","please","canyou"])
+        if s.hasPrefix("把"), s.hasSuffix("打开") {
+            s = "打开" + String(s.dropFirst().dropLast(2))
+        }
         if consume(["从桌面搜索","在桌面搜索","下拉搜索","用聚焦搜索","在主屏幕搜索","spotlight","searchspotlightfor","從桌面搜尋"]) {
             launch = .spotlight
         } else if consume(["从桌面","在桌面","回到桌面","桌面上","從桌面","在主屏幕","fromhome"]) {
             launch = .home
-            _ = consume(["上","找到","找","滑动找到","滑到"])
+            _ = consume(["上"])
+            _ = consume(["找到","找","滑动找到","滑到"])
         }
         var last: Destination?
         var depth = -1
         while !s.isEmpty {
-            _ = consume(["然后再","然後再","然后","然後","接着","接著","再","andthen","then","and"])
-            let command = consume(["我要看一下","我想看一下","我想看看","我想看","我要看","我想知道","给我看一下","幫我看看","让我看看","帮我看看","帮我查一下","给我读一下","帮我读一下","告诉我","告訴我","查看一下","看一下","查一下","读一下","读出","念一下","看看","查看","读取","讀取","向下滑到","往下滑到","滑动到","滚动到","捲動到","滑到","找到","进入","進入","打开","打開","点开","點開","点击","點擊","轻点","點按","点","點","showme","whatsmy","whatismy","tellme","readout","read","check","openthe","open","launch","goto","scrollto","tap","show"])
+            _ = consume(["然后再","然後再","然后","然後","接下来","接下來","接着","接著","再","andthen","then","and"])
+            let command = consume(["我要看一下","我想看一下","我想看看","我想看","我要看","我想知道","给我看一下","幫我看看","让我看看","帮我看看","帮我查一下","我想查一下","帮我看一下","看一眼","给我读一下","帮我读一下","告诉我","告訴我","查看一下","看一下","查一下","读一下","读出","念一下","看看","查看","读取","讀取","向下滑到","往下滑到","滑动到","滑动至","下滑到","滚动到","捲動到","滑到","找到","进入","進入","打开","打開","点开","點開","点击","點擊","轻点","點按","点","點","showme","whatsmy","whatismy","tellme","readout","read","check","openthe","open","launch","goto","scrollto","tap","show"])
             _ = consume(["一下", "我的手机的", "我的手机", "本机的", "手机的", "这台iphone的", "我的", "手机", "the", "my"])
             var hit: Destination?
             if consume(["系统设置","系統設定","设置","設定","settings"]) { hit = .settings }
@@ -129,7 +135,7 @@ public struct LiveNavigation: Equatable, Codable, Sendable {
             }
             guard let hit else { return nil }
             let order = hit.isField ? 3 : hit.settingsDepth ?? -1
-            guard order > depth, hit != .general || command || last != nil || raw.contains("通用") else { return nil }
+            guard order > depth else { return nil }
             depth = order
             last = hit
             _ = consume(["里面的","里的","下的","的","里面","里"])
@@ -157,7 +163,7 @@ public struct LiveNavigation: Equatable, Codable, Sendable {
             (zh ? "已打开" : "Opened ") + label
         if destination == .serial {
             return (label + (zh ? "是 " : " is ") + receipt.value.map(String.init).joined(separator: "，"),
-                    zh ? "已在本机朗读序列号" : "Read the serial number aloud on this iPhone")
+                    zh ? "已读取序列号，记录中已隐藏" : "Serial number read on device and hidden from history")
         }
         return (text, text)
     }

@@ -61,9 +61,9 @@ struct BlinkDiveLiveActivity: Widget {
                             }
 
                             if context.state.voiceActive == true,
-                               [.thinking, .speaking, .running].contains(context.state.phase) {
-                                Button(intent: InterruptLiveIntent(activityID: context.activityID)) {
-                                    Label(context.state.interruptLabel ?? "Interrupt", systemImage: "mic.fill")
+                               let token = context.state.turnToken, let label = context.state.interruptLabel {
+                                Button(intent: InterruptLiveIntent(activityID: context.activityID, turn: token)) {
+                                    Label(label, systemImage: context.state.phase == .listening ? "checkmark" : "mic.fill")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.mint)
                                         .frame(maxWidth: .infinity)

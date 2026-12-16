@@ -270,6 +270,21 @@ public struct VoiceTurnEngine: Sendable {
         }
     }
 
+    /// A provider outage should not turn off the user's local controls.
+    /// Preserve the previously completed exchange and do not repeat the request.
+    public mutating func recoverLiveQuestion(generation: UInt64, message: String,
+                                             speak: Bool) -> [Action] {
+        guard generation == activeGeneration, phase == .thinking, isVoiceTurn,
+              continuousListening else { return [] }
+        messages.append(ChatMessage(role: .system, text: message))
+        if speak {
+            phase = .speaking
+            return [.speak(text: message, generation: generation)]
+        }
+        phase = .listening
+        return [.startListening]
+    }
+
     /// Called when the backend fails. Records a system error message and returns to idle.
     public mutating func receiveError(_ message: String, generation: UInt64) {
         guard generation == activeGeneration else { return }

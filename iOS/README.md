@@ -1,8 +1,16 @@
-# BlinkDive for iPhone 0.3.0 (Beta)
+# BlinkDive for iPhone 0.4.0 (Beta)
 
 [中文使用与验证说明](VALIDATION.md) · [UI smoke test](UITests/OceanFlow.swift)
 
 Open **BlinkDive.xcodeproj** in Xcode 26 or newer, select **BlinkDiveiOS** and run on an iPhone or simulator with iOS 17 or later. For a physical device, build the Rust library and sign the app, widget and UI test target as described below. Keep the full repository checkout. The iPhone app also compiles LiveGate.swift and SpeechPause.swift from the shared desktop source in ../Sources/DiveCore. The mobile core remains an independent Swift package.
+
+## Live on iPhone
+
+After the initial device check and Settings verification, use **Voice and device setup** to enable BlinkDive Live, continuous listening, spoken replies and hands-free navigation. Start once. Try “Open Settings”, “General”, “About”, then “Read my serial number”. The target stays in front between turns. Local serial values are spoken when enabled and omitted from history and Live Activity content. Be mindful of anyone within earshot.
+
+Long-press the Dynamic Island for progress, finishing an utterance, interrupting a turn or stopping. iOS controls presentation. Supported built-in app launches and read-only Settings routes are recognized locally in English and Chinese. Direct launch is the default. “From Home open Settings” and “Spotlight Settings” request the icon and search routes. Other actions can still require review. Interruptions do not undo taps.
+
+Each live order has a unique ID. The Runner can stay connected for the next utterance for up to 38 seconds between requests. This is independent of the microphone session. The test harness supplies deterministic transcripts and speech completion callbacks on Simulator, while navigation and reading still use Settings. Verify real microphone routes, pairing, the developer image, signing and Dynamic Island interactions on a physical iPhone.
 
 ## Try it
 
@@ -16,7 +24,7 @@ Open **BlinkDive.xcodeproj** in Xcode 26 or newer, select **BlinkDiveiOS** and r
 
 ## iPhone tasks and developer setup
 
-The beta uses a second, development-signed app called BlinkDive Runner. It executes one reviewed order using XCUITest, then returns a receipt to BlinkDive over an authenticated, single-use local socket. No other automation server, computer bridge, or model subscription is needed for a literal path. Developer services and a local loopback provider are required. The voice, reminders, browser and desktop features work independently.
+The beta uses a second, development-signed app called BlinkDive Runner. Install both packages from the same build. Each manual order or live utterance receives its own checked XCUITest receipt over an authenticated local connection. No other automation server, computer bridge, or model subscription is needed for a literal path. Developer services and a local loopback provider are required. The voice, reminders, browser and desktop features work independently.
 
 1. Use a supported iPhone running iOS 17 or later. Enable Developer Mode under Privacy & Security and confirm after restart. Connect to your Mac and let Xcode prepare the device in Devices and Simulators. Enable UI Automation in Settings → Developer. Device preparation may be needed again after a reboot.
 2. Use one development signing team for both IPAs. Preserve the widget and the Runner’s nested BlinkDiveUITests.xctest bundle. Alternatively, from the repository root with Xcode 26, rustup and a developer account in Xcode, run `bash scripts/ios-install.sh TEAM_ID IPHONE_UDID` to build and install both with Xcode automatic signing. This can register identifiers and update your profiles. If IDs are unavailable, set unique bundle IDs for the three targets in Xcode. Keep the widget under the main app’s identifier. Keep the product names unchanged. To produce ad hoc IPAs for a signing tool use `bash scripts/ios-ipa.sh`.

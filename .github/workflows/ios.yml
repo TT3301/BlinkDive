@@ -12,7 +12,7 @@ permissions:
 jobs:
   iphone:
     concurrency:
-      group: ios-iphone-build-${{ github.ref }}
+      group: ios-live-build-${{ github.ref }}
       cancel-in-progress: true
     runs-on: macos-26
     timeout-minutes: 30
@@ -88,7 +88,7 @@ jobs:
 
   smoke:
     concurrency:
-      group: ios-review-${{ github.ref }}
+      group: ios-live-review-${{ github.ref }}
       cancel-in-progress: true
     runs-on: macos-26
     timeout-minutes: 25

@@ -21,7 +21,7 @@ struct StopTaskIntent: LiveActivityIntent {
             if app.liveActivity.isDesktop {
                 app.liveActivity.end()
             } else {
-                app.stopAllVoiceAndActions()
+                app.stopFromIsland()
             }
         }
         #endif
@@ -36,19 +36,19 @@ struct InterruptLiveIntent: LiveActivityIntent {
     static var isDiscoverable: Bool = false
 
     @Parameter(title: "Activity") var activityID: String
+    @Parameter(title: "Turn") var turn: String
 
     init() {}
-    init(activityID: String) { self.activityID = activityID }
+    init(activityID: String, turn: String) {
+        self.activityID = activityID
+        self.turn = turn
+    }
 
     @MainActor
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
         let app = AppState.shared
-        if app.liveActivity.currentID == activityID, app.voiceTaskActive,
-           !app.isListeningForBrowser, app.voiceEngine.phase == .thinking ||
-           app.voiceEngine.phase == .running || app.voiceEngine.phase == .speaking {
-            app.toggleOrInterruptVoice()
-        }
+        if app.liveActivity.currentID == activityID { app.interruptFromIsland(turn) }
         #endif
         return .result()
     }

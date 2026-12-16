@@ -305,7 +305,7 @@ final class AppState: ObservableObject {
         case "voice":
             selectedTab = .talk
         case "task":
-            if phone.running || phone.review != nil { selectedTab = .phone; return }
+            if phone.running || phone.busy || phone.review != nil { selectedTab = .phone; return }
             selectedTab = isListeningForBrowser || pendingBrowserPlan != nil || isPlanningBrowser ? .browser : .talk
         case "browser":
             selectedTab = .browser
@@ -419,6 +419,25 @@ final class AppState: ObservableObject {
         }
     }
 
+    var islandTurn: String { "\(voiceEngine.activeGeneration)-\(voiceEngine.phase.rawValue)" }
+
+    func interruptFromIsland(_ token: String) {
+        guard voiceTaskActive, !isListeningForBrowser, token == islandTurn else { return }
+        switch voiceEngine.phase {
+        case .listening:
+            guard !voiceEngine.liveTranscript.isEmpty else { return }
+            speechController.onFinalUtterance?(voiceEngine.liveTranscript)
+        case .speaking, .thinking, .running: toggleOrInterruptVoice()
+        default: break
+        }
+    }
+
+    func stopFromIsland() {
+        if phone.review != nil && !phone.running { phone.reset() }
+        stopAllVoiceAndActions()
+        liveActivity.end()
+    }
+
     func toggleOrInterruptVoice() {
         if voiceTaskActive {
             if isListeningForBrowser {
@@ -468,14 +487,14 @@ final class AppState: ObservableObject {
         liveActivity.end()
     }
 
-    private func finishVoiceTask() {
+    private func finishVoiceTask(keepingActivity: Bool = false) {
         guard voiceTaskActive else { return }
         phone.device.closeLive()
         liveStep = ""
         voiceTaskActive = false
         isListeningForBrowser = false
         speechController.stopListening()
-        liveActivity.end()
+        if !keepingActivity { liveActivity.end() }
     }
 
     private func preservePendingInput() {
@@ -531,15 +550,18 @@ final class AppState: ObservableObject {
         speechController.onPartialTranscript = { [weak self] transcript in
             guard let self else { return }
             guard transcript != self.voiceEngine.liveTranscript else { return }
+            let hadWords = !self.voiceEngine.liveTranscript.isEmpty
             self.voiceEngine.updatePartialTranscript(transcript)
+            guard self.voiceEngine.phase == .listening, !self.isListeningForBrowser else { return }
             // Only show a known label, never a dictation or identifier.
-            if self.handsFreeNavigation, self.blinkLive, !self.isListeningForBrowser,
+            var label = ""
+            if self.handsFreeNavigation, self.blinkLive,
                let route = LiveNavigation.parse(transcript), !route.destination.isField {
-                let label = route.destination.title(self.language.locale())
-                if self.liveStep != label {
-                    self.liveStep = label
-                    self.syncLiveActivity(headline: "Listening", detail: label)
-                }
+                label = route.destination.title(self.language.locale())
+            }
+            if self.liveStep != label || hadWords != !transcript.isEmpty {
+                self.liveStep = label
+                self.syncLiveActivity(headline: "Listening", detail: label.isEmpty ? "Speak now" : label)
             }
         }
         speechController.onFinalUtterance = { [weak self] text in
@@ -664,10 +686,10 @@ final class AppState: ObservableObject {
                 if phoneDictation || requested != nil || PersonalRequest.reminder(text) != nil || PhonePlan.local(text) != nil {
                     phoneDictation = false
                     voiceEngine.awaitLocalReview()
-                    finishVoiceTask()
+                    finishVoiceTask(keepingActivity: true)
                     selectedTab = .phone
                     phone.prepare(requested ?? text, requestID: voiceEngine.messages.last?.id)
-                    if UIApplication.shared.applicationState == .active {
+                    if phone.review != nil || phone.busy {
                         syncLiveActivity(phaseOverride: .reviewing, headline: "Ready to review",
                                          detail: "Open BlinkDive to confirm.", requiresApproval: true)
                     }
@@ -705,6 +727,17 @@ final class AppState: ObservableObject {
                     } catch {
                         guard !Task.isCancelled, generation == self.voiceEngine.activeGeneration else { return }
                         self.partialAnswer = ""
+                        if self.voiceTaskActive && self.blinkLive && self.continuousListening {
+                            let notice = self.voiceLocale.language.languageCode?.identifier == "zh"
+                                ? "暂时无法回答。你可以继续说手机指令。"
+                                : "I couldn't answer that. I'm still listening for phone commands."
+                            let resume = self.voiceEngine.recoverLiveQuestion(generation: generation,
+                                message: notice, speak: self.speakReplies)
+                            if !resume.isEmpty {
+                                self.runVoiceActions(resume)
+                                return
+                            }
+                        }
                         self.finishVoiceTask()
                         self.voiceEngine.receiveError(self.localized(error.localizedDescription), generation: generation)
                         self.liveActivity.end()
@@ -723,7 +756,7 @@ final class AppState: ObservableObject {
         }
         if voiceEngine.phase == .idle {
             finishVoiceTask()
-            if phoneAction == nil && pendingBrowserPlan == nil && phone.review == nil { liveActivity.end() }
+            if phoneAction == nil && pendingBrowserPlan == nil && phone.review == nil && !phone.busy { liveActivity.end() }
         }
     }
 
@@ -1121,7 +1154,9 @@ final class AppState: ObservableObject {
             totalSteps: totalSteps,
             requiresApproval: requiresApproval,
             voiceActive: voiceTaskActive && !isListeningForBrowser,
-            interruptLabel: localized("Interrupt")
+            interruptLabel: voiceEngine.phase == .listening ?
+                (voiceEngine.liveTranscript.isEmpty ? nil : localized("Finish speaking")) : localized("Interrupt"),
+            turnToken: islandTurn
         )
     }
 }

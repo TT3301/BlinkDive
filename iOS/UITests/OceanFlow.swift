@@ -127,7 +127,7 @@ final class OceanFlow: XCTestCase {
         XCTAssertEqual(turns, [.settings, .general, .about, .serial])
         XCTAssertEqual(settings.state, .runningForeground, "Live stole focus from Settings")
         app.activate()
-        let redacted = app.staticTexts["已在本机朗读序列号"]
+        let redacted = app.staticTexts["已读取序列号，记录中已隐藏"]
         XCTAssertTrue(redacted.waitForExistence(timeout: 15), app.debugDescription)
         capture("Live-receipt")
     }

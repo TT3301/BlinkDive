@@ -11,6 +11,7 @@ public struct BlinkDiveActivityAttributes: ActivityAttributes {
         public var stopLabel: String?
         public var voiceActive: Bool?
         public var interruptLabel: String?
+        public var turnToken: String?
         public var startedAt: Date?
         public var phase: VoicePhase
         public var headline: String

@@ -41,6 +41,7 @@ final class SpeechController: NSObject, ObservableObject {
     private var finishStream: (() -> Void)?
     private var speechTurn = SpokenRequest()
     private var silenceTask: Task<Void, Never>?
+    private var renewDictation: Task<Void, Never>?
     private var latestCommandText = ""
     private var sessionID = UUID()
     private var hasTap = false
@@ -194,6 +195,18 @@ final class SpeechController: NSObject, ObservableObject {
             request.append(buffer)
             return true
         }
+        // Legacy on-device recognition limits each individual request.
+        // Rotate only at a silent boundary and keep the existing audio tap.
+        if liveEnabled {
+            renewDictation = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(48)) } catch { return }
+                guard let self, self.sessionID == id, self.hasActiveInput,
+                      self.latestCommandText.isEmpty,
+                      self.pause.isQuiet(at: ProcessInfo.processInfo.systemUptime) else { return }
+                self.renewDictation = nil
+                self.startListening(locale: self.locale)
+            }
+        }
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
                 guard let self, self.sessionID == id else { return }
@@ -328,6 +341,8 @@ final class SpeechController: NSObject, ObservableObject {
         liveGate.reset()
         sessionID = UUID()
         preparation = nil
+        renewDictation?.cancel()
+        renewDictation = nil
         silenceTask?.cancel()
         listeningTask?.cancel()
         listeningTask = nil

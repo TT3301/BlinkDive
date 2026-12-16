@@ -4,6 +4,7 @@ import XCTest
 final class LiveNavigationTests: XCTestCase {
     func testNaturalRequestsAndShortFollowUps() throws {
         let cases: [(String, LiveNavigation.Destination)] = [
+            ("帮我把设置打开", .settings), ("General", .general), ("About", .about),
             ("打开设置", .settings), ("滑到通用", .general), ("点开本机", .about),
             ("我要看一下序列号", .serial), ("请打开设置，然后滑到通用，点开本机，我要看一下序列号。", .serial),
             ("打开设置，点击通用，关于本机，查看型号名称", .model),
@@ -91,6 +92,22 @@ final class LiveNavigationTests: XCTestCase {
         try client.finish(.init(count: 2, label: "About", value: "", returned: false))
         let labels = try await work.value
         XCTAssertEqual(labels, ["General", "About"])
+    }
+
+    func testAssistantOutageStillAcceptsPhoneCommands() {
+        var engine = VoiceTurnEngine()
+        _ = engine.startOrInterrupt()
+        _ = engine.finishUtterance("Question")
+        let previous = engine.activeGeneration
+        XCTAssertEqual(engine.recoverLiveQuestion(generation: previous, message: "Offline", speak: false), [.startListening])
+        _ = engine.finishUtterance("打开设置")
+        XCTAssertTrue(engine.beginLocalRun(generation: engine.activeGeneration))
+        XCTAssertEqual(engine.recoverLiveQuestion(generation: previous, message: "Stale", speak: true), [])
+        XCTAssertEqual(engine.phase, .running)
+        _ = engine.stopAll()
+        _ = engine.submitTyped("Text question")
+        XCTAssertEqual(engine.recoverLiveQuestion(generation: engine.activeGeneration, message: "Offline", speak: true), [])
+        XCTAssertFalse(engine.isVoiceTurn)
     }
 
     func testCorrectionsAndPause() {

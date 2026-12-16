@@ -28,7 +28,8 @@ final class LiveActivityManager: ObservableObject {
         totalSteps: Int = 0,
         requiresApproval: Bool = false,
         voiceActive: Bool = false,
-        interruptLabel: String? = nil
+        interruptLabel: String? = nil,
+        turnToken: String? = nil
     ) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             end()
@@ -55,6 +56,7 @@ final class LiveActivityManager: ObservableObject {
         if voiceActive && start == nil { start = Date() }
         state.voiceActive = voiceActive
         state.interruptLabel = interruptLabel
+        state.turnToken = turnToken
         state.startedAt = voiceActive ? start : nil
         if let activity = currentActivity {
             let previous = pending
