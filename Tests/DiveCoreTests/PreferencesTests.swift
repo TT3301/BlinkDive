@@ -59,6 +59,11 @@ final class PreferencesTests: XCTestCase {
         XCTAssertTrue(reloaded.canRunDirectly(focus, complete: true, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(focus, complete: true, resolvedLocally: false))
         XCTAssertFalse(reloaded.canRunDirectly(click, complete: true, resolvedLocally: false))
+        XCTAssertTrue(reloaded.canRunDirectly(.key(.escape), complete: true, resolvedLocally: true))
+        XCTAssertTrue(reloaded.canRunDirectly(.key(.up), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.key(.return), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.key(.tab), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.key(.space), complete: true, resolvedLocally: true))
         reloaded.confirmBeforeRunning = true
         XCTAssertFalse(store.canRunDirectly(click, complete: true, resolvedLocally: true))
     }

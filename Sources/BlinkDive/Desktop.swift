@@ -24,6 +24,7 @@ enum Desktop {
         case pointerMoved
         case invalidText
         case noEditableFocus
+        case secureInputFocused
 
         var errorDescription: String? {
             switch self {
@@ -49,6 +50,8 @@ enum Desktop {
                 return "Use 1–128 plain characters on one line."
             case .noEditableFocus:
                 return "Keep focus in a non-secure editable text control in the target window."
+            case .secureInputFocused:
+                return "Key presses are blocked while a secure password field is focused."
             }
         }
     }
@@ -138,6 +141,8 @@ enum Desktop {
             try scroll(up: up, in: window)
         case .type(let text):
             try await type(text, in: window, editor: editor)
+        case .key(let key):
+            try await press(key, in: window)
         }
     }
 
@@ -507,6 +512,31 @@ enum Desktop {
         return editor
     }
 
+    private static func press(_ key: KeyboardKey, in window: DiveCore.Window) async throws {
+        try validate(window)
+        guard !secureInputFocused(in: window.pid) else { throw Failure.secureInputFocused }
+        let source = CGEventSource(stateID: .combinedSessionState)
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode(key), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode(key), keyDown: false)
+        else { throw Failure.invalidText }
+        down.post(tap: .cghidEventTap)
+        await pause(5)
+        up.post(tap: .cghidEventTap)
+    }
+
+    private static func keyCode(_ key: KeyboardKey) -> CGKeyCode {
+        switch key {
+        case .return: return 36
+        case .tab: return 48
+        case .space: return 49
+        case .escape: return 53
+        case .left: return 123
+        case .right: return 124
+        case .down: return 125
+        case .up: return 126
+        }
+    }
+
     private static func type(_ text: String, in window: DiveCore.Window, editor: AXUIElement?) async throws {
         guard !text.isEmpty, text.utf16.count <= 128,
               text.rangeOfCharacter(from: .controlCharacters) == nil
@@ -538,6 +568,18 @@ enum Desktop {
 
     private static func pause(_ milliseconds: UInt64) async {
         try? await Task.sleep(for: .milliseconds(milliseconds))
+    }
+
+    private static func secureInputFocused(in pid: Int32) -> Bool {
+        let system = AXUIElementCreateSystemWide()
+        var object: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &object) == .success,
+              let value = object, CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return false }
+        let focused = unsafeBitCast(value, to: AXUIElement.self)
+        var focusedPID = pid_t()
+        return AXUIElementGetPid(focused, &focusedPID) == .success && focusedPID == pid &&
+            (copyAttribute(focused, kAXSubroleAttribute) as String?) == "AXSecureTextField"
     }
 
     private static func focusedEditableControl(in pid: Int32) -> AXUIElement? {

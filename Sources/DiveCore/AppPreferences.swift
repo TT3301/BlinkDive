@@ -111,6 +111,7 @@ public struct AppPreferencesStore {
         guard complete, resolvedLocally, !confirmBeforeRunning, !Self.holdsForReview(intent) else { return false }
         switch intent {
         case .point, .click, .type, .scrollDown, .scrollUp, .follow, .sequence, .pressInOrder: return true
+        case .key(let key): return [.escape, .up, .down, .left, .right].contains(key)
         default: return false
         }
     }

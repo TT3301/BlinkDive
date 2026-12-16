@@ -23,16 +23,42 @@ public struct Window: Equatable, Sendable {
     }
 }
 
+public enum KeyboardKey: String, Equatable, Sendable {
+    case `return`
+    case escape
+    case tab
+    case space
+    case up
+    case down
+    case left
+    case right
+
+    public var title: String {
+        switch self {
+        case .return: return "Return"
+        case .escape: return "Escape"
+        case .tab: return "Tab"
+        case .space: return "Space"
+        case .up: return "Up Arrow"
+        case .down: return "Down Arrow"
+        case .left: return "Left Arrow"
+        case .right: return "Right Arrow"
+        }
+    }
+}
+
 public enum Action: Equatable, Sendable {
     case click(Label)
     case scroll(up: Bool)
     case type(String)
+    case key(KeyboardKey)
 
     public var description: String {
         switch self {
         case .click(let label): return "Click “\(label.text)”"
         case .scroll(let up): return up ? "Scroll up" : "Scroll down"
         case .type(let value): return "Type “\(value)”"
+        case .key(let key): return "Press \(key.title)"
         }
     }
 }

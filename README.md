@@ -83,6 +83,7 @@ Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. E
 | `Focus the search field` | Select the search field or leave the cursor there if it already has focus. |
 | `Type Draft 1` | Insert one line into a focused, non-secure text field. |
 | `Scroll down` | Preview a scroll in the current window. |
+| `Press Return` / `Press Escape` | Send one whitelisted key after validation; key presses stay blocked in secure password fields. |
 | `Turn on notifications` | Check the current state and propose a click only if the checkbox is off. |
 | `Follow Target for 10 seconds` | Click the control each time it settles at a new position. |
 

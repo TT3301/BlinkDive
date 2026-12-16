@@ -6,6 +6,7 @@ import CoreGraphics
 public enum Intent: Equatable {
     case stop, scrollDown, scrollUp
     case point(String), click(String), type(String), task(String), sequence(String)
+    case key(KeyboardKey)
     case pressInOrder(String)
     case ask(String, followUp: Bool)
     case follow(String, seconds: Int)
@@ -23,6 +24,7 @@ public enum Intent: Equatable {
         if ["stop", "cancel"].contains(key) { return .stop }
         if key == "scrolldown" { return .scrollDown }
         if key == "scrollup" { return .scrollUp }
+        if let keyboardKey = Self.keyboardKeys[key] { return .key(keyboardKey) }
 
         if text.lowercased().hasPrefix("type ") { return .type(String(text.dropFirst(5))) }
         if text.range(of: #"(?i)\b(?:actually|i mean)[, ]+(?:stop|cancel)[.!?]*$"#,
@@ -62,6 +64,24 @@ public enum Intent: Equatable {
         }
         return .point(text)
     }
+
+    private static let keyboardKeys: [String: KeyboardKey] = [
+        "pressreturn": .return,
+        "pressenter": .return,
+        "pressescape": .escape,
+        "pressesc": .escape,
+        "presstab": .tab,
+        "pressspace": .space,
+        "pressspacebar": .space,
+        "pressup": .up,
+        "pressuparrow": .up,
+        "pressdown": .down,
+        "pressdownarrow": .down,
+        "pressleft": .left,
+        "pressleftarrow": .left,
+        "pressright": .right,
+        "pressrightarrow": .right
+    ]
 
     private static let correction = try! NSRegularExpression(pattern: #"(?i)\b(?:actually|i mean)\b[\s,.:;…—–-]*"#)
 

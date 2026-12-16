@@ -738,6 +738,7 @@ final class Session: ObservableObject {
                     action = .type(value)
                 case .scrollDown: action = .scroll(up: false)
                 case .scrollUp: action = .scroll(up: true)
+                case .key(let key): action = .key(key)
                 case .stop, .ask: stop(); return
                 case .follow(let query, let seconds):
                     if let detector = SquareDetector(query: query) {
@@ -988,6 +989,13 @@ final class Session: ObservableObject {
             case "up": command = "Scroll up"
             case "down": command = "Scroll down"
             default: command = nil
+            }
+        case "press_key":
+            if let raw = (object["key"] as? String)?.lowercased(),
+               let key = KeyboardKey(rawValue: raw) {
+                command = "Press \(key.rawValue)"
+            } else {
+                command = nil
             }
         case "type_text":
             if let typed = cleanToolText(object["text"], limit: 128),
