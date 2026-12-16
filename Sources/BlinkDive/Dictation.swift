@@ -17,6 +17,10 @@ final class Dictation {
     private var utterance = UUID()
     private var continuous = false
     private var levelHandler: ((Float, TimeInterval) -> Void)?
+    private var voiced = false
+    private var voiceBegan: TimeInterval?
+    private var lastVoice: TimeInterval?
+    private var reportedPartial = false
     private(set) var pause = SpeechPause()
     var usesVoiceProcessing: Bool { capture.usesVoiceProcessing }
 
@@ -39,6 +43,12 @@ final class Dictation {
     static var authorizationIsSettled: Bool {
         AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined &&
             SFSpeechRecognizer.authorizationStatus() != .notDetermined
+    }
+
+    private static func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
     }
 
     /// Close the current request so the recognizer can deliver its final text.
@@ -79,16 +89,19 @@ final class Dictation {
         pause = SpeechPause()
         guard AudioInput.hasAvailableDevice else { throw Failure.input }
         let id = session
-        let allowed = await AVCaptureDevice.requestAccess(for: .audio)
-        try Task.checkCancellation()
-        guard id == session else { throw CancellationError() }
-        guard allowed else { throw Failure.permission }
-        let status = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        let allowed: Bool
+        let status: SFSpeechRecognizerAuthorizationStatus
+        if Self.authorizationIsSettled {
+            async let microphone = AVCaptureDevice.requestAccess(for: .audio)
+            async let speech = Self.requestSpeechAuthorization()
+            (allowed, status) = await (microphone, speech)
+        } else {
+            allowed = await AVCaptureDevice.requestAccess(for: .audio)
+            status = await Self.requestSpeechAuthorization()
         }
         try Task.checkCancellation()
         guard id == session else { throw CancellationError() }
-        guard status == .authorized else { throw Failure.permission }
+        guard allowed, status == .authorized else { throw Failure.permission }
         guard let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
               speechRecognizer.isAvailable,
               speechRecognizer.supportsOnDeviceRecognition else { throw Failure.offline }
@@ -98,6 +111,7 @@ final class Dictation {
         capture.onLevel = { [weak self] level, time in
             guard let self, self.session == id else { return }
             self.pause.sample(rms: level, at: time)
+            self.observeVoice(rms: level, at: time)
             self.levelHandler?(level, time)
         }
         let ear = tap
@@ -130,12 +144,25 @@ final class Dictation {
         recognizer = nil
     }
 
+    private func observeVoice(rms: Float, at time: TimeInterval) {
+        guard rms.isFinite, rms >= 0 else { return }
+        let decibels = 20 * log10(max(rms, 0.00001))
+        if decibels > -35 {
+            if !voiced || voiceBegan == nil { voiceBegan = time }
+            voiced = true
+            lastVoice = time
+        } else if voiced, time - (lastVoice ?? time) > 0.25 {
+            voiced = false
+        }
+    }
+
     private func listen(update: @escaping (String, Bool, Bool) -> Void,
                         failure: @escaping (String) -> Void) throws {
         guard let recognizer else { throw Failure.input }
         let id = session
         let turn = UUID()
         utterance = turn
+        reportedPartial = false
         let stream = SFSpeechAudioBufferRecognitionRequest()
         stream.requiresOnDeviceRecognition = true
         stream.shouldReportPartialResults = true
@@ -157,6 +184,17 @@ final class Dictation {
                     else { self.stop() }
                     failure("Dictation stopped. Try speaking again.")
                 } else if let words {
+                    if !words.isEmpty {
+                        let uptime = ProcessInfo.processInfo.systemUptime
+                        if !self.reportedPartial, let began = self.voiceBegan {
+                            Timings.metric("speech_first_partial", max(0, uptime - began) * 1000)
+                            self.reportedPartial = true
+                            self.voiceBegan = nil
+                        }
+                        if final, let lastVoice = self.lastVoice {
+                            Timings.metric("speech_final_after_voice", max(0, uptime - lastVoice) * 1000)
+                        }
+                    }
                     if final {
                         if self.continuous { self.finishUtterance() }
                         else { self.stop() }
