@@ -13,7 +13,7 @@
 
 ## 从源码安装或配对
 
-保留整个仓库。在 Mac 上登录 Xcode 的开发者账户，安装 Rust 和 rustup。终端进入仓库根目录。下列第一条命令会请求 Xcode 自动配置开发签名、注册必要的标识并安装两个应用。将 TEAM_ID 换为自己的十位开发团队 ID，将 IPHONE_UDID 换成 Xcode 设备窗口中的 Identifier。第二条命令可从源码启动 USB 配对工具。只在自己电脑上操作，无需把任何凭据发给别人。
+保留整个仓库。在 Mac 上登录 Xcode 的开发者账户，安装 Rust 和 rustup。终端进入仓库根目录。可以先运行 `bash scripts/ios-setup.command`，按提示确认 USB 设备、签名、安装和可选配对。也可按以下两条命令分别执行。第一条命令会请求 Xcode 自动配置开发签名、注册必要的标识并安装两个应用。将 TEAM_ID 换为自己的十位开发团队 ID，将 IPHONE_UDID 换成 Xcode 设备窗口中的 Identifier。第二条命令可从源码启动 USB 配对工具。只在自己电脑上操作，无需把任何凭据发给别人。
 
 ```bash
 bash scripts/ios-install.sh TEAM_ID IPHONE_UDID

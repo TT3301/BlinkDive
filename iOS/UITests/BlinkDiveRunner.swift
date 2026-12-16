@@ -91,21 +91,31 @@ enum PhoneRunner {
         return words.contains { text.localizedCaseInsensitiveContains($0) }
     }
 
+    // XCTest waits poll on a timer. Reuse an immediate query result when the
+    // current screen already contains the requested elements. Never cache it
+    // across interactions, and keep the bounded fallback for slow transitions.
+    private static func resolve(_ query: XCUIElementQuery, timeout: TimeInterval) -> [XCUIElement] {
+        let current = query.allElementsBoundByIndex
+        if !current.isEmpty { return current }
+        guard query.firstMatch.waitForExistence(timeout: timeout) else { return [] }
+        return query.allElementsBoundByIndex
+    }
+
     private static func locate(_ app: XCUIApplication, terms: [String], scrolls: Int, editing: Bool = false) throws -> XCUIElement {
         let test = NSPredicate(format: "label IN %@ OR identifier IN %@", terms, terms)
         let kinds: [XCUIElement.ElementType] = editing ? [.textField, .searchField, .textView] :
             [.button, .cell, .staticText, .link, .switch, .image, .other]
         for attempt in 0...scrolls {
             let query = app.descendants(matching: .any).matching(test)
-            if query.firstMatch.waitForExistence(timeout: attempt == 0 ? 1.6 : 0.5) {
-                let candidates = query.allElementsBoundByIndex.filter { kinds.contains($0.elementType) && $0.isHittable }
-                if let first = candidates.first {
-                    let rect = first.frame
-                    guard candidates.dropFirst().allSatisfy({ rect.contains($0.frame) || $0.frame.contains(rect) }) else {
-                        throw Halt("ambiguous")
-                    }
-                    return first
+            let candidates = resolve(query, timeout: attempt == 0 ? 1.6 : 0.5)
+                .filter { kinds.contains($0.elementType) && $0.isHittable }
+            if let first = candidates.first {
+                if candidates.count == 1 { return first }
+                let rect = first.frame
+                guard candidates.dropFirst().allSatisfy({ rect.contains($0.frame) || $0.frame.contains(rect) }) else {
+                    throw Halt("ambiguous")
                 }
+                return first
             }
             if attempt < scrolls { try requireTarget(app); app.swipeUp() }
         }
@@ -118,12 +128,12 @@ enum PhoneRunner {
         let tests = labels.map { NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
                                              $0, $0 + ", ", $0 + "，") }
         let matches = app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates: tests))
-        guard matches.firstMatch.waitForExistence(timeout: 3) else { throw Halt("proof") }
-        for element in matches.allElementsBoundByIndex {
-            guard element.elementType != .secureTextField, element.isHittable,
-                  let name = labels.first(where: { element.label == $0 || element.label.hasPrefix($0 + ", ") ||
-                      element.label.hasPrefix($0 + "，") }) else { continue }
-            let tail = String(element.label.dropFirst(name.count)).trimmingCharacters(in: CharacterSet(charactersIn: "，, "))
+        for element in resolve(matches, timeout: 3) {
+            guard element.elementType != .secureTextField, element.isHittable else { continue }
+            let text = element.label
+            guard let name = labels.first(where: { text == $0 || text.hasPrefix($0 + ", ") ||
+                text.hasPrefix($0 + "，") }) else { continue }
+            let tail = String(text.dropFirst(name.count)).trimmingCharacters(in: CharacterSet(charactersIn: "，, "))
             var fieldValue = ""
             if plan.steps[0].value == "com.apple.Preferences" {
                 fieldValue = tail.isEmpty ? (element.value as? String ?? "") : tail
