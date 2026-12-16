@@ -52,7 +52,7 @@ jobs:
           devices = json.load(sys.stdin)["devices"]
           phones = [d for r,group in devices.items() if ".iOS-" in r for d in group if d["name"].startswith("iPhone")]
           print(next((d for d in phones if d["name"] in ["iPhone 17 Pro","iPhone 16 Pro"]), phones[0])["udid"])')
-          xcrun simctl bootstatus "$phone" -b
+          xcrun simctl boot "$phone"
           xcodebuild test -project BlinkDive.xcodeproj -scheme BlinkDiveiOS -destination "platform=iOS Simulator,id=$phone" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 240 -resultBundlePath "$RUNNER_TEMP/Flow.xcresult"
       - name: Export simulator captures
         if: always()

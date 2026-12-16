@@ -52,7 +52,9 @@ struct RootView: View {
             PhoneDesk().toolbar(.hidden, for: .tabBar).tag(AppTab.phone)
             DesktopRemoteView().toolbar(.hidden, for: .tabBar).tag(AppTab.desktop)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { TideDock(tab: $appState.selectedTab) }
+        // A hidden system tab bar can swallow an inset outside TabView. Reserve
+        // space inside each tab and keep one animated overlay across selections.
+        .overlay(alignment: .bottom) { TideDock(tab: $appState.selectedTab) }
         .tint(Color.accentColor)
         .sheet(isPresented: $appState.showTaskSetup) { TaskSetup() }
         .sheet(isPresented: $appState.showSettings) {

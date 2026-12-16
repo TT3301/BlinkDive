@@ -103,6 +103,7 @@ struct TalkView: View {
                     if atShore && !app.voiceTaskActive && !typing && !compact { suggestions }
                     composer
                 }
+                .padding(.bottom, TideDock.reservedHeight)
             }
             .background {
                 TalkOcean(speech: app.speechController, listening: app.voiceTaskActive, paused: reduceMotion || !shoreVisible)
@@ -248,6 +249,7 @@ struct TalkView: View {
                             .background(Color(uiColor: .label), in: Circle())
                             .foregroundStyle(Color(.systemBackground))
                     }
+                    .accessibilityIdentifier("talk.mic")
                     .accessibilityLabel(app.voiceEngine.phase == .listening ? "Finish speaking" : "Speak")
                 } else {
                     Button {

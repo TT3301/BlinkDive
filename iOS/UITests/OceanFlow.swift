@@ -28,6 +28,10 @@ final class OceanFlow: XCTestCase {
         let phone = app.buttons["dock.phone"]
         XCTAssertTrue(phone.waitForExistence(timeout: 20), app.debugDescription)
         capture("Talk")
+        let mic = app.buttons["talk.mic"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 10))
+        XCTAssertTrue(mic.isHittable)
+        XCTAssertLessThanOrEqual(mic.frame.maxY, phone.frame.minY, "Dock obscures the composer")
         phone.tap()
         let example = app.buttons["example.Check iOS version"]
         XCTAssertTrue(example.waitForExistence(timeout: 15), app.debugDescription)

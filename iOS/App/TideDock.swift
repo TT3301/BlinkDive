@@ -14,6 +14,10 @@ extension AppTab {
 
 /// The effect lives in an overlay so its large radius never becomes a hit target.
 struct TideDock: View {
+    static let buttonHeight: CGFloat = 54
+    static let verticalMargin: CGFloat = 5
+    static var reservedHeight: CGFloat { buttonHeight + 2 * verticalMargin }
+
     @Binding var tab: AppTab
     @State private var pulse: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -35,7 +39,7 @@ struct TideDock: View {
                         .foregroundStyle(selected ? info.3 : Color.primary.opacity(0.75))
                         .symbolEffect(.bounce, value: selected && !reduceMotion)
                         .shadow(color: selected ? info.3.opacity(0.40) : .clear, radius: 9)
-                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .frame(maxWidth: .infinity, minHeight: Self.buttonHeight)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(info.0)
@@ -56,14 +60,14 @@ struct TideDock: View {
                     let x = 9 + (width - 18) * (index + 0.5) / CGFloat(tabs.count)
                     TidePulse(start: pulse, tint: tab.info.3)
                         .frame(width: 380, height: 380)
-                        .position(x: direction == .rightToLeft ? width - x : x, y: 27)
+                        .position(x: direction == .rightToLeft ? width - x : x, y: Self.buttonHeight / 2)
                         .id(pulse)
                 }
                 .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .frame(maxWidth: 376)
-        .padding(.horizontal, 20).padding(.vertical, 5)
+        .padding(.horizontal, 20).padding(.vertical, Self.verticalMargin)
         .onChange(of: tab) { _, _ in startPulse() }
         .onChange(of: scene) { _, _ in pulse = nil }
         .task(id: pulse) {
@@ -141,6 +145,7 @@ struct SavedRequests: View {
                 }
                 .onDelete { app.skills.remove(atOffsets: $0) }
             }
+            .safeAreaPadding(.bottom, TideDock.reservedHeight)
             .navigationTitle("Skills")
             .toolbar { EditButton() }
         }

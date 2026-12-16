@@ -89,6 +89,7 @@ struct BrowserControlView: View {
                     }
                 }
             }
+            .padding(.bottom, TideDock.reservedHeight)
             .navigationTitle("Browser")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

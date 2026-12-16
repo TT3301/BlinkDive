@@ -298,6 +298,7 @@ struct PhoneDesk: View {
                 .disabled(tasks.busy || tasks.review != nil)
             }
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaPadding(.bottom, TideDock.reservedHeight)
             .navigationTitle("iPhone tasks")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
