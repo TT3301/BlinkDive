@@ -691,7 +691,7 @@ final class Session: ObservableObject {
         }
         do {
             let window = try Desktop.current()
-            guard previous == nil || previous == window else { stop("Window changed."); return }
+            guard previous == nil || previous == window else { finish("Window changed."); return }
             if let voiceRecognition, previous == window { recognition = voiceRecognition }
             if let correction, correction.window == window, now < correction.expires {
                 recognition = correction.reader
@@ -707,7 +707,7 @@ final class Session: ObservableObject {
                 return
             }
             observe(intent, in: window, complete: complete)
-        } catch { stop(error.localizedDescription) }
+        } catch { finish(error.localizedDescription) }
     }
 
     private func stage(_ action: Action, in window: DiveCore.Window, ticket: Int,
@@ -885,7 +885,9 @@ final class Session: ObservableObject {
             // Expire the action, but allow Return to request a fresh review
             // of the same uncertain transcript in its original window.
             let retryWindow = transcriptNeedsReview && voiceCommand && proposal != nil ? target : nil
-            stop("Preview expired.")
+            let keepEar = liveAudio
+            stop("Preview expired.", tearDownAudio: !keepEar)
+            if keepEar { reopenEar() }
             if let retryWindow {
                 target = retryWindow
                 voiceCommand = true
