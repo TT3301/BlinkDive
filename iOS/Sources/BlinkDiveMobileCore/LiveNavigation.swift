@@ -148,8 +148,11 @@ public struct LiveNavigation: Equatable, Codable, Sendable {
         let zh = locale.language.languageCode?.identifier == "zh"
         if index == 0 && launch == .home { return zh ? "在主屏幕查找" : "Finding on Home Screen" }
         if index == 0 && launch == .spotlight { return zh ? "正在使用系统搜索" : "Searching Spotlight" }
-        let app: Destination = destination.settingsDepth == nil ? destination : .settings
-        let label: Destination = index == 0 ? app : (index == 1 ? .general : .about)
+        if index == 0 && destination.isField {
+            return (zh ? "查找" : "Finding ") + destination.title(locale)
+        }
+        if index == 0 { return (zh ? "打开" : "Opening ") + destination.title(locale) }
+        let label: Destination = index == 1 ? .general : .about
         return (zh ? "打开" : "Opening ") + label.title(locale)
     }
 

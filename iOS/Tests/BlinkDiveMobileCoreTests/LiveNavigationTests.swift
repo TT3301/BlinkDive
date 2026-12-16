@@ -2,6 +2,14 @@ import XCTest
 @testable import BlinkDiveMobileCore
 
 final class LiveNavigationTests: XCTestCase {
+    func testIslandShowsRequestedDestinationBeforeReusingAnOpenPage() {
+        let zh = Locale(identifier: "zh-CN")
+        XCTAssertEqual(LiveNavigation(.about).progress(0, locale: zh), "打开关于本机")
+        XCTAssertEqual(LiveNavigation(.serial).progress(0, locale: zh), "查找序列号")
+        XCTAssertEqual(LiveNavigation(.settings, launch: .home).progress(0, locale: zh), "在主屏幕查找")
+        XCTAssertEqual(LiveNavigation(.settings, launch: .spotlight).progress(0, locale: zh), "正在使用系统搜索")
+    }
+
     func testNaturalRequestsAndShortFollowUps() throws {
         let cases: [(String, LiveNavigation.Destination)] = [
             ("帮我把设置打开", .settings), ("General", .general), ("About", .about),

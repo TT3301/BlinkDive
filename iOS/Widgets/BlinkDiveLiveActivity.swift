@@ -18,9 +18,9 @@ struct BlinkDiveLiveActivity: Widget {
                         Image(systemName: iconName(for: context.state.phase))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(tintColor(for: context.state.phase))
-                        Text(context.state.headline)
+                        Text(context.state.headline == "BlinkDive Live" ? "BlinkDive" : context.state.headline)
                             .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -40,7 +40,7 @@ struct BlinkDiveLiveActivity: Widget {
                         Text(context.state.detail)
                             .privacySensitive()
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.9))
                             .lineLimit(2)
 
                         if context.state.totalSteps > 0 {
@@ -56,7 +56,7 @@ struct BlinkDiveLiveActivity: Widget {
                                 Label(context.state.openLabel ?? "Open", systemImage: "arrow.up.right")
                                 .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
+                                .frame(minHeight: 34)
                                 .background(tintColor(for: context.state.phase).opacity(0.2), in: Capsule())
                             }
 
@@ -67,7 +67,7 @@ struct BlinkDiveLiveActivity: Widget {
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.mint)
                                         .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 6)
+                                        .frame(minHeight: 34)
                                         .background(Color.mint.opacity(0.18), in: Capsule())
                                 }
                             }
@@ -76,10 +76,11 @@ struct BlinkDiveLiveActivity: Widget {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.red)
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
+                                    .frame(minHeight: 34)
                                     .background(Color.red.opacity(0.16), in: Capsule())
                             }
                         }
+                        .buttonStyle(.plain)
                     }
                     .padding(.top, 4)
                 }

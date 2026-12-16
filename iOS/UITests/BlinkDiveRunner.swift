@@ -156,6 +156,13 @@ enum PhoneRunner {
         XCUIDevice.shared.press(.home)
         guard board.wait(for: .runningForeground, timeout: 4) else { throw Halt("target") }
         try requireTarget(board)
+        // SpringBoard can resume on the App Library page. Its search box
+        // is not Spotlight and it has no more pages to the right.
+        let library = board.searchFields["dewey-search-field"]
+        if library.exists && library.isHittable {
+            XCUIDevice.shared.press(.home)
+            try requireTarget(board)
+        }
         let match = NSPredicate(format: "label IN %@", app.names)
         if via == .spotlight {
             let start = board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37))
@@ -174,11 +181,32 @@ enum PhoneRunner {
         let pages = via == .home ? 3 : 1
         for page in 0..<pages {
             try requireTarget(board)
+            let bounds = board.frame
             let query = board.icons.matching(match)
-            let icons = (via == .spotlight ? resolve(query, timeout: 2) : query.allElementsBoundByIndex)
-                .filter { $0.isHittable && board.frame.contains($0.frame) }
+            // A matching off-screen icon exists even before Spotlight shows
+            // its first results. Wait for a visible match, not mere existence.
+            let deadline = ProcessInfo.processInfo.systemUptime + (via == .spotlight ? 1.8 : 0.35)
+            var icons = [XCUIElement]()
+            repeat {
+                icons = query.allElementsBoundByAccessibilityElement.filter { icon in
+                    let frame = icon.frame
+                    #if targetEnvironment(simulator)
+                    print("Icon candidate", via.rawValue, page, bounds, frame, icon.isHittable)
+                    #endif
+                    guard !frame.isEmpty, bounds.contains(CGPoint(x: frame.midX, y: frame.midY)),
+                          icon.isEnabled else { return false }
+                    return icon.isHittable
+                }
+                if !icons.isEmpty || ProcessInfo.processInfo.systemUptime >= deadline { break }
+                Thread.sleep(forTimeInterval: 0.12)
+            } while true
+            #if targetEnvironment(simulator)
+            recordLaunchPage(via, page: page)
+            #endif
             guard icons.count <= 1 else { throw Halt("ambiguous") }
             if let icon = icons.first {
+                try requireTarget(board)
+                guard icon.exists, icon.isHittable, app.names.contains(icon.label) else { throw Halt("missing") }
                 icon.tap()
                 guard target.wait(for: .runningForeground, timeout: 5) else { throw Halt("target") }
                 return
@@ -189,6 +217,18 @@ enum PhoneRunner {
         try requireTarget(board)
         target.activate()
     }
+
+    #if targetEnvironment(simulator)
+    private static func recordLaunchPage(_ route: LiveNavigation.Launch, page: Int) {
+        let name = "Before-" + route.rawValue + "-" + String(page)
+        XCTContext.runActivity(named: name) { activity in
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            activity.add(shot)
+        }
+    }
+    #endif
 
     private static func requireTarget(_ app: XCUIApplication) throws {
         guard app.state == .runningForeground else { throw Halt("target") }
