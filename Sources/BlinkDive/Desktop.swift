@@ -611,8 +611,10 @@ enum Desktop {
         else { return false }
         let focused = unsafeBitCast(value, to: AXUIElement.self)
         var focusedPID = pid_t()
-        return AXUIElementGetPid(focused, &focusedPID) == .success && focusedPID == pid &&
-            (copyAttribute(focused, kAXSubroleAttribute) as String?) == "AXSecureTextField"
+        guard AXUIElementGetPid(focused, &focusedPID) == .success, focusedPID == pid else { return false }
+        let role: String? = copyAttribute(focused, kAXRoleAttribute)
+        let subrole: String? = copyAttribute(focused, kAXSubroleAttribute)
+        return role == "AXSecureTextField" || subrole == "AXSecureTextField"
     }
 
     private static func focusedEditableControl(in pid: Int32) -> AXUIElement? {
