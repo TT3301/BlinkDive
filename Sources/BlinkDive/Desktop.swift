@@ -6,6 +6,10 @@ import DiveCore
 import ScreenCaptureKit
 import Vision
 
+enum RecognitionMode: Equatable, Sendable {
+    case fast, accurate
+}
+
 @MainActor
 enum Desktop {
     private enum Failure: LocalizedError {
@@ -88,6 +92,7 @@ enum Desktop {
     }
 
     static func labels(in window: DiveCore.Window, recognition: Recognition = Recognition(),
+                       mode: RecognitionMode = .accurate,
                        onAccessibility: (([DiveCore.Label]) -> Void)? = nil) async throws -> [DiveCore.Label] {
         let timing = Timings()
         try validate(window)
@@ -100,7 +105,7 @@ enum Desktop {
             guard !fallback.isEmpty else { throw Failure.screenPermission }
             return DiveCore.Label.merge([], fallback)
         }
-        async let recognized = recognition.read(try await capture(window), in: window)
+        async let recognized = recognition.read(try await capture(window), in: window, mode: mode)
         let labels = await accessible
         timing.record("accessibility")
         try Task.checkCancellation()
@@ -197,16 +202,18 @@ enum Desktop {
     actor Recognition {
         private struct Frame: Equatable {
             let window: DiveCore.Window
+            let mode: RecognitionMode
             let width, height, stride, bitsPerComponent, bitsPerPixel: Int
             let bitmap: CGBitmapInfo
             let colorSpace: CGColorSpace
             let digest: SHA256.Digest
 
-            init?(_ image: CGImage, in window: DiveCore.Window) {
+            init?(_ image: CGImage, in window: DiveCore.Window, mode: RecognitionMode) {
                 guard !image.isMask, image.decode == nil, let space = image.colorSpace,
                       let bytes = image.dataProvider?.data,
                       CFDataGetLength(bytes) == image.bytesPerRow * image.height else { return nil }
                 self.window = window
+                self.mode = mode
                 width = image.width
                 height = image.height
                 stride = image.bytesPerRow
@@ -220,18 +227,18 @@ enum Desktop {
 
         private var last: (frame: Frame, result: Task<[DiveCore.Label], Error>)?
 
-        func read(_ image: CGImage, in window: DiveCore.Window) async throws -> [DiveCore.Label] {
+        func read(_ image: CGImage, in window: DiveCore.Window, mode: RecognitionMode) async throws -> [DiveCore.Label] {
             try Task.checkCancellation()
             let timing = Timings()
-            guard let frame = Frame(image, in: window) else {
-                return try await Desktop.recognize(image, windowSize: window.bounds.size)
+            guard let frame = Frame(image, in: window, mode: mode) else {
+                return try await Desktop.recognize(image, windowSize: window.bounds.size, mode: mode)
             }
             try Task.checkCancellation()
             if let last, last.frame == frame {
                 timing.record("ocr_reuse")
                 return try await last.result.value
             }
-            let result = Task { try await Desktop.recognize(image, windowSize: window.bounds.size) }
+            let result = Task { try await Desktop.recognize(image, windowSize: window.bounds.size, mode: mode) }
             last = (frame, result)
             do {
                 return try await result.value
@@ -242,18 +249,19 @@ enum Desktop {
         }
     }
 
-    private static func recognize(_ image: CGImage, windowSize: CGSize) async throws -> [DiveCore.Label] {
+    private static func recognize(_ image: CGImage, windowSize: CGSize,
+                                  mode: RecognitionMode) async throws -> [DiveCore.Label] {
         do {
             return try await Task.detached(priority: .userInitiated) {
                 let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
+                request.recognitionLevel = mode == .fast ? .fast : .accurate
                 request.recognitionLanguages = ["en-US"]
                 request.usesLanguageCorrection = true
                 request.minimumTextHeight = 0.008
                 let handler = VNImageRequestHandler(cgImage: image, options: [:])
                 let timing = Timings()
                 try handler.perform([request])
-                timing.record("ocr")
+                timing.record(mode == .fast ? "ocr_fast" : "ocr")
                 return (request.results ?? []).compactMap { observation in
                     guard let candidate = observation.topCandidates(1).first else { return nil }
                     let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)

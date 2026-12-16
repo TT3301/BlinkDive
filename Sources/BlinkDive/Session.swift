@@ -365,7 +365,7 @@ final class Session: ObservableObject {
                         try await Task.sleep(for: .milliseconds(140))
                         continue
                     }
-                    let labels = try? await Desktop.labels(in: window, recognition: recognition) { accessible in
+                    let labels = try? await Desktop.labels(in: window, recognition: recognition, mode: .fast) { accessible in
                         // Bootstrap only the first preview. Later reads retain
                         // the merged view until a new full sample is ready.
                         guard self.voiceLabels == nil, self.voiceTicket == ticket, !self.busy, !self.turn.asking,
