@@ -53,7 +53,7 @@ final class GeminiEar {
         socket = task
         task.resume()
         do {
-            try await task.send(.data(GeminiLive.setup()))
+            try await task.send(Self.message(GeminiLive.setup()))
         } catch {
             stop()
             throw Failure.unavailable
@@ -98,12 +98,16 @@ final class GeminiEar {
                 }
             }
             if let outbound {
-                do { try await task.send(.data(outbound)) }
+                do { try await task.send(Self.message(outbound)) }
                 catch { return }
             } else {
                 try? await Task.sleep(for: .milliseconds(20))
             }
         }
+    }
+
+    private static func message(_ data: Data) -> URLSessionWebSocketTask.Message {
+        .string(String(decoding: data, as: UTF8.self))
     }
 
     private func receiveLoop(_ task: URLSessionWebSocketTask, id: UUID,

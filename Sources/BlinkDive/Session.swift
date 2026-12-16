@@ -920,6 +920,7 @@ final class Session: ObservableObject {
             case .final:
                 if !busy, !tracking, proposal == nil { status = "Listening…" }
             case .hold:
+                silenceReply()
                 pauseWork(status: "Paused.")
             case .freeze:
                 live.disconnect()
