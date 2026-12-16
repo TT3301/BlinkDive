@@ -1,0 +1,11 @@
+[package]
+name = "blinkdive-pair"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+idevice = { git = "https://github.com/jkcoxson/idevice.git", rev = "49e95846aede47a819177fcd51fcfbf92f1087a1", default-features = false, features = ["ring","usbmuxd","pair","mobile_image_mounter"] }
+tokio = { version = "1", features = ["rt-multi-thread","macros","time","net","io-util"] }
+uuid = { version = "1", features = ["v4"] }

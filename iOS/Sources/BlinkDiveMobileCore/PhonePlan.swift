@@ -97,6 +97,14 @@ public struct PhonePlan: Equatable, Sendable, Codable {
                 steps.append(Step(.tap, label))
             } else if let label = tail(s, ["scroll to ", "滚动到", "捲動到"]) {
                 steps.append(Step(.scroll_to, label))
+            } else if let entry = tail(s, ["type ", "输入", "輸入"]) {
+                // Keep field and text distinct in the review, including embedded spaces.
+                let pair = entry.split(maxSplits: 1, omittingEmptySubsequences: false) {
+                    $0 == "=" || $0 == "：" || $0 == ":"
+                }
+                guard pair.count == 2 else { return nil }
+                let field = pair[0].trimmingCharacters(in: .whitespaces)
+                steps.append(Step(.type, pair[1].trimmingCharacters(in: .whitespaces), field: field))
             } else if let label = tail(s, ["verify ", "确认", "確認", "验证", "驗證"]) {
                 expected = label
             } else { return nil }

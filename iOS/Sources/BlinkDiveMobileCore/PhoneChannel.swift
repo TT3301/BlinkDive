@@ -21,6 +21,9 @@ public struct DeviceReceipt: Codable, Sendable, Equatable {
     public func verifies(_ plan: PhonePlan) -> Bool {
         guard fault == nil, plan.steps.count == count, plan.alternatives(plan.expected).contains(label),
               value.count <= 180, value.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+        if plan.steps[0].value == "com.apple.Preferences", plan.alternatives(plan.expected).contains("Model Name") {
+            return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         if plan == .verification || (plan.steps[0].value == "com.apple.Preferences" &&
             plan.alternatives(plan.expected).contains("iOS Version")) {
             return value.range(of: #"[0-9]+\.[0-9]+"#, options: .regularExpression) != nil

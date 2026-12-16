@@ -22,6 +22,7 @@ final class PhoneTasks: ObservableObject {
     private var generation = UUID()
     private var backgroundID = UIBackgroundTaskIdentifier.invalid
     private var controlsPhone = false
+    @Published private(set) var deviceFailure: Int?
     private var submitted = false
     private var origin: UUID?
     private let store = EKEventStore()
@@ -51,6 +52,7 @@ final class PhoneTasks: ObservableObject {
         review = nil
         origin = nil
         issue = false
+        deviceFailure = nil
         evidence = ""
         status = ""
         timing = ""
@@ -177,7 +179,8 @@ final class PhoneTasks: ObservableObject {
                 if case .reminder = action {
                     status = submitted ? "Check Reminders before retrying." : "Allow Reminders access in Settings."
                 } else {
-                    status = submitted ? PhoneIssue.timeout.localizedDescription :
+                    deviceFailure = device.failure
+                    status = submitted && device.failure == nil ? PhoneIssue.timeout.localizedDescription :
                         ((error as? PhoneIssue) ?? .disconnected).localizedDescription
                 }
             }
@@ -192,6 +195,7 @@ struct PhoneDesk: View {
     @ObservedObject private var device = DeviceControl.shared
     @State private var setup = false
     @Environment(\.scenePhase) private var scene
+    @Environment(\.locale) private var locale
 
     var body: some View {
         NavigationStack {
@@ -247,7 +251,11 @@ struct PhoneDesk: View {
                             Spacer()
                             if !tasks.timing.isEmpty { Text(tasks.timing).font(.caption.monospacedDigit()) }
                         }
-                        if !tasks.evidence.isEmpty { Text(tasks.evidence).textSelection(.enabled) }
+                        if tasks.issue, let code = tasks.deviceFailure {
+                            Text(DeviceSetup.explanation(code, chinese: locale.language.languageCode?.identifier == "zh"))
+                                .font(.callout).foregroundStyle(.orange)
+                        }
+                        if !tasks.evidence.isEmpty { Text(tasks.evidence).textSelection(.enabled).accessibilityIdentifier("phone.evidence") }
                     }
                 }
                 if let review = tasks.review {

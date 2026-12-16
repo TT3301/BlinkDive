@@ -1,8 +1,8 @@
-# BlinkDive for iPhone 0.2.0 (Beta)
+# BlinkDive for iPhone 0.3.0 (Beta)
 
 [中文使用与验证说明](VALIDATION.md) · [UI smoke test](UITests/OceanFlow.swift)
 
-Open **BlinkDive.xcodeproj** in Xcode 26 or newer, select **BlinkDiveiOS** and run on an iPhone or simulator with iOS 17 or later. For a physical device, select your signing team for the app and widget. Keep the full repository checkout. The iPhone app also compiles LiveGate.swift and SpeechPause.swift from the shared desktop source in ../Sources/DiveCore. The mobile core remains an independent Swift package.
+Open **BlinkDive.xcodeproj** in Xcode 26 or newer, select **BlinkDiveiOS** and run on an iPhone or simulator with iOS 17 or later. For a physical device, build the Rust library and sign the app, widget and UI test target as described below. Keep the full repository checkout. The iPhone app also compiles LiveGate.swift and SpeechPause.swift from the shared desktop source in ../Sources/DiveCore. The mobile core remains an independent Swift package.
 
 ## Try it
 
@@ -14,15 +14,21 @@ Open **BlinkDive.xcodeproj** in Xcode 26 or newer, select **BlinkDiveiOS** and r
 - Hold a request in Talk and choose **Save as Skill**. Tap the bookmark to run it again or swipe to delete.
 - In Browser, open a site and use its microphone or type “Scroll down”, “Go back” or “Read page”. Review the steps before tapping **Run**. “Tap Details, verify Specifications” resolves a unique button in the scanned controls locally and checks that the requested text newly appears in the same document on two successive reads. Navigation or missing evidence stops the check. Other requests use the selected assistant, which receives the page title, address and visible control descriptions. Browser actions are limited to the page inside BlinkDive.
 
-## iPhone tasks (experimental)
+## iPhone tasks and developer setup
 
-Try “Check iOS version” or “Open Settings, tap General, tap About, verify Model Name”. Use exact labels from your device. In Talk, start custom requests with “Phone task”. The on-device Apple model can prepare other requests on supported devices. The review screen shows every step and the final check. Saving a skill stores request text locally, so avoid saving private data. Each run requires a new review.
+The beta uses a second, development-signed app called BlinkDive Runner. It executes one reviewed order using XCUITest, then returns a receipt to BlinkDive over an authenticated, single-use local socket. No other automation server, computer bridge, or model subscription is needed for a literal path. Developer services and a local loopback provider are required. The voice, reminders, browser and desktop features work independently.
 
-These paths need the separate [Poki app](https://github.com/JosssphZhou/poki) on this iPhone with its runner and local listener active. Select **Check Poki connection**. Approve only **BlinkDive on this iPhone** in Poki. Keep the owner's action approvals enabled. If iOS suspends either process, return and check again. Poki calls this a computer connection over USB because its v1 listener classifies non-Wi-Fi paths this way. BlinkDive uses loopback only. The first accepted peer key is pinned. Forgetting it here does not revoke permissions in Poki.
+1. Use a supported iPhone running iOS 17 or later. Enable Developer Mode under Privacy & Security and confirm after restart. Connect to your Mac and let Xcode prepare the device in Devices and Simulators. Enable UI Automation in Settings → Developer. Device preparation may be needed again after a reboot.
+2. Use one development signing team for both IPAs. Preserve the widget and the Runner’s nested BlinkDiveUITests.xctest bundle. Alternatively, from the repository root with Xcode 26, rustup and a developer account in Xcode, run `bash scripts/ios-install.sh TEAM_ID IPHONE_UDID` to build and install both with Xcode automatic signing. This can register identifiers and update your profiles. If IDs are unavailable, set unique bundle IDs for the three targets in Xcode. Keep the widget under the main app’s identifier. Keep the product names unchanged. To produce ad hoc IPAs for a signing tool use `bash scripts/ios-ipa.sh`.
+3. Connect only your own unlocked iPhone by USB. On your Mac, run the supplied BlinkDive-Pair tool or `cargo run --release --locked --manifest-path iOS/DeviceSetup/Cargo.toml` from the root. Confirm the device before entering YES and approve Trust on the phone. AirDrop the new pairing file to your own phone and choose On My iPhone. The pairing file grants sensitive developer access. Never upload or share it.
+4. Start LocalDevVPN for the local route to 10.7.0.1. Open **BlinkDive → iPhone tasks → Device setup** and import the pairing file. Delete the source copies after importing. Local storage uses AES-GCM with a device-only Keychain key while unlocked. Forget pairing deletes the local copy and key. It does not revoke trust on the iPhone.
+5. **Check environment** tests the local connection, trust, Developer Mode, mounted image and presence of one Runner. **Open Settings and verify control** then has to navigate to General → About, read the iOS version and return to BlinkDive. Only this last step enables task execution. Do not launch the Runner manually.
 
-BlinkDive submits one reviewed path, requests text without pictures, and checks the final control. At most one extra read is made. A confirmed path requests a return to the originating app. An interrupted request can have partial effects. Check the screen before retrying. **Stop** closes the connection and cannot undo actions already sent. A receipt from Talk stays local to that conversation and does not become model context.
+Try “Check iOS version” or “Open Settings, tap General, tap About, verify Model Name”. In Talk prefix a custom request with “Phone task”. A literal plan supports one app, exact label taps, scrolling and named input, such as “type Search=weekend”. Include a final “verify” label. App names outside the built-in list require an exact bundle identifier. Apple Intelligence can draft other plans on supported devices. Review all steps and the expected label before running. A skill saves request text locally. Avoid saving personal data.
 
-The same-device path is experimental and needs physical-device validation. This build does not embed Poki, provide universal control on stock iOS or perform autonomous recovery in other apps. Native reminders, browser controls, Maps, Shortcuts and optional Windows pairing work independently.
+The Runner stops on alerts, conflicting controls or changes in the active app. It does not solve arbitrary interfaces or retry after partial execution. Matching a destination label does not establish that a transaction completed. Test only on your own device with non-sensitive tasks. This is experimental developer tooling, with no always-on background service. A locked phone or suspended process can break the session. Check the screen before trying again.
+
+The device host and USB tool use [idevice](https://github.com/jkcoxson/idevice/tree/49e95846aede47a819177fcd51fcfbf92f1087a1) under its [MIT license](DeviceHost/idevice-LICENSE.txt). Both builds are locked. The first build requires network access.
 
 ## Voice and answers
 
@@ -48,6 +54,6 @@ Windows still requires local review. With receipt support, the Computer tab chec
 
 ## Tests
 
-Run `swift test` in this directory on macOS. The local bridge tests use Python 3 and OpenSSL. Run the scheme’s tests on a clean simulator for the Chinese introduction and both phone review paths. The UI test cancels before execution. Screenshots are kept with the test result. Use a physical iPhone to check microphone input, camera scanning, Apple Intelligence and Live Activities.
+Run `swift test` and `cargo test --locked --manifest-path DeviceHost/Cargo.toml` in this directory on macOS. The local bridge tests use Python 3 and OpenSSL. Run the scheme’s tests on a clean simulator for the Chinese introduction and both phone review paths. The simulator runs the Settings check with the same Runner code and a test channel. It does not exercise device pairing or provisioning. Screenshots are kept with the test result. Use a physical iPhone to check microphone input, camera scanning, Apple Intelligence and Live Activities.
 
 [Ocean photograph](https://images.unsplash.com/photo-1518837695005-2083093ee35b) via [Unsplash](https://unsplash.com/license).

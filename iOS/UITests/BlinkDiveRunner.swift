@@ -64,6 +64,10 @@ enum PhoneRunner {
             capture?("External")
             (label, value) = try read(target, plan: plan)
         } catch let stop as Halt {
+            #if targetEnvironment(simulator)
+            capture?("Stopped-\(count)-" + stop.reason)
+            if capture != nil { print(target.debugDescription.prefix(7500)) }
+            #endif
             fault = stop.reason
         } catch {
             // Cancellation or loss of the owner stops the sequence immediately.

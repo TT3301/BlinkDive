@@ -2,9 +2,9 @@ name: iPhone
 on:
   push:
     branches: [main, "ios/**"]
-    paths: ["iOS/**", ".github/workflows/ios.yml"]
+    paths: ["iOS/**", "scripts/ios-*.sh", ".github/workflows/ios.yml"]
   pull_request:
-    paths: ["iOS/**", ".github/workflows/ios.yml"]
+    paths: ["iOS/**", "scripts/ios-*.sh", ".github/workflows/ios.yml"]
   workflow_dispatch:
 
 permissions:
@@ -33,6 +33,14 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal
           rustup override set 1.100.1
           cargo test --locked --manifest-path DeviceHost/Cargo.toml
+      - name: Build the Mac USB pairing assistant
+        run: |
+          cargo build --locked --release --manifest-path DeviceSetup/Cargo.toml
+          cp DeviceSetup/target/release/blinkdive-pair "$RUNNER_TEMP/BlinkDive-Pair"
+          codesign --force --sign - --timestamp=none "$RUNNER_TEMP/BlinkDive-Pair"
+          codesign --verify --strict "$RUNNER_TEMP/BlinkDive-Pair"
+          file "$RUNNER_TEMP/BlinkDive-Pair"
+          shasum -a 256 "$RUNNER_TEMP/BlinkDive-Pair"
       - name: Build the two device packages for signing
         run: bash ../scripts/ios-ipa.sh "$RUNNER_TEMP/BlinkDive.ipa"
 
@@ -67,20 +75,20 @@ jobs:
           /k87xqAa09MMtximu4PjVSe13939ZuD6OcJit6C1UArSQr+SFzwzkkgbuQ==
           -----END CERTIFICATE-----
           CERT
-          for ipa in BlinkDive.ipa BlinkDive-Runner.ipa; do
+          for ipa in BlinkDive.ipa BlinkDive-Runner.ipa BlinkDive-Pair; do
             openssl smime -encrypt -binary -aes256 -in "$ipa" -outform DER -out "$ipa.p7m" recipient.pem
           done
       - uses: actions/upload-artifact@v4
         with:
           name: encrypted-device-pair
-          path: ${{ runner.temp }}/*.ipa.p7m
+          path: ${{ runner.temp }}/BlinkDive*.p7m
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
 
   smoke:
     concurrency:
-      group: ios-smoke-${{ github.ref }}
+      group: ios-settings-${{ github.ref }}
       cancel-in-progress: true
     runs-on: macos-26
     timeout-minutes: 25
@@ -100,7 +108,7 @@ jobs:
           phones = [d for r,group in devices.items() if ".iOS-" in r for d in group if d["name"].startswith("iPhone")]
           print(next((d for d in phones if d["name"] in ["iPhone 17 Pro","iPhone 16 Pro"]), phones[0])["udid"])')
           xcrun simctl boot "$phone"
-          xcodebuild test -project BlinkDive.xcodeproj -scheme BlinkDiveiOS -destination "platform=iOS Simulator,id=$phone" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 420 -resultBundlePath "$RUNNER_TEMP/Flow.xcresult"
+          xcodebuild test -project BlinkDive.xcodeproj -scheme BlinkDiveiOS -destination "platform=iOS Simulator,id=$phone" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 600 -resultBundlePath "$RUNNER_TEMP/Flow.xcresult"
       - name: Export simulator captures
         if: always()
         run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Flow.xcresult" --output-path "$RUNNER_TEMP/frames"

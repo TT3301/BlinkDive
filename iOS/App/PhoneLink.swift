@@ -1,6 +1,7 @@
 import BlinkDiveMobileCore
 import Foundation
 import Security
+import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -9,16 +10,16 @@ private enum PairingRecord {
     private static var key: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "com.byte271.blinkdive.device",
-         kSecAttrAccount as String: "paired-iphone"]
+         kSecAttrAccount as String: "pair-sealing-key"]
     }
-    static func read() -> Data? {
+    private static func readKey() -> Data? {
         var query = key
         query[kSecReturnData as String] = true
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
         return item as? Data
     }
-    static func store(_ data: Data) throws {
+    private static func storeKey(_ data: Data) throws {
         let fields: [String: Any] = [kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         let updated = SecItemUpdate(key as CFDictionary, fields as CFDictionary)
@@ -27,7 +28,42 @@ private enum PairingRecord {
               SecItemAdd(key.merging(fields) { _, new in new } as CFDictionary, nil) == errSecSuccess
         else { throw PhoneIssue.untrusted }
     }
-    static func remove() { SecItemDelete(key as CFDictionary) }
+    // A pairing plist can exceed the practical size of a Keychain item.
+    // Use a device-only key, file protection and an atomic, non-backed-up file.
+    private static var document: URL {
+        URL.applicationSupportDirectory.appending(path: "Device", directoryHint: .isDirectory)
+            .appending(path: "session.sealed")
+    }
+
+    static func read() -> Data? {
+        guard let raw = readKey(), raw.count == 32,
+              let data = try? Data(contentsOf: document),
+              let box = try? AES.GCM.SealedBox(combined: data) else { return nil }
+        return try? AES.GCM.open(box, using: SymmetricKey(data: raw))
+    }
+
+    static func store(_ data: Data) throws {
+        var folder = document.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try folder.setResourceValues(flags)
+        if readKey() == nil {
+            let newKey = SymmetricKey(size: .bits256)
+            try storeKey(newKey.withUnsafeBytes { Data($0) })
+        }
+        guard let secret = readKey(), secret.count == 32,
+              let sealed = try AES.GCM.seal(data, using: SymmetricKey(data: secret)).combined else {
+            throw PhoneIssue.untrusted
+        }
+        try sealed.write(to: document, options: [.atomic, .completeFileProtection])
+        guard read() == data else { throw PhoneIssue.untrusted }
+    }
+
+    static func remove() {
+        SecItemDelete(key as CFDictionary)
+        try? FileManager.default.removeItem(at: document)
+    }
 }
 
 private final class HostRun: @unchecked Sendable {
@@ -50,7 +86,9 @@ private func launchHost(record: Data, owner: String, channel: String, id: UInt64
     return 12
     #else
     return record.withUnsafeBytes { bytes in
-        Int(bd_device(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, owner, channel, id, { _ in }))
+        Int(bd_device(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, owner, channel, id, { job, phase in
+            Task { @MainActor in DeviceControl.shared.advance(job, Int(phase)) }
+        }))
     }
     #endif
 }
@@ -66,15 +104,23 @@ final class DeviceControl: ObservableObject {
     @Published private(set) var result = ""
     @Published private(set) var lastCheck: Date?
     @Published private(set) var step = 0
+    @Published private(set) var stage = 0
     private var active: HostRun?
+    func advance(_ id: UInt64, _ stage: Int) {
+        guard active?.id == id else { return }
+        self.stage = max(self.stage, stage)
+    }
+
     private var sequence: UInt64 = 0
     private var background: UIBackgroundTaskIdentifier = .invalid
     let expiration = ProvisioningProfile.installedExpiration()
     #if targetEnvironment(simulator)
     private let harness = ProcessInfo.processInfo.environment["BLINK_UI_CHANNEL"].flatMap(DeviceTicket.init)
+    private let reviewHarness = ProcessInfo.processInfo.environment["BLINK_REVIEW_CHANNEL"].flatMap(DeviceTicket.init)
     var simulated: Bool { true }
     #else
     private let harness: DeviceTicket? = nil
+    private let reviewHarness: DeviceTicket? = nil
     var simulated: Bool { false }
     #endif
     var canCheck: Bool { hasRecord || harness != nil }
@@ -124,6 +170,7 @@ final class DeviceControl: ObservableObject {
         sequence &+= 1
         let run = HostRun(sequence)
         active = run
+        stage = 2
         failure = nil
         step = 0
         result = ""
@@ -137,6 +184,7 @@ final class DeviceControl: ObservableObject {
     private func end(_ run: HostRun) {
         guard active === run else { return }
         active = nil
+        stage = 0
         busy = false
         if background != .invalid { UIApplication.shared.endBackgroundTask(background); background = .invalid }
     }
@@ -174,10 +222,11 @@ final class DeviceControl: ObservableObject {
     }
 
     func execute(_ plan: PhonePlan, qualifying: Bool = false) async throws -> DeviceReceipt {
+        resumed()
         guard checked && (qualifying ? plan == .verification : verified) else { throw PhoneIssue.disconnected }
         let (run, data) = try begin()
         defer { end(run) }
-        let bundle = owner, simulation = harness
+        let bundle = owner, simulation = qualifying ? harness : (reviewHarness ?? harness)
         if qualifying { verified = false }
         do {
             let listener = try DeviceListener(ticket: simulation, interrupted: { run.error != 0 })
@@ -204,6 +253,10 @@ final class DeviceControl: ObservableObject {
             }
             result = receipt.label + (receipt.value.isEmpty ? "" : " · " + receipt.value)
             if qualifying {
+                for _ in 0..<25 where receipt.returned && UIApplication.shared.applicationState != .active {
+                    try await Task.sleep(for: .milliseconds(80))
+                }
+                guard active === run else { throw CancellationError() }
                 guard receipt.returned, UIApplication.shared.applicationState == .active else {
                     failure = 18
                     throw PhoneIssue.rejected
@@ -213,10 +266,10 @@ final class DeviceControl: ObservableObject {
             return receipt
         } catch {
             if active === run {
+                verified = false
                 if failure == nil {
                     failure = run.error == 0 ? 9 : run.error
                     checked = false
-                    verified = false
                 }
                 run.stop()
             }
@@ -234,8 +287,9 @@ struct DeviceSetup: View {
     private var chinese: Bool { locale.language.languageCode?.identifier == "zh" }
     private func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
 
-    private var issue: String {
-        switch device.failure {
+    static func explanation(_ failure: Int?, chinese: Bool) -> String {
+        func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+        return switch failure {
         case 1: t("先导入这台 iPhone 的配对文件。", "Import this iPhone’s pairing file.")
         case 2: t("无法读取或存储配对文件。请解锁并重新选择有效的本机配对文件。", "Unlock and select a valid pairing file for this iPhone.")
         case 3: t("本机开发服务未响应。请开启 LocalDevVPN 并允许本地网络。", "Enable LocalDevVPN and allow local network access.")
@@ -261,10 +315,14 @@ struct DeviceSetup: View {
         let failure = device.failure ?? 0
         let failed = (code == failure || (code == 7 && failure == 8) || (code == 9 && failure >= 9))
         let done = code == 2 ? device.hasRecord : (code == 9 ? device.verified :
-                        (device.checked || (failure > code && failure <= 9)))
+                        (device.checked || device.stage > code || (failure > code && failure <= 9)))
         return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: failed ? "exclamationmark.circle.fill" : done ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(failed ? Color.orange : done ? Color.teal : Color.secondary)
+            if device.busy && device.stage == code {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: failed ? "exclamationmark.circle.fill" : done ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(failed ? Color.orange : done ? Color.teal : Color.secondary)
+            }
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.body.weight(.medium))
                 Text(detail).font(.footnote).foregroundStyle(.secondary)
@@ -285,7 +343,7 @@ struct DeviceSetup: View {
                     if let expiry = device.expiration {
                         LabeledContent(t("主应用描述文件到期", "App profile expires"), value: expiry.formatted(date: .abbreviated, time: .omitted))
                     }
-                    if device.failure != nil { Text(issue).foregroundStyle(.orange).accessibilityIdentifier("setup.issue") }
+                    if device.failure != nil { Text(Self.explanation(device.failure, chinese: chinese)).foregroundStyle(.orange).accessibilityIdentifier("setup.issue") }
                     if !device.result.isEmpty {
                         Text(device.result).font(.headline).accessibilityIdentifier("setup.result")
                     }
@@ -294,7 +352,7 @@ struct DeviceSetup: View {
                     }
                 }
                 Section {
-                    row(2, t("设备配对", "Device pairing"), t("使用受信任电脑为本机生成的 .mobiledevicepairing 或配对 plist。仅存本机钥匙串。请勿发给他人。", "Select this iPhone’s .mobiledevicepairing or pairing plist from a trusted computer. Kept in device-only Keychain. Never share it."))
+                    row(2, t("设备配对", "Device pairing"), t("用 USB 连接 Mac，运行 BlinkDive-Pair 并确认信任。隔空投送 .mobiledevicepairing 到本机后导入。配对文件仅在本机加密保存，导入后请删除原件。", "Connect via USB, run BlinkDive-Pair on your Mac and confirm Trust. AirDrop the .mobiledevicepairing file to this iPhone. Encrypted on this device. Delete the originals after import."))
                     if !device.simulated {
                         Button(device.hasRecord ? t("更换配对文件", "Replace pairing file") : t("导入配对文件", "Import pairing file")) { picking = true }
                         if device.hasRecord { Button(t("移除本机配对文件", "Forget pairing file"), role: .destructive) { device.forget() } }
@@ -333,7 +391,7 @@ struct DeviceSetup: View {
                 if case .success(let url) = result { device.importRecord(url) }
             }
             .onChange(of: phase) { _, new in
-                if new == .active, device.canCheck, !device.busy, !device.verified { Task { await device.check() } }
+                if new == .active, device.canCheck, !device.busy, !device.verified, (device.failure ?? 0) < 9 { Task { await device.check() } }
             }
         }
     }

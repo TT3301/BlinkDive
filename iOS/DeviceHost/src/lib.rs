@@ -51,7 +51,8 @@ async fn device(
     pair: PairingFile,
     owner: &str,
     channel: &str,
-    stage: extern "C" fn(i32),
+    job: u64,
+    stage: extern "C" fn(u64, i32),
 ) -> Result<(), i32> {
     let provider = Arc::new(TcpProvider {
         addr: std::net::Ipv4Addr::new(10, 7, 0, 1).into(),
@@ -59,12 +60,12 @@ async fn device(
         pairing_file: pair,
         label: "BlinkDive".to_string(),
     });
-    stage(3);
+    stage(job, 3);
     let mut session = timeout(Duration::from_secs(5), LockdownClient::connect(&*provider))
         .await
         .map_err(|_| 3)?
         .map_err(|_| 3)?;
-    stage(4);
+    stage(job, 4);
     timeout(
         Duration::from_secs(7),
         session.start_session(&provider.pairing_file),
@@ -86,12 +87,12 @@ async fn device(
     }
     drop(session);
 
-    stage(5);
+    stage(job, 5);
     let mut images = ImageMounter::connect(&*provider).await.map_err(|_| 5)?;
     if !images.query_developer_mode_status().await.map_err(|_| 5)? {
         return Err(5);
     }
-    stage(6);
+    stage(job, 6);
     let available = images.lookup_image("Personalized").await.is_ok()
         || images.lookup_image("Developer").await.is_ok()
         || images
@@ -111,7 +112,7 @@ async fn device(
     }
     drop(images);
 
-    stage(7);
+    stage(job, 7);
     let mut installer = InstallationProxyClient::connect(&*provider)
         .await
         .map_err(|_| 7)?;
@@ -142,7 +143,7 @@ async fn device(
     if channel.is_empty() {
         return Ok(());
     }
-    stage(9);
+    stage(job, 9);
     let mut env = Dictionary::new();
     env.insert("BLINK_CHANNEL".into(), Value::String(channel.to_string()));
     config.runner_env = Some(env);
@@ -163,7 +164,7 @@ pub unsafe extern "C" fn bd_device(
     owner: *const c_char,
     channel: *const c_char,
     job: u64,
-    stage: extern "C" fn(i32),
+    stage: extern "C" fn(u64, i32),
 ) -> i32 {
     if bytes.is_null() || owner.is_null() || channel.is_null() || !(64..=524288).contains(&len) {
         return 2;
@@ -177,7 +178,7 @@ pub unsafe extern "C" fn bd_device(
         let result=runtime.block_on(async {
             let limit=if channel.is_empty(){23}else{105};
             tokio::select!{
-                result=timeout(Duration::from_secs(limit),device(pair,owner,channel,stage))=>match result {
+                result=timeout(Duration::from_secs(limit),device(pair,owner,channel,job,stage))=>match result {
                     Ok(Ok(()))=>0, Ok(Err(code))=>code, Err(_)=>10,
                 },
                 _=async{while CANCELLED.load(Ordering::SeqCst)<job {sleep(Duration::from_millis(100)).await}}=>11,
@@ -210,7 +211,7 @@ mod tests {
     }
     #[test]
     fn malformed_pairing_never_connects() {
-        extern "C" fn stage(_: i32) {
+        extern "C" fn stage(_: u64, _: i32) {
             std::process::abort()
         }
         assert_eq!(

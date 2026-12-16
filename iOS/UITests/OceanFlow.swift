@@ -10,7 +10,9 @@ final class OceanFlow: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified"]
         let ticket = DeviceTicket(port: UInt16.random(in: 50000...60000))
+        let review = DeviceTicket(port: UInt16.random(in: 40000...49000))
         app.launchEnvironment["BLINK_UI_CHANNEL"] = ticket.text
+        app.launchEnvironment["BLINK_REVIEW_CHANNEL"] = review.text
         app.launch()
 
         func capture(_ name: String) {
@@ -61,13 +63,21 @@ final class OceanFlow: XCTestCase {
         XCTAssertTrue(run.waitForExistence(timeout: 10))
         XCTAssertTrue(run.isEnabled)
         capture("Phone-review")
-        app.buttons["phone.cancel"].tap()
+        run.tap()
+        try PhoneRunner.perform(review, capture: { capture("Review-" + $0) })
+        let evidence = app.staticTexts["phone.evidence"]
+        XCTAssertTrue(evidence.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(evidence.label.contains("."), evidence.label)
+        capture("Verified-task")
         XCTAssertFalse(run.exists)
         let reminder = app.buttons["example.Add reminder Buy milk"]
-        if !reminder.isHittable { app.swipeDown() }
+        if !reminder.isHittable { app.swipeUp() }
         reminder.tap()
         XCTAssertTrue(run.waitForExistence(timeout: 10))
-        app.buttons["phone.cancel"].tap()
+        let cancel = app.buttons["phone.cancel"]
+        if !cancel.isHittable { app.swipeUp() }
+        cancel.tap()
+        XCTAssertFalse(run.exists)
         app.buttons["dock.skills"].tap()
         XCTAssertTrue(app.buttons["dock.skills"].isSelected)
     }

@@ -6,6 +6,8 @@ out="${1:-$root/BlinkDive.ipa}"
 runnerOut="${out%.ipa}-Runner.ipa"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+export IPHONEOS_DEPLOYMENT_TARGET=17.0
+export CFLAGS_aarch64_apple_ios="-miphoneos-version-min=17.0"
 rustup target add aarch64-apple-ios
 cargo build --manifest-path "$root/iOS/DeviceHost/Cargo.toml" --locked --target aarch64-apple-ios --release
 xcodebuild -project "$root/iOS/BlinkDive.xcodeproj" -scheme BlinkDiveiOS \
@@ -19,6 +21,14 @@ ditto "$products/BlinkDive.app" "$app"
 ditto "$products/BlinkDiveUITests-Runner.app" "$runner"
 # The developer image supplies XCTest. Do not bundle Apple's development libraries.
 if [[ -d "$runner/Frameworks" ]]; then mv "$runner/Frameworks" "$work/DeveloperFrameworks"; fi
+symbols="$runner/PlugIns/BlinkDiveUITests.xctest.dSYM"
+if [[ -d "$symbols" ]]; then mv "$symbols" "$work/RunnerSymbols"; fi
+# Use the same version in the two icons and retain Xcode's executable names.
+for key in CFBundleShortVersionString CFBundleVersion MinimumOSVersion; do
+  value=$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist")
+  plutil -replace "$key" -string "$value" "$runner/Info.plist"
+done
+plutil -insert CFBundleDisplayName -string 'BlinkDive Runner' "$runner/Info.plist" 2>/dev/null || plutil -replace CFBundleDisplayName -string 'BlinkDive Runner' "$runner/Info.plist"
 test -f "$app/default.metallib"
 for bundle in "$app/PlugIns/BlinkDiveWidgets.appex" "$app" "$runner/PlugIns/BlinkDiveUITests.xctest" "$runner"; do
   plutil -lint "$bundle/Info.plist"
