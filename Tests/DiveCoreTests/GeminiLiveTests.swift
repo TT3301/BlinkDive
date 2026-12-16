@@ -10,7 +10,7 @@ final class GeminiLiveTests: XCTestCase {
         let tools = body?["tools"] as? [[String: Any]]
         let declarations = tools?.first?["functionDeclarations"] as? [[String: Any]]
         XCTAssertEqual(declarations?.compactMap { $0["name"] as? String },
-                       ["read_screen", "click_control", "click_point", "point_to_control", "scroll", "press_key", "type_text", "wait", "stop_action"])
+                       ["read_screen", "click_control", "click_point", "drag", "point_to_control", "scroll", "press_key", "type_text", "wait", "stop_action"])
         XCTAssertNil(setup?["apiKey"])
         let inputConfig = body?["realtimeInputConfig"] as? [String: Any]
         XCTAssertEqual(inputConfig?["activityHandling"] as? String, "START_OF_ACTIVITY_INTERRUPTS")

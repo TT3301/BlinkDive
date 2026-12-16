@@ -727,6 +727,17 @@ final class Session: ObservableObject {
             )
             setHighlight(CGRect(x: center.x - 14, y: center.y - 14, width: 28, height: 28))
         }
+        if case .drag(let fromX, let fromY, let toX, let toY, _) = action {
+            func point(_ x: Int, _ y: Int) -> CGPoint {
+                CGPoint(x: window.bounds.minX + window.bounds.width * CGFloat(x) / 1000,
+                        y: window.bounds.minY + window.bounds.height * CGFloat(y) / 1000)
+            }
+            let start = point(fromX, fromY)
+            let end = point(toX, toY)
+            let rect = CGRect(x: min(start.x, end.x) - 14, y: min(start.y, end.y) - 14,
+                              width: abs(end.x - start.x) + 28, height: abs(end.y - start.y) + 28)
+            setHighlight(rect)
+        }
         proposal = buttonSequence?.summary ?? follow?.summary ?? workflow?.summary ?? action.description
         review = previewStart ?? Timings()
         busy = false
@@ -777,6 +788,8 @@ final class Session: ObservableObject {
                 case .key(let key): action = .key(key)
                 case .clickPoint(let x, let y, let target, let kind):
                     action = .clickPoint(x: x, y: y, target: target, kind: kind)
+                case .drag(let fromX, let fromY, let toX, let toY, let target):
+                    action = .drag(fromX: fromX, fromY: fromY, toX: toX, toY: toY, target: target)
                 case .stop, .ask: stop(); return
                 case .follow(let query, let seconds):
                     if let detector = SquareDetector(query: query) {
@@ -1057,6 +1070,19 @@ final class Session: ObservableObject {
                     }
                 } else {
                     command = nil
+                }
+            } else {
+                command = nil
+            }
+        case "drag":
+            if let fromX = (object["fromX"] as? NSNumber)?.intValue,
+               let fromY = (object["fromY"] as? NSNumber)?.intValue,
+               let toX = (object["toX"] as? NSNumber)?.intValue,
+               let toY = (object["toY"] as? NSNumber)?.intValue {
+                if let target = cleanToolText(object["target"], limit: 80) {
+                    command = "Drag point \(fromX) \(fromY) to \(toX) \(toY) for \(target)"
+                } else {
+                    command = "Drag point \(fromX) \(fromY) to \(toX) \(toY)"
                 }
             } else {
                 command = nil

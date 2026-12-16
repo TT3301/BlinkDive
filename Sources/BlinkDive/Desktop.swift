@@ -145,6 +145,9 @@ enum Desktop {
             try await press(key, in: window)
         case .clickPoint(let x, let y, _, let kind):
             try await clickPoint(x: x, y: y, kind: kind, in: window, streamBadge: streamBadge)
+        case .drag(let fromX, let fromY, let toX, let toY, _):
+            try await drag(fromX: fromX, fromY: fromY, toX: toX, toY: toY,
+                           in: window, streamBadge: streamBadge)
         }
     }
 
@@ -522,6 +525,63 @@ enum Desktop {
             Timings.event("mouse_up", at: released)
             if clickIndex < clickCount { await pause(35) }
         }
+        try Task.checkCancellation()
+    }
+
+    private static func drag(fromX: Int, fromY: Int, toX: Int, toY: Int,
+                             in window: DiveCore.Window, streamBadge: DiveCore.Window?) async throws {
+        guard [fromX, fromY, toX, toY].allSatisfy({ (0...1000).contains($0) })
+        else { throw Failure.targetNotVisible }
+        func point(_ x: Int, _ y: Int) -> CGPoint {
+            CGPoint(x: window.bounds.minX + window.bounds.width * CGFloat(x) / 1000,
+                    y: window.bounds.minY + window.bounds.height * CGFloat(y) / 1000)
+        }
+        let start = point(fromX, fromY)
+        let end = point(toX, toY)
+        guard streamBadge?.bounds.contains(start) != true,
+              streamBadge?.bounds.contains(end) != true
+        else { throw Failure.targetNotVisible }
+        try validate(window, streamBadge: streamBadge)
+        try ensureActionPoint(start, in: window)
+        try ensureActionPoint(end, in: window)
+        let source = CGEventSource(stateID: .combinedSessionState)
+        guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                                 mouseCursorPosition: start, mouseButton: .left),
+              let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
+                                 mouseCursorPosition: start, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
+                               mouseCursorPosition: end, mouseButton: .left)
+        else { throw Failure.targetNotVisible }
+        let steps = 14
+        var dragEvents = [CGEvent]()
+        for step in 1...steps {
+            let progress = CGFloat(step) / CGFloat(steps)
+            let point = CGPoint(x: start.x + (end.x - start.x) * progress,
+                                y: start.y + (end.y - start.y) * progress)
+            guard let event = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged,
+                                      mouseCursorPosition: point, mouseButton: .left)
+            else { throw Failure.targetNotVisible }
+            dragEvents.append(event)
+        }
+        let before = CGEvent(source: nil)?.location
+        move.post(tap: .cghidEventTap)
+        try await Task.sleep(for: .milliseconds(4))
+        if let now = CGEvent(source: nil)?.location, let before {
+            let atTarget = hypot(now.x - start.x, now.y - start.y) <= 3
+            let unmoved = hypot(now.x - before.x, now.y - before.y) <= 3
+            if !atTarget && !unmoved { throw Failure.pointerMoved }
+        }
+        try validate(window, streamBadge: streamBadge)
+        try ensureActionPoint(start, in: window)
+        try Task.checkCancellation()
+        down.post(tap: .cghidEventTap)
+        // Once the button is down, always release it, including on cancellation.
+        await pause(8)
+        for event in dragEvents {
+            event.post(tap: .cghidEventTap)
+            await pause(11)
+        }
+        up.post(tap: .cghidEventTap)
         try Task.checkCancellation()
     }
 

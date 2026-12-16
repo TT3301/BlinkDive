@@ -67,6 +67,7 @@ public enum Action: Equatable, Sendable {
     case type(String)
     case key(KeyboardKey)
     case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
+    case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: String?)
 
     public var description: String {
         switch self {
@@ -77,6 +78,9 @@ public enum Action: Equatable, Sendable {
         case .clickPoint(_, _, let target, let kind):
             if let target { return "\(kind.verb) visual target “\(target)”" }
             return "\(kind.verb) the highlighted point"
+        case .drag(_, _, _, _, let target):
+            if let target { return "Drag visual target “\(target)”" }
+            return "Drag along the highlighted path"
         }
     }
 }

@@ -96,6 +96,8 @@ final class ControlTests: XCTestCase {
                        .clickPoint(x: 500, y: 250, target: "file icon", kind: .double))
         XCTAssertEqual(Intent.parse("Right click point 500 250"),
                        .clickPoint(x: 500, y: 250, target: nil, kind: .secondary))
+        XCTAssertEqual(Intent.parse("Drag point 100 200 to 800 700 for file icon"),
+                       .drag(fromX: 100, fromY: 200, toX: 800, toY: 700, target: "file icon"))
         XCTAssertEqual(Intent.parse("Click point 1001 250"), .click("point 1001 250"))
         XCTAssertEqual(Intent.parse("Type hello World"), .type("hello World"))
         XCTAssertEqual(Intent.parse("Stop!"), .stop)

@@ -8,6 +8,7 @@ public enum Intent: Equatable {
     case point(String), click(String), type(String), task(String), sequence(String)
     case key(KeyboardKey)
     case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
+    case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: String?)
     case pressInOrder(String)
     case ask(String, followUp: Bool)
     case follow(String, seconds: Int)
@@ -28,6 +29,7 @@ public enum Intent: Equatable {
         if let keyboardKey = Self.keyboardKeys[key] { return .key(keyboardKey) }
 
         if let point = parseClickPoint(text) { return point }
+        if let drag = parseDragPoint(text) { return drag }
         if text.lowercased().hasPrefix("type ") { return .type(String(text.dropFirst(5))) }
         if text.range(of: #"(?i)\b(?:actually|i mean)[, ]+(?:stop|cancel)[.!?]*$"#,
                       options: .regularExpression) != nil { return .stop }
@@ -93,6 +95,34 @@ public enum Intent: Equatable {
             target = value
         }
         return .clickPoint(x: x, y: y, target: target, kind: form.kind)
+    }
+
+    private static func parseDragPoint(_ text: String) -> Intent? {
+        let lower = text.lowercased()
+        guard lower.hasPrefix("drag point ") else { return nil }
+        let rest = text.dropFirst(11).trimmingCharacters(in: .whitespaces)
+        let targetPieces = rest.components(separatedBy: " for ")
+        guard let movement = targetPieces.first else { return nil }
+        let ends = movement.components(separatedBy: " to ")
+        guard ends.count == 2 else { return nil }
+        func coordinates(_ value: String) -> (Int, Int)? {
+            let tokens = value.replacingOccurrences(of: ",", with: " ")
+                .split { $0.isWhitespace }
+                .map(String.init)
+            guard tokens.count == 2, let x = Int(tokens[0]), let y = Int(tokens[1]),
+                  (0...1000).contains(x), (0...1000).contains(y) else { return nil }
+            return (x, y)
+        }
+        guard let from = coordinates(ends[0]), let to = coordinates(ends[1]) else { return nil }
+        var target: String?
+        if targetPieces.count > 1 {
+            let value = targetPieces.dropFirst().joined(separator: " for ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, value.utf16.count <= 80,
+                  value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            target = value
+        }
+        return .drag(fromX: from.0, fromY: from.1, toX: to.0, toY: to.1, target: target)
     }
 
     private static let keyboardKeys: [String: KeyboardKey] = [
