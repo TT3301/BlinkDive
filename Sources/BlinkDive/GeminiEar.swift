@@ -71,6 +71,15 @@ final class GeminiEar {
         converter = nil
     }
 
+    func sendToolResponse(id: String, name: String, status: String, detail: String) {
+        guard let task = socket, !state.isStopped else { return }
+        let data = GeminiLive.toolResponse(id: id, name: name, status: status, detail: detail)
+        Task { [weak self] in
+            guard let self, self.socket === task, !self.state.isStopped else { return }
+            try? await task.send(.data(data))
+        }
+    }
+
     private func sendLoop(_ task: URLSessionWebSocketTask, id: UUID) async {
         while session == id, !state.isStopped {
             if state.isReady, let chunk = queue.pop() {

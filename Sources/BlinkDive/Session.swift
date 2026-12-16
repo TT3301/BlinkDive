@@ -43,6 +43,22 @@ final class Session: ObservableObject {
 
     private let speech = Dictation()
     private let geminiEar = GeminiEar()
+    private lazy var geminiPlayback: StreamingAudioPlayer = {
+        let player = StreamingAudioPlayer()
+        player.onActiveChange = { [weak self] active in
+            self?.streamSpeaking = active
+        }
+        player.onFailure = { [weak self] message in
+            self?.status = message
+        }
+        return player
+    }()
+    private var replySpeaking = false {
+        didSet { updateSpeaking() }
+    }
+    private var streamSpeaking = false {
+        didSet { updateSpeaking() }
+    }
     private var geminiTurn = GeminiLiveTurn()
     private var live = LiveGate()
     private var liveAudio = false
@@ -93,11 +109,19 @@ final class Session: ObservableObject {
         stop("")
     }
 
+    private func updateSpeaking() {
+        let value = replySpeaking || streamSpeaking
+        guard value != speaking else { return }
+        speaking = value
+        live.playback(value)
+    }
+
     private func silenceReply() {
         playbackGeneration += 1
-        if speaking { stopPlayback() }
-        speaking = false
-        live.playback(false)
+        if replySpeaking { stopPlayback() }
+        replySpeaking = false
+        geminiPlayback.interrupt()
+        streamSpeaking = false
         replyEcho.stop()
     }
 
@@ -106,13 +130,11 @@ final class Session: ObservableObject {
         guard !listening || liveAudio && speech.usesVoiceProcessing else { return }
         silenceReply()
         let generation = playbackGeneration
-        speaking = true
-        live.playback(true)
+        replySpeaking = true
         replyEcho.start(message)
         playReply(message) { [weak self] in
             guard let self, self.playbackGeneration == generation else { return }
-            self.speaking = false
-            self.live.playback(false)
+            self.replySpeaking = false
             self.replyEcho.stop()
         }
     }
@@ -845,11 +867,22 @@ final class Session: ObservableObject {
 
     private func receiveGemini(_ messages: [GeminiLiveMessage]) {
         for message in messages {
-            switch geminiTurn.receive(message) {
-            case .partial(let text):
-                receiveSpeech(text, final: false, needsReview: true)
-            case .final(let text):
-                receiveSpeech(text, final: true, needsReview: false)
+            if case .audio(let data, let mimeType) = message.kind {
+                geminiPlayback.enqueue(data, mimeType: mimeType)
+            }
+            let decision = geminiTurn.receive(message)
+            if case .ignore = decision, case .toolCall(let id, let name, let arguments) = message.kind {
+                handleGeminiTool(id: id, name: name, arguments: arguments)
+                continue
+            }
+            switch decision {
+            case .partial:
+                // The raw transcript is display/context only in Gemini mode.
+                // Actions must come through explicit tool calls, not a second parser.
+                if speaking { silenceReply() }
+                status = "Listening…"
+            case .final:
+                if !busy, !tracking, proposal == nil { status = "Listening…" }
             case .hold:
                 pauseWork(status: "Paused.")
             case .freeze:
@@ -860,6 +893,47 @@ final class Session: ObservableObject {
                 break
             }
         }
+    }
+
+    private func handleGeminiTool(id: String, name: String, arguments: String) {
+        let object = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] ?? [:]
+        let command: String?
+        switch name {
+        case "click_control":
+            command = cleanToolText(object["label"], limit: 120).map { "Click \($0)" }
+        case "point_to_control":
+            command = cleanToolText(object["label"], limit: 120).map { "Find \($0)" }
+        case "scroll":
+            switch (object["direction"] as? String)?.lowercased() {
+            case "up": command = "Scroll up"
+            case "down": command = "Scroll down"
+            default: command = nil
+            }
+        case "type_text":
+            command = cleanToolText(object["text"], limit: 128).map { "Type \($0)" }
+        case "stop_action":
+            command = "Stop"
+        default:
+            command = nil
+        }
+        guard let command else {
+            geminiEar.sendToolResponse(id: id, name: name, status: "rejected",
+                                       detail: "Invalid, unsupported or unsafe desktop tool arguments.")
+            return
+        }
+        geminiEar.sendToolResponse(
+            id: id, name: name, status: "previewing",
+            detail: "Accepted for local validation. Do not say the action is complete; the user may still need to confirm."
+        )
+        receiveSpeech(command, final: true, needsReview: false)
+    }
+
+    private func cleanToolText(_ value: Any?, limit: Int) -> String? {
+        guard let raw = value as? String else { return nil }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf16.count <= limit,
+              text.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return text
     }
 
     private func noteLevel(_ rms: Float, at time: TimeInterval) {
