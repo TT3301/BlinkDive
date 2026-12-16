@@ -787,6 +787,7 @@ final class Session: ObservableObject {
                 case .scrollUp: action = .scroll(up: true)
                 case .key(let key): action = .key(key)
                 case .shortcut(let shortcut): action = .shortcut(shortcut)
+                case .openApplication(let name): action = .openApplication(name)
                 case .clickPoint(let x, let y, let target, let kind):
                     action = .clickPoint(x: x, y: y, target: target, kind: kind)
                 case .drag(let fromX, let fromY, let toX, let toY, let target):

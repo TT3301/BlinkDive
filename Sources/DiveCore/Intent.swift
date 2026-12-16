@@ -8,6 +8,7 @@ public enum Intent: Equatable {
     case point(String), click(String), type(String), task(String), sequence(String)
     case key(KeyboardKey)
     case shortcut(KeyboardShortcut)
+    case openApplication(String)
     case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
     case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: String?)
     case pressInOrder(String)
@@ -29,6 +30,7 @@ public enum Intent: Equatable {
         if key == "scrollup" { return .scrollUp }
         if let keyboardKey = Self.keyboardKeys[key] { return .key(keyboardKey) }
         if let shortcut = Self.keyboardShortcuts[key] { return .shortcut(shortcut) }
+        if let application = parseOpenApplication(text) { return application }
 
         if let point = parseClickPoint(text) { return point }
         if let drag = parseDragPoint(text) { return drag }
@@ -97,6 +99,21 @@ public enum Intent: Equatable {
             target = value
         }
         return .clickPoint(x: x, y: y, target: target, kind: form.kind)
+    }
+
+    private static func parseOpenApplication(_ text: String) -> Intent? {
+        let lower = text.lowercased()
+        var name: String?
+        if lower.hasPrefix("launch ") {
+            name = String(text.dropFirst(7))
+        } else if lower.hasPrefix("open the "), lower.hasSuffix(" app") {
+            name = String(text.dropFirst(9).dropLast(4))
+        } else if lower.hasPrefix("open "), lower.hasSuffix(" app") {
+            name = String(text.dropFirst(5).dropLast(4))
+        }
+        guard let value = name?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        guard ApplicationMatch.validRequest(value), !value.isEmpty else { return .stop }
+        return .openApplication(value)
     }
 
     private static func parseDragPoint(_ text: String) -> Intent? {

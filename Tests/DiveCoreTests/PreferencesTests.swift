@@ -69,6 +69,7 @@ final class PreferencesTests: XCTestCase {
         XCTAssertFalse(reloaded.canRunDirectly(.drag(fromX: 100, fromY: 100, toX: 200, toY: 200, target: nil),
                                                complete: true, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(.shortcut(.commandSpace), complete: true, resolvedLocally: true))
+        XCTAssertTrue(reloaded.canRunDirectly(.openApplication("Safari"), complete: true, resolvedLocally: true))
         reloaded.confirmBeforeRunning = true
         XCTAssertFalse(store.canRunDirectly(click, complete: true, resolvedLocally: true))
     }

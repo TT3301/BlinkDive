@@ -145,6 +145,8 @@ enum Desktop {
             try await press(key, in: window)
         case .shortcut(let shortcut):
             try await press(shortcut, in: window)
+        case .openApplication(let name):
+            try await openApplication(named: name, in: window)
         case .clickPoint(let x, let y, _, let kind):
             try await clickPoint(x: x, y: y, kind: kind, in: window, streamBadge: streamBadge)
         case .drag(let fromX, let fromY, let toX, let toY, _):
@@ -617,6 +619,41 @@ enum Desktop {
         down.post(tap: .cghidEventTap)
         await pause(5)
         up.post(tap: .cghidEventTap)
+    }
+
+    private static func openApplication(named name: String, in window: DiveCore.Window) async throws {
+        try validate(window)
+        guard ApplicationMatch.validRequest(name) else { throw Failure.invalidText }
+        let installed = installedApplications()
+        guard let match = ApplicationMatch.match(name, in: installed.map(\.name)),
+              let application = installed.first(where: { $0.name == match })?.url
+        else { throw Failure.targetNotVisible }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        _ = try await NSWorkspace.shared.openApplication(at: application, configuration: configuration)
+    }
+
+    private static func installedApplications() -> [(name: String, url: URL)] {
+        let manager = FileManager.default
+        let roots = [
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/System/Applications", isDirectory: true),
+            URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Applications", isDirectory: true)
+        ]
+        var found = [String: URL]()
+        for root in roots {
+            let directories = [root, root.appendingPathComponent("Utilities", isDirectory: true)]
+            for directory in directories {
+                guard let entries = try? manager.contentsOfDirectory(
+                    at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+                ) else { continue }
+                for url in entries where url.pathExtension.lowercased() == "app" {
+                    let name = url.deletingPathExtension().lastPathComponent
+                    if found[name] == nil { found[name] = url }
+                }
+            }
+        }
+        return found.map { (name: $0.key, url: $0.value) }.sorted { $0.name < $1.name }
     }
 
     private static func press(_ shortcut: KeyboardShortcut, in window: DiveCore.Window) async throws {
