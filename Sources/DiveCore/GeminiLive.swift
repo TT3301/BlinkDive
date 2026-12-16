@@ -12,6 +12,9 @@ public struct GeminiLiveMessage: Equatable, Sendable {
         case turnComplete
         case goAway
         case toolCall(id: String, name: String, arguments: String)
+        case toolCallCancellation(ids: [String])
+        case voiceActivityStart
+        case voiceActivityEnd
     }
 
     public let kind: Kind
@@ -49,6 +52,12 @@ public struct GeminiLiveTurn: Sendable {
             return .freeze
         case .toolCall(let id, _, _):
             return tools.insert(id).inserted ? .ignore : .duplicate
+        case .toolCallCancellation:
+            return .ignore
+        case .voiceActivityStart:
+            return .hold
+        case .voiceActivityEnd:
+            return .ignore
         }
     }
 }
@@ -133,6 +142,17 @@ public enum GeminiLive {
                 "systemInstruction": ["parts": [["text": instruction]]],
                 "inputAudioTranscription": [String: String](),
                 "outputAudioTranscription": [String: String](),
+                "realtimeInputConfig": [
+                    "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
+                    "automaticActivityDetection": [
+                        "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+                        "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                        "prefixPaddingMs": 150,
+                        "silenceDurationMs": 500
+                    ],
+                    "turnCoverage": "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO",
+                    "interimTranscriptTimestampEnabled": true
+                ],
                 "tools": [[
                     "functionDeclarations": [
                         [
@@ -260,7 +280,18 @@ public enum GeminiLive {
                 messages.append(GeminiLiveMessage(.toolCall(id: id, name: name, arguments: encoded)))
             }
         }
+        if let cancellation = object["toolCallCancellation"] as? [String: Any],
+           let ids = cancellation["ids"] as? [String], !ids.isEmpty {
+            messages.append(GeminiLiveMessage(.toolCallCancellation(ids: ids)))
+        }
+        if let activity = object["voiceActivity"] as? [String: Any], let type = activity["type"] as? String {
+            if type == "ACTIVITY_START" { messages.append(GeminiLiveMessage(.voiceActivityStart)) }
+            if type == "ACTIVITY_END" { messages.append(GeminiLiveMessage(.voiceActivityEnd)) }
+        }
         if let content = object["serverContent"] as? [String: Any] {
+            if let text = (content["interimInputTranscription"] as? [String: Any])?["text"] as? String {
+                messages.append(GeminiLiveMessage(.inputTranscript(text)))
+            }
             if let text = (content["inputTranscription"] as? [String: Any])?["text"] as? String {
                 messages.append(GeminiLiveMessage(.inputTranscript(text)))
             }

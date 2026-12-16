@@ -12,6 +12,9 @@ final class GeminiLiveTests: XCTestCase {
         XCTAssertEqual(declarations?.compactMap { $0["name"] as? String },
                        ["read_screen", "click_control", "point_to_control", "scroll", "type_text", "stop_action"])
         XCTAssertNil(setup?["apiKey"])
+        let inputConfig = body?["realtimeInputConfig"] as? [String: Any]
+        XCTAssertEqual(inputConfig?["activityHandling"] as? String, "START_OF_ACTIVITY_INTERRUPTS")
+        XCTAssertEqual(inputConfig?["turnCoverage"] as? String, "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO")
         let frame = try JSONSerialization.jsonObject(with: GeminiLive.audioFrame(Data([1, 2, 3, 4]))) as? [String: Any]
         let audio = (frame?["realtimeInput"] as? [String: Any])?["audio"] as? [String: Any]
         XCTAssertEqual(audio?["mimeType"] as? String, "audio/pcm;rate=16000")
@@ -36,6 +39,22 @@ final class GeminiLiveTests: XCTestCase {
         XCTAssertEqual(turn.receive(GeminiLiveMessage(.outputTranscript("Okay"))), .ignore)
         XCTAssertEqual(turn.receive(GeminiLiveMessage(audio)), .ignore)
         XCTAssertEqual(turn.receive(GeminiLiveMessage(.turnComplete)), .final("Click Print"))
+    }
+
+    func testInterimTranscriptCancellationAndVoiceActivityDecode() {
+        let interim = Data(#"""
+        {"serverContent":{"interimInputTranscription":{"text":"Click Set"}}}
+        """#.utf8)
+        XCTAssertEqual(GeminiLive.decode(interim).map(\.kind), [.inputTranscript("Click Set")])
+        let control = Data(#"""
+        {"toolCallCancellation":{"ids":["a","b"]},"voiceActivity":{"type":"ACTIVITY_START"}}
+        """#.utf8)
+        XCTAssertEqual(GeminiLive.decode(control).map(\.kind), [
+            .toolCallCancellation(ids: ["a", "b"]), .voiceActivityStart
+        ])
+        var turn = GeminiLiveTurn()
+        XCTAssertEqual(turn.receive(GeminiLiveMessage(.voiceActivityStart)), .hold)
+        XCTAssertEqual(turn.receive(GeminiLiveMessage(.voiceActivityEnd)), .ignore)
     }
 
     func testInterruptHoldsAndGoAwayFreezesWithoutASecondToolRun() {
