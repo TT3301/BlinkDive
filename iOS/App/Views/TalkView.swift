@@ -6,6 +6,7 @@ struct TalkView: View {
     @FocusState private var typing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSkills = false
+    @State private var setup = false
     @State private var followAnswer = true
 
     private var draft: String { app.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -59,6 +60,12 @@ struct TalkView: View {
                                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        if app.needsControlSetup {
+                            Button("Device setup") {
+                                app.stopAllVoiceAndActions()
+                                setup = true
+                            }.buttonStyle(.borderedProminent)
+                        }
                         if let action = app.phoneAction {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text(action.value).font(.headline)
@@ -103,10 +110,10 @@ struct TalkView: View {
                     if atShore && !app.voiceTaskActive && !typing && !compact { suggestions }
                     composer
                 }
+                .padding(.bottom, TideDock.reservedHeight)
             }
             .background {
-                Shore(page: app.voiceTaskActive ? 0 : 2, paused: reduceMotion || !shoreVisible,
-                      hapticsEnabled: shoreVisible && !app.voiceTaskActive)
+                TalkOcean(speech: app.speechController, listening: app.voiceTaskActive, paused: reduceMotion || !shoreVisible)
                     .ignoresSafeArea()
                     .overlay {
                         if !atShore || compact {
@@ -141,6 +148,7 @@ struct TalkView: View {
                 if focused { app.prepareForQuestion() }
             }
             .sheet(isPresented: $showSkills) { skills }
+            .sheet(isPresented: $setup) { DeviceSetup(device: app.phone.device) }
         }
     }
 
@@ -249,6 +257,7 @@ struct TalkView: View {
                             .background(Color(uiColor: .label), in: Circle())
                             .foregroundStyle(Color(.systemBackground))
                     }
+                    .accessibilityIdentifier("talk.mic")
                     .accessibilityLabel(app.voiceEngine.phase == .listening ? "Finish speaking" : "Speak")
                 } else {
                     Button {
@@ -300,7 +309,9 @@ private struct VoiceStatus: View {
                     Text(engine.liveTranscript).lineLimit(3)
                 }
             } else {
-                if app.partialAnswer.isEmpty {
+                if engine.phase == .running {
+                    Label(app.liveStep, systemImage: "iphone.gen3").accessibilityIdentifier("live.step")
+                } else if app.partialAnswer.isEmpty {
                     Text(engine.phase == .speaking ? "Speaking…" : "Thinking…")
                 }
             }

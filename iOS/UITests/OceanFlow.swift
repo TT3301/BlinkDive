@@ -1,0 +1,182 @@
+#if targetEnvironment(simulator)
+import XCTest
+import BlinkDiveMobileCore
+
+/// Fresh Simulator only. Audio is replaced by test utterances and completion callbacks.
+final class OceanFlow: XCTestCase {
+    // Run the same production Runner in a separate session. The simulator is
+    // the only test owner here, so there is no app microphone or pairing file.
+    private func session(for route: LiveNavigation) throws -> (DeviceTicket, Task<DeviceReceipt, Error>) {
+        let listener = try DeviceListener(interrupted: { false })
+        let worker = Task.detached {
+            try listener.receive(plan: route.plan, owner: "com.byte271.blinkdive.ios", live: route) { _ in }
+        }
+        return (listener.ticket, worker)
+    }
+
+    @MainActor
+    func testLaunchSettingsFromHomeAndSpotlight() async throws {
+        continueAfterFailure = false
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        let general = settings.descendants(matching: .any).matching(
+            NSPredicate(format: "label IN %@", ["General", "通用", "一般"])
+        ).firstMatch
+        for phrase in ["在桌面找设置", "下拉搜索设置"] {
+            let route = try XCTUnwrap(LiveNavigation.parse(phrase))
+            XCTAssertNotEqual(route.launch, .direct)
+            let (ticket, worker) = try session(for: route)
+            try PhoneRunner.perform(ticket)
+            let receipt = try await worker.value
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "Launch-" + route.launch.rawValue
+            shot.lifetime = .keepAlways
+            add(shot)
+            XCTAssertTrue(receipt.verifies(route.plan), receipt.fault ?? "Unverified Settings page")
+            // Foreground reporting can lag the transition out of Spotlight.
+            // Require both the final foreground state and a real tappable
+            // control after the transition. Do not reactivate Settings here.
+            XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 6))
+            XCTAssertTrue(general.waitForExistence(timeout: 4))
+            XCTAssertTrue(general.isHittable)
+            XCTAssertEqual(settings.state, .runningForeground)
+        }
+    }
+
+    @MainActor
+    func testIntroAndReviewedPhoneTask() throws {
+        continueAfterFailure = false
+        // A freshly booted Simulator may spend more than a minute creating
+        // the first Settings accessibility session. Warm that service before
+        // BlinkDive starts its one-use listener. Do not navigate, read the
+        // version or extend the application's timeout. Each order still has
+        // to launch Settings, perform both taps and return a live receipt.
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        let main = settings.descendants(matching: .any).matching(
+            NSPredicate(format: "label IN %@", ["General", "通用", "一般"])
+        ).firstMatch
+        XCTAssertTrue(main.waitForExistence(timeout: 90), "Simulator Settings did not finish booting")
+        // Leave the actual Settings process alive. The Runner must bring it
+        // back from the background, as it would during a live conversation.
+        XCUIDevice.shared.press(.home)
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified"]
+        let ticket = DeviceTicket(port: UInt16.random(in: 50000...60000))
+        let review = DeviceTicket(port: UInt16.random(in: 40000...49000))
+        let live = DeviceTicket(port: UInt16.random(in: 30000...39000))
+        app.launchEnvironment["BLINK_LIVE_CHANNEL"] = live.text
+        app.launchEnvironment["BLINK_UI_CHANNEL"] = ticket.text
+        app.launchEnvironment["BLINK_REVIEW_CHANNEL"] = review.text
+        app.launch()
+
+        func capture(_ name: String) {
+            // Allow the 1.15 s lighting transition to finish before capturing the frame.
+            Thread.sleep(forTimeInterval: 1.4)
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        for page in 0..<4 {
+            let next = app.buttons["intro.next.\(page)"]
+            XCTAssertTrue(next.waitForExistence(timeout: 30), app.debugDescription)
+            capture("Ocean-\(page)")
+            if page == 0 {
+                // Keep this a real horizontal gesture. Give the simulator time
+                // to dispatch it even when the first Metal frame is expensive.
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.56))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.56))
+                start.press(forDuration: 0.22, thenDragTo: end)
+                let second = app.buttons["intro.next.1"]
+                if !second.waitForExistence(timeout: 8), next.exists {
+                    capture("First-drag-missed")
+                    app.swipeLeft(velocity: .slow)
+                }
+                XCTAssertTrue(second.waitForExistence(timeout: 20), app.debugDescription)
+            } else {
+                next.tap()
+            }
+        }
+
+        let phone = app.buttons["dock.phone"]
+        XCTAssertTrue(phone.waitForExistence(timeout: 20), app.debugDescription)
+        capture("Talk")
+        let mic = app.buttons["talk.mic"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 10))
+        XCTAssertTrue(mic.isHittable)
+        XCTAssertLessThanOrEqual(mic.frame.maxY, phone.frame.minY, "Dock obscures the composer")
+        phone.tap()
+        let setup = app.buttons["phone.setup"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 15))
+        setup.tap()
+        let check = app.buttons["setup.check"]
+        XCTAssertTrue(check.waitForExistence(timeout: 15))
+        capture("Setup")
+        check.tap()
+        let verify = app.buttons["setup.verify"]
+        XCTAssertTrue(verify.waitForExistence(timeout: 15))
+        verify.tap()
+        try PhoneRunner.perform(ticket, capture: capture)
+        let result = app.staticTexts["setup.result"]
+        capture("Receipt")
+        XCTAssertTrue(result.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(result.label.contains("."), result.label)
+        app.buttons["setup.close"].tap()
+        let example = app.buttons["example.Check iOS version"]
+        XCTAssertTrue(example.waitForExistence(timeout: 15))
+        example.tap()
+        let run = app.buttons["phone.run"]
+        XCTAssertTrue(run.waitForExistence(timeout: 10))
+        XCTAssertTrue(run.isEnabled)
+        XCTAssertTrue(run.isHittable)
+        XCTAssertLessThanOrEqual(run.frame.maxY, phone.frame.minY, "Dock obscures the approval button")
+        capture("Phone-review")
+        run.tap()
+        try PhoneRunner.perform(review, capture: { capture("Review-" + $0) })
+        let evidence = app.staticTexts["phone.evidence"]
+        XCTAssertTrue(evidence.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(evidence.label.contains("."), evidence.label)
+        capture("Verified-task")
+        XCTAssertFalse(run.exists)
+        let reminder = app.buttons["example.Add reminder Buy milk"]
+        if !reminder.isHittable { app.swipeUp() }
+        reminder.tap()
+        XCTAssertTrue(run.waitForExistence(timeout: 10))
+        let cancel = app.buttons["phone.cancel"]
+        if !cancel.isHittable { app.swipeUp() }
+        cancel.tap()
+        XCTAssertFalse(run.exists)
+        app.buttons["dock.skills"].tap()
+        XCTAssertTrue(app.buttons["dock.skills"].isSelected)
+
+        app.buttons["dock.talk"].tap()
+        let start = app.buttons["live.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 12))
+        start.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["live.step"].waitForExistence(timeout: 15), app.debugDescription)
+        capture("Live-start")
+        var turns = [LiveNavigation.Destination]()
+        try PhoneRunner.perform(live, completed: { destination in
+            turns.append(destination)
+            if destination == .general {
+                capture("Live-general")
+                // Touch the bird in the compact Island on the CI iPhone Pro.
+                // Dismiss the system presentation by tapping the empty area
+                // below the General header, without activating a row.
+                settings.coordinate(withNormalizedOffset: CGVector(dx: 0.318, dy: 0.037))
+                    .press(forDuration: 1.1)
+                capture("Live-island")
+                settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.424)).tap()
+            }
+        })
+        XCTAssertEqual(turns, [.settings, .general, .about, .serial])
+        XCTAssertEqual(settings.state, .runningForeground, "Live stole focus from Settings")
+        app.activate()
+        let redacted = app.staticTexts["已读取序列号，记录中已隐藏"]
+        XCTAssertTrue(redacted.waitForExistence(timeout: 15), app.debugDescription)
+        capture("Live-receipt")
+    }
+}
+#endif

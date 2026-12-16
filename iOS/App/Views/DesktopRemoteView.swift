@@ -26,6 +26,7 @@ struct DesktopRemoteView: View {
                     historySection
                 }
             }
+            .safeAreaPadding(.bottom, TideDock.reservedHeight)
             .navigationTitle("Computer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

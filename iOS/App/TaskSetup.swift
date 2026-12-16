@@ -12,6 +12,8 @@ struct TaskSetup: View {
     @State private var speech = SpeechCheck.checking
     @State private var activities = ActivityAuthorizationInfo().areActivitiesEnabled
     @State private var settings = false
+    @State private var deviceSetup = false
+    @ObservedObject private var device = DeviceControl.shared
     @State private var returnedFromSettings = false
 
     private var inBrowser: Bool { app.selectedTab == .browser }
@@ -40,7 +42,8 @@ struct TaskSetup: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    LanguagePicker()
+                    LiveLanguagePicker()
+                    if !inBrowser { Toggle("BlinkDive Live", isOn: $app.blinkLive) }
                     LabeledContent("Microphone") {
                         switch mic {
                         case .denied: Text("Off")
@@ -64,7 +67,18 @@ struct TaskSetup: View {
                     }
                 }
                 Section {
-                    if !inBrowser { Label("Maps, web searches and Shortcuts", systemImage: "iphone") }
+                    if !inBrowser {
+                        if app.blinkLive {
+                            Toggle("Keep listening", isOn: $app.continuousListening)
+                            Toggle("Speak replies", isOn: $app.speakReplies)
+                            Toggle("Hands-free navigation", isOn: $app.handsFreeNavigation)
+                            Button { deviceSetup = true } label: {
+                                Label(device.canNavigate ? "Control verified" : "Device setup",
+                                      systemImage: device.canNavigate ? "checkmark.seal.fill" : "iphone.gen3")
+                            }
+                        }
+                        Label("Maps, web searches and Shortcuts", systemImage: "iphone")
+                    }
                     Label("Review steps in the browser", systemImage: "safari")
                 } header: {
                     Text("On this iPhone")
@@ -72,7 +86,7 @@ struct TaskSetup: View {
                     if inBrowser {
                         Text("For custom steps, your assistant receives the page title, address and visible control labels.")
                     } else {
-                        Text("Install each shortcut in Shortcuts first. You confirm before opening another app. iOS limits taps to pages in this browser.")
+                        Text("After device verification, say “Open Settings”, “General”, then “About”. Live can speak the serial number aloud. Other actions require review.")
                     }
                 }
                 Section {
@@ -111,6 +125,7 @@ struct TaskSetup: View {
                 .padding()
                 .background(.bar)
             }
+            .sheet(isPresented: $deviceSetup) { DeviceSetup(device: device) }
             .sheet(isPresented: $settings) { SettingsView() }
             .task(id: app.voiceLocale.identifier) { await refresh() }
             .onChange(of: scene) { _, phase in
@@ -158,6 +173,17 @@ struct LanguagePicker: View {
             Text("English").tag(AppLanguage.english)
             Text("简体中文").tag(AppLanguage.simplified)
             Text("繁體中文").tag(AppLanguage.traditional)
+        }
+    }
+}
+
+struct LiveLanguagePicker: View {
+    @EnvironmentObject private var app: AppState
+    var body: some View {
+        Picker("Voice language", selection: $app.liveLanguage) {
+            ForEach(LiveLanguage.allCases, id: \.self) { locale in
+                Text(LocalizedStringKey(locale.title)).tag(locale)
+            }
         }
     }
 }

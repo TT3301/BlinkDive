@@ -1,0 +1,153 @@
+import Foundation
+
+public enum PhoneIssue: Error, Equatable, LocalizedError {
+    case invalid, disconnected, rejected, busy, timeout, untrusted, unavailable
+    public var errorDescription: String? {
+        switch self {
+        case .invalid: return "Name the app, controls and final visible text."
+        case .disconnected: return "Start BlinkDive Runner in Device setup."
+        case .rejected: return "The phone stopped. Check the screen before continuing."
+        case .busy: return "Another phone task is active."
+        case .timeout: return "No final receipt. Check the phone before retrying."
+        case .untrusted: return "The paired device identity changed. Review the pairing."
+        case .unavailable: return "Apple Intelligence is unavailable. Try the example format."
+        }
+    }
+}
+
+/// A plan is inert until the owner sees the exact actions and explicitly confirms.
+/// Revalidate the typed steps on both sides of the per-run local channel.
+public struct PhonePlan: Equatable, Sendable, Codable {
+    public struct Step: Codable, Equatable, Sendable {
+        public enum Kind: String, Codable, Sendable { case launch, tap, scroll_to, type }
+        public let kind: Kind
+        public let value: String
+        public let field: String?
+        public init(_ kind: Kind, _ value: String, field: String? = nil) {
+            self.kind = kind
+            self.value = value
+            self.field = field
+        }
+    }
+    public let steps: [Step]
+    public let expected: String
+
+    public init(steps: [Step], expected: String) throws {
+        func valid(_ s: String, _ n: Int) -> Bool {
+            !s.isEmpty && s.utf16.count <= n && s.trimmingCharacters(in: .whitespacesAndNewlines) == s &&
+                s.rangeOfCharacter(from: .controlCharacters.union(.illegalCharacters)) == nil &&
+                s.range(of: #"[\u202a-\u202e\u2066-\u2069]"#, options: .regularExpression) == nil
+        }
+        guard (1...10).contains(steps.count), valid(expected, 96) else { throw PhoneIssue.invalid }
+        for (i, s) in steps.enumerated() {
+            guard valid(s.value, s.kind == .type ? 256 : 96),
+                  (s.kind == .launch) == (i == 0),
+                  (s.kind == .type ? valid(s.field ?? "", 96) : s.field == nil)
+            else { throw PhoneIssue.invalid }
+        }
+        guard steps[0].value.range(of: #"^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$"#, options: .regularExpression) != nil else {
+            throw PhoneIssue.invalid
+        }
+        self.steps = steps
+        self.expected = expected
+    }
+
+    public static func stripped(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["phone:", "iphone:", "phone task ", "手机任务", "手機任務", "操作手机", "操作手機"] {
+            if t.lowercased().hasPrefix(prefix) {
+                let goal = t.dropFirst(prefix.count).trimmingCharacters(in: CharacterSet(charactersIn: "，,：: "))
+                return goal.isEmpty ? nil : goal
+            }
+        }
+        return nil
+    }
+
+    public static func local(_ input: String) -> PhonePlan? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".。!！"))
+        let version: [String: [String]] = [
+            "查看系统版本": ["通用", "关于本机", "iOS 版本"],
+            "查看系統版本": ["一般", "關於本機", "iOS 版本"],
+            "check ios version": ["General", "About", "iOS Version"]
+        ]
+        if let labels = version[text.lowercased()] {
+            return try? PhonePlan(steps: [Step(.launch, "com.apple.Preferences"), Step(.tap, labels[0]),
+                                          Step(.tap, labels[1])], expected: labels[2])
+        }
+        var steps = [Step]()
+        var expected = ""
+        let phrases = text.components(separatedBy: CharacterSet(charactersIn: ",，;；\n"))
+        func tail(_ s: String, _ prefixes: [String]) -> String? {
+            guard let key = prefixes.first(where: { s.lowercased().hasPrefix($0) }) else { return nil }
+            return s.dropFirst(key.count).trimmingCharacters(in: .whitespaces)
+        }
+        for raw in phrases {
+            let s = raw.trimmingCharacters(in: .whitespaces)
+            guard expected.isEmpty else { return nil }
+            if let app = tail(s, ["open ", "打开", "打開"]) {
+                let aliases = ["settings":"com.apple.Preferences", "设置":"com.apple.Preferences", "設定":"com.apple.Preferences",
+                               "notes":"com.apple.mobilenotes", "备忘录":"com.apple.mobilenotes", "備忘錄":"com.apple.mobilenotes",
+                               "safari":"com.apple.mobilesafari", "clock":"com.apple.mobiletimer", "时钟":"com.apple.mobiletimer",
+                               "maps":"com.apple.Maps", "地图":"com.apple.Maps", "地圖":"com.apple.Maps",
+                               "reminders":"com.apple.reminders", "提醒事项":"com.apple.reminders",
+                               "calculator":"com.apple.calculator", "计算器":"com.apple.calculator", "計算機":"com.apple.calculator"]
+                steps.append(Step(.launch, aliases[app.lowercased()] ?? app))
+            } else if let label = tail(s, ["tap ", "click ", "点击", "點擊", "轻点", "點按"]) {
+                steps.append(Step(.tap, label))
+            } else if let label = tail(s, ["scroll to ", "滚动到", "捲動到"]) {
+                steps.append(Step(.scroll_to, label))
+            } else if let entry = tail(s, ["type ", "输入", "輸入"]) {
+                // Keep field and text distinct in the review, including embedded spaces.
+                let pair = entry.split(maxSplits: 1, omittingEmptySubsequences: false) {
+                    $0 == "=" || $0 == "：" || $0 == ":"
+                }
+                guard pair.count == 2 else { return nil }
+                let field = pair[0].trimmingCharacters(in: .whitespaces)
+                steps.append(Step(.type, pair[1].trimmingCharacters(in: .whitespaces), field: field))
+            } else if let label = tail(s, ["verify ", "确认", "確認", "验证", "驗證"]) {
+                expected = label
+            } else { return nil }
+        }
+        return try? PhonePlan(steps: steps, expected: expected)
+    }
+
+    public static func decode(_ reply: String) throws -> PhonePlan {
+        struct Draft: Decodable { let steps: [Step]; let expected: String }
+        guard reply.utf8.count < 8192, let draft = try? JSONDecoder().decode(Draft.self, from: Data(reply.utf8)) else {
+            throw PhoneIssue.invalid
+        }
+        return try PhonePlan(steps: draft.steps, expected: draft.expected)
+    }
+
+    public static let instructions = """
+    Plan the requested iPhone navigation. Only return JSON. Do not include reasoning or markdown.
+    Example {"steps":[{"kind":"launch","value":"com.apple.Preferences"},{"kind":"tap","value":"General"},{"kind":"tap","value":"About"}],"expected":"iOS Version"}
+    First launch one app by exact bundle id. Then tap exact control labels, scroll_to visible text,
+    or type text using {"kind":"type","field":"Search","value":"requested text"}.
+    Use the phone's UI language for labels. At most 10 steps. expected is specific text visible at the destination.
+    Never plan purchases, irreversible changes, sending messages, credentials or permissions. If uncertain return {}.
+    """
+
+    private enum CodingKeys: CodingKey { case steps, expected }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(steps: values.decode([Step].self, forKey: .steps),
+                      expected: values.decode(String.self, forKey: .expected))
+    }
+
+    public static let verification = try! PhonePlan(
+        steps: [.init(.launch, "com.apple.Preferences"), .init(.tap, "General"), .init(.tap, "About")],
+        expected: "iOS Version")
+
+    public static func settingsTerms(_ label: String) -> [String] {
+        for choices in [["General","通用","一般"],["About","关于本机","關於本機"],
+                        ["iOS Version","iOS 版本","软件版本","軟體版本","Software Version"],
+                        ["Model Name","型号名称","機型名稱"],["Serial Number","序列号","序列號","序號"]] where choices.contains(label) { return choices }
+        return [label]
+    }
+
+    public func alternatives(_ label: String) -> [String] {
+        steps.first?.value == "com.apple.Preferences" ? Self.settingsTerms(label) : [label]
+    }
+}

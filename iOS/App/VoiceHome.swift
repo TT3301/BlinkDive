@@ -14,6 +14,15 @@ struct VoiceHome: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform")
+                Text(app.blinkLive ? "BlinkDive Live" : "BlinkDive")
+                if app.connectionMode == .onDevice && app.onDeviceAvailable {
+                    Text("·")
+                    Text("Apple Intelligence")
+                }
+            }
+            .font(.caption.weight(.semibold)).tracking(0.5)
             Text(title)
                 .font(.system(size: size, weight: .bold))
                 .tracking(-1.35)
@@ -33,7 +42,7 @@ struct VoiceHome: View {
                 }
             } else {
                 Button {
-                    app.showTaskSetup = true
+                    app.startFromHome()
                 } label: {
                     Label("Start a task", systemImage: "waveform")
                         .font(.headline)
@@ -41,6 +50,12 @@ struct VoiceHome: View {
                         .frame(minHeight: 54)
                         .background(Color(.label), in: Capsule())
                         .foregroundStyle(Color(.systemBackground))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("live.start")
+                Button { app.showTaskSetup = true } label: {
+                    Label("Voice and device setup", systemImage: "slider.horizontal.3")
+                        .font(.subheadline.weight(.medium))
                 }
                 .buttonStyle(.plain)
             }

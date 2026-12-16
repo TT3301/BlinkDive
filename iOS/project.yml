@@ -16,6 +16,8 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Shared
+      - path: ../Sources/DiveCore/LiveGate.swift
+      - path: ../Sources/DiveCore/SpeechPause.swift
       - path: App
         excludes:
           - Info.plist
@@ -24,6 +26,9 @@ targets:
         INFOPLIST_FILE: App/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.byte271.blinkdive.ios
         PRODUCT_NAME: BlinkDive
+        "SWIFT_OBJC_BRIDGING_HEADER[sdk=iphoneos*]": App/DeviceHost.h
+        "OTHER_LDFLAGS[sdk=iphoneos*]": "$(inherited) -lblink_device -framework Security -framework SystemConfiguration -liconv -lz"
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/DeviceHost/target/aarch64-apple-ios/release"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -58,10 +63,27 @@ targets:
     dependencies:
       - package: BlinkDiveMobileCore
 
+  BlinkDiveUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.byte271.blinkdive.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: BlinkDiveiOS
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+    dependencies:
+      - target: BlinkDiveiOS
+      - package: BlinkDiveMobileCore
+
 schemes:
   BlinkDiveiOS:
     build:
       targets:
         BlinkDiveiOS: all
+    test:
+      targets: [BlinkDiveUITests]
     run:
       config: Debug

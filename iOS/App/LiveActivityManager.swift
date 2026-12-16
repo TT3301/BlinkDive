@@ -7,6 +7,8 @@ final class LiveActivityManager: ObservableObject {
     @Published private(set) var isActive: Bool = false
     private(set) var isDesktop = false
     var currentID: String? { currentActivity?.id }
+    private var start: Date?
+    private var pending: Task<Void, Never>?
     private var currentActivity: Activity<BlinkDiveActivityAttributes>?
 
     init() {
@@ -24,7 +26,10 @@ final class LiveActivityManager: ObservableObject {
         stopLabel: String,
         stepIndex: Int = 0,
         totalSteps: Int = 0,
-        requiresApproval: Bool = false
+        requiresApproval: Bool = false,
+        voiceActive: Bool = false,
+        interruptLabel: String? = nil,
+        turnToken: String? = nil
     ) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             end()
@@ -44,8 +49,20 @@ final class LiveActivityManager: ObservableObject {
         isDesktop = phase == .waitingPC
         state.stopLabel = stopLabel
         state.openLabel = openLabel
+        if let activity = currentActivity, activity.activityState == .dismissed || activity.activityState == .ended {
+            currentActivity = nil
+            start = nil
+        }
+        if voiceActive && start == nil { start = Date() }
+        state.voiceActive = voiceActive
+        state.interruptLabel = interruptLabel
+        state.turnToken = turnToken
+        state.startedAt = voiceActive ? start : nil
         if let activity = currentActivity {
-            Task {
+            let previous = pending
+            pending = Task {
+                await previous?.value
+                guard !Task.isCancelled, self.currentID == activity.id else { return }
                 await activity.update(ActivityContent(state: state, staleDate: nil))
             }
             isActive = true
@@ -66,6 +83,9 @@ final class LiveActivityManager: ObservableObject {
     }
 
     func end() {
+        pending?.cancel()
+        pending = nil
+        start = nil
         isDesktop = false
         guard let activity = currentActivity else {
             isActive = false

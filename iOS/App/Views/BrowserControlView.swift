@@ -89,6 +89,7 @@ struct BrowserControlView: View {
                     }
                 }
             }
+            .padding(.bottom, TideDock.reservedHeight)
             .navigationTitle("Browser")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -185,6 +186,9 @@ struct BrowserControlView: View {
                 }
             }
 
+            if let expected = plan.expectedText {
+                LabeledContent("Verify", value: expected).font(.footnote)
+            }
             if plan.requiresExtraApproval, let risk = plan.riskReason {
                 Toggle(isOn: $sensitiveConfirmed) {
                     Text(risk)

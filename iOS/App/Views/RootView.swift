@@ -32,7 +32,8 @@ struct RootView: View {
             }
         }
         .preferredColorScheme(appearance.scheme)
-        .environment(\.locale, appState.voiceLocale)
+        .environment(\.locale, appState.language.locale())
+        .environmentObject(appState.phone)
         .onChange(of: scene) { _, phase in
             if phase == .active { Task { await appState.refreshConnection() } }
             if phase == .background {
@@ -44,24 +45,16 @@ struct RootView: View {
 
     private var workspace: some View {
         TabView(selection: $appState.selectedTab) {
-            TalkView()
-                .tabItem {
-                    Label("Talk", systemImage: "waveform.circle.fill")
-                }
-                .tag(AppTab.talk)
-
+            TalkView().toolbar(.hidden, for: .tabBar).tag(AppTab.talk)
             BrowserControlView(browserController: appState.browserController)
-                .tabItem {
-                    Label("Browser", systemImage: "safari.fill")
-                }
-                .tag(AppTab.browser)
-
-            if appState.pairedPayload != nil || appState.selectedTab == .desktop {
-                DesktopRemoteView()
-                    .tabItem { Label("Computer", systemImage: "desktopcomputer") }
-                    .tag(AppTab.desktop)
-            }
+                .toolbar(.hidden, for: .tabBar).tag(AppTab.browser)
+            SavedRequests().toolbar(.hidden, for: .tabBar).tag(AppTab.skills)
+            PhoneDesk().toolbar(.hidden, for: .tabBar).tag(AppTab.phone)
+            DesktopRemoteView().toolbar(.hidden, for: .tabBar).tag(AppTab.desktop)
         }
+        // A hidden system tab bar can swallow an inset outside TabView. Reserve
+        // space inside each tab and keep one animated overlay across selections.
+        .overlay(alignment: .bottom) { TideDock(tab: $appState.selectedTab) }
         .tint(Color.accentColor)
         .sheet(isPresented: $appState.showTaskSetup) { TaskSetup() }
         .sheet(isPresented: $appState.showSettings) {
