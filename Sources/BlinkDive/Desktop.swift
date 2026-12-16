@@ -167,7 +167,7 @@ enum Desktop {
         throw Failure.accessibilityPermission
     }
 
-    private static func capture(_ window: DiveCore.Window) async throws -> CGImage {
+    private static func capture(_ window: DiveCore.Window, maxDimension: Int = 4096) async throws -> CGImage {
         guard let content = try? await SCShareableContent.current,
               let scWindow = content.windows.first(where: {
                   $0.windowID == window.id && $0.owningApplication?.processID == window.pid
@@ -179,8 +179,8 @@ enum Desktop {
         var width = max(1, Int((window.bounds.width * pointScale).rounded()))
         var height = max(1, Int((window.bounds.height * pointScale).rounded()))
         let longest = max(width, height)
-        if longest > 4096 {
-            let factor = 4096.0 / Double(longest)
+        if longest > maxDimension {
+            let factor = Double(maxDimension) / Double(longest)
             width = max(1, Int((Double(width) * factor).rounded()))
             height = max(1, Int((Double(height) * factor).rounded()))
         }
@@ -195,6 +195,34 @@ enum Desktop {
         } catch {
             throw Failure.captureFailed
         }
+    }
+
+    static func captureFrame(in window: DiveCore.Window) async throws -> CGImage {
+        try await capture(window, maxDimension: 1024)
+    }
+
+    static func bitmapDigest(_ image: CGImage) -> Data? {
+        guard !image.isMask, let bytes = image.dataProvider?.data,
+              CFDataGetLength(bytes) == image.bytesPerRow * image.height else { return nil }
+        return Data(SHA256.hash(data: bytes as Data))
+    }
+
+    static func videoJPEG(_ image: CGImage, maxDimension: Int = 1024, quality: CGFloat = 0.65) -> Data? {
+        guard image.width > 0, image.height > 0, maxDimension > 0 else { return nil }
+        let scale = min(1, Double(maxDimension) / Double(max(image.width, image.height)))
+        let width = max(1, Int((Double(image.width) * scale).rounded(.down)))
+        let height = max(1, Int((Double(image.height) * scale).rounded(.down)))
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let scaled = context.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: scaled).representation(
+            using: .jpeg, properties: [.compressionFactor: quality]
+        )
     }
 
     // Dictation and short preview edits may share recognition for identical

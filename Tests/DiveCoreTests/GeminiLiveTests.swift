@@ -16,6 +16,11 @@ final class GeminiLiveTests: XCTestCase {
         let audio = (frame?["realtimeInput"] as? [String: Any])?["audio"] as? [String: Any]
         XCTAssertEqual(audio?["mimeType"] as? String, "audio/pcm;rate=16000")
         XCTAssertEqual(audio?["data"] as? String, Data([1, 2, 3, 4]).base64EncodedString())
+        let video = try JSONSerialization.jsonObject(with: GeminiLive.videoFrame(Data([5, 6]))) as? [String: Any]
+        let realtime = video?["realtimeInput"] as? [String: Any]
+        let videoFrame = realtime?["video"] as? [String: Any]
+        XCTAssertEqual(videoFrame?["mimeType"] as? String, "image/jpeg")
+        XCTAssertEqual(videoFrame?["data"] as? String, Data([5, 6]).base64EncodedString())
     }
 
     func testOneEventKeepsEveryPartAndATurnBecomesAProposal() {

@@ -68,6 +68,7 @@ final class Session: ObservableObject {
     private var work: Task<Void, Never>?
     private var voiceWork: Task<Void, Never>?
     private var voiceStartup: Task<Void, Never>?
+    private var geminiVideo: Task<Void, Never>?
     private var silence: Task<Void, Never>?
     private var leading: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
@@ -227,6 +228,8 @@ final class Session: ObservableObject {
         voiceWork = nil
         voiceStartup?.cancel()
         voiceStartup = nil
+        geminiVideo?.cancel()
+        geminiVideo = nil
         silence?.cancel()
         silence = nil
         leading?.cancel()
@@ -371,6 +374,7 @@ final class Session: ObservableObject {
                 voiceStartup = nil
                 startup.record("voice_startup")
                 status = "Listening…"
+                if useGemini { startGeminiVideo(ticket: ticket) }
                 // A question needs only the microphone. Never attach a desktop
                 // action to a window that appeared halfway through dictation.
                 let window = try? Desktop.current()
@@ -863,6 +867,30 @@ final class Session: ObservableObject {
         try Task.checkCancellation()
         try checkWindow(window)
         return labels
+    }
+
+    private func startGeminiVideo(ticket: Int) {
+        geminiVideo?.cancel()
+        guard AppPreferencesStore().geminiScreenVideo else { return }
+        geminiVideo = Task { [weak self] in
+            var lastDigest: Data?
+            while let self, self.voiceTicket == ticket, !Task.isCancelled {
+                if let window = try? Desktop.current(),
+                   let image = try? await Desktop.captureFrame(in: window) {
+                    var changed = true
+                    if let digest = Desktop.bitmapDigest(image) {
+                        changed = digest != lastDigest
+                        lastDigest = digest
+                    } else {
+                        lastDigest = nil
+                    }
+                    if changed, let jpeg = Desktop.videoJPEG(image) {
+                        self.geminiEar.sendVideoFrame(jpeg)
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(950))
+            }
+        }
     }
 
     private func receiveGemini(_ messages: [GeminiLiveMessage]) {

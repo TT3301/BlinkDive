@@ -7,7 +7,9 @@ import Foundation
 @MainActor
 final class GeminiEar {
     private let capture = AudioCapture()
-    private let queue = AudioQueue()
+    private let queue = DataQueue(capacity: 8)
+    private let videoQueue = DataQueue(capacity: 2)
+    private let controlQueue = DataQueue()
     private let state = EarState()
     private var socket: URLSessionWebSocketTask?
     private var converter: AVAudioConverter?
@@ -65,25 +67,38 @@ final class GeminiEar {
         session = UUID()
         state.stop()
         queue.clear()
+        videoQueue.clear()
+        controlQueue.clear()
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         capture.stop()
         converter = nil
     }
 
+    func sendVideoFrame(_ jpeg: Data) {
+        guard socket != nil else { return }
+        videoQueue.push(GeminiLive.videoFrame(jpeg))
+    }
+
     func sendToolResponse(id: String, name: String, status: String, detail: String) {
-        guard let task = socket, !state.isStopped else { return }
-        let data = GeminiLive.toolResponse(id: id, name: name, status: status, detail: detail)
-        Task { [weak self] in
-            guard let self, self.socket === task, !self.state.isStopped else { return }
-            try? await task.send(.data(data))
-        }
+        guard socket != nil else { return }
+        controlQueue.push(GeminiLive.toolResponse(id: id, name: name, status: status, detail: detail))
     }
 
     private func sendLoop(_ task: URLSessionWebSocketTask, id: UUID) async {
         while session == id, !state.isStopped {
-            if state.isReady, let chunk = queue.pop() {
-                do { try await task.send(.data(GeminiLive.audioFrame(chunk))) }
+            var outbound: Data?
+            if state.isReady {
+                if let control = controlQueue.pop() {
+                    outbound = control
+                } else if let video = videoQueue.pop() {
+                    outbound = video
+                } else if let chunk = queue.pop() {
+                    outbound = GeminiLive.audioFrame(chunk)
+                }
+            }
+            if let outbound {
+                do { try await task.send(.data(outbound)) }
                 catch { return }
             } else {
                 try? await Task.sleep(for: .milliseconds(20))
@@ -153,13 +168,18 @@ final class GeminiEar {
     }
 }
 
-private final class AudioQueue: @unchecked Sendable {
+private final class DataQueue: @unchecked Sendable {
     private let lock = NSLock()
+    private let capacity: Int?
     private var items = [Data]()
+
+    init(capacity: Int? = nil) {
+        self.capacity = capacity
+    }
 
     func push(_ data: Data) {
         lock.lock()
-        if items.count == 8 { items.removeFirst() }
+        if let capacity, items.count >= capacity { items.removeFirst() }
         items.append(data)
         lock.unlock()
     }

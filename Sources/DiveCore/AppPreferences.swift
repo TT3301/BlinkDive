@@ -60,6 +60,7 @@ public struct AppPreferencesStore {
     public static let runDirectCommandsKey = "RunDirectCommands"
     public static let muteRepliesKey = "MuteSpokenReplies"
     public static let liveVoiceKey = "LiveVoice"
+    public static let geminiScreenVideoKey = "GeminiScreenVideo"
 
     private let defaults: UserDefaults
 
@@ -135,5 +136,12 @@ public struct AppPreferencesStore {
     public var liveVoice: LiveVoice {
         get { LiveVoice(rawValue: defaults.string(forKey: Self.liveVoiceKey) ?? "") ?? .blinkdive }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.liveVoiceKey) }
+    }
+
+    /// Off by default. When enabled, compressed window frames leave this Mac
+    /// only while a Gemini Live microphone session is open.
+    public var geminiScreenVideo: Bool {
+        get { defaults.bool(forKey: Self.geminiScreenVideoKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.geminiScreenVideoKey) }
     }
 }

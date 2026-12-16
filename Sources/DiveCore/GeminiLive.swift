@@ -144,6 +144,17 @@ public enum GeminiLive {
         ])
     }
 
+    public static func videoFrame(_ jpeg: Data) -> Data {
+        json([
+            "realtimeInput": [
+                "video": [
+                    "mimeType": "image/jpeg",
+                    "data": jpeg.base64EncodedString()
+                ]
+            ]
+        ])
+    }
+
     public static func toolResponse(id: String, name: String, status: String, detail: String) -> Data {
         json([
             "toolResponse": [

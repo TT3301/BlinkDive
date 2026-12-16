@@ -113,11 +113,11 @@ Review the sequence and confirm once. BlinkDive clicks **Settings**, waits for *
 
 Use the microphone in the bar or press <kbd>⌘</kbd> <kbd>D</kbd>. On-device US English recognition requires Microphone and Speech Recognition permissions. Pause to finish or select the microphone again.
 
-In **Settings → General → Live**, choose **BlinkDive Live** or **Gemini Live**. BlinkDive Live keeps audio on this Mac and can stop the next action while you speak. With confirmation off, a settled phrase can start before the recognizer closes. Delete and Send still wait for confirmation. Moving the pointer away stops the click. Gemini Live asks for an API key that stays in memory until you quit, then sends microphone audio to Google while dictation is open. Screenshots stay on this Mac.
+In **Settings → General → Live**, choose **BlinkDive Live** or **Gemini Live**. BlinkDive Live keeps audio on this Mac and can stop the next action while you speak. With confirmation off, a settled phrase can start before the recognizer closes. Delete and Send still wait for confirmation. Moving the pointer away stops the click. Gemini Live asks for an API key that stays in memory until you quit, then sends microphone audio to Google while dictation is open. Gemini's spoken output plays locally and desktop actions enter the same preview/validation gate as other commands. Screen video is off by default; enabling **Share screen video with Gemini** also sends one compressed window frame per second to Google while listening.
 
 Try saying `Click Save, actually… Print`. BlinkDive can highlight a unique Accessibility match while you speak. At “actually” or “I mean”, it clears the first preview. A correction received during confirmation cancels the pending click and requires a new confirmation. Words after `Type` are literal.
 
-Say `Stop` during dictation. Press <kbd>Esc</kbd> or use **Stop** afterward. Choose **Speak Replies** in the menu bar to toggle spoken prompts and results. Speech input and playback take turns.
+Say `Stop` during dictation. Press <kbd>Esc</kbd> or use **Stop** afterward. Choose **Speak Replies** in the menu bar to toggle spoken prompts and results. Speech input can interrupt playback when echo-cancelling voice processing is available.
 
 </details>
 
