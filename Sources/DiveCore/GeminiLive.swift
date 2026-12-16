@@ -15,6 +15,7 @@ public struct GeminiLiveMessage: Equatable, Sendable {
         case toolCallCancellation(ids: [String])
         case voiceActivityStart
         case voiceActivityEnd
+        case sessionResumption(handle: String?, resumable: Bool)
     }
 
     public let kind: Kind
@@ -56,7 +57,7 @@ public struct GeminiLiveTurn: Sendable {
             return .ignore
         case .voiceActivityStart:
             return .hold
-        case .voiceActivityEnd:
+        case .voiceActivityEnd, .sessionResumption:
             return .ignore
         }
     }
@@ -134,7 +135,9 @@ public enum GeminiLive {
     Keep spoken responses brief.
     """
 
-    public static func setup() -> Data {
+    public static func setup(resume handle: String? = nil) -> Data {
+        var resumption = [String: Any]()
+        if let handle, !handle.isEmpty { resumption["handle"] = handle }
         let body: [String: Any] = [
             "setup": [
                 "model": model,
@@ -142,6 +145,7 @@ public enum GeminiLive {
                 "systemInstruction": ["parts": [["text": instruction]]],
                 "inputAudioTranscription": [String: String](),
                 "outputAudioTranscription": [String: String](),
+                "sessionResumption": resumption,
                 "realtimeInputConfig": [
                     "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
                     "automaticActivityDetection": [
@@ -287,6 +291,13 @@ public enum GeminiLive {
         if let activity = object["voiceActivity"] as? [String: Any], let type = activity["type"] as? String {
             if type == "ACTIVITY_START" { messages.append(GeminiLiveMessage(.voiceActivityStart)) }
             if type == "ACTIVITY_END" { messages.append(GeminiLiveMessage(.voiceActivityEnd)) }
+        }
+        if let update = object["sessionResumptionUpdate"] as? [String: Any] {
+            let raw = update["newHandle"] as? String ?? update["handle"] as? String ?? update["token"] as? String
+            let handle = raw?.isEmpty == false ? raw : nil
+            messages.append(GeminiLiveMessage(.sessionResumption(
+                handle: handle, resumable: update["resumable"] as? Bool == true
+            )))
         }
         if let content = object["serverContent"] as? [String: Any] {
             if let text = (content["interimInputTranscription"] as? [String: Any])?["text"] as? String {

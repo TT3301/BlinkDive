@@ -15,6 +15,10 @@ final class GeminiLiveTests: XCTestCase {
         let inputConfig = body?["realtimeInputConfig"] as? [String: Any]
         XCTAssertEqual(inputConfig?["activityHandling"] as? String, "START_OF_ACTIVITY_INTERRUPTS")
         XCTAssertEqual(inputConfig?["turnCoverage"] as? String, "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO")
+        XCTAssertNotNil(body?["sessionResumption"])
+        let resumed = try JSONSerialization.jsonObject(with: GeminiLive.setup(resume: "handle-1")) as? [String: Any]
+        let resumedBody = resumed?["setup"] as? [String: Any]
+        XCTAssertEqual((resumedBody?["sessionResumption"] as? [String: Any])?["handle"] as? String, "handle-1")
         let frame = try JSONSerialization.jsonObject(with: GeminiLive.audioFrame(Data([1, 2, 3, 4]))) as? [String: Any]
         let audio = (frame?["realtimeInput"] as? [String: Any])?["audio"] as? [String: Any]
         XCTAssertEqual(audio?["mimeType"] as? String, "audio/pcm;rate=16000")
@@ -55,6 +59,12 @@ final class GeminiLiveTests: XCTestCase {
         var turn = GeminiLiveTurn()
         XCTAssertEqual(turn.receive(GeminiLiveMessage(.voiceActivityStart)), .hold)
         XCTAssertEqual(turn.receive(GeminiLiveMessage(.voiceActivityEnd)), .ignore)
+        let resumption = Data(#"""
+        {"sessionResumptionUpdate":{"newHandle":"handle-2","resumable":true}}
+        """#.utf8)
+        XCTAssertEqual(GeminiLive.decode(resumption).map(\.kind), [
+            .sessionResumption(handle: "handle-2", resumable: true)
+        ])
     }
 
     func testInterruptHoldsAndGoAwayFreezesWithoutASecondToolRun() {
