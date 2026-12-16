@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import DiveCore
 import Foundation
 
@@ -6,13 +6,11 @@ import Foundation
 /// PCM. It never waits on the socket.
 @MainActor
 final class GeminiEar {
-    private let engine = AVAudioEngine()
+    private let capture = AudioCapture()
     private let queue = AudioQueue()
     private let state = EarState()
     private var socket: URLSessionWebSocketTask?
     private var converter: AVAudioConverter?
-    private var target: AVAudioFormat?
-    private var hasTap = false
     private var session = UUID()
 
     func start(apiKey: String, onLevel: @escaping (Float, TimeInterval) -> Void,
@@ -21,27 +19,25 @@ final class GeminiEar {
         stop()
         let id = session
         guard !apiKey.isEmpty else { throw Failure.key }
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
+        do { try capture.prepareInput() } catch { throw Failure.input }
+        let format = capture.inputFormat
         guard format.channelCount > 0, format.sampleRate > 0,
               let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
                                          channels: 1, interleaved: true),
               let converter = AVAudioConverter(from: format, to: output)
         else { throw Failure.input }
         self.converter = converter
-        target = output
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [queue, state] buffer, _ in
-            guard !state.isStopped else { return }
-            let level = Self.level(of: buffer)
-            let time = ProcessInfo.processInfo.systemUptime
-            if let pcm = Self.pcm(buffer, converter: converter, target: output) {
-                queue.push(pcm)
+        capture.onLevel = onLevel
+        do {
+            try capture.start { [queue, state] buffer in
+                guard !state.isStopped else { return }
+                if let pcm = Self.pcm(buffer, converter: converter, target: output) {
+                    queue.push(pcm)
+                }
             }
-            Task { @MainActor in onLevel(level, time) }
+        } catch {
+            throw Failure.input
         }
-        hasTap = true
-        engine.prepare()
-        try engine.start()
 
         var parts = URLComponents()
         parts.scheme = "wss"
@@ -71,12 +67,8 @@ final class GeminiEar {
         queue.clear()
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
-        if engine.isRunning { engine.stop() }
-        if hasTap { engine.inputNode.removeTap(onBus: 0) }
-        hasTap = false
-        engine.reset()
+        capture.stop()
         converter = nil
-        target = nil
     }
 
     private func sendLoop(_ task: URLSessionWebSocketTask, id: UUID) async {
@@ -117,22 +109,6 @@ final class GeminiEar {
                 return
             }
         }
-    }
-
-    private static func level(of buffer: AVAudioPCMBuffer) -> Float {
-        guard let samples = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
-        var peak: Float = 0
-        let frames = Int(buffer.frameLength)
-        for channel in 0..<Int(buffer.format.channelCount) {
-            var sum: Float = 0
-            let pointer = samples[channel]
-            for index in 0..<frames {
-                let sample = pointer[index]
-                sum += sample * sample
-            }
-            peak = max(peak, (sum / Float(frames)).squareRoot())
-        }
-        return peak
     }
 
     private static func pcm(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter,

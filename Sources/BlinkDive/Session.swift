@@ -51,6 +51,7 @@ final class Session: ObservableObject {
     private var control = Control()
     private var work: Task<Void, Never>?
     private var voiceWork: Task<Void, Never>?
+    private var voiceStartup: Task<Void, Never>?
     private var silence: Task<Void, Never>?
     private var leading: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
@@ -194,6 +195,8 @@ final class Session: ObservableObject {
         voiceTicket = nil
         voiceWork?.cancel()
         voiceWork = nil
+        voiceStartup?.cancel()
+        voiceStartup = nil
         silence?.cancel()
         silence = nil
         leading?.cancel()
@@ -293,12 +296,20 @@ final class Session: ObservableObject {
             return
         }
         let geminiKey = geminiKey
+        let startup = Timings()
         stop("Preparing microphone…")
         voiceCommand = true
         transcriptNeedsReview = true
         text = ""
         let ticket = control.ticket
         voiceTicket = ticket
+        if !useGemini, Dictation.authorizationIsSettled {
+            voiceStartup = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, !Task.isCancelled, self.voiceTicket == ticket, !self.liveAudio else { return }
+                self.stop("Microphone startup timed out.")
+            }
+        }
         voiceWork = Task {
             do {
                 try Task.checkCancellation()
@@ -326,6 +337,9 @@ final class Session: ObservableObject {
                 }
                 guard ticket == voiceTicket, !Task.isCancelled else { return }
                 liveAudio = true
+                voiceStartup?.cancel()
+                voiceStartup = nil
+                startup.record("voice_startup")
                 status = "Listening…"
                 // A question needs only the microphone. Never attach a desktop
                 // action to a window that appeared halfway through dictation.
@@ -838,6 +852,7 @@ final class Session: ObservableObject {
     private func noteLevel(_ rms: Float, at time: TimeInterval) {
         guard liveAudio, live.armed, busy || tracking else { return }
         guard live.sample(rms: rms, at: time) == .onset else { return }
+        Timings.metric("voice_interrupt_dispatch", max(0, now - time) * 1000)
         pauseWork(status: "Paused.")
     }
 

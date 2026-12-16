@@ -1,4 +1,3 @@
-import Accelerate
 @preconcurrency import AVFoundation
 import DiveCore
 import Speech
@@ -10,16 +9,20 @@ private final class EarTap: @unchecked Sendable {
 
 @MainActor
 final class Dictation {
-    private let engine = AVAudioEngine()
+    private let capture = AudioCapture()
     private let tap = EarTap()
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
-    private var hasTap = false
     private var session = UUID()
     private var utterance = UUID()
     private var continuous = false
+    private var levelHandler: ((Float, TimeInterval) -> Void)?
     private(set) var pause = SpeechPause()
-    var onLevel: ((Float, TimeInterval) -> Void)?
+
+    var onLevel: ((Float, TimeInterval) -> Void)? {
+        get { levelHandler }
+        set { levelHandler = newValue }
+    }
 
     enum Failure: LocalizedError {
         case permission, offline, input
@@ -27,9 +30,14 @@ final class Dictation {
             switch self {
             case .permission: return "Allow microphone and speech access in System Settings."
             case .offline: return "On-device English dictation is unavailable. Use the keyboard."
-            case .input: return "No microphone input available."
+            case .input: return "No microphone input available. Connect or enable a microphone."
             }
         }
+    }
+
+    static var authorizationIsSettled: Bool {
+        AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined &&
+            SFSpeechRecognizer.authorizationStatus() != .notDetermined
     }
 
     /// Close the current request so the recognizer can deliver its final text.
@@ -42,9 +50,7 @@ final class Dictation {
         tap.lock.unlock()
         request?.endAudio()
         guard !continuous else { return }
-        if engine.isRunning { engine.stop() }
-        if hasTap { engine.inputNode.removeTap(onBus: 0) }
-        hasTap = false
+        capture.stop()
     }
 
     // End one recognition pass. The audio tap stays installed for the next one.
@@ -60,7 +66,7 @@ final class Dictation {
     }
 
     func renew(update: @escaping (String, Bool, Bool) -> Void, failure: @escaping (String) -> Void) throws {
-        guard continuous, hasTap, engine.isRunning, recognizer != nil else { throw Failure.input }
+        guard continuous, capture.isRunning, recognizer != nil else { throw Failure.input }
         finishUtterance()
         try listen(update: update, failure: failure)
     }
@@ -70,6 +76,7 @@ final class Dictation {
         stop()
         continuous = live
         pause = SpeechPause()
+        guard AudioInput.hasAvailableDevice else { throw Failure.input }
         let id = session
         let allowed = await AVCaptureDevice.requestAccess(for: .audio)
         try Task.checkCancellation()
@@ -84,36 +91,23 @@ final class Dictation {
         guard let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
               speechRecognizer.isAvailable,
               speechRecognizer.supportsOnDeviceRecognition else { throw Failure.offline }
+        guard AudioInput.hasAvailableDevice else { throw Failure.input }
 
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0 else { throw Failure.input }
         recognizer = speechRecognizer
+        capture.onLevel = { [weak self] level, time in
+            guard let self, self.session == id else { return }
+            self.pause.sample(rms: level, at: time)
+            self.levelHandler?(level, time)
+        }
         let ear = tap
         do {
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            try listen(update: update, failure: failure)
+            try capture.start { buffer in
                 ear.lock.lock()
                 let request = ear.request
                 ear.lock.unlock()
                 request?.append(buffer)
-                guard let samples = buffer.floatChannelData, buffer.frameLength > 0 else { return }
-                var level: Float = 0
-                for channel in 0..<Int(buffer.format.channelCount) {
-                    var rms: Float = 0
-                    vDSP_rmsqv(samples[channel], buffer.stride, &rms, vDSP_Length(buffer.frameLength))
-                    level = max(level, rms)
-                }
-                let time = ProcessInfo.processInfo.systemUptime
-                Task { @MainActor [level] in
-                    guard let self, self.session == id else { return }
-                    self.pause.sample(rms: level, at: time)
-                    self.onLevel?(level, time)
-                }
             }
-            hasTap = true
-            try listen(update: update, failure: failure)
-            engine.prepare()
-            try engine.start()
         } catch {
             stop()
             throw Failure.input
@@ -124,10 +118,7 @@ final class Dictation {
         session = UUID()
         utterance = UUID()
         continuous = false
-        if engine.isRunning { engine.stop() }
-        if hasTap { engine.inputNode.removeTap(onBus: 0) }
-        hasTap = false
-        engine.reset()
+        capture.stop()
         tap.lock.lock()
         let request = tap.request
         tap.request = nil

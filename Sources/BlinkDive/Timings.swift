@@ -12,6 +12,11 @@ struct Timings {
         print("BlinkDive,event,\(name),\(uptime)")
     }
 
+    static func metric(_ name: String, _ milliseconds: Double) {
+        guard enabled else { return }
+        print("BlinkDive,metric,\(name),\(milliseconds)")
+    }
+
     static let network: @Sendable (Planner.NetworkTiming) -> Void = { timing in
         guard enabled else { return }
         let connection = timing.reused ? "reused" : "new"
