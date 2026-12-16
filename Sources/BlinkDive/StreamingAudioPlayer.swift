@@ -1,9 +1,48 @@
 @preconcurrency import AVFoundation
 import Foundation
 
+private final class PCMStreamConverter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "BlinkDive.GeminiPCM", qos: .userInteractive)
+    private let format: AVAudioFormat
+    private var remainder = Data()
+
+    init(format: AVAudioFormat) {
+        self.format = format
+    }
+
+    func enqueue(_ data: Data, generation: UUID,
+                 completion: @escaping (UUID, AVAudioPCMBuffer) -> Void) {
+        queue.async {
+            self.remainder.append(data)
+            let frameCount = self.remainder.count / MemoryLayout<Int16>.size
+            let byteCount = frameCount * MemoryLayout<Int16>.size
+            guard frameCount > 0,
+                  let buffer = AVAudioPCMBuffer(pcmFormat: self.format,
+                                                frameCapacity: AVAudioFrameCount(frameCount)),
+                  let channel = buffer.floatChannelData?[0] else { return }
+            let bytes = self.remainder.prefix(byteCount)
+            self.remainder = Data(self.remainder.dropFirst(byteCount))
+            bytes.withUnsafeBytes { raw in
+                guard let input = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                for frame in 0..<frameCount {
+                    let low = UInt16(input[frame * 2])
+                    let high = UInt16(input[frame * 2 + 1]) << 8
+                    channel[frame] = Float(Int16(bitPattern: low | high)) / 32768
+                }
+            }
+            buffer.frameLength = AVAudioFrameCount(frameCount)
+            completion(generation, buffer)
+        }
+    }
+
+    func reset() {
+        queue.async { self.remainder.removeAll() }
+    }
+}
+
 /// Low-latency 24 kHz PCM output for a realtime voice session.
-/// Buffers are never copied through the main actor after conversion; completion
-/// callbacks only update playback state.
+/// PCM conversion stays on a serial realtime queue; the main actor only starts
+/// the engine, schedules already-converted buffers and updates playback state.
 @MainActor
 final class StreamingAudioPlayer {
     private let engine = AVAudioEngine()
@@ -15,8 +54,12 @@ final class StreamingAudioPlayer {
     private var nextOutputReportAt: TimeInterval = 0
     private var pending = 0
     private var generation = UUID()
-    private var remainder = Data()
+    private lazy var converter = PCMStreamConverter(format: format)
     private var active = false
+    private var preroll = [AVAudioPCMBuffer]()
+    private var prerollFrames = 0
+    private var prerollTask: Task<Void, Never>?
+    private let prerollTargetFrames = 1_920
 
     var onActiveChange: ((Bool) -> Void)?
     var onFailure: ((String) -> Void)?
@@ -43,31 +86,10 @@ final class StreamingAudioPlayer {
             }
             return
         }
-        remainder.append(data)
-        let frameCount = remainder.count / MemoryLayout<Int16>.size
-        let byteCount = frameCount * MemoryLayout<Int16>.size
-        guard frameCount > 0 else { return }
-        let bytes = remainder.prefix(byteCount)
-        remainder = Data(remainder.dropFirst(byteCount))
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)),
-              let channel = buffer.floatChannelData?[0] else { return }
-        bytes.withUnsafeBytes { raw in
-            guard let input = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            for frame in 0..<frameCount {
-                let low = UInt16(input[frame * 2])
-                let high = UInt16(input[frame * 2 + 1]) << 8
-                channel[frame] = Float(Int16(bitPattern: low | high)) / 32768
-            }
-        }
-        buffer.frameLength = AVAudioFrameCount(frameCount)
-        pending += 1
-        updateActive()
         let id = generation
-        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+        converter.enqueue(data, generation: id) { [weak self] generation, buffer in
             Task { @MainActor in
-                guard let self, self.generation == id, self.pending > 0 else { return }
-                self.pending -= 1
-                self.updateActive()
+                self?.schedule(buffer, generation: generation)
             }
         }
     }
@@ -75,7 +97,11 @@ final class StreamingAudioPlayer {
     func interrupt() {
         generation = UUID()
         pending = 0
-        remainder.removeAll()
+        preroll.removeAll()
+        prerollFrames = 0
+        prerollTask?.cancel()
+        prerollTask = nil
+        converter.reset()
         if player.isPlaying { player.stop() }
         if engine.isRunning { player.play() }
         updateActive()
@@ -84,6 +110,53 @@ final class StreamingAudioPlayer {
     func stop() {
         interrupt()
         engine.stop()
+    }
+
+    private func schedule(_ buffer: AVAudioPCMBuffer, generation id: UUID) {
+        guard generation == id, !unsupportedFormat else { return }
+        if pending == 0 {
+            preroll.append(buffer)
+            prerollFrames += Int(buffer.frameLength)
+            if prerollFrames >= prerollTargetFrames {
+                flushPreroll(generation: id)
+            } else {
+                schedulePrerollFlush(generation: id)
+            }
+            return
+        }
+        scheduleNow(buffer, generation: id)
+    }
+
+    private func schedulePrerollFlush(generation id: UUID) {
+        guard prerollTask == nil else { return }
+        prerollTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            self?.flushPreroll(generation: id)
+        }
+    }
+
+    private func flushPreroll(generation id: UUID) {
+        guard generation == id else { return }
+        prerollTask?.cancel()
+        prerollTask = nil
+        let buffers = preroll
+        preroll.removeAll()
+        prerollFrames = 0
+        for buffer in buffers { scheduleNow(buffer, generation: id) }
+    }
+
+    private func scheduleNow(_ buffer: AVAudioPCMBuffer, generation id: UUID) {
+        guard generation == id, !unsupportedFormat else { return }
+        pending += 1
+        updateActive()
+        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.generation == id, self.pending > 0 else { return }
+                self.pending -= 1
+                self.updateActive()
+            }
+        }
     }
 
     private func start() throws {
