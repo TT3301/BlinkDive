@@ -152,6 +152,11 @@ final class GeminiEar {
         controlQueue.push(GeminiLive.clientContent(text))
     }
 
+    func sendUserText(_ text: String) {
+        guard socket != nil else { return }
+        controlQueue.push(GeminiLive.clientContent(text))
+    }
+
     private nonisolated static func sendLoop(
         _ task: URLSessionWebSocketTask,
         state: EarState,

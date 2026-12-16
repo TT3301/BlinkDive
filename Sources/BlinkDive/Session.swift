@@ -41,6 +41,7 @@ final class Session: ObservableObject {
     private var previousExchange: Planner.Exchange?
     private var voiceCommand = false
     private var transcriptNeedsReview = false
+    private var typedGeminiInput = false
     private var awaitingFinal: Task<Void, Never>?
 
     private let speech = Dictation()
@@ -101,9 +102,12 @@ final class Session: ObservableObject {
         if let target, readingPreview || (proposal != nil && !busy), !listening, follow == nil {
             preview = (target, recognition, now + 5)
         }
-        stop("")
+        let keepGeminiEar = liveAudio && AppPreferencesStore().liveVoice == .gemini
+        stop("", tearDownAudio: !keepGeminiEar)
         if text != value { transcriptNeedsReview = false }
         text = value
+        typedGeminiInput = liveAudio && AppPreferencesStore().liveVoice == .gemini &&
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // Preserve only the OCR reader during a short correction. Each edit
         // invalidates the old proposal and cannot extend the original deadline.
         guard let preview, preview.expires > now else { return }
@@ -267,6 +271,7 @@ final class Session: ObservableObject {
         }
         silenceReply()
         voiceCommand = false
+        typedGeminiInput = false
         control.interrupt()
         work?.cancel()
         work = nil
@@ -499,6 +504,7 @@ final class Session: ObservableObject {
         case .command(let command):
             let equivalent = SpeechTurn.isEquivalentCommand(command, text)
             if !equivalent { speechTiming = received }
+            typedGeminiInput = false
             text = command
             status = "Listening…"
             if !equivalent || spokenClick == nil {
@@ -623,12 +629,29 @@ final class Session: ObservableObject {
     }
 
     private func submit(final: Bool) {
+        let preferences = AppPreferencesStore()
+        if typedGeminiInput, !final, liveAudio, preferences.liveVoice == .gemini {
+            let outgoing = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            typedGeminiInput = false
+            transcriptNeedsReview = false
+            guard !outgoing.isEmpty else { return }
+            if ["stop", "cancel"].contains(normalize(outgoing)) {
+                text = ""
+                stop()
+                return
+            }
+            text = ""
+            heard = ""
+            replyCaption = ""
+            geminiEar.sendUserText(outgoing)
+            status = "Sent to Gemini…"
+            return
+        }
         if busy {
             if liveAudio || live.held { return }
             if listening { finishVoice() }
             return
         }
-        let preferences = AppPreferencesStore()
         if let ticket = voiceTicket, !final {
             guard awaitingFinal == nil else { return }
             guard !text.isEmpty else { stop(); return }
