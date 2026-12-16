@@ -14,6 +14,15 @@ struct VoiceHome: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform")
+                Text(app.blinkLive ? "BlinkDive Live" : "BlinkDive")
+                if app.connectionMode == .onDevice && app.onDeviceAvailable {
+                    Text("·")
+                    Text("Apple Intelligence")
+                }
+            }
+            .font(.caption.weight(.semibold)).tracking(0.5)
             Text(title)
                 .font(.system(size: size, weight: .bold))
                 .tracking(-1.35)

@@ -7,6 +7,8 @@ enum AppTab: Hashable {
     case talk
     case browser
     case desktop
+    case skills
+    case phone
 }
 
 struct DesktopCommandEntry: Identifiable, Equatable {
@@ -70,9 +72,26 @@ final class AppState: ObservableObject {
             }
         }
     }
-    var voiceLocale: Locale { language.locale() }
+    let phone = PhoneTasks()
+    private var phoneDictation = false
+    @Published var liveLanguage = LiveLanguage(rawValue: UserDefaults.standard.string(forKey: "blinkdive.live.locale") ?? "") ?? .interface {
+        didSet {
+            guard oldValue != liveLanguage else { return }
+            UserDefaults.standard.set(liveLanguage.rawValue, forKey: "blinkdive.live.locale")
+            setupError = nil
+            readyVoiceTabs.removeAll()
+            resetAssistant(keepingHistory: true)
+        }
+    }
+    @Published var blinkLive = UserDefaults.standard.object(forKey: "blinkdive.live.enabled") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(blinkLive, forKey: "blinkdive.live.enabled")
+            if voiceTaskActive { preservePendingInput(); stopAllVoiceAndActions() }
+        }
+    }
+    var voiceLocale: Locale { liveLanguage.locale(interface: language) }
     func localized(_ key: String) -> String {
-        let language = voiceLocale.language
+        let language = self.language.locale().language
         guard language.languageCode?.identifier == "zh" else { return key }
         let code = language.script?.identifier == "Hant" ? "zh-Hant" : "zh-Hans"
         guard let url = Bundle.main.url(forResource: code, withExtension: "lproj"),
@@ -81,7 +100,7 @@ final class AppState: ObservableObject {
     }
 
     private var assistantPrompt: String {
-        DirectAPIConfig.defaultSystemPrompt + " " + language.replyInstruction
+        DirectAPIConfig.defaultSystemPrompt + " " + liveLanguage.instruction(interface: language)
     }
     @Published var draft = ""
     @Published private(set) var phoneAction: PhoneAction?
@@ -269,6 +288,7 @@ final class AppState: ObservableObject {
         case "voice":
             selectedTab = .talk
         case "task":
+            if phone.running { selectedTab = .phone; return }
             selectedTab = isListeningForBrowser || pendingBrowserPlan != nil || isPlanningBrowser ? .browser : .talk
         case "browser":
             selectedTab = .browser
@@ -341,6 +361,7 @@ final class AppState: ObservableObject {
     // MARK: - Voice & Chat
 
     func enterBackground() {
+        if phone.running { return }
         if liveActivity.isDesktop { return }
         if voiceTaskActive && !isListeningForBrowser && speechController.hasActiveInput { return }
         preservePendingInput()
@@ -348,13 +369,15 @@ final class AppState: ObservableObject {
     }
 
     func startVoiceTask(inBrowser: Bool) {
-        guard UIApplication.shared.applicationState == .active, !voiceTaskActive else { return }
+        guard UIApplication.shared.applicationState == .active, !voiceTaskActive, !phone.running else { return }
         if inBrowser && browserController.pageUnavailable {
             showTaskSetup = false
             return
         }
         showTaskSetup = false
         liveActivity.end()
+        phoneDictation = selectedTab == .phone && !inBrowser
+        speechController.liveEnabled = blinkLive && !inBrowser
         selectedTab = inBrowser ? .browser : .talk
         isListeningForBrowser = inBrowser
         cancelPendingBrowserPlan()
@@ -378,6 +401,8 @@ final class AppState: ObservableObject {
     }
 
     func stopAllVoiceAndActions() {
+        if phone.running { phone.stop() }
+        phoneDictation = false
         phoneAction = nil
         let actions = voiceEngine.stopAll()
         runVoiceActions(actions)
@@ -385,6 +410,8 @@ final class AppState: ObservableObject {
     }
 
     func sendTypedMessage(_ text: String) {
+        guard !phone.running else { selectedTab = .phone; return }
+        phoneDictation = false
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         finishVoiceTask()
         liveActivity.end()
@@ -436,6 +463,11 @@ final class AppState: ObservableObject {
     }
 
     private func wireSpeechCallbacks(_ speechController: SpeechController) {
+        speechController.onBargeIn = { [weak self] in
+            guard let self, self.voiceTaskActive, self.blinkLive, !self.isListeningForBrowser,
+                  self.voiceEngine.phase == .thinking || self.voiceEngine.phase == .speaking else { return }
+            self.runVoiceActions(self.voiceEngine.bargeIn())
+        }
         speechController.onInterruption = { [weak self] in
             guard let self, self.voiceTaskActive else { return }
             self.preservePendingInput()
@@ -501,6 +533,15 @@ final class AppState: ObservableObject {
                 inFlightTask = nil
                 partialAnswer = ""
             case .submitPrompt(let text, let previous, let generation):
+                let requested = PhonePlan.stripped(text)
+                if phoneDictation || requested != nil || PersonalRequest.reminder(text) != nil || PhonePlan.local(text) != nil {
+                    phoneDictation = false
+                    voiceEngine.awaitLocalReview()
+                    finishVoiceTask()
+                    selectedTab = .phone
+                    phone.prepare(requested ?? text)
+                    continue
+                }
                 phoneAction = PhoneAction(text)
                 if phoneAction != nil {
                     voiceEngine.awaitLocalReview()
@@ -815,7 +856,7 @@ final class AppState: ObservableObject {
 
     func sendDesktopCommand(_ rawCommand: String? = nil) async -> String {
         let command = PairingDesktopRequest.normalizeCommand(rawCommand ?? desktopCommandText)
-        guard !isSendingDesktopCommand else { return localized("A command is already being sent.") }
+        guard !isSendingDesktopCommand, !phone.running else { return localized("A command is already being sent.") }
         guard !command.isEmpty else { return PairingError.emptyInput.localizedDescription }
         guard let client = pairedClient, isPaired else {
             return offline ? localized("Reconnect to your computer.") : PairingError.notPaired.localizedDescription

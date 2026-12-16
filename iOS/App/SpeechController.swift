@@ -15,6 +15,14 @@ final class SpeechController: NSObject, ObservableObject {
     var onFailure: ((String) -> Void)?
     var onListening: (() -> Void)?
 
+    var liveEnabled = true
+    var onBargeIn: (() -> Void)?
+    private var liveGate = LiveOnset()
+    private var monitorID: UUID?
+    private var echoProcessed = false
+    private var prefix: [AVAudioPCMBuffer] = []
+    private var keepPrefix = false
+
     private lazy var audioEngine = AVAudioEngine()
     private lazy var synthesizer: AVSpeechSynthesizer = {
         let voice = AVSpeechSynthesizer()
@@ -69,6 +77,8 @@ final class SpeechController: NSObject, ObservableObject {
     func startListening(locale: Locale) {
         stopSpeaking()
         stopListening(keepingInput: hasActiveInput)
+        monitorID = nil
+        receiver.withLockUnchecked { $0 = nil }
         self.locale = locale
         speechTurn = SpokenRequest()
         preparation = "Preparing microphone…"
@@ -197,6 +207,10 @@ final class SpeechController: NSObject, ObservableObject {
         try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setActive(true)
         audioSessionActive = true
+        if audioEngine.inputNode.isVoiceProcessingEnabled != liveEnabled {
+            try? audioEngine.inputNode.setVoiceProcessingEnabled(liveEnabled)
+        }
+        echoProcessed = audioEngine.inputNode.isVoiceProcessingEnabled
         let format = audioEngine.inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceError.noAudio }
         return format
@@ -217,6 +231,10 @@ final class SpeechController: NSObject, ObservableObject {
                 self.normalizedAudioLevel = level
             }
         }
+        // Replay only the short onset captured during a real interruption. The mic
+        // tap owns its backing store, so monitor buffers are copied before dispatch.
+        for sample in prefix where sample.format == format { _ = consume(sample) }
+        prefix.removeAll()
         receiver.withLockUnchecked { $0 = process }
         if !hasTap {
             let receiver = self.receiver
@@ -247,7 +265,39 @@ final class SpeechController: NSObject, ObservableObject {
         onFailure?(message)
     }
 
+    private func monitorSpeech() {
+        guard liveEnabled, echoProcessed, hasActiveInput else { return }
+        let id = UUID()
+        monitorID = id
+        liveGate = LiveOnset()
+        receiver.withLockUnchecked { receiver in
+            receiver = { [weak self] buffer in
+                let level = Self.computeLevel(buffer: buffer)
+                guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
+                      let from = buffer.floatChannelData, let to = copy.floatChannelData else { return }
+                copy.frameLength = buffer.frameLength
+                for channel in 0..<Int(buffer.format.channelCount) {
+                    to[channel].update(from: from[channel], count: Int(buffer.frameLength))
+                }
+                Task { @MainActor in
+                    guard let self, self.monitorID == id else { return }
+                    self.prefix.append(copy)
+                    let dt = Double(copy.frameLength) / copy.format.sampleRate
+                    if self.prefix.count > min(32, max(2, Int(0.32 / max(dt, 0.001)))) { self.prefix.removeFirst() }
+                    if self.liveGate.sample(level: Double(level), duration: dt) {
+                        self.monitorID = nil
+                        self.keepPrefix = true
+                        self.onBargeIn?()
+                        self.keepPrefix = false
+                    }
+                }
+            }
+        }
+    }
+
     func stopListening(keepingInput: Bool = false) {
+        monitorID = nil
+        if !keepPrefix { prefix.removeAll() }
         receiver.withLockUnchecked { $0 = nil }
         sessionID = UUID()
         preparation = nil
@@ -265,6 +315,7 @@ final class SpeechController: NSObject, ObservableObject {
         finishStream = nil
         normalizedAudioLevel = 0
         latestCommandText = ""
+        if keepingInput && !keepPrefix { monitorSpeech() }
         deactivateAudioSessionIfIdle()
     }
 

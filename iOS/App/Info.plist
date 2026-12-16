@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -33,6 +33,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>BlinkDive creates a reminder only after you confirm and reads it back to verify the title.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>BlinkDive uses the camera to scan the QR code on your computer.</string>
 	<key>NSLocalNetworkUsageDescription</key>

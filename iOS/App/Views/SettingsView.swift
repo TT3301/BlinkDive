@@ -10,6 +10,7 @@ struct SettingsView: View {
 
     @AppStorage("blinkdive.appearance") private var appearance = Appearance.system
     @State private var scanning = false
+    @State private var onboarding = false
 
     var body: some View {
         NavigationStack {
@@ -21,6 +22,7 @@ struct SettingsView: View {
                         Text("Dark").tag(Appearance.dark)
                     }
                     LanguagePicker()
+                    Button("Replay introduction") { onboarding = true }
                     NavigationLink("Signing & renewal") { RenewalView() }
                 }
                 Section("Assistant") {
@@ -44,12 +46,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("BlinkDive Live", isOn: $appState.blinkLive)
+                    LiveLanguagePicker()
                     Toggle("Keep listening after replies", isOn: $appState.continuousListening)
                     Toggle("Speak replies", isOn: $appState.speakReplies)
                 } header: {
                     Text("Voice")
                 } footer: {
-                    Text("Apple transcribes speech on this iPhone. Only text goes to your selected assistant.")
+                    Text("Speak to interrupt on supported audio routes. Tap the mic if needed. Speech recognition stays on this iPhone.")
                 }
 
                 Section {
@@ -72,6 +76,7 @@ struct SettingsView: View {
             .onChange(of: appState.directAPIKey) { invalidateTest() }
             .onChange(of: appState.connectionMode) { invalidateTest() }
             .onDisappear { invalidateTest() }
+            .fullScreenCover(isPresented: $onboarding) { Welcome { onboarding = false } }
             .sheet(isPresented: $scanning) { QRScannerSheet() }
         }
     }

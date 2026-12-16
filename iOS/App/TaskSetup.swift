@@ -40,7 +40,8 @@ struct TaskSetup: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    LanguagePicker()
+                    LiveLanguagePicker()
+                    if !inBrowser { Toggle("BlinkDive Live", isOn: $app.blinkLive) }
                     LabeledContent("Microphone") {
                         switch mic {
                         case .denied: Text("Off")
@@ -72,7 +73,7 @@ struct TaskSetup: View {
                     if inBrowser {
                         Text("For custom steps, your assistant receives the page title, address and visible control labels.")
                     } else {
-                        Text("Install each shortcut in Shortcuts first. You confirm before opening another app. iOS limits taps to pages in this browser.")
+                        Text("Say “Phone task” before a request for another app. Review it before running.")
                     }
                 }
                 Section {
@@ -158,6 +159,17 @@ struct LanguagePicker: View {
             Text("English").tag(AppLanguage.english)
             Text("简体中文").tag(AppLanguage.simplified)
             Text("繁體中文").tag(AppLanguage.traditional)
+        }
+    }
+}
+
+struct LiveLanguagePicker: View {
+    @EnvironmentObject private var app: AppState
+    var body: some View {
+        Picker("Voice language", selection: $app.liveLanguage) {
+            ForEach(LiveLanguage.allCases, id: \.self) { locale in
+                Text(LocalizedStringKey(locale.title)).tag(locale)
+            }
         }
     }
 }

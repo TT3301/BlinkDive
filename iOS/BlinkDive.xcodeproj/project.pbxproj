@@ -22,6 +22,10 @@
 		AA27DAEA0B21C4C43282DC28 /* BlinkDiveMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = C736C33CA1771F712F6D596A /* BlinkDiveMobileCore */; };
 		AD7D1E1EF871AE58F6DA99F3 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */; };
 		AAAAAAAAAAAAAAAAAAAAAA01 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */; };
+		40AE7A00AB3BAA9D1295DAE6 /* TideDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAA65B47EB87870050AC604 /* TideDock.swift */; };
+		7C9525CE9A1E138928A34121 /* PhoneLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAFE46C0FD6E2E3081673F08 /* PhoneLink.swift */; };
+		05EFE3CC11AF64AD8F6757A2 /* PhoneDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16DB2BC95D192C4D7268C054 /* PhoneDesk.swift */; };
+		FC4DB3A91B17544B36DF581A /* Ocean.metal in Sources */ = {isa = PBXBuildFile; fileRef = 337D8D915437AA22577E7AA0 /* Ocean.metal */; };
 		B71E6040551CD6C60D5EA1A1 /* BlinkDiveIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F4A9BF9544C422DB24D32F /* BlinkDiveIntents.swift */; };
 		BB588C6893C7DF0FFA883D26 /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB70C4F367ED4437EAB8AA91 /* LiveActivityManager.swift */; };
 		E1D600A81E4964D935278514 /* SpeechController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4730A6204AAE1EFAE20011E3 /* SpeechController.swift */; };
@@ -81,6 +85,11 @@
 		E315712ED0BB37074DAA4B5C /* BrowserControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserControlView.swift; sourceTree = "<group>"; };
 		FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
+		ADAA65B47EB87870050AC604 /* TideDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TideDock.swift; sourceTree = "<group>"; };
+		BAFE46C0FD6E2E3081673F08 /* PhoneLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLink.swift; sourceTree = "<group>"; };
+		16DB2BC95D192C4D7268C054 /* PhoneDesk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDesk.swift; sourceTree = "<group>"; };
+		337D8D915437AA22577E7AA0 /* Ocean.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Ocean.metal; sourceTree = "<group>"; };
+		6EC8C69C6F30CF9BC99C1863 /* Ocean.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Ocean.h; sourceTree = "<group>"; };
 		BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/StopTaskIntent.swift; sourceTree = "<group>"; };
 		BBBBBBBBBBBBBBBBBBBBB020 /* TaskSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/TaskSetup.swift; sourceTree = "<group>"; };
 		BBBBBBBBBBBBBBBBBBBBB030 /* Renewal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/Renewal.swift; sourceTree = "<group>"; };
@@ -147,6 +156,11 @@
 			children = (
 				FD0702A2B4F7BC1827CE7EA2 /* AppState.swift */,
 				AAAAAAAAAAAAAAAAAAAAAA02 /* Welcome.swift */,
+				ADAA65B47EB87870050AC604 /* TideDock.swift */,
+				BAFE46C0FD6E2E3081673F08 /* PhoneLink.swift */,
+				16DB2BC95D192C4D7268C054 /* PhoneDesk.swift */,
+				337D8D915437AA22577E7AA0 /* Ocean.metal */,
+				6EC8C69C6F30CF9BC99C1863 /* Ocean.h */,
 				0D153F1033653D461F01C26B /* Assets.xcassets */,
 				A0216FEBACD8C27629B8D562 /* BlinkDiveApp.swift */,
 				6C98C278927CE4871CDC40A7 /* BrowserWebView.swift */,
@@ -318,6 +332,10 @@
 				BBBBBBBBBBBBBBBBBBBBB041 /* VoiceHome.swift in Sources */,
 				AD7D1E1EF871AE58F6DA99F3 /* AppState.swift in Sources */,
 				AAAAAAAAAAAAAAAAAAAAAA01 /* Welcome.swift in Sources */,
+				40AE7A00AB3BAA9D1295DAE6 /* TideDock.swift in Sources */,
+				7C9525CE9A1E138928A34121 /* PhoneLink.swift in Sources */,
+				05EFE3CC11AF64AD8F6757A2 /* PhoneDesk.swift in Sources */,
+				FC4DB3A91B17544B36DF581A /* Ocean.metal in Sources */,
 				25E8B2F18E253C367C84701E /* BlinkDiveApp.swift in Sources */,
 				B71E6040551CD6C60D5EA1A1 /* BlinkDiveIntents.swift in Sources */,
 				FB7731ED96534399AE94EB90 /* BrowserControlView.swift in Sources */,

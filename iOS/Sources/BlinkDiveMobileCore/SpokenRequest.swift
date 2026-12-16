@@ -7,7 +7,7 @@ public struct SpokenRequest {
         case waiting, stop, command(String)
     }
 
-    private static let stopCommands: Set<String> = ["stop", "cancel", "stop please", "取消", "停止"]
+    private static let stopCommands: Set<String> = ["stop", "cancel", "stop please", "取消", "停止", "停下", "停止任务", "停止任務", "やめて", "정지", "arrête", "detente", "stopp"]
     private static let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
     private var withdrawn: Set<String> = []
 
@@ -18,7 +18,11 @@ public struct SpokenRequest {
         if let last = words.last, ["and", "or", "then", "for", "to", "in", "with", "actually"].contains(last) {
             return .milliseconds(1150)
         }
-        if case .maps = PhoneAction(text) { return .milliseconds(560) }
+        if ["然后", "接着", "改成", "不对", "不對", "以及", "接著", "and then"].contains(where: { text.hasSuffix($0) }) {
+            return .milliseconds(1250)
+        }
+        if BrowserAgentPlanner.localPlan(for: text) != nil { return .milliseconds(390) }
+        if case .maps = PhoneAction(text) { return .milliseconds(420) }
         if text.last.map({ ".!?。！？".contains($0) }) == true { return .milliseconds(620) }
         return .milliseconds(words.count < 3 ? 1050 : 850)
     }
@@ -29,6 +33,15 @@ public struct SpokenRequest {
         let key = text.trimmingCharacters(in: trim).lowercased()
         guard !key.isEmpty, !withdrawn.contains(key) else { return .waiting }
         if Self.stopCommands.contains(key) { return .stop }
+        if let range = text.range(of: #"[，,]\s*(?:不对|不對|我是说|我是說|改成)[，,\s…]*"#, options: .regularExpression) {
+            let previous = text[..<range.lowerBound].trimmingCharacters(in: trim)
+            let update = String(text[range.upperBound...])
+            if PhoneAction(previous) != nil || BrowserAgentPlanner.localPlan(for: previous) != nil ||
+                PhonePlan.stripped(previous) != nil {
+                withdrawn.insert(previous.lowercased())
+                return update.isEmpty ? .waiting : receive(update)
+            }
+        }
         let marker = #"(?i)(?:[,，]\s*|\s+)(?:actually|i mean)\b[,\s…]*"#
         if let range = text.range(of: marker, options: .regularExpression) {
             let prior = text[..<range.lowerBound].trimmingCharacters(in: trim)

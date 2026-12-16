@@ -105,8 +105,7 @@ struct TalkView: View {
                 }
             }
             .background {
-                Shore(page: app.voiceTaskActive ? 0 : 2, paused: reduceMotion || !shoreVisible,
-                      hapticsEnabled: shoreVisible && !app.voiceTaskActive)
+                TalkOcean(speech: app.speechController, listening: app.voiceTaskActive, paused: reduceMotion || !shoreVisible)
                     .ignoresSafeArea()
                     .overlay {
                         if !atShore || compact {

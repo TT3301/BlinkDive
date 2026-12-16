@@ -1,0 +1,297 @@
+import BlinkDiveMobileCore
+import EventKit
+import FoundationModels
+import SwiftUI
+
+@MainActor
+final class PhoneTasks: ObservableObject {
+    enum Review: Equatable { case path(PhonePlan), reminder(String) }
+    @Published var draft = "" {
+        didSet { if draft != oldValue { reset() } }
+    }
+    @Published private(set) var review: Review?
+    @Published private(set) var busy = false
+    @Published private(set) var status = ""
+    @Published private(set) var evidence = ""
+    @Published private(set) var timing = ""
+    @Published private(set) var connectionOK = false
+    @Published private(set) var issue = false
+    @Published private(set) var running = false
+
+    private var work: Task<Void, Never>?
+    private var generation = UUID()
+    private var backgroundID = UIBackgroundTaskIdentifier.invalid
+    private var activeLink: LocalPhoneLink?
+    private var submitted = false
+    private let store = EKEventStore()
+
+    private func endBackgroundTime() {
+        if backgroundID != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundID)
+            backgroundID = .invalid
+        }
+    }
+
+    private func release() {
+        activeLink?.close()
+        activeLink = nil
+        if running { AppState.shared.liveActivity.end() }
+        running = false
+        busy = false
+        submitted = false
+        work = nil
+        endBackgroundTime()
+    }
+
+    func reset() {
+        generation = UUID()
+        work?.cancel()
+        release()
+        review = nil
+        issue = false
+        connectionOK = false
+        evidence = ""
+        status = ""
+        timing = ""
+    }
+
+    func stop() {
+        let mayHaveRun = submitted
+        reset()
+        issue = true
+        status = mayHaveRun ? "Stopped waiting. Check the phone before repeating any step." : "Stopped"
+    }
+
+    func prepare(_ request: String) {
+        guard !running else { return }
+        reset()
+        draft = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !draft.isEmpty, draft.utf16.count <= 500 else { status = "Name the app, controls and final visible text."; issue = true; return }
+        if let name = PersonalRequest.reminder(draft) { review = .reminder(name); return }
+        if let plan = PhonePlan.local(draft) { review = .path(plan); return }
+        guard #available(iOS 26, *), SystemLanguageModel.default.isAvailable else {
+            status = PhoneIssue.unavailable.localizedDescription
+            issue = true
+            return
+        }
+        let token = generation
+        busy = true
+        status = "Planning on this iPhone…"
+        work = Task {
+            do {
+                let session = LanguageModelSession(instructions: PhonePlan.instructions)
+                let result = try await session.respond(to: draft)
+                guard token == generation, !Task.isCancelled else { return }
+                let plan = try PhonePlan.decode(result.content)
+                review = .path(plan)
+                status = ""
+            } catch {
+                guard token == generation else { return }
+                issue = true
+                status = PhoneIssue.invalid.localizedDescription
+            }
+            busy = false
+            work = nil
+        }
+    }
+
+    private func progress(_ stage: PhoneStage, token: UUID) {
+        guard token == generation else { return }
+        switch stage {
+        case .connecting: status = "Connecting to Poki…"
+        case .executing: status = "Running approved steps…"; submitted = true
+        case .checking: status = "Checking the result…"
+        case .returning: status = "Returning to BlinkDive…"
+        }
+        let app = AppState.shared
+        app.liveActivity.update(phase: .running, headline: app.localized("iPhone tasks"),
+                                detail: app.localized(status), connectionLabel: "BlinkDive",
+                                openLabel: app.localized("Open"), stopLabel: app.localized("Stop"))
+    }
+
+    func check() { begin(nil) }
+    func confirm() {
+        guard let review else { return }
+        begin(review)
+    }
+
+    private func begin(_ action: Review?) {
+        let app = AppState.shared
+        guard !busy, !app.isSendingDesktopCommand, UIApplication.shared.applicationState == .active else { return }
+        app.stopAllVoiceAndActions()
+        reset()
+        let token = generation
+        busy = true
+        running = true
+        backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Finish reviewed iPhone task") { [weak self] in
+            Task { @MainActor in
+                guard let self, self.generation == token else { return }
+                self.stop()
+            }
+        }
+        work = Task {
+            guard token == generation, !Task.isCancelled else { return }
+            defer { if token == generation { release() } }
+            do {
+                switch action {
+                case .reminder(let title):
+                    status = "Checking Reminders access…"
+                    guard try await store.requestFullAccessToReminders() else { throw PhoneIssue.rejected }
+                    guard generation == token, !Task.isCancelled else { return }
+                    guard let calendar = store.defaultCalendarForNewReminders() else { throw PhoneIssue.rejected }
+                    let reminder = EKReminder(eventStore: store)
+                    reminder.calendar = calendar
+                    reminder.title = title
+                    submitted = true
+                    try store.save(reminder, commit: true)
+                    let id = reminder.calendarItemIdentifier
+                    guard let saved = store.calendarItem(withIdentifier: id) as? EKReminder,
+                          saved.calendar.calendarIdentifier == calendar.calendarIdentifier,
+                          saved.title == title else { throw PhoneIssue.timeout }
+                    evidence = title
+                    status = "Reminder saved and verified"
+                case .path, .none:
+                    let plan: PhonePlan?
+                    if case .path(let path) = action { plan = path } else { plan = nil }
+                    let link = LocalPhoneLink()
+                    activeLink = link
+                    let session = PhoneSession(transport: link)
+                    let receipt = try await session.run(plan) { [weak self] stage in
+                        await self?.progress(stage, token: token)
+                    }
+                    guard generation == token, !Task.isCancelled else { return }
+                    if plan == nil {
+                        connectionOK = true
+                        status = "Poki connection verified"
+                    } else {
+                        timing = "\(receipt.elapsedMilliseconds) ms"
+                        guard let proof = receipt.evidence else { throw PhoneIssue.rejected }
+                        evidence = proof
+                        status = receipt.returned ? "Verified on screen" : "Verified. Return to BlinkDive manually."
+                    }
+                }
+            } catch {
+                guard generation == token else { return }
+                issue = true
+                if case .reminder = action {
+                    status = submitted ? "Check Reminders before retrying." : "Allow Reminders access in Settings."
+                } else {
+                    status = submitted ? PhoneIssue.timeout.localizedDescription :
+                        ((error as? PhoneIssue) ?? .disconnected).localizedDescription
+                }
+            }
+        }
+    }
+}
+
+struct PhoneDesk: View {
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var tasks: PhoneTasks
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("What should your iPhone do?", text: $tasks.draft, axis: .vertical)
+                        .lineLimit(2...6).focused($typing).disabled(tasks.busy)
+                    HStack {
+                        Button {
+                            typing = false
+                            app.showTaskSetup = true
+                        } label: { Label("BlinkDive Live", systemImage: "waveform") }
+                        .disabled(tasks.busy)
+                        Spacer()
+                        if tasks.busy {
+                            Button("Stop", role: .destructive) { tasks.stop() }
+                        } else {
+                            Button("Preview") {
+                                typing = false
+                                tasks.prepare(tasks.draft)
+                            }
+                            .disabled(tasks.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                } footer: {
+                    Text("Use exact labels for a fast local plan. Other requests need Apple Intelligence.")
+                }
+                if !tasks.status.isEmpty {
+                    Section {
+                        HStack {
+                            if tasks.busy { ProgressView() }
+                            else { Image(systemName: tasks.issue ? "exclamationmark.circle" : "checkmark.circle.fill")
+                                .foregroundStyle(tasks.issue ? Color.orange : Color.green) }
+                            Text(LocalizedStringKey(tasks.status))
+                            Spacer()
+                            if !tasks.timing.isEmpty { Text(tasks.timing).font(.caption.monospacedDigit()) }
+                        }
+                        if !tasks.evidence.isEmpty { Text(tasks.evidence).textSelection(.enabled) }
+                    }
+                }
+                if let review = tasks.review {
+                    Section("Review") {
+                        switch review {
+                        case .reminder(let title):
+                            LabeledContent("Add reminder", value: title)
+                            Text("Title only, in the default list. No alert or date.").font(.footnote)
+                        case .path(let plan):
+                            ForEach(plan.steps.indices, id: \.self) { i in
+                                let step = plan.steps[i]
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(LocalizedStringKey(step.kind.title)).font(.caption).foregroundStyle(.secondary)
+                                    if let field = step.field { Text(field).bold() }
+                                    Text(step.value).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            LabeledContent("Verify", value: plan.expected)
+                            Text("These steps go to Poki on this iPhone. Keep its approvals on.").font(.footnote)
+                        }
+                        Button("Run approved steps") { tasks.confirm() }.disabled(tasks.busy)
+                        Button("Cancel", role: .cancel) { tasks.reset() }
+                    }
+                }
+                if !tasks.busy && tasks.review == nil {
+                    Section("Try a task") {
+                        ForEach(["Add reminder Buy milk", "Check iOS version", "Open Settings, tap General, tap About, verify Model Name"], id: \.self) { name in
+                            Button(app.localized(name)) { tasks.prepare(app.localized(name)) }
+                        }
+                    }
+                }
+                Section {
+                    Button("Check Poki connection") { typing = false; tasks.check() }
+                    if UserDefaults.standard.string(forKey: LocalPhoneLink.pin) != nil {
+                        Button("Forget device identity", role: .destructive) {
+                            UserDefaults.standard.removeObject(forKey: LocalPhoneLink.pin)
+                            tasks.reset()
+                        }
+                    }
+                } header: { Text("On this iPhone") } footer: {
+                    Text("Reminders work independently. For other apps, enable local access in Poki and approve BlinkDive there. No cloud relay is used.")
+                }
+                .disabled(tasks.busy || tasks.review != nil)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("iPhone tasks")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Save as Skill", systemImage: app.skills.contains("phone: " + tasks.draft) ? "heart.fill" : "heart") {
+                        app.toggleSkill("phone: " + tasks.draft)
+                    }.disabled(tasks.draft.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+private extension PhonePlan.Step.Kind {
+    var title: String {
+        switch self {
+        case .launch: "Open app"
+        case .tap: "Tap"
+        case .scroll_to: "Scroll to"
+        case .type: "Type"
+        }
+    }
+}

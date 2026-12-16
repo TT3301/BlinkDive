@@ -31,7 +31,9 @@ public enum PhoneAction: Equatable, Sendable {
             return value.isEmpty ? nil : value
         }
 
-        if let place = argument(after: "find ", before: " in maps") ?? argument(after: "地图搜索") ?? argument(after: "地圖搜尋") {
+        if let place = argument(after: "帮我在地图上找") ?? argument(after: "在地图上找") ?? argument(after: "幫我在地圖上找") {
+            self = .maps(place)
+        } else if let place = argument(after: "find ", before: " in maps") ?? argument(after: "地图搜索") ?? argument(after: "地圖搜尋") {
             self = .maps(place)
         } else if let query = argument(after: "search for ") ?? argument(after: "搜索") ?? argument(after: "搜尋") {
             self = .search(query)
