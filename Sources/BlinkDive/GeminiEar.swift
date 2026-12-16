@@ -164,10 +164,10 @@ final class GeminiEar {
             if state.isReady {
                 if let control = controlQueue.pop() {
                     outbound = control
-                } else if let video = videoQueue.pop() {
-                    outbound = video
                 } else if let chunk = audioQueue.pop() {
                     outbound = GeminiLive.audioFrame(chunk)
+                } else if let video = videoQueue.pop() {
+                    outbound = video
                 }
             }
             if let outbound {
