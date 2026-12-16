@@ -2,9 +2,9 @@ name: iPhone
 on:
   push:
     branches: [main, "ios/**"]
-    paths: ["iOS/**", "scripts/ios-*.sh", ".github/workflows/ios.yml"]
+    paths: ["iOS/**", "scripts/ios-*"]
   pull_request:
-    paths: ["iOS/**", "scripts/ios-*.sh", ".github/workflows/ios.yml"]
+    paths: ["iOS/**", "scripts/ios-*", ".github/workflows/ios.yml"]
   workflow_dispatch:
 
 permissions:
@@ -43,48 +43,6 @@ jobs:
           shasum -a 256 "$RUNNER_TEMP/BlinkDive-Pair"
       - name: Build the two device packages for signing
         run: bash ../scripts/ios-ipa.sh "$RUNNER_TEMP/BlinkDive.ipa"
-
-      - name: Protect owner build for private delivery
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          cat > recipient.pem <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIERzCCAq+gAwIBAgIUK2dPMnqWC60bwhN9/2t23fOBrigwDQYJKoZIhvcNAQEL
-          BQAwMzExMC8GA1UEAwwoQmxpbmtEaXZlIGRldmljZSBwYWlyIHRlbXBvcmFyeSBk
-          ZWxpdmVyeTAeFw0yNjEyMTYxMjU1MzBaFw0yNjEyMTgxMjU1MzBaMDMxMTAvBgNV
-          BAMMKEJsaW5rRGl2ZSBkZXZpY2UgcGFpciB0ZW1wb3JhcnkgZGVsaXZlcnkwggGi
-          MA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQCvS8031bUfCSfR/5qy8AqWWtyf
-          wRi9XaUGjzj5+pGH4piWm3Yc2cMcTZPEZ6mhVSiRsi/CYUvMtYodpaFmcTMUcy74
-          ZRcJhfAW3x8zOIYnLq9Yo3Hq3RTviOSG3BmWte4C6IKSC/sExr8Qq3BvATF5Q89a
-          PiHE4b9fWwcbsSUMs+TkrcrK04AYZkGV98IJBI5EqQKVs+fuiawLvQpjCaTT6X50
-          Uc2cTCRohApeW1UyVThHj6NbJ+V+5MTpCQQIwTG83xHSZWtJqG4LrMa2qKr89eiK
-          JoThX+GasETgg9Yxb9jTfYxpu1e0EmPpaoxGuWowDPzG0oj1H6sraYQSUMc5VCAn
-          JZsPWlN8Sr4XVMMF423rt7PAVEIK8YheWA2tiau/fzKsOECduod+CghwYgtS6i4A
-          3KtuppjvG2E86BAv5Y6j3sdjdR2s+aMQFTVXEdFf9iCw/IuWvveDAQK5fo0RDTtE
-          oTOFFIYLLbJ9kpjNBCddBIGTncyvaWQEhcW1kH0CAwEAAaNTMFEwHQYDVR0OBBYE
-          FEhh6W0UDy7Y87cTWxL1tMl4MT2aMB8GA1UdIwQYMBaAFEhh6W0UDy7Y87cTWxL1
-          tMl4MT2aMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAKTFTBub
-          FFpZ185szxPb8gZl8IKs8kJ1Ea2RNCGASBRqYKCd0A17/PD4SLuTWmjt7UZHT4Hv
-          UYp/qCynhMb0aLkmJK8Wuw/T4U7mZ0XpXj15h3kbKYq/k1ZFqKoGIwiCR5rWQYTl
-          wJ23SO+x1brwSHDjFYEXqLV3LCCN19ivoudcMJszdQNucjHx3wFibS6PfDnIDmvn
-          oJ63WGweszZHlbjxUdx7/s0FWagjqjes1eRzTGgBCMCD+02+QkvHqXc0jpWbLjXS
-          KMHcTKYjR0YXlPyX3jUgjuhT6BH9AMQUXeeU0RlIIPRQxK0cVyToynlODO6tGBLd
-          V8X5/+hd1e7vkWEialZvIo4Lep6++k+odIRfTSubmrZf2Jnrn376jIJEkHTfgrjv
-          Xp8jfDrcBQY4dF/d5E8BPonHeua/vR8SxF/ZLmEZ0FA2214ir1lwicruYAEnAfYa
-          /k87xqAa09MMtximu4PjVSe13939ZuD6OcJit6C1UArSQr+SFzwzkkgbuQ==
-          -----END CERTIFICATE-----
-          CERT
-          for ipa in BlinkDive.ipa BlinkDive-Runner.ipa BlinkDive-Pair; do
-            openssl smime -encrypt -binary -aes256 -in "$ipa" -outform DER -out "$ipa.p7m" recipient.pem
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: encrypted-device-pair
-          path: ${{ runner.temp }}/BlinkDive*.p7m
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
 
   smoke:
     concurrency:
