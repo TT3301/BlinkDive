@@ -16,6 +16,7 @@ final class GeminiLiveTests: XCTestCase {
         XCTAssertEqual(inputConfig?["activityHandling"] as? String, "START_OF_ACTIVITY_INTERRUPTS")
         XCTAssertEqual(inputConfig?["turnCoverage"] as? String, "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO")
         XCTAssertNotNil(body?["sessionResumption"])
+        XCTAssertEqual((body?["proactivity"] as? [String: Any])?["proactiveAudio"] as? Bool, true)
         let resumed = try JSONSerialization.jsonObject(with: GeminiLive.setup(resume: "handle-1")) as? [String: Any]
         let resumedBody = resumed?["setup"] as? [String: Any]
         XCTAssertEqual((resumedBody?["sessionResumption"] as? [String: Any])?["handle"] as? String, "handle-1")

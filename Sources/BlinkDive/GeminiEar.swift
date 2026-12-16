@@ -92,8 +92,13 @@ final class GeminiEar {
         socket = task
         task.resume()
         try await task.send(Self.message(GeminiLive.setup(resume: resumptionHandle)))
-        let send = Task { await self.sendLoop(task, id: id) }
-        let receive = Task { await self.receiveLoop(task, id: id, onEvent: onEvent, failure: failure) }
+        let send = Task.detached(priority: .userInitiated) { [state, queue, videoQueue, controlQueue] in
+            await Self.sendLoop(task, state: state, audioQueue: queue,
+                                videoQueue: videoQueue, controlQueue: controlQueue)
+        }
+        let receive = Task.detached(priority: .userInitiated) { [state] in
+            await Self.receiveLoop(task, id: id, state: state, owner: self, onEvent: onEvent, failure: failure)
+        }
         state.track([send, receive])
     }
 
@@ -118,11 +123,11 @@ final class GeminiEar {
         guard session == id, !state.isStopped, let apiKey else { return }
         let newID = UUID()
         session = newID
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
         state.reconnect()
         queue.clear()
         videoQueue.clear()
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
         do {
             try await connect(id: newID, apiKey: apiKey)
         } catch {
@@ -147,15 +152,21 @@ final class GeminiEar {
         controlQueue.push(GeminiLive.clientContent(text))
     }
 
-    private func sendLoop(_ task: URLSessionWebSocketTask, id: UUID) async {
-        while session == id, !state.isStopped {
+    private nonisolated static func sendLoop(
+        _ task: URLSessionWebSocketTask,
+        state: EarState,
+        audioQueue: DataQueue,
+        videoQueue: DataQueue,
+        controlQueue: DataQueue
+    ) async {
+        while !Task.isCancelled, !state.isStopped {
             var outbound: Data?
             if state.isReady {
                 if let control = controlQueue.pop() {
                     outbound = control
                 } else if let video = videoQueue.pop() {
                     outbound = video
-                } else if let chunk = queue.pop() {
+                } else if let chunk = audioQueue.pop() {
                     outbound = GeminiLive.audioFrame(chunk)
                 }
             }
@@ -168,14 +179,19 @@ final class GeminiEar {
         }
     }
 
-    private static func message(_ data: Data) -> URLSessionWebSocketTask.Message {
+    private nonisolated static func message(_ data: Data) -> URLSessionWebSocketTask.Message {
         .string(String(decoding: data, as: UTF8.self))
     }
 
-    private func receiveLoop(_ task: URLSessionWebSocketTask, id: UUID,
-                             onEvent: @escaping ([GeminiLiveMessage]) -> Void,
-                             failure: @escaping (String) -> Void) async {
-        while session == id, !state.isStopped {
+    private nonisolated static func receiveLoop(
+        _ task: URLSessionWebSocketTask,
+        id: UUID,
+        state: EarState,
+        owner: GeminiEar,
+        onEvent: @escaping ([GeminiLiveMessage]) -> Void,
+        failure: @escaping (String) -> Void
+    ) async {
+        while !Task.isCancelled, !state.isStopped {
             do {
                 let message = try await task.receive()
                 let data: Data
@@ -185,41 +201,52 @@ final class GeminiEar {
                 @unknown default: continue
                 }
                 let decoded = GeminiLive.decode(data)
-                guard session == id, !state.isStopped else { return }
-                var events = [GeminiLiveMessage]()
-                var sawGoAway = false
-                for message in decoded {
-                    switch message.kind {
-                    case .sessionResumption(let handle, _):
-                        if let handle { resumptionHandle = handle }
-                    case .goAway:
-                        sawGoAway = true
-                    default:
-                        events.append(message)
-                    }
-                }
-                if decoded.contains(where: { $0.kind == .setupComplete }) {
-                    state.markReady()
-                    reconnectAttempts = 0
-                }
-                if !events.isEmpty { onEvent(events) }
-                if sawGoAway {
-                    if resumptionHandle != nil {
-                        scheduleReconnect(from: id)
-                    } else {
-                        onEvent([GeminiLiveMessage(.goAway)])
-                    }
-                    return
-                }
+                await owner.handleGeminiMessages(decoded, connection: id, onEvent: onEvent)
             } catch {
-                guard session == id else { return }
-                if resumptionHandle != nil {
-                    scheduleReconnect(from: id)
-                } else {
-                    failure("Gemini Live disconnected. Check the window before trying again.")
-                }
+                await owner.handleGeminiDisconnection(connection: id, failure: failure)
                 return
             }
+        }
+    }
+
+    private func handleGeminiMessages(
+        _ decoded: [GeminiLiveMessage],
+        connection id: UUID,
+        onEvent: ([GeminiLiveMessage]) -> Void
+    ) {
+        guard session == id, !state.isStopped else { return }
+        var events = [GeminiLiveMessage]()
+        var sawGoAway = false
+        for message in decoded {
+            switch message.kind {
+            case .sessionResumption(let handle, _):
+                if let handle { resumptionHandle = handle }
+            case .goAway:
+                sawGoAway = true
+            default:
+                events.append(message)
+            }
+        }
+        if decoded.contains(where: { $0.kind == .setupComplete }) {
+            state.markReady()
+            reconnectAttempts = 0
+        }
+        if !events.isEmpty { onEvent(events) }
+        if sawGoAway {
+            if resumptionHandle != nil {
+                scheduleReconnect(from: id)
+            } else {
+                onEvent([GeminiLiveMessage(.goAway)])
+            }
+        }
+    }
+
+    private func handleGeminiDisconnection(connection id: UUID, failure: (String) -> Void) {
+        guard session == id else { return }
+        if resumptionHandle != nil {
+            scheduleReconnect(from: id)
+        } else {
+            failure("Gemini Live disconnected. Check the window before trying again.")
         }
     }
 

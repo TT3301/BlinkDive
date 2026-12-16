@@ -146,6 +146,7 @@ public enum GeminiLive {
                 "inputAudioTranscription": [String: String](),
                 "outputAudioTranscription": [String: String](),
                 "sessionResumption": resumption,
+                "proactivity": ["proactiveAudio": true],
                 "realtimeInputConfig": [
                     "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
                     "automaticActivityDetection": [
