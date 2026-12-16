@@ -70,21 +70,6 @@ final class OceanFlow: XCTestCase {
     @MainActor
     func testIntroAndReviewedPhoneTask() throws {
         continueAfterFailure = false
-        // A freshly booted Simulator may spend more than a minute creating
-        // the first Settings accessibility session. Warm that service before
-        // BlinkDive starts its one-use listener. Do not navigate, read the
-        // version or extend the application's timeout. Each order still has
-        // to launch Settings, perform both taps and return a live receipt.
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        settings.launch()
-        let main = settings.descendants(matching: .any).matching(
-            NSPredicate(format: "label IN %@", ["General", "通用", "一般"])
-        ).firstMatch
-        XCTAssertTrue(main.waitForExistence(timeout: 90), "Simulator Settings did not finish booting")
-        // Leave the actual Settings process alive. The Runner must bring it
-        // back from the background, as it would during a live conversation.
-        XCUIDevice.shared.press(.home)
-
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified"]
         let ticket = DeviceTicket(port: UInt16.random(in: 50000...60000))
@@ -139,6 +124,20 @@ final class OceanFlow: XCTestCase {
         let check = app.buttons["setup.check"]
         XCTAssertTrue(check.waitForExistence(timeout: 15))
         capture("Setup")
+
+        // Simulator can evict Settings during the first Metal launch and
+        // onboarding. Prepare its accessibility session here, before the
+        // timed order. The Runner must still bring Settings to the front,
+        // perform both taps, read the version and return to BlinkDive.
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        let main = settings.descendants(matching: .any).matching(
+            NSPredicate(format: "label IN %@", ["General", "通用", "一般"])
+        ).firstMatch
+        XCTAssertTrue(main.waitForExistence(timeout: 90), "Simulator Settings did not finish booting")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        XCTAssertTrue(check.waitForExistence(timeout: 15))
         check.tap()
         let verify = app.buttons["setup.verify"]
         XCTAssertTrue(verify.waitForExistence(timeout: 15))
