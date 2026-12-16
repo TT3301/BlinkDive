@@ -84,6 +84,9 @@ Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. E
 | `Type Draft 1` | Insert one line into a focused, non-secure text field. |
 | `Scroll down` | Preview a scroll in the current window. |
 | `Press Return` / `Press Escape` | Send one whitelisted key after validation; key presses stay blocked in secure password fields. |
+| `Press Command Space` / `Press Command Shift Z` | Send one whitelisted Command-key shortcut after validation. |
+| `Click point 500 250 for Blue square` | Preview a coordinate-normalized visual click; double-click and right-click forms are also supported. |
+| `Drag point 100 200 to 800 700 for File icon` | Preview a guarded visual drag inside the active window. |
 | `Turn on notifications` | Check the current state and propose a click only if the checkbox is off. |
 | `Follow Target for 10 seconds` | Click the control each time it settles at a new position. |
 
