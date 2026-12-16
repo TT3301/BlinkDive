@@ -48,8 +48,9 @@ enum PhoneRunner {
                 case .launch:
                     if let live = order.live {
                         depth = try open(live, target)
-                    } else if step.value == "com.apple.Preferences" { target.launch() }
-                    else { target.activate() }
+                    } else if step.value == "com.apple.Preferences" {
+                        _ = try settingsPage(target, goal: 0)
+                    } else { target.activate() }
                     guard target.wait(for: .runningForeground, timeout: 6) else { throw Halt("target") }
                     try requireTarget(target)
                 case .tap, .scroll_to:
@@ -114,16 +115,37 @@ enum PhoneRunner {
             if goal == nil { return 0 }
         }
         guard let goal else { target.activate(); return 0 }
-        if target.state == .runningForeground {
-            try requireTarget(target)
-            let about = target.navigationBars.matching(
-                NSPredicate(format: "identifier IN %@ OR label IN %@", PhonePlan.settingsTerms("About"), PhonePlan.settingsTerms("About")))
-            let general = target.navigationBars.matching(
-                NSPredicate(format: "identifier IN %@ OR label IN %@", PhonePlan.settingsTerms("General"), PhonePlan.settingsTerms("General")))
-            if goal == 2 && about.firstMatch.exists { return 2 }
-            if goal >= 1 && general.firstMatch.exists { return 1 }
-            if target.buttons["com.apple.settings.general"].exists { return 0 }
+        return try settingsPage(target, goal: goal)
+    }
+
+    /// Reuse a known foreground page, including between separate spoken turns.
+    /// Only navigate backwards on a confirmed Settings > General > About path.
+    private static func settingsPage(_ target: XCUIApplication, goal: Int) throws -> Int {
+        if target.state != .runningForeground { target.activate() }
+        guard target.wait(for: .runningForeground, timeout: 6) else { throw Halt("target") }
+        func bar(_ name: String) -> XCUIElement {
+            let aliases = PhonePlan.settingsTerms(name)
+            return target.navigationBars.matching(
+                NSPredicate(format: "identifier IN %@ OR label IN %@", aliases, aliases)).firstMatch
         }
+        for _ in 0...2 {
+            try requireTarget(target)
+            let root = target.buttons["com.apple.settings.general"]
+            if root.exists && root.isHittable { return 0 }
+            let about = bar("About"), general = bar("General")
+            let depth = about.exists ? 2 : (general.exists ? 1 : 0)
+            if depth == 0 { break }
+            if goal >= depth { return depth }
+            let nav = depth == 2 ? about : general
+            let button = nav.buttons.firstMatch
+            let labels = depth == 2 ? PhonePlan.settingsTerms("General") : ["Settings", "设置", "設定"]
+            guard button.exists, button.isHittable, button.isEnabled,
+                  (labels + ["Back", "返回", "上一頁"]).contains(button.label) else { break }
+            try requireTarget(target)
+            button.tap()
+        }
+        // A different, unrelated pane must not receive the next approved tap.
+        // Launch a clean Settings view and re-check the expected controls.
         target.launch()
         return 0
     }

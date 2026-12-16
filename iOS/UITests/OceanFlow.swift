@@ -18,8 +18,9 @@ final class OceanFlow: XCTestCase {
             NSPredicate(format: "label IN %@", ["General", "通用", "一般"])
         ).firstMatch
         XCTAssertTrue(main.waitForExistence(timeout: 90), "Simulator Settings did not finish booting")
-        settings.terminate()
-        XCTAssertTrue(settings.wait(for: .notRunning, timeout: 20))
+        // Leave the actual Settings process alive. The Runner must bring it
+        // back from the background, as it would during a live conversation.
+        XCUIDevice.shared.press(.home)
 
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified"]
