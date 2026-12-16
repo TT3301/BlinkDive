@@ -1,0 +1,55 @@
+name: Build private iPhone beta
+on:
+  push:
+    branches: ["ios/ocean-live"]
+    paths: [".github/workflows/ios-beta-transfer.yml"]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create an arm64 IPA for local re-signing
+        run: bash scripts/ios-ipa.sh "$RUNNER_TEMP/BlinkDive.ipa"
+      - name: Encrypt the archive for delivery without publishing an install package
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENzCCAp+gAwIBAgIUfEw19ANidAHB8n0FHsVBfH8uXkswDQYJKoZIhvcNAQEL
+          BQAwKzEpMCcGA1UEAwwgQmxpbmtEaXZlIHRlbXBvcmFyeSBJUEEgdHJhbnNmZXIw
+          HhcNMjYxMjE2MDA0NjU0WhcNMjYxMjE4MDA0NjU0WjArMSkwJwYDVQQDDCBCbGlu
+          a0RpdmUgdGVtcG9yYXJ5IElQQSB0cmFuc2ZlcjCCAaIwDQYJKoZIhvcNAQEBBQAD
+          ggGPADCCAYoCggGBAOVaoIEVhyomKtWQebnvIk9Ktd64PtWVP+rqQRhxnJvlupPb
+          quAXsmfbLBZEW0DxaEuVqnID0udN3qfFcp7hrRxzwHppsSneoXNURyjxtZX9PMu6
+          YUZU8B2sHGlWfh/sVOEJIHxXCZbFu0fB92LoEGesXAbYhuc3QGAP3kyDXZ8NzbdI
+          GJmGRWnSt4d3ynsFEN9bQgCPGTeGus/A3jcVJOwp+6VTgDolaAe57DZF7B+o4JSz
+          qovbp3S0nLT7FEVkiiLt0xOr0o94ewmjNbuyzxFX3nZy6AdVUz+vrYJnOlg1uDSF
+          A91IZH54jd9fZ9F9zQAqxz8S/ndyzgQTTRB+nsJBg059xDGGVPtiZj4X8SzddP8T
+          1VuEEb/kILwleS9lllVrSx3skI97TbtrkOwuASl/Fk8MKRWgVv1ABF0Gz0Bphvlu
+          ++sDzNk+TbdVwr+dPzknyb6CaAnbfesaeADaQioMdIZhze4OuuVVNP+/qohDjMi0
+          cQYjGMgZeBau/JYDtwIDAQABo1MwUTAdBgNVHQ4EFgQUW/haKqYQcw2QJNJeLFII
+          FI7tOFQwHwYDVR0jBBgwFoAUW/haKqYQcw2QJNJeLFIIFI7tOFQwDwYDVR0TAQH/
+          BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAsZawpR2bzHhYJ1xaZSQPlVIw42Nv
+          nvaxfsvvQ69FQAdS8vB3v9nls5viVVqHulgwnj0K5K7JMZGAQBToL1hYvKYVWuxk
+          +WRdx0HOMxyYisUzs0Eo2dykyjNarl6qE7h7v5Xoxv8Esm1GgpbuoX9UW5tGAV/t
+          3c3F5xI7iXy88dlC8hOzYXI2B3P2mQqRpm5sZa3lgNrGIwKA45rEyBMybL5Of3HF
+          d7H2owSdaU+opJLI0ejzsNG+AOjUWiZyDhADeri+Mq9OF3vUc+tJA1piC3aHCrDn
+          ejYWAecaWw+1lO88hsVKrxIAryltapDfZndoc3w1wDHa5jv6jGQGEUN2yhQHJp3E
+          CBGrGSlfyWBtowe9f3ebmz+1Q6KoiCDpu9djHKksQM9U2dOWZwD/kC8mrxa6wvME
+          6mamr/Ubz5EhzbgHJ87dT7s/X2aAjiS/0sEYhkZVDjFOX4WTmxiU2zH+J/KPPDTx
+          45+XZbN1ZF13DYDAf4MFUWaZmbr3/rAERrbP
+          -----END CERTIFICATE-----
+          CERT
+          openssl smime -encrypt -binary -aes256 -in "$RUNNER_TEMP/BlinkDive.ipa" -outform DER -out "$RUNNER_TEMP/BlinkDive.p7m" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-iphone-build
+          path: ${{ runner.temp }}/BlinkDive.p7m
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
