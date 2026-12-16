@@ -46,7 +46,9 @@ public struct GeminiLiveTurn: Sendable {
             return text.isEmpty ? .ignore : .partial(text)
         case .turnComplete:
             guard !transcript.isEmpty else { return .ignore }
-            return .final(transcript)
+            let completed = transcript
+            transcript = ""
+            return .final(completed)
         case .interrupted:
             return .hold
         case .goAway:

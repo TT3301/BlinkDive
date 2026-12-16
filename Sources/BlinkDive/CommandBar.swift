@@ -93,7 +93,7 @@ struct CommandBar: View {
                             .symbolEffect(.variableColor, isActive: !reduceMotion)
                             .accessibilityLabel("Speaking")
                     }
-                    Text(session.proposal ?? session.status)
+                    Text(session.proposal ?? (session.heard.isEmpty ? session.status : "Heard: \(session.heard)"))
                         .font(.system(size: 13, weight: session.proposal == nil ? .regular : .medium))
                         .foregroundStyle(session.proposal == nil ? Color.secondary : Color.primary)
                         .fixedSize(horizontal: false, vertical: true)

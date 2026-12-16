@@ -5,6 +5,7 @@ import DiveCore
 final class Session: ObservableObject {
     @Published private(set) var text = ""
     @Published private(set) var status = ""
+    @Published private(set) var heard = ""
     @Published private(set) var tracking = false
     @Published private var voiceTicket: Int?
     var listening: Bool { voiceTicket != nil }
@@ -251,6 +252,7 @@ final class Session: ObservableObject {
         geminiEar.stop()
         geminiTurn = GeminiLiveTurn()
         turn = SpeechTurn()
+        heard = ""
         voiceLabels = nil
         spokenClick = nil
         speechTiming = nil
@@ -351,6 +353,7 @@ final class Session: ObservableObject {
         voiceCommand = true
         transcriptNeedsReview = true
         text = ""
+        heard = ""
         let ticket = control.ticket
         voiceTicket = ticket
         if !useGemini, Dictation.authorizationIsSettled {
@@ -921,6 +924,12 @@ final class Session: ObservableObject {
 
     private func receiveGemini(_ messages: [GeminiLiveMessage]) {
         for message in messages {
+            if case .voiceActivityStart = message.kind {
+                heard = ""
+            }
+            if case .inputTranscript(let transcript) = message.kind {
+                heard = transcript
+            }
             if case .voiceActivityEnd = message.kind {
                 geminiAudioTiming = now
                 geminiToolVoiceTiming = now

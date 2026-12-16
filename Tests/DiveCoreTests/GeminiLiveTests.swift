@@ -44,6 +44,7 @@ final class GeminiLiveTests: XCTestCase {
         XCTAssertEqual(turn.receive(GeminiLiveMessage(.outputTranscript("Okay"))), .ignore)
         XCTAssertEqual(turn.receive(GeminiLiveMessage(audio)), .ignore)
         XCTAssertEqual(turn.receive(GeminiLiveMessage(.turnComplete)), .final("Click Print"))
+        XCTAssertEqual(turn.receive(GeminiLiveMessage(.turnComplete)), .ignore)
     }
 
     func testInterimTranscriptCancellationAndVoiceActivityDecode() {
