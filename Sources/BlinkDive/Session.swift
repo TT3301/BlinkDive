@@ -83,6 +83,7 @@ final class Session: ObservableObject {
     private var highlightedRect: CGRect?
     private var playbackGeneration = 0
     private var replyEcho = ReplyEchoGuard()
+    private var pendingGeminiTools = [String: String]()
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func edit(_ value: String) {
@@ -153,6 +154,7 @@ final class Session: ObservableObject {
     }
 
     private func finish(_ message: String, reply: String? = nil, succeeded: Bool = false) {
+        completeGeminiTools(status: succeeded ? "completed" : "failed", detail: message)
         if succeeded {
             let completion = codexResult
             codexResult = nil
@@ -244,6 +246,9 @@ final class Session: ObservableObject {
     }
 
     func stop(_ message: String = "Stopped", tearDownAudio: Bool = true) {
+        if tearDownAudio {
+            completeGeminiTools(status: "cancelled", detail: message.isEmpty ? "Cancelled." : message)
+        }
         silenceReply()
         voiceCommand = false
         control.interrupt()
@@ -681,6 +686,8 @@ final class Session: ObservableObject {
             confirm(revision: proposalRevision)
             return
         }
+        completeGeminiTools(status: "confirmation_required",
+                            detail: "The target passed local validation and is staged. Ask the user to confirm; do not say it ran.")
         status = "Review the action"
         expire(ticket, after: 12)
         if voiceCommand {
@@ -760,6 +767,7 @@ final class Session: ObservableObject {
                         busy = false
                         expire(ticket, after: 5)
                         if voiceCommand { speak("I highlighted it.") }
+                        completeGeminiTools(status: "completed", detail: "Target highlighted.")
                         return
                     case .alreadySet: finish("Already set as requested.", succeeded: true); return
                     case .unknownState: finish("Could not read the checkbox state."); return
@@ -924,6 +932,16 @@ final class Session: ObservableObject {
     }
 
     private func handleGeminiTool(id: String, name: String, arguments: String) {
+        guard !busy, !tracking, !live.held else {
+            geminiEar.sendToolResponse(id: id, name: name, status: "rejected",
+                                       detail: "Another desktop action is still active.")
+            return
+        }
+        if name == "stop_action" {
+            geminiEar.sendToolResponse(id: id, name: name, status: "completed", detail: "Stopped.")
+            stop()
+            return
+        }
         let object = (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] ?? [:]
         let command: String?
         switch name {
@@ -939,8 +957,6 @@ final class Session: ObservableObject {
             }
         case "type_text":
             command = cleanToolText(object["text"], limit: 128).map { "Type \($0)" }
-        case "stop_action":
-            command = "Stop"
         default:
             command = nil
         }
@@ -949,11 +965,19 @@ final class Session: ObservableObject {
                                        detail: "Invalid, unsupported or unsafe desktop tool arguments.")
             return
         }
-        geminiEar.sendToolResponse(
-            id: id, name: name, status: "previewing",
-            detail: "Accepted for local validation. Do not say the action is complete; the user may still need to confirm."
-        )
+        completeGeminiTools(status: "cancelled", detail: "Superseded by a newer desktop tool call.")
+        pendingGeminiTools[id] = name
         receiveSpeech(command, final: true, needsReview: false)
+    }
+
+    private func completeGeminiTools(status: String, detail: String) {
+        guard !pendingGeminiTools.isEmpty else { return }
+        let pending = pendingGeminiTools
+        pendingGeminiTools.removeAll()
+        let shortened = String(detail.prefix(240))
+        for (id, name) in pending {
+            geminiEar.sendToolResponse(id: id, name: name, status: status, detail: shortened)
+        }
     }
 
     private func cleanToolText(_ value: Any?, limit: Int) -> String? {
