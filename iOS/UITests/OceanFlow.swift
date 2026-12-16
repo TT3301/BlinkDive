@@ -28,7 +28,21 @@ final class OceanFlow: XCTestCase {
             let next = app.buttons["intro.next.\(page)"]
             XCTAssertTrue(next.waitForExistence(timeout: 30), app.debugDescription)
             capture("Ocean-\(page)")
-            if page == 0 { app.swipeLeft() } else { next.tap() }
+            if page == 0 {
+                // Keep this a real horizontal gesture. Give the simulator time
+                // to dispatch it even when the first Metal frame is expensive.
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.56))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.56))
+                start.press(forDuration: 0.22, thenDragTo: end)
+                let second = app.buttons["intro.next.1"]
+                if !second.waitForExistence(timeout: 8), next.exists {
+                    capture("First-drag-missed")
+                    app.swipeLeft(velocity: .slow)
+                }
+                XCTAssertTrue(second.waitForExistence(timeout: 20), app.debugDescription)
+            } else {
+                next.tap()
+            }
         }
 
         let phone = app.buttons["dock.phone"]
