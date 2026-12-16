@@ -16,7 +16,7 @@ widget="$app/PlugIns/BlinkDiveWidgets.appex"
 for bundle in "$widget" "$app"; do
   plutil -lint "$bundle/Info.plist"
   exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$bundle/Info.plist")
-  xcrun lipo -verify_arch arm64 "$bundle/$exe"
+  xcrun lipo "$bundle/$exe" -verify_arch arm64
   xcrun vtool -show-build "$bundle/$exe"
   for nested in "$bundle"/Frameworks/*.framework "$bundle"/Frameworks/*.dylib; do
     if [[ -e "$nested" ]]; then codesign --force --sign - --timestamp=none "$nested"; fi

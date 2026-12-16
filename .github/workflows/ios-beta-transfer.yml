@@ -2,7 +2,7 @@ name: Build private iPhone beta
 on:
   push:
     branches: ["ios/ocean-live"]
-    paths: [".github/workflows/ios-beta-transfer.yml"]
+    paths: [".github/workflows/ios-beta-transfer.yml", "scripts/ios-ipa.sh"]
 permissions:
   contents: read
 jobs:
