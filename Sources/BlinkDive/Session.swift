@@ -87,6 +87,10 @@ final class Session: ObservableObject {
     private var pendingGeminiConfirmation: String?
     private var readingGeminiScreen = false
     private var readingGeminiScreenID: String?
+    private var geminiAudioTiming: TimeInterval?
+    private var geminiToolTiming: Timings?
+    private var geminiToolVoiceTiming: TimeInterval?
+    private var geminiToolPreviewRecorded = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func edit(_ value: String) {
@@ -157,6 +161,9 @@ final class Session: ObservableObject {
     }
 
     private func finish(_ message: String, reply: String? = nil, succeeded: Bool = false) {
+        geminiToolTiming?.record(succeeded ? "gemini_tool_completed" : "gemini_tool_finished")
+        geminiToolTiming = nil
+        geminiToolPreviewRecorded = false
         completeGeminiTools(status: succeeded ? "completed" : "failed", detail: message)
         finishGeminiConfirmation(result: succeeded ? "completed" : "failed")
         if succeeded {
@@ -679,6 +686,10 @@ final class Session: ObservableObject {
                        previewStart: Timings? = nil) {
         guard control.stage(action, in: window, ticket: ticket, now: now,
                             localGoal: localGoal, modelGoal: modelGoal) else { return }
+        if !geminiToolPreviewRecorded {
+            geminiToolTiming?.record("gemini_tool_preview")
+            geminiToolPreviewRecorded = true
+        }
         if case .click(let label) = action { highlight(label, in: window) }
         proposal = buttonSequence?.summary ?? follow?.summary ?? workflow?.summary ?? action.description
         review = previewStart ?? Timings()
@@ -909,7 +920,15 @@ final class Session: ObservableObject {
 
     private func receiveGemini(_ messages: [GeminiLiveMessage]) {
         for message in messages {
+            if case .voiceActivityEnd = message.kind {
+                geminiAudioTiming = now
+                geminiToolVoiceTiming = now
+            }
             if case .audio(let data, let mimeType) = message.kind {
+                if let began = geminiAudioTiming {
+                    Timings.metric("gemini_first_audio_after_voice_end", max(0, now - began) * 1000)
+                    geminiAudioTiming = nil
+                }
                 geminiPlayback.enqueue(data, mimeType: mimeType)
             }
             if case .toolCallCancellation(let ids) = message.kind {
@@ -985,8 +1004,14 @@ final class Session: ObservableObject {
                                        detail: "Invalid, unsupported or unsafe desktop tool arguments.")
             return
         }
+        if let began = geminiToolVoiceTiming {
+            Timings.metric("gemini_tool_after_voice_end", max(0, now - began) * 1000)
+            geminiToolVoiceTiming = nil
+        }
         completeGeminiTools(status: "cancelled", detail: "Superseded by a newer desktop tool call.")
         pendingGeminiTools[id] = name
+        geminiToolTiming = Timings()
+        geminiToolPreviewRecorded = false
         receiveSpeech(command, final: true, needsReview: false)
     }
 
