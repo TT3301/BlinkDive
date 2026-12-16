@@ -17,6 +17,10 @@ final class OceanFlow: XCTestCase {
     @MainActor
     func testLaunchSettingsFromHomeAndSpotlight() async throws {
         continueAfterFailure = false
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        let general = settings.descendants(matching: .any).matching(
+            NSPredicate(format: "label IN %@", ["General", "通用", "一般"])
+        ).firstMatch
         for phrase in ["在桌面找设置", "下拉搜索设置"] {
             let route = try XCTUnwrap(LiveNavigation.parse(phrase))
             XCTAssertNotEqual(route.launch, .direct)
@@ -28,7 +32,13 @@ final class OceanFlow: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
             XCTAssertTrue(receipt.verifies(route.plan), receipt.fault ?? "Unverified Settings page")
-            XCTAssertEqual(XCUIApplication(bundleIdentifier: "com.apple.Preferences").state, .runningForeground)
+            // Foreground reporting can lag the transition out of Spotlight.
+            // Require both the final foreground state and a real tappable
+            // control after the transition. Do not reactivate Settings here.
+            XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 6))
+            XCTAssertTrue(general.waitForExistence(timeout: 4))
+            XCTAssertTrue(general.isHittable)
+            XCTAssertEqual(settings.state, .runningForeground)
         }
     }
 
