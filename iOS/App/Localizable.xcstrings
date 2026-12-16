@@ -3673,23 +3673,6 @@
         }
       }
     },
-    "These steps go to Poki on this iPhone. Keep its approvals on.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这些步骤将交给本机的 Poki 执行。请在 Poki 中开启操作审批。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這些步驟將交給本機的 Poki 執行。請在 Poki 開啟操作審批。"
-          }
-        }
-      }
-    },
     "Run approved steps": {
       "extractionState": "manual",
       "localizations": {
@@ -3775,57 +3758,6 @@
         }
       }
     },
-    "Check Poki connection": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "检查 Poki 连接"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "檢查 Poki 連線"
-          }
-        }
-      }
-    },
-    "Forget device identity": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "忘记设备标识"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "忘記裝置識別碼"
-          }
-        }
-      }
-    },
-    "Reminders work independently. For other apps, enable local access in Poki and approve BlinkDive there. No cloud relay is used.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "提醒事项可独立使用。操作其他 App 需在本机 Poki 打开本地连接并授权 BlinkDive。连接不经过云端中继。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "提醒事項可獨立使用。操作其他 App 需在本機 Poki 開啟本機連線並授權 BlinkDive。連線不經雲端中繼。"
-          }
-        }
-      }
-    },
     "Stopped waiting. Check the phone before repeating any step.": {
       "extractionState": "manual",
       "localizations": {
@@ -3890,23 +3822,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在本機規劃…"
-          }
-        }
-      }
-    },
-    "Connecting to Poki…": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在连接 Poki…"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在連接 Poki…"
           }
         }
       }
@@ -3996,23 +3911,6 @@
         }
       }
     },
-    "Poki connection verified": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 连接已验证"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 連線已驗證"
-          }
-        }
-      }
-    },
     "Verified on screen": {
       "extractionState": "manual",
       "localizations": {
@@ -4077,23 +3975,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "請在設定中允許取用提醒事項。"
-          }
-        }
-      }
-    },
-    "Check the authorized Poki connection.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请检查本机 Poki 是否运行并已授权连接。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請檢查本機 Poki 是否執行並已授權連線。"
           }
         }
       }
@@ -4179,6 +4060,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Apple Intelligence 無法使用。請嘗試範例中的格式。"
+          }
+        }
+      }
+    },
+    "Device setup": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制环境"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制環境"
+          }
+        }
+      }
+    },
+    "Control verified": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已验证跨应用控制"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已驗證跨 App 控制"
+          }
+        }
+      }
+    },
+    "Set up and test cross-app control": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置并验证跨应用控制"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定並驗證跨 App 控制"
+          }
+        }
+      }
+    },
+    "Start BlinkDive Runner in Device setup.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先在控制环境中验证执行器。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先在控制環境中驗證執行器。"
+          }
+        }
+      }
+    },
+    "BlinkDive Runner will execute only these steps. Stop cannot undo actions already sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行器只会执行以上步骤。停止不能撤销已发出的动作。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "執行器只會執行以上步驟。停止無法復原已送出的動作。"
           }
         }
       }

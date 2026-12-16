@@ -1,153 +1,340 @@
-import Foundation
-import CryptoKit
-import Network
-import Security
 import BlinkDiveMobileCore
+import Foundation
+import Security
+import SwiftUI
+import UniformTypeIdentifiers
 
-/// Implements Poki's published Local frames v1 using only loopback. No LAN discovery,
-/// passcode handling, traffic routing or device service access in the BlinkDive process.
-actor LocalPhoneLink: PhoneTransport {
-    private nonisolated let connection = NWConnection(host: "127.0.0.1", port: 47100, using: .tcp)
-    private var received = Data()
-    private var authenticated = false
-    private let maxSize = 4_194_304
-
-    nonisolated func close() { connection.cancel() }
-
-    func exchange(_ packet: PhonePacket) async throws -> PhonePacket {
-        try await withTaskCancellationHandler {
-            try await withThrowingTaskGroup(of: PhonePacket.self) { group in
-                group.addTask { try await self.perform(packet) }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(packet.method == "DELETE" ? 3 : 145))
-                    self.close()
-                    throw PhoneIssue.timeout
-                }
-                defer { group.cancelAll() }
-                guard let first = try await group.next() else { throw PhoneIssue.disconnected }
-                return first
-            }
-        } onCancel: { self.close() }
+/// Only the user-selected record is read, and only for the local developer session.
+private enum PairingRecord {
+    private static var key: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.byte271.blinkdive.device",
+         kSecAttrAccount as String: "paired-iphone"]
     }
-
-    private func perform(_ packet: PhonePacket) async throws -> PhonePacket {
-        if !authenticated {
-            connection.start(queue: DispatchQueue(label: "com.byte271.blinkdive.loopback"))
-            try await authorize()
-            authenticated = true
-        }
-        try Task.checkCancellation()
-        let id = UUID().uuidString
-        var headers = ["content-type": "application/json", "accept": "application/json, text/event-stream",
-                       "mcp-protocol-version": "2025-06-18"]
-        if let session = packet.session { headers["mcp-session-id"] = session }
-        try await send(["t":"req","id":id,"headers":headers,"method":packet.method,
-                        "body":String(decoding: packet.body, as: UTF8.self)])
-        let reply = try await read()
-        guard reply["t"] as? String == "res", reply["id"] as? String == id,
-              let status = reply["status"] as? Int, (200..<300).contains(status),
-              let text = reply["body"] as? String else { throw PhoneIssue.rejected }
-        let fields = reply["headers"] as? [String: String]
-        return PhonePacket(session: fields?["mcp-session-id"], body: Data(text.utf8))
+    static func read() -> Data? {
+        var query = key
+        query[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
+        return item as? Data
     }
-
-    private func authorize() async throws {
-        let hello = try await read()
-        guard hello["t"] as? String == "challenge", hello["v"] as? Int == 1,
-              let phone = hello["phone"] as? String, phone.utf8.count == 52,
-              let encoded = hello["nonce"] as? String,
-              let challenge = Data(base64Encoded: encoded), challenge.count == 32 else { throw PhoneIssue.untrusted }
-        let identity = try Self.identity()
-        let key = identity.publicKey.rawRepresentation
-        let id = Self.base32(key)
-        var nonce = Data(count: 32)
-        let status = nonce.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
-        guard status == errSecSuccess else { throw PhoneIssue.untrusted }
-        // In LocalListener v1 a non-Wi-Fi connection (including loopback) uses the "usb" wire enum.
-        let proof = try identity.signature(for: Data("poki-local-v1:\(phone):usb:".utf8) + challenge)
-        let client = ["id":id,"name":"BlinkDive on this iPhone","kind":"computer","app":"BlinkDive","version":"0.2"]
-        try await send(["t":"hello", "v":1, "key":key.base64EncodedString(), "sig":proof.base64EncodedString(),
-                        "cnonce":nonce.base64EncodedString(), "client":client])
-        var ready = try await read()
-        if ready["t"] as? String == "waiting" { ready = try await read() }
-        guard ready["t"] as? String == "ready", ready["v"] as? Int == 1, ready["phone"] as? String == phone,
-              let keyString = ready["key"] as? String, let raw = Data(base64Encoded: keyString),
-              Self.base32(raw) == phone, let signature = ready["sig"] as? String, let sig = Data(base64Encoded: signature),
-              let peer = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
-              peer.isValidSignature(sig, for: Data("poki-local-v1-phone:\(id):".utf8) + nonce)
+    static func store(_ data: Data) throws {
+        let fields: [String: Any] = [kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let updated = SecItemUpdate(key as CFDictionary, fields as CFDictionary)
+        if updated == errSecSuccess { return }
+        guard updated == errSecItemNotFound,
+              SecItemAdd(key.merging(fields) { _, new in new } as CFDictionary, nil) == errSecSuccess
         else { throw PhoneIssue.untrusted }
-        let store = UserDefaults.standard
-        if let known = store.string(forKey: Self.pin), known != phone { throw PhoneIssue.untrusted }
-        try Task.checkCancellation()
-        store.set(phone, forKey: Self.pin)
+    }
+    static func remove() { SecItemDelete(key as CFDictionary) }
+}
+
+private final class HostRun: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failure = 0
+    let id: UInt64
+    init(_ id: UInt64) { self.id = id }
+    var error: Int { lock.withLock { failure } }
+    func fail(_ code: Int) { lock.withLock { if failure == 0 { failure = code } } }
+    func stop() {
+        fail(11)
+        #if !targetEnvironment(simulator)
+        bd_cancel(id)
+        #endif
+    }
+}
+
+private func launchHost(record: Data, owner: String, channel: String, id: UInt64) -> Int {
+    #if targetEnvironment(simulator)
+    return 12
+    #else
+    return record.withUnsafeBytes { bytes in
+        Int(bd_device(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, owner, channel, id, { _ in }))
+    }
+    #endif
+}
+
+@MainActor
+final class DeviceControl: ObservableObject {
+    static let shared = DeviceControl()
+    @Published private(set) var hasRecord = PairingRecord.read() != nil
+    @Published private(set) var checked = false
+    @Published private(set) var verified = false
+    @Published private(set) var busy = false
+    @Published private(set) var failure: Int?
+    @Published private(set) var result = ""
+    @Published private(set) var lastCheck: Date?
+    @Published private(set) var step = 0
+    private var active: HostRun?
+    private var sequence: UInt64 = 0
+    private var background: UIBackgroundTaskIdentifier = .invalid
+    let expiration = ProvisioningProfile.installedExpiration()
+    #if targetEnvironment(simulator)
+    private let harness = ProcessInfo.processInfo.environment["BLINK_UI_CHANNEL"].flatMap(DeviceTicket.init)
+    var simulated: Bool { true }
+    #else
+    private let harness: DeviceTicket? = nil
+    var simulated: Bool { false }
+    #endif
+    var canCheck: Bool { hasRecord || harness != nil }
+    var owner: String { Bundle.main.bundleIdentifier ?? "com.byte271.blinkdive.ios" }
+
+    func importRecord(_ url: URL) {
+        guard !busy else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            guard url.isFileURL, let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  (64...524288).contains(size) else { throw PhoneIssue.invalid }
+            let data = try Data(contentsOf: url)
+            guard launchHost(record: data, owner: owner, channel: "", id: 0) == 0 else { throw PhoneIssue.invalid }
+            try PairingRecord.store(data)
+            hasRecord = true
+            invalidate()
+            Task { await check() }
+        } catch { invalidate(); failure = 2 }
     }
 
-    static let pin = "blinkdive.phone.local.identity"
-    private static func identity() throws -> Curve25519.Signing.PrivateKey {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.byte271.blinkdive.phone",
-            kSecAttrAccount as String: "local-v1"
-        ]
-        var read = query
-        read[kSecReturnData as String] = true
-        var value: CFTypeRef?
-        let status = SecItemCopyMatching(read as CFDictionary, &value)
-        if status == errSecSuccess, let data = value as? Data {
-            return try Curve25519.Signing.PrivateKey(rawRepresentation: data)
+    func forget() {
+        guard !busy else { return }
+        PairingRecord.remove()
+        hasRecord = PairingRecord.read() != nil
+        invalidate()
+        if hasRecord { failure = 2 }
+    }
+
+    private func invalidate() {
+        checked = false
+        verified = false
+        result = ""
+        failure = nil
+        lastCheck = nil
+        step = 0
+    }
+
+    func resumed() {
+        if !busy, let lastCheck, Date().timeIntervalSince(lastCheck) > 300 { invalidate() }
+    }
+
+    private func begin() throws -> (HostRun, Data) {
+        guard !busy else { throw PhoneIssue.busy }
+        let data = PairingRecord.read() ?? Data()
+        guard !data.isEmpty || harness != nil else { invalidate(); failure = simulated ? 12 : 1; throw PhoneIssue.disconnected }
+        sequence &+= 1
+        let run = HostRun(sequence)
+        active = run
+        failure = nil
+        step = 0
+        result = ""
+        busy = true
+        background = UIApplication.shared.beginBackgroundTask(withName: "BlinkDive device check") { [weak self] in
+            Task { @MainActor in if self?.active === run { self?.cancel() } }
         }
-        guard status == errSecItemNotFound else { throw PhoneIssue.untrusted }
-        let key = Curve25519.Signing.PrivateKey()
-        var save = query
-        save[kSecValueData as String] = key.rawRepresentation
-        save[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        guard SecItemAdd(save as CFDictionary, nil) == errSecSuccess else { throw PhoneIssue.untrusted }
-        return key
+        return (run, data)
     }
 
-    private static func base32(_ data: Data) -> String {
-        let alphabet = Array("abcdefghijklmnopqrstuvwxyz234567")
-        var buffer = 0, count = 0, result = ""
-        for byte in data {
-            buffer = (buffer << 8) | Int(byte)
-            count += 8
-            while count >= 5 {
-                count -= 5
-                result.append(alphabet[(buffer >> count) & 31])
-            }
+    private func end(_ run: HostRun) {
+        guard active === run else { return }
+        active = nil
+        busy = false
+        if background != .invalid { UIApplication.shared.endBackgroundTask(background); background = .invalid }
+    }
+
+    func cancel() {
+        guard let run = active else { return }
+        run.stop()
+        invalidate()
+        failure = 11
+        end(run)
+    }
+
+    func check() async {
+        guard !busy else { return }
+        invalidate()
+        guard let (run, data) = try? begin() else { return }
+        defer { end(run) }
+        let bundle = owner
+        let code: Int
+        if harness != nil { code = 0 }
+        else {
+            code = await Task.detached {
+                launchHost(record: data, owner: bundle, channel: "", id: run.id)
+            }.value
         }
-        if count > 0 { result.append(alphabet[(buffer << (5 - count)) & 31]) }
-        return result
+        guard active === run else { return }
+        lastCheck = Date()
+        checked = code == 0
+        failure = checked ? nil : code
     }
 
-    private func send(_ frame: [String: Any]) async throws {
-        let data = try JSONSerialization.data(withJSONObject: frame) + Data([10])
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, completion: .contentProcessed { error in
-                if let error { continuation.resume(throwing: error) }
-                else { continuation.resume() }
-            })
-        }
+    func verify() async {
+        guard checked, !busy else { return }
+        _ = try? await execute(.verification, qualifying: true)
     }
 
-    private func read() async throws -> [String: Any] {
-        while received.count <= maxSize {
-            try Task.checkCancellation()
-            if let end = received.firstIndex(of: 10) {
-                let line = Data(received[..<end])
-                received.removeSubrange(...end)
-                guard let object = try JSONSerialization.jsonObject(with: line) as? [String: Any]
-                else { throw PhoneIssue.rejected }
-                return object
-            }
-            let more: Data = try await withCheckedThrowingContinuation { continuation in
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
-                    if let data, !data.isEmpty { continuation.resume(returning: data) }
-                    else { continuation.resume(throwing: PhoneIssue.disconnected) }
+    func execute(_ plan: PhonePlan, qualifying: Bool = false) async throws -> DeviceReceipt {
+        guard checked && (qualifying ? plan == .verification : verified) else { throw PhoneIssue.disconnected }
+        let (run, data) = try begin()
+        defer { end(run) }
+        let bundle = owner, simulation = harness
+        if qualifying { verified = false }
+        do {
+            let listener = try DeviceListener(ticket: simulation, interrupted: { run.error != 0 })
+            if simulation == nil {
+                let text = listener.ticket.text
+                Task.detached {
+                    let code = launchHost(record: data, owner: bundle, channel: text, id: run.id)
+                    if code != 0 { run.fail(code) }
                 }
             }
-            received.append(more)
+            let receipt = try await Task.detached {
+                try listener.receive(plan: plan, owner: bundle) { index in
+                    Task { @MainActor in
+                        guard DeviceControl.shared.active === run else { return }
+                        DeviceControl.shared.step = index + 1
+                    }
+                }
+            }.value
+            guard active === run, !Task.isCancelled else { throw CancellationError() }
+            lastCheck = Date()
+            guard receipt.verifies(plan) else {
+                failure = ["ambiguous": 14, "missing": 15, "blocked": 16, "target": 17][receipt.fault ?? ""] ?? 13
+                throw PhoneIssue.rejected
+            }
+            result = receipt.label + (receipt.value.isEmpty ? "" : " · " + receipt.value)
+            if qualifying {
+                guard receipt.returned, UIApplication.shared.applicationState == .active else {
+                    failure = 18
+                    throw PhoneIssue.rejected
+                }
+                verified = true
+            }
+            return receipt
+        } catch {
+            if active === run {
+                if failure == nil {
+                    failure = run.error == 0 ? 9 : run.error
+                    checked = false
+                    verified = false
+                }
+                run.stop()
+            }
+            throw error
         }
-        throw PhoneIssue.rejected
+    }
+}
+
+struct DeviceSetup: View {
+    @ObservedObject var device: DeviceControl
+    @State private var picking = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.locale) private var locale
+    private var chinese: Bool { locale.language.languageCode?.identifier == "zh" }
+    private func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+
+    private var issue: String {
+        switch device.failure {
+        case 1: t("先导入这台 iPhone 的配对文件。", "Import this iPhone’s pairing file.")
+        case 2: t("无法读取或存储配对文件。请解锁并重新选择有效的本机配对文件。", "Unlock and select a valid pairing file for this iPhone.")
+        case 3: t("本机开发服务未响应。请开启 LocalDevVPN 并允许本地网络。", "Enable LocalDevVPN and allow local network access.")
+        case 4: t("无法建立受信任会话。请解锁，在电脑上重新信任设备并更新配对文件。", "Unlock, trust this device again on your computer and replace the pairing file.")
+        case 5: t("开发者模式关闭或不可用。前往设置 › 隐私与安全性 › 开发者模式，重启并确认。", "Enable Developer Mode in Settings › Privacy & Security. Restart and confirm.")
+        case 6: t("未检测到开发者镜像。将 iPhone 连接到 Mac，在 Xcode 的设备窗口等待准备完成。重启后可能需要重复。", "Connect to Xcode and wait for device preparation. The developer image may need preparing again after restart.")
+        case 7: t("未找到可用的 BlinkDive Runner。请使用同一签名团队安装随附的执行器。", "Install the accompanying BlinkDive Runner using the same signing team.")
+        case 8: t("检测到多个执行器。请只保留一个同版本的 BlinkDive Runner。", "Keep one matching installation of BlinkDive Runner.")
+        case 9: t("自动化会话未启动。核对执行器签名、开发者镜像及设置 › 开发者 › 启用 UI 自动化。解锁后再次验证。", "Check Runner signing, developer image and Settings › Developer › Enable UI Automation. Unlock and retry.")
+        case 10: t("检查超时。重新连接回环并重试。若已执行，请先检查屏幕。", "Timed out. Reconnect the loopback. Check for partial effects before retrying.")
+        case 11: t("已停止。已发出的动作无法撤销，请检查屏幕。", "Stopped. Check for partial effects before retrying.")
+        case 12: t("模拟器需要从 Xcode 运行界面测试。", "Run the UI test from Xcode for Simulator.")
+        case 14: t("存在多个同名控件，请缩小目标范围。", "Several controls matched. Refine the target.")
+        case 15: t("未找到目标，请检查界面语言和当前页面。", "Control missing. Check the device language and current page.")
+        case 16: t("遇到系统弹窗或敏感操作。请手动处理。", "Handle the alert or sensitive action yourself.")
+        case 17: t("目标应用不在前台，已停止。", "Target app not in front. Stopped.")
+        case 18: t("未能确认返回本应用。请重新验证。", "Return to BlinkDive could not be confirmed. Verify again.")
+        default: t("无法从屏幕核对目标值。请检查当前界面。", "Could not verify the requested value on screen.")
+        }
+    }
+
+    private func row(_ code: Int, _ title: String, _ detail: String) -> some View {
+        let failure = device.failure ?? 0
+        let failed = (code == failure || (code == 7 && failure == 8) || (code == 9 && failure >= 9))
+        let done = code == 2 ? device.hasRecord : (code == 9 ? device.verified :
+                        (device.checked || (failure > code && failure <= 9)))
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: failed ? "exclamationmark.circle.fill" : done ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(failed ? Color.orange : done ? Color.teal : Color.secondary)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.body.weight(.medium))
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Label(device.verified ? t("跨应用控制已验证", "Control verified") :
+                            device.checked ? t("环境检查通过，等待实测", "Environment checked. Verify control.") :
+                            t("设置跨应用控制", "Set up control"), systemImage: "iphone.gen3.radiowaves.left.and.right")
+                        .font(.headline).foregroundStyle(.teal)
+                    if device.simulated { Text(t("模拟器测试环境，无法代表真机授权。", "Simulator test only. No physical-device authorization.")).font(.footnote) }
+                    if let expiry = device.expiration {
+                        LabeledContent(t("主应用描述文件到期", "App profile expires"), value: expiry.formatted(date: .abbreviated, time: .omitted))
+                    }
+                    if device.failure != nil { Text(issue).foregroundStyle(.orange).accessibilityIdentifier("setup.issue") }
+                    if !device.result.isEmpty {
+                        Text(device.result).font(.headline).accessibilityIdentifier("setup.result")
+                    }
+                    if let date = device.lastCheck {
+                        Text(date, style: .time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    row(2, t("设备配对", "Device pairing"), t("使用受信任电脑为本机生成的 .mobiledevicepairing 或配对 plist。仅存本机钥匙串。请勿发给他人。", "Select this iPhone’s .mobiledevicepairing or pairing plist from a trusted computer. Kept in device-only Keychain. Never share it."))
+                    if !device.simulated {
+                        Button(device.hasRecord ? t("更换配对文件", "Replace pairing file") : t("导入配对文件", "Import pairing file")) { picking = true }
+                        if device.hasRecord { Button(t("移除本机配对文件", "Forget pairing file"), role: .destructive) { device.forget() } }
+                    }
+                    row(3, t("本机回环", "Local loopback"), t("启动 LocalDevVPN，将 10.7.0.1 指向本机。无需配置远程服务器。", "Start LocalDevVPN to route 10.7.0.1 back to this iPhone."))
+                    row(4, t("信任本机", "Trust session"), t("解锁 iPhone，确认配对记录仍然有效。", "Unlock this iPhone to verify the pairing session."))
+                    row(5, t("开发者模式", "Developer Mode"), t("设置 › 隐私与安全性 › 开发者模式，重启后确认。", "Settings › Privacy & Security › Developer Mode. Restart and confirm."))
+                    row(6, t("开发者镜像", "Developer image"), t("首次使用请连接 Mac，在 Xcode 设备窗口完成准备。", "Prepare the iPhone in Xcode’s device window on a Mac."))
+                    row(7, t("BlinkDive 执行器", "BlinkDive Runner"), t("用同一个团队签名安装 Runner，让 BlinkDive 启动它。", "Sign and install Runner with the same team. BlinkDive starts it."))
+                    row(9, t("UI 自动化实测", "UI automation test"), t("设置 › 开发者 › 启用 UI 自动化。实测将打开设置、轻点通用与关于本机、读取 iOS 版本并返回。", "Enable UI Automation under Developer in Settings. The test opens Settings, taps General and About, reads iOS Version and returns."))
+                }.disabled(device.busy)
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 10) {
+                    if device.busy {
+                        ProgressView(device.step == 0 ? t("正在检查设备…", "Checking device…") : t("正在验证…", "Verifying…"))
+                        Button("Stop", role: .destructive) { device.cancel() }
+                    } else {
+                        if device.checked {
+                            Button(t("打开设置并验证控制", "Open Settings and verify control")) {
+                                Task { await device.verify() }
+                            }.buttonStyle(.borderedProminent).accessibilityIdentifier("setup.verify")
+                        }
+                        Button(t("检测环境", "Check environment")) {
+                            Task { await device.check() }
+                        }.disabled(!device.canCheck).accessibilityIdentifier("setup.check")
+                    }
+                }.frame(maxWidth: .infinity).padding().background(.regularMaterial)
+            }
+            .navigationTitle(t("控制环境", "Device setup")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button("Done") { dismiss() }.disabled(device.busy).accessibilityIdentifier("setup.close")
+            }
+            .interactiveDismissDisabled(device.busy)
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+                if case .success(let url) = result { device.importRecord(url) }
+            }
+            .onChange(of: phase) { _, new in
+                if new == .active, device.canCheck, !device.busy, !device.verified { Task { await device.check() } }
+            }
+        }
     }
 }

@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage("blinkdive.appearance") private var appearance = Appearance.system
     @State private var scanning = false
     @State private var onboarding = false
+    @State private var deviceSetup = false
 
     var body: some View {
         NavigationStack {
@@ -22,6 +23,9 @@ struct SettingsView: View {
                         Text("Dark").tag(Appearance.dark)
                     }
                     LanguagePicker()
+                    Button("Device setup") { deviceSetup = true }
+                        .disabled(appState.phone.busy || appState.voiceTaskActive || appState.isSendingDesktopCommand)
+                        .sheet(isPresented: $deviceSetup) { DeviceSetup(device: DeviceControl.shared) }
                     Button("Replay introduction") { onboarding = true }
                     NavigationLink("Signing & renewal") { RenewalView() }
                 }

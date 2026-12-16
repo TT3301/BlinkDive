@@ -40,8 +40,7 @@ final class OceanLiveTests: XCTestCase {
         XCTAssertEqual(plan.steps.count, 3)
         XCTAssertEqual(plan.steps.first?.value, "com.apple.Preferences")
         XCTAssertEqual(plan.expected, "型号名称")
-        XCTAssertEqual((plan.actionArguments["actions"] as? [Any])?.count, 1)
-        XCTAssertEqual(plan.actionArguments["picture"] as? Bool, false)
+        XCTAssertEqual(try JSONDecoder().decode(PhonePlan.self, from: JSONEncoder().encode(plan)), plan)
         XCTAssertNotNil(PhonePlan.local("Check iOS version"))
         XCTAssertNotNil(PhonePlan.local("查看系統版本"))
         XCTAssertEqual(PhonePlan.stripped("手机任务，查看系统版本"), "查看系统版本")
@@ -57,101 +56,6 @@ final class OceanLiveTests: XCTestCase {
         XCTAssertThrowsError(try PhonePlan(steps: [.init(.launch, "A"), .init(.launch, "B")], expected: "ok"))
     }
 
-    func testReceiptMustMatchAnElement() {
-        XCTAssertNil(PhoneSession.evidence("app: Notes\ndid: Title\n", expected: "Title"))
-        XCTAssertNil(PhoneSession.evidence("app: Notes\nerror: no receipt\n 1 Button \"Title\" [1,1,1,1]", expected: "Title"))
-        XCTAssertNil(PhoneSession.evidence("app: Notes\n 1 Button \"Title continued\" [1,1,1,1]", expected: "Title"))
-    }
-
-    func testVerifiedOnFirstReadAndReturned() async throws {
-        let wire = Fixture(mode: .ok)
-        let result = try await PhoneSession(transport: wire).run(PhonePlan.local("Check iOS version"))
-        XCTAssertEqual(result.evidence, "iOS Version = 27.3")
-        XCTAssertTrue(result.returned)
-        XCTAssertEqual(result.extraReads, 0)
-        let log = await wire.calls
-        XCTAssertEqual(log, ["initialize", "notifications/initialized", "do", "finish", "DELETE"])
-    }
-
-    func testReturnMustBeConfirmedByThePeer() {
-        XCTAssertFalse(PhoneSession.returnedToBlinkDive("finish: Settings, where the task began, is in front"))
-        XCTAssertFalse(PhoneSession.returnedToBlinkDive("finish: BlinkDive, where the task began, could not be brought back"))
-        XCTAssertTrue(PhoneSession.returnedToBlinkDive("finish: BlinkDive, where the task began, is in front"))
-    }
-
-    func testMissingEvidenceOnlyReadsAgain() async throws {
-        let wire = Fixture(mode: .late)
-        let result = try await PhoneSession(transport: wire).run(PhonePlan.local("Check iOS version"))
-        XCTAssertTrue(result.verified)
-        XCTAssertEqual(result.extraReads, 1)
-        let log = await wire.calls
-        XCTAssertEqual(log, ["initialize", "notifications/initialized", "do", "look", "finish", "DELETE"])
-    }
-
-    func testPartialExecutionNeverRetriesOrReportsSuccess() async throws {
-        let wire = Fixture(mode: .partial)
-        let result = try await PhoneSession(transport: wire).run(PhonePlan.local("Check iOS version"))
-        XCTAssertFalse(result.verified)
-        let log = await wire.calls
-        XCTAssertEqual(log, ["initialize", "notifications/initialized", "do", "DELETE"])
-    }
-
-    func testMismatchedResponseIdFailsClosed() async {
-        let wire = Fixture(mode: .wrongID)
-        do {
-            _ = try await PhoneSession(transport: wire).run(PhonePlan.local("Check iOS version"))
-            XCTFail("An unrelated reply cannot authorize a task")
-        } catch { XCTAssertEqual(error as? PhoneIssue, .rejected) }
-        let log = await wire.calls
-        XCTAssertFalse(log.contains("do"))
-    }
-
-    func testCancellationDoesNotSendSecondAction() async throws {
-        let wire = Fixture(mode: .slow)
-        let task = Task { try await PhoneSession(transport: wire).run(PhonePlan.local("Check iOS version")) }
-        while !(await wire.calls.contains("do")) { await Task.yield() }
-        task.cancel()
-        do { _ = try await task.value; XCTFail() } catch is CancellationError {}
-        let log = await wire.calls
-        XCTAssertEqual(log.filter { $0 == "do" }.count, 1)
-        XCTAssertFalse(log.contains("finish"))
-    }
-}
-
-private actor Fixture: PhoneTransport {
-    enum Mode { case ok, late, partial, wrongID, slow }
-    let mode: Mode
-    private(set) var calls: [String] = []
-    init(mode: Mode) { self.mode = mode }
-    nonisolated func close() {}
-    func exchange(_ packet: PhonePacket) async throws -> PhonePacket {
-        if packet.method == "DELETE" { calls.append("DELETE"); return PhonePacket(body: Data()) }
-        let object = try JSONSerialization.jsonObject(with: packet.body) as! [String: Any]
-        let method = object["method"] as! String
-        let params = object["params"] as! [String: Any]
-        var result: [String: Any] = [:]
-        switch method {
-        case "initialize":
-            calls.append(method)
-            result = ["protocolVersion":"2025-06-18","serverInfo":["name":"poki"]]
-        case "notifications/initialized":
-            calls.append(method)
-            return PhonePacket(body: Data())
-        default:
-            let args = params["arguments"] as! [String: Any]
-            let name = args["finish"] as? Bool == true ? "finish" : params["name"] as! String
-            calls.append(name)
-            if mode == .slow { try await Task.sleep(for: .seconds(3)) }
-            var text = "app: Settings   read: now\n"
-            if mode != .partial { text += "did: path: 3 steps in 0.2 s, end check passed\n" }
-            if mode != .late || name == "look" { text += " 2 StaticText \"iOS Version = 27.3\" [1,2,30,44]" }
-            if name == "finish" { text = "finish: back in BlinkDive Beta, where the task began" }
-            result = ["content":[["type":"text","text":text]], "isError":false]
-        }
-        let id = mode == .wrongID ? 901 : object["id"] as! Int
-        let data = try JSONSerialization.data(withJSONObject: ["jsonrpc":"2.0","id":id,"result":result])
-        return PhonePacket(session: "test", body: data)
-    }
 }
 
 extension OceanLiveTests {

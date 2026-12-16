@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		EF45B46B989885C4229011F3 /* Runner */ = {isa = PBXBuildFile; fileRef = EF45B46B989885C4229011F2 /* BlinkDiveRunner.swift */; };
+		EF45B46B989885C4229011F5 /* Core in Frameworks */ = {isa = PBXBuildFile; productRef = EF45B46B989885C4229011F4 /* BlinkDiveMobileCore */; };
 		025073C3AD4FDB03960D405D /* OceanFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A17EE12AF46BF41B8D1831 /* OceanFlow.swift */; };
 		04839A7A103990EA9EEAB132 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2FB73F230FC48585E02AC42 /* QRScannerView.swift */; };
 		0675BE8F0D75E493AF9686E1 /* BlinkDiveMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 712ADE3447AF50F5EA3D9B22 /* BlinkDiveMobileCore */; };
@@ -75,6 +77,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		EF45B46B989885C4229011F2 /* BlinkDiveRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/BlinkDiveRunner.swift; sourceTree = "<group>"; };
 		B0A17EE12AF46BF41B8D1831 /* OceanFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/OceanFlow.swift; sourceTree = "<group>"; };
 		05FCA54F8CFB54DEE70CAF4B /* BlinkDiveUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BlinkDiveUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0D153F1033653D461F01C26B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -116,7 +119,7 @@
 		191D7A371F5257EEA9219273 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
-			files = ();
+			files = (EF45B46B989885C4229011F5,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		88C76F5EB7915585AF8A1E6E /* Frameworks */ = {
@@ -151,6 +154,7 @@
 			isa = PBXGroup;
 			children = (
 				B0A17EE12AF46BF41B8D1831 /* OceanFlow.swift */,
+				EF45B46B989885C4229011F2 /* BlinkDiveRunner.swift */,
 				BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */,
 				BBBBBBBBBBBBBBBBBBBBB020 /* TaskSetup.swift */,
 				BBBBBBBBBBBBBBBBBBBBB030 /* Renewal.swift */,
@@ -240,6 +244,7 @@
 			buildRules = ();
 			dependencies = (2B533436481B15A09D63D7F5,);
 			name = BlinkDiveUITests;
+			packageProductDependencies = (EF45B46B989885C4229011F4,);
 			productName = BlinkDiveUITests;
 			productReference = 05FCA54F8CFB54DEE70CAF4B /* BlinkDiveUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
@@ -367,7 +372,7 @@
 		169E96C0B4B7B769E679A88C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (025073C3AD4FDB03960D405D /* OceanFlow.swift in Sources */,);
+			files = (025073C3AD4FDB03960D405D, EF45B46B989885C4229011F3,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		DF4E5DB47F9E5E28B4AF203A /* Sources */ = {
@@ -474,6 +479,9 @@
 					"-ObjC",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios;
+				"SWIFT_OBJC_BRIDGING_HEADER[sdk=iphoneos*]" = App/DeviceHost.h;
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lblink_device", "-framework", Security, "-framework", SystemConfiguration, "-liconv", "-lz",);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = ("$(inherited)", "$(SRCROOT)/DeviceHost/target/aarch64-apple-ios/release",);
 				PRODUCT_NAME = BlinkDive;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.9;
@@ -578,6 +586,9 @@
 					"-ObjC",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.byte271.blinkdive.ios;
+				"SWIFT_OBJC_BRIDGING_HEADER[sdk=iphoneos*]" = App/DeviceHost.h;
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lblink_device", "-framework", Security, "-framework", SystemConfiguration, "-liconv", "-lz",);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = ("$(inherited)", "$(SRCROOT)/DeviceHost/target/aarch64-apple-ios/release",);
 				PRODUCT_NAME = BlinkDive;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.9;
@@ -716,6 +727,7 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		EF45B46B989885C4229011F4 /* BlinkDiveMobileCore */ = {isa = XCSwiftPackageProductDependency; productName = BlinkDiveMobileCore; };
 		712ADE3447AF50F5EA3D9B22 /* BlinkDiveMobileCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = BlinkDiveMobileCore;

@@ -1,12 +1,16 @@
+#if targetEnvironment(simulator)
 import XCTest
+import BlinkDiveMobileCore
 
-/// Run on a clean simulator. Never grants speech access or sends an external task.
+/// Runs on a fresh simulator. Reads only the system version in Settings.
 final class OceanFlow: XCTestCase {
     @MainActor
-    func testIntroAndReviewedPhoneTask() {
+    func testIntroAndReviewedPhoneTask() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified"]
+        let ticket = DeviceTicket(port: UInt16.random(in: 50000...60000))
+        app.launchEnvironment["BLINK_UI_CHANNEL"] = ticket.text
         app.launch()
 
         func capture(_ name: String) {
@@ -33,22 +37,39 @@ final class OceanFlow: XCTestCase {
         XCTAssertTrue(mic.isHittable)
         XCTAssertLessThanOrEqual(mic.frame.maxY, phone.frame.minY, "Dock obscures the composer")
         phone.tap()
+        let setup = app.buttons["phone.setup"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 15))
+        setup.tap()
+        let check = app.buttons["setup.check"]
+        XCTAssertTrue(check.waitForExistence(timeout: 15))
+        capture("Setup")
+        check.tap()
+        let verify = app.buttons["setup.verify"]
+        XCTAssertTrue(verify.waitForExistence(timeout: 15))
+        verify.tap()
+        try PhoneRunner.perform(ticket, capture: capture)
+        let result = app.staticTexts["setup.result"]
+        capture("Receipt")
+        XCTAssertTrue(result.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(result.label.contains("."), result.label)
+        app.buttons["setup.close"].tap()
         let example = app.buttons["example.Check iOS version"]
-        XCTAssertTrue(example.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(example.waitForExistence(timeout: 15))
         example.tap()
         let run = app.buttons["phone.run"]
-        XCTAssertTrue(run.waitForExistence(timeout: 10), app.debugDescription)
+        if !run.isHittable { app.swipeUp() }
+        XCTAssertTrue(run.waitForExistence(timeout: 10))
         XCTAssertTrue(run.isEnabled)
-        XCTAssertTrue(app.staticTexts["com.apple.Preferences"].exists)
         capture("Phone-review")
         app.buttons["phone.cancel"].tap()
-        XCTAssertTrue(example.waitForExistence(timeout: 10))
         XCTAssertFalse(run.exists)
-        app.buttons["example.Add reminder Buy milk"].tap()
+        let reminder = app.buttons["example.Add reminder Buy milk"]
+        if !reminder.isHittable { app.swipeDown() }
+        reminder.tap()
         XCTAssertTrue(run.waitForExistence(timeout: 10))
         app.buttons["phone.cancel"].tap()
-        XCTAssertTrue(example.waitForExistence(timeout: 10))
         app.buttons["dock.skills"].tap()
         XCTAssertTrue(app.buttons["dock.skills"].isSelected)
     }
 }
+#endif

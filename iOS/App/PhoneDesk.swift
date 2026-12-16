@@ -14,14 +14,14 @@ final class PhoneTasks: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var evidence = ""
     @Published private(set) var timing = ""
-    @Published private(set) var connectionOK = false
+    let device = DeviceControl.shared
     @Published private(set) var issue = false
     @Published private(set) var running = false
 
     private var work: Task<Void, Never>?
     private var generation = UUID()
     private var backgroundID = UIBackgroundTaskIdentifier.invalid
-    private var activeLink: LocalPhoneLink?
+    private var controlsPhone = false
     private var submitted = false
     private var origin: UUID?
     private let store = EKEventStore()
@@ -34,8 +34,8 @@ final class PhoneTasks: ObservableObject {
     }
 
     private func release() {
-        activeLink?.close()
-        activeLink = nil
+        if controlsPhone && device.busy { device.cancel() }
+        controlsPhone = false
         if running { AppState.shared.liveActivity.end() }
         running = false
         busy = false
@@ -51,7 +51,6 @@ final class PhoneTasks: ObservableObject {
         review = nil
         origin = nil
         issue = false
-        connectionOK = false
         evidence = ""
         status = ""
         timing = ""
@@ -103,27 +102,12 @@ final class PhoneTasks: ObservableObject {
         }
     }
 
-    private func progress(_ stage: PhoneStage, token: UUID) {
-        guard token == generation else { return }
-        switch stage {
-        case .connecting: status = "Connecting to Poki…"
-        case .executing: status = "Running approved steps…"; submitted = true
-        case .checking: status = "Checking the result…"
-        case .returning: status = "Returning to BlinkDive…"
-        }
-        let app = AppState.shared
-        app.liveActivity.update(phase: .running, headline: app.localized("iPhone tasks"),
-                                detail: app.localized(status), connectionLabel: "BlinkDive",
-                                openLabel: app.localized("Open"), stopLabel: app.localized("Stop"))
-    }
-
-    func check() { begin(nil) }
     func confirm() {
         guard let review else { return }
         begin(review)
     }
 
-    private func begin(_ action: Review?) {
+    private func begin(_ action: Review) {
         let app = AppState.shared
         guard !busy, UIApplication.shared.applicationState == .active else { return }
         guard !app.isSendingDesktopCommand else {
@@ -148,7 +132,7 @@ final class PhoneTasks: ObservableObject {
             guard token == generation, !Task.isCancelled else { return }
             defer {
                 if token == generation {
-                    if action != nil, let origin {
+                    if let origin {
                         app.recordPhoneReceipt(origin, status: status, evidence: evidence, failed: issue)
                     }
                     origin = nil
@@ -173,25 +157,19 @@ final class PhoneTasks: ObservableObject {
                           saved.title == title else { throw PhoneIssue.timeout }
                     evidence = title
                     status = "Reminder saved and verified"
-                case .path, .none:
-                    let plan: PhonePlan?
-                    if case .path(let path) = action { plan = path } else { plan = nil }
-                    let link = LocalPhoneLink()
-                    activeLink = link
-                    let session = PhoneSession(transport: link)
-                    let receipt = try await session.run(plan) { [weak self] stage in
-                        await self?.progress(stage, token: token)
-                    }
-                    guard generation == token, !Task.isCancelled else { return }
-                    if plan == nil {
-                        connectionOK = true
-                        status = "Poki connection verified"
-                    } else {
-                        timing = "\(receipt.elapsedMilliseconds) ms"
-                        guard let proof = receipt.evidence else { throw PhoneIssue.rejected }
-                        evidence = proof
-                        status = receipt.returned ? "Verified on screen" : "Verified. Return to BlinkDive manually."
-                    }
+                case .path(let plan):
+                    controlsPhone = true
+                    status = "Running approved steps…"
+                    app.liveActivity.update(phase: .running, headline: app.localized("iPhone tasks"),
+                                            detail: app.localized(status), connectionLabel: "BlinkDive",
+                                            openLabel: app.localized("Open"), stopLabel: app.localized("Stop"))
+                    let start = ProcessInfo.processInfo.systemUptime
+                    submitted = true
+                    let receipt = try await device.execute(plan)
+                    guard token == generation, !Task.isCancelled else { return }
+                    timing = "\(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms"
+                    evidence = device.result
+                    status = receipt.returned ? "Verified on screen" : "Verified. Return to BlinkDive manually."
                 }
             } catch {
                 guard generation == token else { return }
@@ -211,10 +189,30 @@ struct PhoneDesk: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var tasks: PhoneTasks
     @FocusState private var typing: Bool
+    @ObservedObject private var device = DeviceControl.shared
+    @State private var setup = false
+    @Environment(\.scenePhase) private var scene
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Button { typing = false; setup = true } label: {
+                        HStack {
+                            Image(systemName: device.verified ? "checkmark.seal.fill" : "slider.horizontal.3")
+                                .foregroundStyle(.teal)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Device setup").font(.headline)
+                                Text(device.verified ? "Control verified" : "Set up and test cross-app control")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.caption)
+                        }
+                    }
+                    .disabled(tasks.busy)
+                    .accessibilityIdentifier("phone.setup")
+                }
                 Section {
                     TextField("What should your iPhone do?", text: $tasks.draft, axis: .vertical)
                         .lineLimit(2...6).focused($typing).disabled(tasks.busy)
@@ -268,10 +266,15 @@ struct PhoneDesk: View {
                                 }
                             }
                             LabeledContent("Verify", value: plan.expected)
-                            Text("These steps go to Poki on this iPhone. Keep its approvals on.").font(.footnote)
+                            Text("BlinkDive Runner will execute only these steps. Stop cannot undo actions already sent.").font(.footnote)
                         }
-                        Button("Run approved steps") { tasks.confirm() }.disabled(tasks.busy)
-                            .accessibilityIdentifier("phone.run")
+                        if case .path = review, !device.verified {
+                            Button("Set up and test cross-app control") { setup = true }
+                                .accessibilityIdentifier("phone.configure")
+                        } else {
+                            Button("Run approved steps") { tasks.confirm() }.disabled(tasks.busy || device.busy)
+                                .accessibilityIdentifier("phone.run")
+                        }
                         Button("Cancel", role: .cancel) { tasks.reset() }
                             .accessibilityIdentifier("phone.cancel")
                     }
@@ -284,19 +287,9 @@ struct PhoneDesk: View {
                         }
                     }
                 }
-                Section {
-                    Button("Check Poki connection") { typing = false; tasks.check() }
-                    if UserDefaults.standard.string(forKey: LocalPhoneLink.pin) != nil {
-                        Button("Forget device identity", role: .destructive) {
-                            UserDefaults.standard.removeObject(forKey: LocalPhoneLink.pin)
-                            tasks.reset()
-                        }
-                    }
-                } header: { Text("On this iPhone") } footer: {
-                    Text("Reminders work independently. For other apps, enable local access in Poki and approve BlinkDive there. No cloud relay is used.")
-                }
-                .disabled(tasks.busy || tasks.review != nil)
             }
+            .sheet(isPresented: $setup) { DeviceSetup(device: device) }
+            .onChange(of: scene) { _, phase in if phase == .active { device.resumed() } }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaPadding(.bottom, TideDock.reservedHeight)
             .navigationTitle("iPhone tasks")

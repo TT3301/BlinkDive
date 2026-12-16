@@ -1,0 +1,14 @@
+[package]
+name = "blink_device"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["staticlib","rlib"]
+
+[dependencies]
+idevice = { git = "https://github.com/jkcoxson/idevice.git", rev = "49e95846aede47a819177fcd51fcfbf92f1087a1", default-features = false, features = ["ring","tcp","xctest","mobile_image_mounter","device_info"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+plist = "1.8"
