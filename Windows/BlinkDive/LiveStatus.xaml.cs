@@ -13,6 +13,7 @@ public partial class LiveStatus : UserControl
 
     public void Start(string message, bool microphone, bool animate)
     {
+        Reset();
         Label.Text = message;
         Meter.Visibility = microphone && animate ? Visibility.Visible : Visibility.Collapsed;
         animated = animate;
@@ -29,7 +30,7 @@ public partial class LiveStatus : UserControl
 
     public void Sample(int level)
     {
-        if (!animated) return;
+        if (!animated || Meter.Visibility != Visibility.Visible) return;
         Array.Copy(samples, 1, samples, 0, samples.Length - 1);
         samples[^1] = Math.Clamp(level / 50.0, 0, 1);
         for (int index = 0; index < samples.Length; index++)

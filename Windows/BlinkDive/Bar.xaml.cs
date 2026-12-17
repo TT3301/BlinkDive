@@ -1,5 +1,6 @@
 using System.Speech.Recognition;
 using System.Speech.Synthesis;
+using System.Windows.Automation.Peers;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -36,20 +37,23 @@ public partial class Bar : Window
     private FrontWindow? target;
     private CancellationTokenSource? running;
     private Review? review;
+    private LocalTiming.Round? activeTiming;
     private SpeechRecognitionEngine? listener;
     private SpeechSynthesizer? speaker;
     private readonly LiveGate barge = new();
     private GeminiEar? gemini;
-    private readonly GeminiLiveTurn geminiTurn = new();
-    private SpeechTurn? earTurn;
+    private readonly Stopwatch correction = new();
     private bool backgroundEar;
     private bool heardWords;
     private Exchange? previous;
     private nint handle;
     private Rect? highlighted;
+    private Rect? lastPositionAvoid;
+    private bool dpiRepositionQueued;
     private bool executing;
     private bool filling;
     private bool requireInputReview;
+    private readonly LocalVoiceIntent localVoice = new();
     private string shortcut = "Ctrl+Alt+Space";
 
     public Bar()
@@ -76,13 +80,27 @@ public partial class Bar : Window
         watch.Tick += (_, _) =>
         {
             if (phone?.Expired == true) StopPhone();
-            if (!settings.IsVisible && (running != null || review != null || listener != null) && target != null && !target.CurrentOrPanel(handle))
+            if (!settings.IsVisible && (running != null || review != null || listener != null ||
+                gemini != null || previous != null || speaker != null) && target != null && !target.CurrentOrPanel(handle))
                 ResetForTargetChange("Window changed. Preview again.");
             else if (review?.Expired == true) Cancel("Preview expired.");
+            else if (review != null) UpdateRemaining(review);
+            else if (correction.IsRunning && correction.Elapsed >= TimeSpan.FromSeconds(5))
+                FinishCorrection();
         };
         Activated += (_, _) =>
         {
             if (Surface.IsVisible) Input.Focus();
+        };
+        DpiChanged += (_, _) =>
+        {
+            if (dpiRepositionQueued) return;
+            dpiRepositionQueued = true;
+            Dispatcher.InvokeAsync(() =>
+            {
+                dpiRepositionQueued = false;
+                if (IsVisible && !executing) Position(lastPositionAvoid);
+            }, DispatcherPriority.Loaded);
         };
     }
 
@@ -152,20 +170,30 @@ public partial class Bar : Window
         return null;
     }
 
+    internal static Point DefaultOverlayPosition(Rect area, Size size, double topInset)
+    {
+        double maximumOffsetX = Math.Max(0, area.Width - size.Width);
+        double maximumOffsetY = Math.Max(0, area.Height - size.Height);
+        return new Point(area.Left + Math.Floor(maximumOffsetX / 2),
+            area.Top + Math.Floor(Math.Clamp(topInset, 0, maximumOffsetY)));
+    }
+
     private void Position(Rect? avoid = null)
     {
+        if (handle == nint.Zero) return;
+        lastPositionAvoid = avoid;
         var screen = Forms.Screen.FromHandle(target?.Handle ?? handle).WorkingArea;
         var dpi = VisualTreeHelper.GetDpi(this);
         Width = Math.Min(464, screen.Width / dpi.DpiScaleX);
-        Left = (screen.Left + screen.Width / 2.0) / dpi.DpiScaleX - Width / 2;
-        Top = screen.Top / dpi.DpiScaleY + 8;
-        if (avoid == null) return;
-        UpdateLayout();
-        dpi = VisualTreeHelper.GetDpi(this);
+        if (avoid != null) UpdateLayout();
         var area = new Rect(screen.Left, screen.Top, screen.Width, screen.Height);
-        var size = new Size(Math.Ceiling(ActualWidth * dpi.DpiScaleX), Math.Ceiling(ActualHeight * dpi.DpiScaleY));
-        if (OverlayPosition(area, size, avoid.Value) is Point point)
-            Native.SetWindowPos(handle, 0, (int)point.X, (int)point.Y, 0, 0, 0x15);
+        var size = new Size(Math.Ceiling(Width * dpi.DpiScaleX),
+            Math.Ceiling(ActualHeight * dpi.DpiScaleY));
+        var preferred = avoid.HasValue ? OverlayPosition(area, size, avoid.Value) : null;
+        var point = preferred ?? DefaultOverlayPosition(area, size, 8 * dpi.DpiScaleY);
+        // Global monitor offsets are physical pixels, not WPF DIPs. Only
+        // the window's own dimensions and insets use its local DPI scale.
+        Native.SetWindowPos(handle, 0, (int)point.X, (int)point.Y, 0, 0, 0x15);
     }
 
     private void Highlight(Target? label)
@@ -195,6 +223,7 @@ public partial class Bar : Window
 
     private void ResetForTargetChange(string message = "")
     {
+        ForgetAnswer();
         // A preview belongs to one window. An unconfirmed offer can be previewed again.
         Cancel(message, phoneReceipt?.Status == CommandStatus.Pending ? null : CommandStatus.Cancelled);
     }
@@ -214,7 +243,7 @@ public partial class Bar : Window
 
     private void Dismiss(object? sender = null, RoutedEventArgs? e = null)
     {
-        previous = null;
+        ForgetAnswer();
         Cancel();
         CloseSettings();
         Hide();
@@ -258,13 +287,55 @@ public partial class Bar : Window
         CloseSettings();
     }
 
-    private void Fill(string text, bool requireReview = false)
+    private void Fill(string text, bool requireReview = false, bool dictatedLocally = false)
     {
+        localVoice.Replace(dictatedLocally);
         requireInputReview = requireReview;
         filling = true;
         Input.Text = text;
         Input.CaretIndex = text.Length;
         filling = false;
+    }
+
+    private void ForgetAnswer()
+    {
+        previous = null;
+        AnswerCard.Visibility = Visibility.Collapsed;
+        AnswerText.Clear();
+    }
+
+    private void FollowAnswer(object sender, RoutedEventArgs e)
+    {
+        if (previous == null || running != null || review != null) return;
+        Cancel();
+        Fill("Follow up ");
+        Input.Focus();
+        Input.CaretIndex = Input.Text.Length;
+    }
+
+    private void UpdateRemaining(Review pending)
+    {
+        var text = $"Ctrl+Enter  ·  {pending.RemainingSeconds}s";
+        if (Remaining.Text != text) Remaining.Text = text;
+    }
+
+    private static string PreviewCaption(FrontWindow window)
+    {
+        try
+        {
+            using var app = Process.GetProcessById((int)window.Pid);
+            return $"Preview  ·  {app.ProcessName}";
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return "Preview in the current window";
+        }
+    }
+
+    private static void Announce(UIElement element)
+    {
+        if (!AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
+        UIElementAutomationPeer.CreatePeerForElement(element)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private void Report(string message)
@@ -283,6 +354,19 @@ public partial class Bar : Window
         }
         Status.Text = message;
         MessageScroll.ScrollToTop();
+        PreviewHint.Visibility = review == null ? Visibility.Collapsed : Visibility.Visible;
+        if (review != null)
+        {
+            PreviewTarget.Text = PreviewCaption(review.Window);
+            UpdateRemaining(review);
+        }
+        bool showAnswer = previous != null && review == null && message.Length == 0;
+        AnswerCard.Visibility = showAnswer ? Visibility.Visible : Visibility.Collapsed;
+        if (showAnswer && AnswerText.Text != previous!.Answer)
+        {
+            AnswerText.Text = previous.Answer;
+            AnswerText.ScrollToHome();
+        }
         // Only collapse a verbatim preview when the full command fits beside Confirm.
         bool inline = false;
         if (review != null && message == Input.Text)
@@ -298,6 +382,8 @@ public partial class Bar : Window
         Details.Visibility = message.Length == 0 || inline ? Visibility.Collapsed : Visibility.Visible;
         Confirm.Visibility = review != null && !inline ? Visibility.Visible : Visibility.Collapsed;
         UpdateActions();
+        if (inline) Announce(PreviewTarget);
+        else if (message.Length != 0) Announce(Status);
     }
 
     private void UpdateActions()
@@ -312,9 +398,11 @@ public partial class Bar : Window
 
     private void ShowActivity(string text, bool microphone = false)
     {
+        AnswerCard.Visibility = Visibility.Collapsed;
         Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Collapsed;
         Live.Visibility = Visibility.Visible;
         Live.Start(text, microphone, settings.Animate);
+        Announce(Live.Label);
         if (IsActive) Live.StopButton.Focus();
     }
 
@@ -343,8 +431,31 @@ public partial class Bar : Window
         if (!area.Contains(actual) || actual.IntersectsWith(window.Bounds)) Hide();
     }
 
-    private void Cancel(string message = "", CommandStatus? outcome = CommandStatus.Cancelled, bool keepGemini = false)
+    private void StopRecognizer()
     {
+        correction.Reset();
+        backgroundEar = false;
+        var old = listener;
+        listener = null; // Queued speech events must see the old session as retired.
+        if (old == null) return;
+        try { old.RecognizeAsyncCancel(); }
+        catch (InvalidOperationException) { /* Already completed. */ }
+        finally { old.Dispose(); }
+    }
+
+    private void StopGemini()
+    {
+        var old = gemini;
+        gemini = null;
+        old?.Dispose();
+    }
+
+    private void Cancel(string message = "", CommandStatus? outcome = CommandStatus.Cancelled)
+    {
+        if (outcome == CommandStatus.Cancelled && (running != null || review != null))
+            LocalTiming.Set(activeTiming ?? review?.Timing, TimingStage.Stopped);
+        activeTiming = null;
+        localVoice.Replace(false);
         if (outcome.HasValue && phoneReceipt != null)
         {
             FinishPhoneCommand(outcome.Value);
@@ -356,23 +467,13 @@ public partial class Bar : Window
         work?.Cancel();
         review = null;
         Highlight(null);
-        if (listener != null)
-        {
-            var old = listener;
-            listener = null;
-            old.RecognizeAsyncCancel();
-            old.Dispose();
-        }
-        backgroundEar = false;
-        earTurn = null;
+        StopRecognizer();
         barge.Reset();
-        if (!keepGemini)
-        {
-            gemini?.Dispose();
-            gemini = null;
-        }
-        speaker?.Dispose();
+        StopGemini();
+        var voice = speaker;
         speaker = null;
+        voice?.SpeakAsyncCancelAll();
+        voice?.Dispose();
         if (executing)
         {
             executing = false;
@@ -397,7 +498,7 @@ public partial class Bar : Window
             await StartGemini();
             return;
         }
-        if (listener != null)
+        if (listener != null && !backgroundEar)
         {
             listener.RecognizeAsyncStop();
             return;
@@ -406,6 +507,10 @@ public partial class Bar : Window
         CloseSettings();
         using var work = new CancellationTokenSource();
         running = work;
+        var micTiming = LocalTiming.Begin();
+        activeTiming = micTiming;
+        LocalTiming.Set(micTiming, TimingStage.MicrophoneStart);
+        bool hasHypothesis = false;
         ShowActivity("Starting microphone");
         SpeechRecognitionEngine? preparing = null;
         try
@@ -438,6 +543,11 @@ public partial class Bar : Window
             recognizer.SpeechHypothesized += (_, args) => Dispatcher.InvokeAsync(() =>
             {
                 if (listener != recognizer) return;
+                if (!hasHypothesis)
+                {
+                    hasHypothesis = true;
+                    LocalTiming.Set(micTiming, TimingStage.FirstHypothesis);
+                }
                 Fill(args.Result.Text, requireReview: true);
                 Surface.Visibility = Visibility.Visible;
                 if (IsActive) Input.Focus();
@@ -459,38 +569,47 @@ public partial class Bar : Window
                 var completed = args.Error == null && !args.Cancelled;
                 var result = completed ? args.Result : null;
                 var lastPartial = Input.Text;
+                if (result != null) LocalTiming.Set(micTiming, TimingStage.TranscriptReady);
+                else LocalTiming.Set(micTiming, completed ? TimingStage.Failed : TimingStage.Stopped);
+                activeTiming = null;
                 Cancel();
                 Fill("");
                 try
                 {
                     if (result == null)
                     {
-                        var suggestion = completed && target?.CurrentOrPanel(handle) == true
+                        var suggestion = completed && window?.CurrentOrPanel(handle) == true
                             ? turn.ReviewSuggestion(rejected, lastPartial, labels) : null;
                         if (suggestion == null) { Report("No speech recognized. Try again."); return; }
-                        Fill(suggestion, requireReview: true);
+                        Fill(suggestion, requireReview: true, dictatedLocally: true);
                         Report("Possible match. Check the words, then press Enter to preview.");
                         return;
                     }
                     var command = turn.Receive(result.Text);
                     if (command == null) { Report("Please repeat the corrected command."); return; }
                     if (command.Kind == Operation.Stop) { Report("Stopped."); return; }
+                    if (!VoiceWindowScope.Allows(command.Kind, window?.CurrentOrPanel(handle) == true))
+                    {
+                        Report("Focus the intended window and speak the command again.");
+                        return;
+                    }
                     var needsReview = SpeechTurn.RequiresReview(result.Confidence,
                         result.Words.Select(word => word.Confidence), result.Text,
                         result.Alternates.Select(other => other.Text));
-                    Fill(result.Text, requireReview: needsReview);
+                    Fill(result.Text, requireReview: needsReview, dictatedLocally: true);
                     if (requireInputReview)
                     {
                         Report("Check the transcript, then press Enter to preview.");
                         return;
                     }
-                    Preview(sender, e);
+                    StartPreview(sender, e, micTiming);
                 }
                 catch (InvalidOperationException error) { Report(error.Message); }
             });
             recognizer.RecognizeAsync(RecognizeMode.Single);
             listener = recognizer;
             preparing = null;
+            LocalTiming.Set(micTiming, TimingStage.MicrophoneReady);
             ShowActivity("Listening", microphone: true);
             if (window == null)
             {
@@ -515,15 +634,22 @@ public partial class Bar : Window
         finally { preparing?.Dispose(); }
     }
 
-    private async void Preview(object sender, RoutedEventArgs e)
+    private void Preview(object sender, RoutedEventArgs e) => StartPreview(sender, e, null);
+
+    private async void StartPreview(object sender, RoutedEventArgs e, LocalTiming.Round? voiceTiming)
     {
         if (executing || review != null || running != null || string.IsNullOrWhiteSpace(Input.Text)) return;
-        if (listener != null && !backgroundEar) return;
-        Cancel(outcome: null, keepGemini: gemini != null);
+        if ((listener != null && !backgroundEar) || gemini != null) return;
+        var listenForCorrection = localVoice.Take(phoneReceipt != null);
+        Cancel(outcome: null);
         CloseSettings();
         using var work = new CancellationTokenSource();
         var token = work.Token;
         running = work;
+        var timing = voiceTiming ?? LocalTiming.Begin();
+        activeTiming = timing;
+        using var timingScope = LocalTiming.Enter(timing);
+        LocalTiming.Mark(TimingStage.PreviewStart);
         try
         {
             var command = Command.Parse(Input.Text);
@@ -531,16 +657,22 @@ public partial class Bar : Window
             if (command.Kind is Operation.Ask or Operation.FollowUp)
             {
                 if (model == null) throw new InvalidOperationException("Open Settings (Ctrl+,) and connect a model first.");
-                if (command.Kind == Operation.Ask) previous = null;
+                if (command.Kind == Operation.Ask) ForgetAnswer();
                 else if (previous == null) throw new InvalidOperationException("Ask a question first.");
                 if (phoneReceipt != null) phoneReceipt.Status = CommandStatus.Running;
                 ShowActivity("Thinking");
                 string answer = await model.AskAsync(command.Text, previous, token);
                 token.ThrowIfCancellationRequested();
+                AnswerHeading.Text = "Answer";
                 previous = new(command.Text, answer);
                 FinishPhoneCommand(CommandStatus.Completed);
                 running = null;
-                Report(answer);
+                LocalTiming.Mark(TimingStage.Completed);
+                activeTiming = null;
+                Fill("");
+                Report("");
+                settings.Reveal(AnswerCard);
+                Announce(AnswerText);
                 if (settings.Speak.IsChecked == true)
                 {
                     SpeakAnswer(answer);
@@ -548,7 +680,7 @@ public partial class Bar : Window
                 return;
             }
 
-            previous = null;
+            ForgetAnswer();
             target ??= FrontWindow.Current();
             if (target == null || !target.CurrentOrPanel(handle))
                 throw new InvalidOperationException($"Focus a window, then use {shortcut}.");
@@ -562,12 +694,16 @@ public partial class Bar : Window
             var proposal = await Review.PrepareAsync(command, window, model, token);
             token.ThrowIfCancellationRequested();
             window.RequireFront();
-            if (command.CanRunDirectly(settings.ConfirmBeforeRunning.IsChecked != false, requireInputReview))
+            proposal.ListenForCorrection = listenForCorrection;
+            proposal.Timing = timing;
+            LocalTiming.Mark(TimingStage.PreviewReady);
+            if (command.CanRunDirectly(settings.ConfirmBeforeRunning.IsChecked != false, requireInputReview,
+                proposal.Initial?.Name))
             {
                 await RunProposalAsync(proposal, work);
                 return;
             }
-            if (proposal.Initial != null) Highlight(proposal.Initial);
+            Highlight(proposal.Initial ?? proposal.Editor);
             if (command.Kind != Operation.Find) review = proposal;
             if (review != null)
             {
@@ -578,12 +714,15 @@ public partial class Bar : Window
             Report(review != null ? review.Command.Summary : $"Found “{proposal.Initial!.Name}”");
             if (!IsVisible) Show();
             UpdateLayout();
-            Position(proposal.Initial?.Box);
+            Position(proposal.TargetBounds);
             Activate();
             if (review == null)
             {
                 FinishPhoneCommand(CommandStatus.Completed);
+                LocalTiming.Mark(TimingStage.Completed);
+                activeTiming = null;
                 await Task.Delay(5000, token);
+                if (running != work || token.IsCancellationRequested) return;
                 Fill("");
                 Cancel();
             }
@@ -615,7 +754,8 @@ public partial class Bar : Window
         {
             speaker?.Dispose();
             speaker = null;
-            Report(answer + Environment.NewLine + "Voice playback is unavailable.");
+            Report("");
+            AnswerHeading.Text = "Answer · Voice playback unavailable";
         }
     }
 
@@ -624,6 +764,9 @@ public partial class Bar : Window
         if (review == null || running != null) return;
         var proposal = review;
         Cancel(outcome: null);
+        activeTiming = proposal.Timing;
+        using var timingScope = LocalTiming.Enter(proposal.Timing);
+        LocalTiming.Mark(TimingStage.Confirmed);
         using var work = new CancellationTokenSource();
         running = work;
         executing = true;
@@ -640,13 +783,28 @@ public partial class Bar : Window
     private void EndRun(CancellationTokenSource work, Exception error)
     {
         if (running != work) return;
+        LocalTiming.Mark(error is OperationCanceledException ? TimingStage.Stopped : TimingStage.Failed);
         if (barge.Held && error is OperationCanceledException)
         {
             running = null;
             executing = false;
+            Native.UnregisterHotKey(handle, 2);
             review = null;
             Highlight(null);
-            Report("Paused. Check the words, then press Enter.");
+            FinishPhoneCommand(CommandStatus.Cancelled);
+            if (target?.CurrentOrPanel(handle) != true)
+            {
+                Cancel("Window changed. Preview again.");
+                Hide();
+                return;
+            }
+            // Keep at most the current local utterance, never the old command.
+            if (backgroundEar) correction.Restart();
+            Report(backgroundEar ? "Paused · Listening for a correction" : CorrectionHint);
+            Position();
+            Show();
+            Activate();
+            Input.Focus();
             return;
         }
         Cancel(Describe(error), CommandStatus.Failed);
@@ -656,10 +814,12 @@ public partial class Bar : Window
     {
         try
         {
+            LocalTiming.Mark(TimingStage.ExecutionStart);
+            if (proposal.Command.Steps != null) Fill("");
             heardWords = false;
             barge.BeginCommand(proposal.Window.Handle.ToInt64(), 1, 1, "desktop");
-            proposal.AllowDispatch = () => barge.AllowsDispatch;
-            StartLiveEar();
+            proposal.AllowDispatch = () => running == work && !work.IsCancellationRequested && barge.AllowsDispatch;
+            if (proposal.ListenForCorrection && phoneReceipt == null) StartLiveEar();
             if (phoneReceipt != null) phoneReceipt.Status = CommandStatus.Running;
             var activity = proposal.Command.Kind switch
             {
@@ -677,20 +837,17 @@ public partial class Bar : Window
                 Live.Label.Text = message;
                 tray.Text = text[..Math.Min(60, text.Length)];
             }, work.Token);
+            work.Token.ThrowIfCancellationRequested();
             if (running == work)
             {
                 Fill("");
-                Native.UnregisterHotKey(handle, 2);
-                running = null;
-                executing = false;
-                review = null;
-                Highlight(null);
-                barge.Suspend();
-                FinishPhoneCommand(CommandStatus.Completed);
-                Report(result);
+                // Return through the same teardown as Stop, including the microphone,
+                // global Escape binding and a bar hidden by a full-screen target.
+                LocalTiming.Mark(TimingStage.Completed);
+                Cancel(result, CommandStatus.Completed);
             }
         }
-        finally { tray.Text = $"BlinkDive   ·   {shortcut}"; }
+        finally { if (running == null || running == work) tray.Text = $"BlinkDive   ·   {shortcut}"; }
     }
 
     private async Task StartGemini()
@@ -704,21 +861,33 @@ public partial class Bar : Window
         CloseSettings();
         using var work = new CancellationTokenSource();
         running = work;
-        ShowActivity("Starting Gemini Live", microphone: true);
+        ShowActivity("Connecting to Gemini Live");
         var ear = new GeminiEar();
+        var turn = new GeminiLiveTurn();
+        var original = target?.CurrentOrPanel(handle) == true ? target : null;
         ear.Received += messages => Dispatcher.InvokeAsync(() =>
         {
-            if (gemini == ear) HearGemini(messages);
+            if (gemini == ear && !ear.IsFailed) HearGemini(turn, messages, original);
         });
         ear.Failed += message => Dispatcher.InvokeAsync(() =>
         {
-            if (gemini == ear) Cancel(message);
+            if (gemini != ear) return;
+            Fill("");
+            Cancel(message);
         });
         try
         {
             gemini = ear;
+            work.CancelAfter(TimeSpan.FromSeconds(15));
             await ear.Start(settings.GeminiKey.Password, work.Token);
-            if (running == work) ShowActivity("Listening", microphone: true);
+            work.Token.ThrowIfCancellationRequested();
+            if (running == work)
+            {
+                // The connected ear now owns its lifetime. Never leave a disposed
+                // startup token in the slot used by Enter and Stop.
+                running = null;
+                ShowActivity("Listening · Gemini Live");
+            }
         }
         catch (Exception error)
         {
@@ -730,33 +899,51 @@ public partial class Bar : Window
         }
     }
 
-    private void HearGemini(IReadOnlyList<GeminiMessage> messages)
+    private void HearGemini(GeminiLiveTurn turn, IReadOnlyList<GeminiMessage> messages, FrontWindow? original)
     {
         foreach (var message in messages)
         {
-            switch (geminiTurn.Receive(message))
+            switch (turn.Receive(message))
             {
                 case GeminiLiveDecision.Partial:
-                    heardWords = true;
-                    Fill(message.Text, requireReview: true);
-                    if (executing) HoldForSpeech();
+                    Fill(turn.Transcript, requireReview: true);
+                    Surface.Visibility = Visibility.Visible;
                     break;
                 case GeminiLiveDecision.Final:
-                    heardWords = true;
-                    Fill(geminiTurn.Transcript, requireReview: executing);
-                    if (executing) HoldForSpeech();
-                    else Report("Press Enter to preview.");
-                    break;
+                    string transcript = turn.Transcript.Trim();
+                    StopGemini();
+                    Fill(transcript, requireReview: true);
+                    if (transcript.Length == 0)
+                    {
+                        Report("No speech recognized. Try again.");
+                        return;
+                    }
+                    try
+                    {
+                        var command = Command.Parse(transcript);
+                        if (command.Kind == Operation.Stop)
+                        {
+                            Fill("");
+                            Cancel("Stopped.");
+                            return;
+                        }
+                        if (!VoiceWindowScope.Allows(command.Kind, original?.CurrentOrPanel(handle) == true))
+                        {
+                            Fill("");
+                            Cancel("Focus the intended window and speak the command again.");
+                            return;
+                        }
+                        Report("Check the transcript, then press Enter to preview.");
+                    }
+                    catch (InvalidOperationException error) { Fill(""); Report(error.Message); }
+                    return;
                 case GeminiLiveDecision.Hold:
-                    HoldForSpeech();
+                    Fill("");
                     break;
                 case GeminiLiveDecision.Freeze:
-                    barge.Disconnect();
+                    Fill("");
                     Cancel("Gemini Live disconnected. Check the window before trying again.");
                     return;
-                case GeminiLiveDecision.Duplicate:
-                case GeminiLiveDecision.Ignore:
-                    break;
             }
         }
     }
@@ -765,7 +952,7 @@ public partial class Bar : Window
     {
         if (!executing) return;
         if (!barge.Held) barge.Activity(LiveGate.Source.User);
-        speaker?.SpeakAsyncCancel();
+        speaker?.SpeakAsyncCancelAll();
         if (!heardWords) Fill("");
         running?.Cancel();
     }
@@ -781,21 +968,24 @@ public partial class Bar : Window
             engine.SetInputToDefaultAudioDevice();
             SpeechTurn.Configure(engine, []);
             var turn = new SpeechTurn();
-            earTurn = turn;
-            engine.AudioLevelUpdated += (_, args) => Dispatcher.InvokeAsync(() =>
+            // Capture a stable identity: engine is cleared on successful ownership
+            // transfer. Capturing that variable silently disables interruption.
+            var active = engine;
+            active.AudioLevelUpdated += (_, args) => Dispatcher.InvokeAsync(() =>
             {
-                if (listener != engine || !executing) return;
+                if (listener != active || !executing) return;
                 if (barge.SamplePercent(args.AudioLevel) == LiveGate.Sample.Onset) HoldForSpeech();
             });
-            engine.SpeechHypothesized += (_, args) => Dispatcher.InvokeAsync(() =>
+            active.SpeechHypothesized += (_, args) => Dispatcher.InvokeAsync(() =>
             {
-                if (listener != engine) return;
-                Hear(turn, args.Result?.Text, args.Result?.Confidence ?? 0);
+                if (listener != active) return;
+                Hear(turn, args.Result?.Text);
             });
-            engine.SpeechRecognized += (_, args) => Dispatcher.InvokeAsync(() =>
+            active.SpeechRecognized += (_, args) => Dispatcher.InvokeAsync(() =>
             {
-                if (listener != engine) return;
-                Hear(turn, args.Result?.Text, args.Result?.Confidence ?? 0);
+                if (listener != active) return;
+                Hear(turn, args.Result?.Text);
+                if (listener == active && barge.Held) FinishCorrection();
             });
             engine.RecognizeAsync(RecognizeMode.Multiple);
             listener = engine;
@@ -808,19 +998,31 @@ public partial class Bar : Window
         }
     }
 
-    private void Hear(SpeechTurn turn, string? text, float confidence)
+    private string CorrectionHint => heardWords
+        ? "Paused. Check the words, then press Enter to preview."
+        : "Paused. Enter a new command to continue.";
+
+    private void FinishCorrection()
+    {
+        StopRecognizer();
+        if (!executing) Report(CorrectionHint);
+    }
+
+    private void Hear(SpeechTurn turn, string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
+        if (executing) HoldForSpeech();
+        heardWords = false;
+        Fill("");
         try
         {
             var command = turn.Receive(text);
             if (command?.Kind == Operation.Stop) { Cancel("Stopped."); return; }
             if (command == null) return;
             heardWords = true;
-            Fill(text, requireReview: executing || SpeechTurn.RequiresReview(confidence));
+            Fill(text, requireReview: true, dictatedLocally: true);
         }
-        catch (InvalidOperationException) { }
-        if (executing) HoldForSpeech();
+        catch (InvalidOperationException) { /* Incomplete corrections cannot revive a prior action. */ }
     }
 
     private async Task RestoreTargetAsync(FrontWindow window, CancellationToken token)
@@ -837,6 +1039,7 @@ public partial class Bar : Window
         }
         token.ThrowIfCancellationRequested();
         window.RequireFront();
+        LocalTiming.Mark(TimingStage.ForegroundReady);
     }
 
     private static string Describe(Exception error) => error switch

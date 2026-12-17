@@ -286,4 +286,75 @@ public class LiveReplayTests
         Assert.False(gate.AllowsDispatch);
         Assert.False(gate.AcceptTool("tool-2", 1, 2, 2, "save"));
     }
+
+    [Fact]
+    public void OnlyAnUneditedLocalUtteranceCanReopenTheMicOnce()
+    {
+        var voice = new LocalVoiceIntent();
+        Assert.False(voice.Take(fromPhone: false));
+        voice.Replace(true);
+        voice.Replace(false); // user edit, stop, or non-local transcript
+        Assert.False(voice.Take(fromPhone: false));
+        voice.Replace(true);
+        Assert.False(voice.Take(fromPhone: true));
+        Assert.False(voice.Take(fromPhone: false));
+        voice.Replace(true);
+        Assert.True(voice.Take(fromPhone: false));
+        Assert.False(voice.Take(fromPhone: false));
+    }
+
+    [Theory]
+    [InlineData("SendMessage")]
+    [InlineData("&Send…")]
+    [InlineData("Send on the right")]
+    [InlineData("Save and Publish")]
+    [InlineData("Remove account")]
+    [InlineData("PAY_$30")]
+    [InlineData("SubscribeNow")]
+    [InlineData("Ｄｅｌｅｔｅ…")]
+    [InlineData("S E N D")]
+    [InlineData("purchase2")]
+    [InlineData("Buy now")]
+    [InlineData("the Shred button")]
+    public void SensitiveLabelsStillNeedReview(string label) => Assert.True(ActionReview.Required(label));
+
+    [Theory]
+    [InlineData("Sender")]
+    [InlineData("Playback")]
+    [InlineData("Print Settings")]
+    [InlineData("Payday")]
+    public void OrdinaryLabelIsNotASensitiveVerb(string label) => Assert.False(ActionReview.Required(label));
+
+    [Fact]
+    public void GeminiOnlyFinalizesCurrentInputOnce()
+    {
+        var turn = new GeminiLiveTurn();
+        turn.Receive(new(GeminiMessageKind.Input, "Click"));
+        turn.Receive(new(GeminiMessageKind.Input, " Save"));
+        Assert.Equal("Click Save", turn.Transcript);
+        Assert.Equal(GeminiLiveDecision.Hold, turn.Receive(new(GeminiMessageKind.Interrupted)));
+        Assert.Equal(GeminiLiveDecision.Ignore, turn.Receive(new(GeminiMessageKind.Turn)));
+        turn.Receive(new(GeminiMessageKind.Input, "Click"));
+        turn.Receive(new(GeminiMessageKind.Input, "Click Print"));
+        Assert.Equal(GeminiLiveDecision.Final, turn.Receive(new(GeminiMessageKind.Turn)));
+        Assert.Equal("Click Print", turn.Transcript);
+        Assert.Equal(GeminiLiveDecision.Ignore, turn.Receive(new(GeminiMessageKind.Turn)));
+        Assert.Equal(GeminiLiveDecision.Ignore, turn.Receive(new(GeminiMessageKind.Input, "Click Save")));
+        Assert.Equal("Click Print", turn.Transcript);
+    }
+
+    [Fact]
+    public void GeminiDisconnectOrBadFrameCannotCompleteAnOldAction()
+    {
+        var turn = new GeminiLiveTurn();
+        turn.Receive(new(GeminiMessageKind.Input, "Click Save"));
+        var bad = Assert.Single(GeminiLive.Decode("""{"serverContent":{"inputTranscription":42,"turnComplete":true}}"""));
+        Assert.Equal(GeminiLiveDecision.Freeze, turn.Receive(bad));
+        Assert.Empty(turn.Transcript);
+        Assert.Equal(GeminiLiveDecision.Ignore, turn.Receive(new(GeminiMessageKind.Input, "Click Save")));
+        Assert.Equal(GeminiLiveDecision.Ignore, turn.Receive(new(GeminiMessageKind.Turn)));
+        var oversized = new GeminiLiveTurn();
+        Assert.Equal(GeminiLiveDecision.Freeze, oversized.Receive(new(GeminiMessageKind.Input, new string('a', 2001))));
+        Assert.Empty(oversized.Transcript);
+    }
 }

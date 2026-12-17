@@ -9,8 +9,11 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     public Command Command => command;
     public FrontWindow Window => window;
     public Target? Initial => initial;
+    public Target? Editor => editor;
     public Rect? TargetBounds => (initial ?? editor)?.Box;
-    public bool Expired => (time ?? TimeProvider.System).GetElapsedTime(created) >= TimeSpan.FromSeconds(12);
+    public int RemainingSeconds =>
+        Math.Max(0, (int)Math.Ceiling(12 - (time ?? TimeProvider.System).GetElapsedTime(created).TotalSeconds));
+    public bool Expired => RemainingSeconds == 0;
 
     public static async Task<Review> PrepareAsync(Command command, FrontWindow window, ModelClient? model, CancellationToken token)
     {
@@ -107,6 +110,8 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         if (Expired) throw new InvalidOperationException("Preview expired.");
     }
 
+    internal LocalTiming.Round? Timing { get; set; }
+    internal bool ListenForCorrection { get; set; }
     internal Func<bool> AllowDispatch { get; set; } = static () => true;
 
     private void Admit()
@@ -142,6 +147,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             await window.PointAsync(center, command.Text, token, () =>
             {
                 CheckPreview();
+                Admit();
                 return Task.CompletedTask;
             });
             return "Scroll sent.";
@@ -156,42 +162,60 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         for (int i = 0; i < steps.Length; i++)
         {
             string? next = i + 1 < steps.Length ? steps[i + 1] : command.Evidence;
-            if (next != null) RequireAbsent(next, labels);
+            // All later milestones must be new, not merely the immediate next step.
+            var future = steps.Skip(i + 1).Append(command.Evidence).OfType<string>().ToArray();
+            foreach (string milestone in future) RequireAbsent(milestone, labels);
             progress($"Step {i + 1} of {steps.Length}   ·   {current.Name}");
             Admit();
             await window.PointAsync(current.Center, null, token, async () =>
             {
                 var hovered = await window.ObserveAsync(command, token);
                 CheckHover(current, i == 0 ? First(command, hovered) : Target.Resolve(steps[i], hovered));
-                if (next != null) RequireAbsent(next, hovered);
+                foreach (string milestone in future) RequireAbsent(milestone, hovered);
                 if (i == 0) CheckPreview();
+                Admit();
             });
             if (next == null) return $"Sent {steps.Length} click{(steps.Length == 1 ? "" : "s")}.";
             progress($"Checking for “{next}”…");
-            (current, labels) = await WaitForAsync(next, i == steps.Length - 1, token);
+            (current, labels) = await WaitForAsync(next, i == steps.Length - 1, future.Skip(1).ToArray(), token);
         }
+        LocalTiming.Mark(TimingStage.ResultVerified);
         return $"Verified “{command.Evidence}”.";
     }
 
-    private async Task<(Target, List<Target>)> WaitForAsync(string next, bool final, CancellationToken token)
+    private async Task<(Target, List<Target>)> WaitForAsync(string next, bool final,
+        string[] notYetExpected, CancellationToken token)
     {
         var timer = Stopwatch.StartNew();
+        var deadline = TimeSpan.FromSeconds(4);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(deadline);
         Target? candidate = null;
-        while (timer.Elapsed < TimeSpan.FromSeconds(4))
+        while (timer.Elapsed < deadline)
         {
-            await Task.Delay(50, token);
-            var labels = await window.ObserveAsync(command, token);
-            if (timer.Elapsed >= TimeSpan.FromSeconds(4)) break;
-            Target? fresh;
-            try { fresh = Target.Resolve(next, labels); }
-            catch (InvalidOperationException) when (final)
+            var started = timer.Elapsed;
+            try
             {
-                final = false;
-                candidate = null;
-                continue;
+                var labels = await window.ObserveAsync(command, budget.Token);
+                token.ThrowIfCancellationRequested();
+                if (timer.Elapsed >= deadline) break;
+                foreach (string milestone in notYetExpected) RequireAbsent(milestone, labels);
+                Target? fresh;
+                try { fresh = Target.Resolve(next, labels); }
+                catch (InvalidOperationException) when (final)
+                {
+                    final = false;
+                    fresh = null;
+                }
+                if (fresh != null && candidate?.Matches(fresh) == true) return (fresh, labels);
+                candidate = fresh;
+                var wait = TransitionCadence.WaitAfter(started, timer.Elapsed, deadline);
+                if (wait > TimeSpan.Zero) await Task.Delay(wait, budget.Token);
             }
-            if (fresh != null && candidate?.Matches(fresh) == true) return (fresh, labels);
-            candidate = fresh;
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && budget.IsCancellationRequested)
+            {
+                break;
+            }
         }
         throw new InvalidOperationException($"Could not verify “{next}”. Check the window.");
     }
@@ -209,6 +233,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
                 CheckHover(target, Target.Resolve(command.Text, hovered));
                 if (first) CheckPreview();
                 else if (clock.Elapsed >= duration) throw new InvalidOperationException("Tracking time elapsed.");
+                Admit();
             });
         }
         await ClickAsync(last, true);
