@@ -47,6 +47,7 @@ final class OceanFlow: XCTestCase {
         let initial = try await setup.value
         XCTAssertTrue(initial.verifies(about.plan), initial.fault ?? "Could not open About")
         let visible = PhoneRunner.scene(settings)
+        print("Visible scene after About: " + (visible?.prompt ?? "none"))
         XCTAssertFalse(visible?.elements.isEmpty ?? true, "Expected bounded visible controls after opening About")
         XCTAssertFalse(visible?.prompt.contains("passcode") ?? true)
         for phrase in ["在桌面找设置", "下拉搜索设置"] {

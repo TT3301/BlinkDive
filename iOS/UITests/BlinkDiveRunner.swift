@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import BlinkDiveMobileCore
 
 /// The physical runner has exactly one test. It takes a one-use channel from
@@ -277,7 +278,14 @@ enum PhoneRunner {
                 try requireTarget(surface)
                 guard icon.exists, icon.isHittable, app.names.contains(icon.label) else { throw Halt("missing") }
                 icon.tap()
-                guard target.wait(for: .runningForeground, timeout: 5) else { throw Halt("target") }
+                if target.wait(for: .runningForeground, timeout: 2.5) { return }
+                // Simulator and Home Screen occasionally consume an otherwise
+                // valid icon tap without activating the app. The destination
+                // is one of BlinkDive's constant system bundle identifiers,
+                // so a direct activation is a safe fallback for that same
+                // approved target rather than a retry of the tap.
+                target.activate()
+                guard target.wait(for: .runningForeground, timeout: 4) else { throw Halt("target") }
                 return
             }
             if page + 1 < pages { board.swipeLeft() }
@@ -368,7 +376,7 @@ enum PhoneRunner {
         // Application elements do not always expose a useful frame. Screen
         // coordinates are the same coordinate space used by element snapshots.
         let window = app.windows.firstMatch.frame
-        let bounds = window.size.width > 0 && window.size.height > 0 ? window : XCUIScreen.main.bounds
+        let bounds = window.size.width > 0 && window.size.height > 0 ? window : UIScreen.main.bounds
         var elements = [PhoneScene.Element]()
         var truncated = false
 
