@@ -474,6 +474,8 @@ enum PhoneRunner {
         let match = NSPredicate(format: "label IN %@", app.names)
         var surface = board
         if via == .spotlight {
+            // iOS only opens Spotlight for a drag, not a flick: the fastSwipe
+            // experiment in testFastFlickOpensSpotlightAndPages documents this.
             let start = board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37))
             start.press(forDuration: 0.12, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)))
             let search = XCUIApplication(bundleIdentifier: "com.apple.Spotlight")
@@ -498,8 +500,12 @@ enum PhoneRunner {
                 throw Halt("blocked")
             }
             try requireTarget(surface)
-            field.tap()
-            field.typeText(app.title(Locale.current))
+            if !fastTap(at: CGPoint(x: field.frame.midX, y: field.frame.midY)) {
+                field.tap()
+            }
+            if !fastType(app.title(Locale.current)) {
+                field.typeText(app.title(Locale.current))
+            }
         }
         let pages = via == .home ? 3 : 1
         for page in 0..<pages {

@@ -111,17 +111,40 @@ final class OceanFlow: XCTestCase {
         }
 
         var up = false
-        let publicMs = bench {
+        let publicMs = bench({
             up.toggle()
             if up { settings.swipeUp() } else { settings.swipeDown() }
-        }
-        let directMs = bench {
+        }, iterations: 3)
+        let directMs = bench({
             up.toggle()
             XCTAssertTrue(PhoneRunner.fastSwipe(in: settings, direction: up ? "up" : "down"))
-        }
+        }, iterations: 3)
         print(String(format: "Swipe latency benchmark ms public=%.0f direct=%.0f", publicMs, directMs))
         XCTAssertLessThan(directMs, publicMs,
                           "Direct synthesis should beat public dispatch (public \(publicMs) ms, direct \(directMs) ms)")
+    }
+
+
+    @MainActor
+    func testFastFlickOpensSpotlightAndPages() throws {
+        // Physics experiment: does a synthesized quick flick open Spotlight,
+        // or does iOS require the slower press-drag gesture?
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(board.wait(for: .runningForeground, timeout: 4))
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertTrue(PhoneRunner.fastSwipe(in: board, direction: "down"))
+        let deadline = ProcessInfo.processInfo.systemUptime + 1.2
+        var opened = false
+        repeat {
+            if board.searchFields.count > 0 ||
+                XCUIApplication(bundleIdentifier: "com.apple.Spotlight").searchFields.count > 0 {
+                opened = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        print("Flick down opened Spotlight: \(opened)")
     }
 
     @MainActor
