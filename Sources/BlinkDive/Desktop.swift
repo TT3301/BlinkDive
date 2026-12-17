@@ -502,7 +502,9 @@ enum Desktop {
     private static func clickAt(_ center: CGPoint, kind: PointClickKind = .single,
                                 in window: DiveCore.Window,
                                 streamBadge: DiveCore.Window?) async throws {
-        try ensureActionPoint(center, in: window)
+        // Moving the pointer is not itself an action. Validate and hit-test once
+        // immediately before pressing the button instead of paying for two AX reads.
+        guard window.bounds.contains(center), isOnScreen(center) else { throw Failure.targetNotVisible }
         let source = CGEventSource(stateID: .combinedSessionState)
         guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
                                  mouseCursorPosition: center, mouseButton: .left)

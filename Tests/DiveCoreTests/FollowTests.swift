@@ -49,15 +49,15 @@ final class FollowTests: XCTestCase {
     }
 
     @MainActor
-    func testStreamHintCannotAuthorizeARepeatClick() async throws {
+    func testStableDistinctStreamFramesAuthorizeARepeatClick() async throws {
         let tracker = try Follow(initial: first, seconds: 1)
         var clicks = [Label]()
-        var confirmations = [[first], [], [second]]
+        var confirmations = 0
         var reads = 0
         do {
             _ = try await tracker.run(first: first, observe: {
-                guard !confirmations.isEmpty else { throw WorkflowError.expired }
-                return confirmations.removeFirst()
+                confirmations += 1
+                return [self.second]
             }, click: { clicks.append($0) }, progress: { _ in }, lookForChange: {
                 reads += 1
                 if reads == 4 { throw CancellationError() }
@@ -66,7 +66,27 @@ final class FollowTests: XCTestCase {
             XCTFail("Expected the scripted interruption")
         } catch is CancellationError {
             XCTAssertEqual(clicks, [first, second])
-            XCTAssertTrue(confirmations.isEmpty)
+            XCTAssertEqual(confirmations, 0)
+        }
+    }
+
+    @MainActor
+    func testOneStreamFrameCannotAuthorizeARepeatClick() async throws {
+        let tracker = try Follow(initial: first, seconds: 1)
+        var clicks = [Label]()
+        var reads = 0
+        do {
+            _ = try await tracker.run(first: first, observe: {
+                XCTFail("A fresh screenshot should not be needed while frames are streaming")
+                return [self.second]
+            }, click: { clicks.append($0) }, progress: { _ in }, lookForChange: {
+                reads += 1
+                if reads == 6 { throw CancellationError() }
+                return reads == 1 ? [self.second] : nil
+            })
+            XCTFail("Expected the scripted interruption")
+        } catch is CancellationError {
+            XCTAssertEqual(clicks, [first])
         }
     }
 
