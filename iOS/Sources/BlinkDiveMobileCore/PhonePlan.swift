@@ -86,13 +86,18 @@ public struct PhonePlan: Equatable, Sendable, Codable {
             let s = raw.trimmingCharacters(in: .whitespaces)
             guard expected.isEmpty else { return nil }
             if let app = tail(s, ["open ", "打开", "打開"]) {
-                let aliases = ["settings":"com.apple.Preferences", "设置":"com.apple.Preferences", "設定":"com.apple.Preferences",
-                               "notes":"com.apple.mobilenotes", "备忘录":"com.apple.mobilenotes", "備忘錄":"com.apple.mobilenotes",
-                               "safari":"com.apple.mobilesafari", "clock":"com.apple.mobiletimer", "时钟":"com.apple.mobiletimer",
-                               "maps":"com.apple.Maps", "地图":"com.apple.Maps", "地圖":"com.apple.Maps",
-                               "reminders":"com.apple.reminders", "提醒事项":"com.apple.reminders",
-                               "calculator":"com.apple.calculator", "计算器":"com.apple.calculator", "計算機":"com.apple.calculator"]
-                steps.append(Step(.launch, aliases[app.lowercased()] ?? app))
+                let key = app.lowercased().replacingOccurrences(of: " ", with: "")
+                let known = LiveNavigation.Destination.allCases.first { destination in
+                    destination.names.contains { $0.lowercased().replacingOccurrences(of: " ", with: "") == key }
+                }
+                if let known {
+                    steps.append(Step(.launch, known.identifier))
+                    if phrases.count == 1 { expected = known.names[0] }
+                } else {
+                    let aliases = ["settings":"com.apple.Preferences", "设置":"com.apple.Preferences", "設定":"com.apple.Preferences"]
+                    steps.append(Step(.launch, aliases[key] ?? app))
+                    if phrases.count == 1, aliases[key] != nil { expected = "General" }
+                }
             } else if let label = tail(s, ["tap ", "click ", "点击", "點擊", "轻点", "點按"]) {
                 steps.append(Step(.tap, label))
             } else if let label = tail(s, ["scroll to ", "滚动到", "捲動到"]) {

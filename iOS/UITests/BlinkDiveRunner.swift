@@ -89,8 +89,11 @@ enum PhoneRunner {
             }
             try requireTarget(target)
             if order.live == nil { capture?("External") }
-            if let live = order.live, live.destination.settingsDepth == nil {
-                // Known app launch only. The foreground state above is the evidence.
+            if (order.live != nil && order.live?.destination.settingsDepth == nil) ||
+                (order.live == nil && plan.steps.count == 1 && plan.steps[0].kind == .launch) {
+                // Launch-only proof is the verified foreground application
+                // itself; there need not be a label with the app's name on
+                // the destination page.
                 label = plan.expected
             } else {
                 (label, value) = try read(target, plan: plan)

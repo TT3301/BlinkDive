@@ -132,3 +132,41 @@ final class PhoneCorrectionPromptTests: XCTestCase {
         XCTAssertTrue(prompt.contains("must launch the same app bundle first"))
     }
 }
+
+final class PhoneLaunchPlanTests: XCTestCase {
+    func testKnownSystemAppLaunchIsLocalAndVerifiable() throws {
+        for (phrase, bundle, title) in [
+            ("Open Notes", "com.apple.mobilenotes", "Notes"),
+            ("打开地图", "com.apple.Maps", "Maps"),
+            ("open app store", "com.apple.AppStore", "App Store")
+        ] {
+            let plan = try XCTUnwrap(PhonePlan.local(phrase))
+            XCTAssertEqual(plan.steps.map(\.kind), [.launch])
+            XCTAssertEqual(plan.steps.first?.value, bundle)
+            XCTAssertEqual(plan.expected, title)
+            XCTAssertTrue(DeviceReceipt(count: 1, label: title, value: "", returned: true).verifies(plan))
+        }
+    }
+
+    func testSettingsLaunchUsesVisibleGeneralProof() throws {
+        let plan = try XCTUnwrap(PhonePlan.local("Open Settings"))
+        XCTAssertEqual(plan.steps.first?.value, "com.apple.Preferences")
+        XCTAssertEqual(plan.expected, "Settings")
+        XCTAssertTrue(DeviceReceipt(count: 1, label: "Settings", value: "", returned: true).verifies(plan))
+    }
+}
+
+final class DeviceReceiptDiagnosticsTests: XCTestCase {
+    func testSceneAndStepTimingsSurviveLocalChannelEncoding() throws {
+        let scene = PhoneScene(elements: [
+            .init(kind: "cell", label: "General", x: 500, y: 300, width: 900, height: 55)
+        ], truncated: true)
+        let receipt = DeviceReceipt(count: 2, label: "About", value: "", returned: false,
+                                    fault: "missing", scene: scene, stepMilliseconds: [420, 311])
+        let data = try JSONEncoder().encode(receipt)
+        let decoded = try JSONDecoder().decode(DeviceReceipt.self, from: data)
+        XCTAssertEqual(decoded.scene, scene)
+        XCTAssertEqual(decoded.stepMilliseconds, [420, 311])
+        XCTAssertLessThan(data.count, 4096)
+    }
+}
