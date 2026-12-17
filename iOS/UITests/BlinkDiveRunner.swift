@@ -326,7 +326,7 @@ enum PhoneRunner {
         var elements = [PhoneScene.Element]()
         var truncated = false
 
-        func kind(of type: XCUIElementType) -> String? {
+        func kind(of type: XCUIElement.ElementType) -> String? {
             switch type {
             case .button: return "button"
             case .cell: return "cell"
