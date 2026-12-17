@@ -242,7 +242,12 @@ final class PhoneTasks: ObservableObject {
                         self.showProgress(index + 1)
                     }
                     guard token == generation, !Task.isCancelled else { return }
-                    timing = "\(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms"
+                    let total = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                    if let steps = receipt.stepMilliseconds, !steps.isEmpty {
+                        timing = "\(total) ms · " + steps.map(String.init).joined(separator: "/") + " ms/step"
+                    } else {
+                        timing = "\(total) ms"
+                    }
                     evidence = device.result
                     status = receipt.returned ? "Verified on screen" : "Verified. Return to BlinkDive manually."
                 }

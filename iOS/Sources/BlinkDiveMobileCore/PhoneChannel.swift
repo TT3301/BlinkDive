@@ -14,14 +14,18 @@ public struct DeviceReceipt: Codable, Sendable, Equatable {
     /// Bounded visible-control context captured after a stop. It is not part of
     /// execution proof and is only used to help the owner review a correction.
     public let scene: PhoneScene?
+    /// Completed-step durations in milliseconds. Diagnostic benchmark data,
+    /// not execution proof; omitted by older runners.
+    public let stepMilliseconds: [Int]?
     public init(count: Int, label: String, value: String, returned: Bool, fault: String? = nil,
-                scene: PhoneScene? = nil) {
+                scene: PhoneScene? = nil, stepMilliseconds: [Int]? = nil) {
         self.count = count
         self.label = label
         self.value = value
         self.returned = returned
         self.fault = fault
         self.scene = scene
+        self.stepMilliseconds = stepMilliseconds
     }
     public func verifies(_ plan: PhonePlan) -> Bool {
         guard fault == nil, plan.steps.count == count, plan.alternatives(plan.expected).contains(label),

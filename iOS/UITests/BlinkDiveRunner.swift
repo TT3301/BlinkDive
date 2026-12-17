@@ -31,17 +31,26 @@ enum PhoneRunner {
         } while true
     }
 
+    private struct Located {
+        let element: XCUIElement
+        let label: String
+        let frame: CGRect
+        let enabled: Bool
+    }
+
     private static func run(_ link: RunnerChannel, capture: ((String) -> Void)?) throws -> Bool {
         let order = link.order, plan = order.plan
         let home = XCUIApplication(bundleIdentifier: order.owner)
         let target = XCUIApplication(bundleIdentifier: plan.steps[0].value)
         var count = 0
+        var stepMilliseconds = [Int]()
         var depth = 0
         var label = "", value = ""
         var fault: String?
         do {
             guard order.owner != plan.steps[0].value else { throw Halt("target") }
             for (index, step) in plan.steps.enumerated() {
+                let started = ProcessInfo.processInfo.systemUptime
                 try link.authorize(index)
                 if index > 0 { try requireTarget(target) }
                 switch step.kind {
@@ -62,20 +71,21 @@ enum PhoneRunner {
                     let control = try locate(target, terms: terms, scrolls: scrolls)
                     if step.kind == .tap {
                         try requireTarget(target)
-                        guard !sensitive(control.label), control.isEnabled, control.isHittable else { throw Halt("blocked") }
-                        control.tap()
+                        guard !sensitive(control.label), control.enabled, control.element.isHittable else { throw Halt("blocked") }
+                        control.element.tap()
                     }
                 case .type:
                     guard let field = step.field, !sensitive(field) else { throw Halt("blocked") }
                     let control = try locate(target, terms: [field], scrolls: 0, editing: true)
-                    guard !sensitive(control.label), control.isEnabled else { throw Halt("blocked") }
+                    guard !sensitive(control.label), control.enabled else { throw Halt("blocked") }
                     try requireTarget(target)
-                    control.tap()
+                    control.element.tap()
                     try requireTarget(target)
-                    guard control.exists, control.isHittable, target.secureTextFields.count == 0 else { throw Halt("blocked") }
-                    control.typeText(step.value)
+                    guard control.element.exists, control.element.isHittable, target.secureTextFields.count == 0 else { throw Halt("blocked") }
+                    control.element.typeText(step.value)
                 }
                 count += 1
+                stepMilliseconds.append(max(0, Int((ProcessInfo.processInfo.systemUptime - started) * 1000)))
             }
             try requireTarget(target)
             if order.live == nil { capture?("External") }
@@ -103,8 +113,12 @@ enum PhoneRunner {
             home.activate()
             returned = home.wait(for: .runningForeground, timeout: 7)
         }
+        #if targetEnvironment(simulator)
+        print("Phone step timings ms: " + stepMilliseconds.map(String.init).joined(separator: ","))
+        #endif
         try link.finish(DeviceReceipt(count: count, label: label, value: value, returned: returned,
-                                      fault: fault, scene: fault == nil ? nil : scene(target)))
+                                      fault: fault, scene: fault == nil ? nil : scene(target),
+                                      stepMilliseconds: stepMilliseconds))
         return fault == nil
     }
 
@@ -293,14 +307,28 @@ enum PhoneRunner {
         return query.allElementsBoundByIndex
     }
 
-    private static func locate(_ app: XCUIApplication, terms: [String], scrolls: Int, editing: Bool = false) throws -> XCUIElement {
-        let test = NSPredicate(format: "label IN %@ OR identifier IN %@", terms, terms)
+    private static func locate(_ app: XCUIApplication, terms: [String], scrolls: Int, editing: Bool = false) throws -> Located {
+        let tests = terms.flatMap { term -> [NSPredicate] in
+            // Accessibility labels often append state or a value after a
+            // comma. Prefix forms are deliberately delimiter-bound: a short
+            // approved word never matches an unrelated longer label.
+            [NSPredicate(format: "label == %@ OR identifier == %@", term, term),
+             NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+                         term + ", ", term + "，", term + " · ")]
+        }
+        let test = NSCompoundPredicate(orPredicateWithSubpredicates: tests)
         let kinds: [XCUIElement.ElementType] = editing ? [.textField, .searchField, .textView] :
             [.button, .cell, .staticText, .link, .switch, .image, .other]
         for attempt in 0...scrolls {
             let query = app.descendants(matching: .any).matching(test)
-            let candidates = resolve(query, timeout: attempt == 0 ? 1.6 : 0.5)
-                .filter { kinds.contains($0.elementType) && $0.isHittable }
+            // Attribute reads on XCUIElement are separate automation round trips.
+            // Take one coherent snapshot per match, then hit-test only controls
+            // whose snapshot already has the requested type, label and enabled state.
+            let candidates = resolve(query, timeout: attempt == 0 ? 1.6 : 0.5).compactMap { element -> Located? in
+                guard let snapshot = try? element.snapshot(), kinds.contains(snapshot.elementType),
+                      snapshot.isEnabled, hitTest(frame: snapshot.frame, { element.isHittable }) else { return nil }
+                return Located(element: element, label: snapshot.label, frame: snapshot.frame, enabled: snapshot.isEnabled)
+            }
             if let first = candidates.first {
                 if candidates.count == 1 { return first }
                 let rect = first.frame
@@ -340,12 +368,27 @@ enum PhoneRunner {
             }
         }
 
+        func accessibleLabel(_ node: XCUIElementSnapshot) -> String {
+            if !node.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return node.label }
+            // Rows in system apps often expose their text on children rather
+            // than on the interactive cell itself. Keep only a short local
+            // summary; it never leaves the phone except in the diagnostic
+            // correction flow owned by the app.
+            let parts = node.children.compactMap { child -> String? in
+                guard child.elementType == .staticText || child.elementType == .button else { return nil }
+                let text = child.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty || sensitive(text) ? nil : text
+            }
+            return parts.prefix(2).joined(separator: " ")
+        }
+
         func walk(_ node: XCUIElementSnapshot, depth: Int) {
             guard elements.count < 48 else { truncated = true; return }
             if depth > 9 { truncated = true; return }
+            let label = accessibleLabel(node)
             if let kind = kind(of: node.elementType), node.isEnabled,
-               !sensitive(node.label), node.elementType != .secureTextField,
-               let element = PhoneScene.sanitized(kind: kind, label: node.label, frame: node.frame, in: bounds),
+               !sensitive(label), node.elementType != .secureTextField,
+               let element = PhoneScene.sanitized(kind: kind, label: label, frame: node.frame, in: bounds),
                !elements.contains(where: { $0.kind == element.kind && $0.label == element.label &&
                    abs($0.x - element.x) < 4 && abs($0.y - element.y) < 4 }) {
                 elements.append(element)
