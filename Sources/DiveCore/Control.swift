@@ -65,6 +65,8 @@ public enum KeyboardShortcut: String, Equatable, Sendable {
     case commandRightBracket = "command_right_bracket"
     case commandEqual = "command_equal"
     case commandMinus = "command_minus"
+    case controlTab = "control_tab"
+    case controlShiftTab = "control_shift_tab"
 
     public var title: String {
         switch self {
@@ -85,10 +87,14 @@ public enum KeyboardShortcut: String, Equatable, Sendable {
         case .commandRightBracket: return "Command ]"
         case .commandEqual: return "Command ="
         case .commandMinus: return "Command -"
+        case .controlTab: return "Control Tab"
+        case .controlShiftTab: return "Control Shift Tab"
         }
     }
 
-    public var usesShift: Bool { self == .commandShiftZ }
+    public var usesShift: Bool { self == .commandShiftZ || self == .controlShiftTab }
+    public var usesControl: Bool { self == .controlTab || self == .controlShiftTab }
+    public var usesCommand: Bool { !usesControl }
 }
 
 public enum BrowserCommand: String, Equatable, Sendable {
@@ -98,6 +104,9 @@ public enum BrowserCommand: String, Equatable, Sendable {
     case newTab
     case zoomIn
     case zoomOut
+    case find
+    case nextTab
+    case previousTab
 
     public var shortcut: KeyboardShortcut {
         switch self {
@@ -107,6 +116,9 @@ public enum BrowserCommand: String, Equatable, Sendable {
         case .newTab: return .commandT
         case .zoomIn: return .commandEqual
         case .zoomOut: return .commandMinus
+        case .find: return .commandF
+        case .nextTab: return .controlTab
+        case .previousTab: return .controlShiftTab
         }
     }
 }

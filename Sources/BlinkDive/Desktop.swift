@@ -602,7 +602,9 @@ enum Desktop {
     }
 
     private static func scroll(up: Bool, lines: Int, in window: DiveCore.Window) throws {
-        let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+        let pointer = CGEvent(source: nil)?.location
+        let windowCenter = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+        let center = pointer.map { window.bounds.contains($0) ? $0 : windowCenter } ?? windowCenter
         try ensureActionPoint(center, in: window)
         let source = CGEventSource(stateID: .combinedSessionState)
         let amount: Int32 = Int32(max(1, min(60, lines)) * (up ? 1 : -1))
@@ -694,7 +696,9 @@ enum Desktop {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: shortcutKeyCode(shortcut), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: shortcutKeyCode(shortcut), keyDown: false)
         else { throw Failure.invalidText }
-        var flags: CGEventFlags = .maskCommand
+        var flags = CGEventFlags()
+        if shortcut.usesCommand { flags.insert(.maskCommand) }
+        if shortcut.usesControl { flags.insert(.maskControl) }
         if shortcut.usesShift { flags.insert(.maskShift) }
         down.flags = flags
         up.flags = flags
@@ -719,6 +723,7 @@ enum Desktop {
         case .commandRightBracket: return 30
         case .commandEqual: return 24
         case .commandMinus: return 27
+        case .controlTab, .controlShiftTab: return 48
         case .commandN: return 45
         case .commandSpace: return 49
         }

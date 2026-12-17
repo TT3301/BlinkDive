@@ -43,7 +43,7 @@ public enum Intent: Equatable {
         if let drag = parseDragPoint(text) { return drag }
         if text.lowercased().hasPrefix("type ") {
             if let typed = parseTypeIn(text) { return typed }
-            return .type(String(text.dropFirst(5)))
+            return .type(unquoted(String(text.dropFirst(5))))
         }
         if text.range(of: #"(?i)\b(?:actually|i mean)[, ]+(?:stop|cancel)[.!?]*$"#,
                       options: .regularExpression) != nil { return .stop }
@@ -116,12 +116,13 @@ public enum Intent: Equatable {
             return .scroll(up: up, amount: .pages(1))
         }
         if value == "half a page" || value == "half page" { return .scroll(up: up, amount: .pages(0.5)) }
+        let numberWords = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5]
         let tokens = value.split(separator: " ").map(String.init)
-        if tokens.count == 2, let count = Int(tokens[0]), (1...10).contains(count),
+        if tokens.count == 2, let count = numberWords[tokens[0]] ?? Int(tokens[0]), (1...10).contains(count),
            ["times", "notches", "steps", "lines"].contains(tokens[1]) {
             return .scroll(up: up, amount: .lines(count))
         }
-        if tokens.count == 2, let count = Int(tokens[0]), (1...3).contains(count), tokens[1] == "pages" {
+        if tokens.count == 2, let count = numberWords[tokens[0]] ?? Int(tokens[0]), (1...3).contains(count), tokens[1] == "pages" {
             return .scroll(up: up, amount: .pages(Double(count)))
         }
         return nil
@@ -155,6 +156,17 @@ public enum Intent: Equatable {
         return .clickPoint(x: x, y: y, target: target, kind: form.kind)
     }
 
+    private static func unquoted(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return trimmed }
+        if (trimmed.first == "\"" && trimmed.last == "\"") ||
+            (trimmed.first == "'" && trimmed.last == "'") ||
+            (trimmed.first == "“" && trimmed.last == "”") {
+            return String(trimmed.dropFirst().dropLast())
+        }
+        return trimmed
+    }
+
     private static func parseTypeIn(_ text: String) -> Intent? {
         var rest = Substring(text.dropFirst(5))
         var submit = false
@@ -167,7 +179,7 @@ public enum Intent: Equatable {
             submit = true
         }
         guard let separator = rest.range(of: " in ", options: .backwards) else { return nil }
-        let value = rest[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = unquoted(String(rest[..<separator.lowerBound]))
         let target = rest[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
         let targetKey = target.lowercased()
         let namesField = ["search", "field", "box", "input", "editor", "text area", "textarea", "address bar"]
@@ -266,7 +278,22 @@ public enum Intent: Equatable {
         "newtab": .newTab,
         "opennewtab": .newTab,
         "zoomin": .zoomIn,
-        "zoomout": .zoomOut
+        "zoomout": .zoomOut,
+        "find": .find,
+        "findonthispage": .find,
+        "findinthispage": .find,
+        "openthefindbar": .find,
+        "openfindbar": .find,
+        "showfindbar": .find,
+        "searchthispage": .find,
+        "searchonthispage": .find,
+        "nexttab": .nextTab,
+        "gotonexttab": .nextTab,
+        "switchtonexttab": .nextTab,
+        "previoustab": .previousTab,
+        "prevtab": .previousTab,
+        "gotoprevioustab": .previousTab,
+        "switchtoprevioustab": .previousTab
     ]
 
     private static let pointerClicks: [String: PointClickKind] = [
@@ -298,7 +325,11 @@ public enum Intent: Equatable {
         "presscommandn": .commandN,
         "presscmdn": .commandN,
         "presscommando": .commandO,
-        "presscmdo": .commandO
+        "presscmdo": .commandO,
+        "undo": .commandZ,
+        "undothat": .commandZ,
+        "redo": .commandShiftZ,
+        "redothat": .commandShiftZ
     ]
 
     private static let keyboardKeys: [String: KeyboardKey] = [

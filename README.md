@@ -83,9 +83,10 @@ Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. E
 | `Focus the search field` | Select the search field or leave the cursor there if it already has focus. |
 | `Type Draft 1` | Insert one line into a focused, non-secure text field. |
 | `Type invoice in the search field` | Focus a validated editable field and type one non-private line into it; add `then press Return` to submit after review. |
-| `Scroll down`, `Scroll down 3 times`, `Page down` | Preview a viewport-aware scroll in the current window; say `Again` or `A little more` within fifteen seconds to repeat it. |
+| `Scroll down`, `Scroll down three times`, `Page down` | Preview a viewport-aware scroll at the pointer when it is inside the current window; say `Again` or `A little more` within fifteen seconds to repeat it. |
 | `Press Return` / `Press Escape` | Send one whitelisted key after validation; key presses stay blocked in secure password fields. |
-| `Back`, `Reload page`, `Open new tab`, `Zoom in` | Run browser navigation only when a known browser is active; reload always waits for review. |
+| `Back`, `Reload page`, `Open new tab`, `Next tab`, `Find`, `Zoom in` | Run browser navigation only when a known browser is active; reload always waits for review. |
+| `Undo` / `Redo` | Send the standard undo or redo shortcut after validation. |
 | `Press Command Space` / `Press Command Shift Z` | Send one whitelisted Command-key shortcut after validation. |
 | `Launch Safari` / `Open the Notes app` | Open a matching installed app without typing a path. |
 | `Open example.com` / `Go to https://example.com` | Open a validated HTTP or HTTPS address after review. |
