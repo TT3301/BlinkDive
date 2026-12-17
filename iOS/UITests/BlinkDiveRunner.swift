@@ -237,29 +237,16 @@ enum PhoneRunner {
         }
     }
 
+    /// Synthesize a touch drag along a straight path. Unlike a flick, slow
+    /// drags are how iOS recognizes pull-down gestures such as Spotlight.
+    static func fastDrag(in app: XCUIApplication, from start: CGPoint, to end: CGPoint, duration: Double, name: String = "BlinkDive reviewed drag") -> Bool {
+        return synthesizeDrag(in: app, from: start, to: end, duration: duration, name: name)
+    }
+
     /// Rebuild XCTest's default 1000 pt/s swipe as a touch event path. The
     /// geometry matches XCTest: start opposite the gesture direction, travel
     /// at most 200 points across the screen center, then lift immediately.
     static func fastSwipe(in app: XCUIApplication, direction: String) -> Bool {
-        guard let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
-              let pathClass = NSClassFromString("XCPointerEventPath"),
-              let symbol = dlsym(dlopen(nil, RTLD_LAZY), "objc_msgSend") else { return false }
-        let allocSel = NSSelectorFromString("alloc")
-        let initRecordSel = NSSelectorFromString("initWithName:displayID:interfaceOrientation:")
-        let initPathSel = NSSelectorFromString("initForTouchAtPoint:offset:")
-        let moveSel = NSSelectorFromString("moveToPoint:atOffset:")
-        let liftSel = NSSelectorFromString("liftUpAtOffset:")
-        let addSel = NSSelectorFromString("addPointerEventPath:")
-        let offsetSel = NSSelectorFromString("setOriginalOffset:")
-        let synthesizeSel = NSSelectorFromString("synthesizeWithError:")
-        guard class_respondsToSelector(recordClass, initRecordSel),
-              class_respondsToSelector(recordClass, addSel),
-              class_respondsToSelector(recordClass, offsetSel),
-              class_respondsToSelector(recordClass, synthesizeSel),
-              class_respondsToSelector(pathClass, initPathSel),
-              class_respondsToSelector(pathClass, moveSel),
-              class_respondsToSelector(pathClass, liftSel) else { return false }
-
         let bounds = screenBounds(app)
         let horizontal = direction == "left" || direction == "right"
         let travel = min((horizontal ? bounds.size.width : bounds.size.height) - 10, 200)
@@ -280,6 +267,28 @@ enum PhoneRunner {
         default:
             return false
         }
+        return synthesizeDrag(in: app, from: start, to: end, duration: travel / 1000, name: "BlinkDive reviewed swipe")
+    }
+
+    private static func synthesizeDrag(in app: XCUIApplication, from start: CGPoint, to end: CGPoint, duration: Double, name: String) -> Bool {
+        guard let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+              let pathClass = NSClassFromString("XCPointerEventPath"),
+              let symbol = dlsym(dlopen(nil, RTLD_LAZY), "objc_msgSend") else { return false }
+        let allocSel = NSSelectorFromString("alloc")
+        let initRecordSel = NSSelectorFromString("initWithName:displayID:interfaceOrientation:")
+        let initPathSel = NSSelectorFromString("initForTouchAtPoint:offset:")
+        let moveSel = NSSelectorFromString("moveToPoint:atOffset:")
+        let liftSel = NSSelectorFromString("liftUpAtOffset:")
+        let addSel = NSSelectorFromString("addPointerEventPath:")
+        let offsetSel = NSSelectorFromString("setOriginalOffset:")
+        let synthesizeSel = NSSelectorFromString("synthesizeWithError:")
+        guard class_respondsToSelector(recordClass, initRecordSel),
+              class_respondsToSelector(recordClass, addSel),
+              class_respondsToSelector(recordClass, offsetSel),
+              class_respondsToSelector(recordClass, synthesizeSel),
+              class_respondsToSelector(pathClass, initPathSel),
+              class_respondsToSelector(pathClass, moveSel),
+              class_respondsToSelector(pathClass, liftSel) else { return false }
 
         typealias AllocSend = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
         typealias RecordInitSend = @convention(c) (AnyObject, Selector, NSString, UInt64, Int) -> Unmanaged<AnyObject>?
@@ -312,12 +321,11 @@ enum PhoneRunner {
             orientationCache = (orientation, now)
         }
         guard let recordRef = recordInit(recordAlloc.takeUnretainedValue(), initRecordSel,
-                                         "BlinkDive reviewed swipe" as NSString,
+                                         name as NSString,
                                          displayCache ?? 0, orientation),
               let pathRef = pathInit(pathAlloc.takeUnretainedValue(), initPathSel, start, 0) else { return false }
         let record = recordRef.takeRetainedValue()
         let path = pathRef.takeRetainedValue()
-        let duration = travel / 1000
         moveSend(path, moveSel, end, duration)
         liftSend(path, liftSel, duration)
         addSend(record, addSel, path)

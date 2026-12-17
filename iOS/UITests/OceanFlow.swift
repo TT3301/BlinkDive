@@ -145,6 +145,29 @@ final class OceanFlow: XCTestCase {
             Thread.sleep(forTimeInterval: 0.1)
         } while ProcessInfo.processInfo.systemUptime < deadline
         print("Flick down opened Spotlight: \(opened)")
+        XCTAssertFalse(opened, "If flicks ever start opening Spotlight, the runner route should be re-optimized")
+
+        // A slow drag with the same direction is the gesture iOS expects.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(board.wait(for: .runningForeground, timeout: 4))
+        Thread.sleep(forTimeInterval: 0.5)
+        let bounds = UIScreen.main.bounds
+        let dragStart = CGPoint(x: bounds.midX, y: bounds.height * 0.37)
+        let dragEnd = CGPoint(x: bounds.midX, y: bounds.height * 0.82)
+        XCTAssertTrue(PhoneRunner.fastDrag(in: board, from: dragStart, to: dragEnd, duration: 0.35))
+        let dragDeadline = ProcessInfo.processInfo.systemUptime + 1.5
+        var dragOpened = false
+        repeat {
+            if board.searchFields.count > 0 ||
+                XCUIApplication(bundleIdentifier: "com.apple.Spotlight").searchFields.count > 0 {
+                dragOpened = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while ProcessInfo.processInfo.systemUptime < dragDeadline
+        print("Slow drag opened Spotlight: \(dragOpened)")
+        XCTAssertFalse(dragOpened,
+            "Directly synthesized drags do not open Spotlight either. If this ever changes, replace the slower public press-drag in the runner route.")
     }
 
     @MainActor

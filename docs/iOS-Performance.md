@@ -19,8 +19,8 @@ Same screen, same gesture, same run (`testDirectInputLatencyBenchmark`):
 
 | Dispatch | Mean per swipe |
 | --- | --- |
-| Public `swipeUp()`/`swipeDown()` | 1852 ms |
-| BlinkDive direct synthesis | 842 ms |
+| Public `swipeUp()`/`swipeDown()` | 1620 ms |
+| BlinkDive direct synthesis | 500 ms |
 
 The direct figure includes BlinkDive's own stability validation; both figures
 include the measurement harness. Run-to-run variance is large; treat the ratio,
@@ -33,7 +33,7 @@ end, including owner authorization and all validation:
 
 | Step | Before | After optimization |
 | --- | --- | --- |
-| Type into Settings search | 8.9 s | 4.0 s |
+| Type into Settings search | 8.9 s | 1.8–4.0 s |
 | Tap a unique row | ~1.9 s | ~1.0 s |
 | Launch Settings (warm) | 0.7 s | 0.34–0.7 s |
 
@@ -51,8 +51,9 @@ themselves (about 0.5 s at the proven 60 characters per second cadence):
 Verified by experiment (`testFastFlickOpensSpotlightAndPages`):
 
 - Quick flick swipes scroll lists and paginate the Home Screen.
-- Quick flicks do **not** open Spotlight. iOS requires a drag, so the Spotlight
-  route keeps the slower press-and-drag gesture. Do not regress this.
+- Quick flicks do **not** open Spotlight, and neither do slow synthesized
+  drags along the same path. Apple's public press-drag API does, so the
+  Spotlight route keeps the slower press-and-drag gesture. Do not regress this.
 
 ## Fallbacks and safety
 
