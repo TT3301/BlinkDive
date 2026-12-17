@@ -102,6 +102,8 @@ final class DeviceControl: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var failure: Int?
     @Published private(set) var result = ""
+    @Published private(set) var scene: PhoneScene?
+    @Published private(set) var stoppedStep = 0
     @Published private(set) var lastCheck: Date?
     @Published private(set) var step = 0
     @Published private(set) var stage = 0
@@ -184,6 +186,8 @@ final class DeviceControl: ObservableObject {
         failure = nil
         lastCheck = nil
         step = 0
+        scene = nil
+        stoppedStep = 0
     }
 
     func resumed() {
@@ -203,6 +207,8 @@ final class DeviceControl: ObservableObject {
         failure = nil
         step = 0
         result = ""
+        scene = nil
+        stoppedStep = 0
         busy = true
         background = UIApplication.shared.beginBackgroundTask(withName: "BlinkDive device check") { [weak self] in
             Task { @MainActor in if self?.active === run { self?.cancel() } }
@@ -303,6 +309,8 @@ final class DeviceControl: ObservableObject {
             }.value
             guard active === run, !Task.isCancelled else { throw CancellationError() }
             lastCheck = Date()
+            stoppedStep = receipt.count
+            scene = receipt.scene
             guard receipt.verifies(plan) else {
                 failure = ["ambiguous": 14, "missing": 15, "blocked": 16, "target": 17][receipt.fault ?? ""] ?? 13
                 throw PhoneIssue.rejected

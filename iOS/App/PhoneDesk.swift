@@ -7,18 +7,20 @@ import SwiftUI
 final class PhoneTasks: ObservableObject {
     enum Review: Equatable { case path(PhonePlan), reminder(String) }
     @Published var draft = "" {
-        didSet { if draft != oldValue { reset() } }
+        didSet { if draft != oldValue, !preservingDraft { reset() } }
     }
     @Published private(set) var review: Review?
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     @Published private(set) var evidence = ""
     @Published private(set) var timing = ""
+    @Published private(set) var scene: PhoneScene?
     let device = DeviceControl.shared
     @Published private(set) var issue = false
     @Published private(set) var running = false
 
     private var work: Task<Void, Never>?
+    private var preservingDraft = false
     private(set) var generation = UUID()
     @Published private(set) var totalSteps = 0
     private var backgroundID = UIBackgroundTaskIdentifier.invalid
@@ -26,6 +28,9 @@ final class PhoneTasks: ObservableObject {
     @Published private(set) var deviceFailure: Int?
     private var submitted = false
     private var origin: UUID?
+    private var requestText = ""
+    private var failedPlan: PhonePlan?
+    private var stoppedStep = 0
     private let store = EKEventStore()
 
     private func endBackgroundTime() {
@@ -58,6 +63,10 @@ final class PhoneTasks: ObservableObject {
         evidence = ""
         status = ""
         timing = ""
+        scene = nil
+        failedPlan = nil
+        stoppedStep = 0
+        requestText = ""
     }
 
     func stop() {
@@ -75,6 +84,7 @@ final class PhoneTasks: ObservableObject {
         guard !running else { return }
         reset()
         draft = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        requestText = draft
         origin = requestID
         guard !draft.isEmpty, draft.utf16.count <= 500 else { status = "Name the app, controls and final visible text."; issue = true; return }
         if LiveNavigation.mentionsSerial(draft) {
@@ -115,6 +125,52 @@ final class PhoneTasks: ObservableObject {
         }
     }
 
+    var canRevise: Bool { scene != nil && failedPlan != nil && !busy && !running }
+
+    /// Plan a correction from the bounded control scene captured when the last
+    /// reviewed task stopped. The correction is only a new preview here; it
+    /// cannot run until the owner approves the exact replacement steps.
+    func revise() {
+        guard let visible = scene, let failed = failedPlan, canRevise else { return }
+        let original = requestText.isEmpty ? draft : requestText
+        let completed = stoppedStep
+        reset()
+        requestText = original
+        preservingDraft = true
+        draft = original
+        preservingDraft = false
+        guard #available(iOS 26, *), SystemLanguageModel.default.isAvailable else {
+            status = PhoneIssue.unavailable.localizedDescription
+            issue = true
+            return
+        }
+        let token = generation
+        busy = true
+        status = "Planning a correction on this iPhone…"
+        work = Task {
+            guard token == generation, !Task.isCancelled else { return }
+            do {
+                let uiLanguage = Locale.preferredLanguages.first ?? Locale.current.identifier
+                let prompt = PhonePlan.correctionPrompt(original: original, failed: failed,
+                                                        completed: completed, scene: visible)
+                let session = LanguageModelSession(instructions: PhonePlan.instructions + "\nDevice UI locale: " + uiLanguage)
+                let result = try await session.respond(to: prompt)
+                guard token == generation, !Task.isCancelled else { return }
+                let plan = try PhonePlan.decode(result.content)
+                guard plan.steps.first?.value == failed.steps.first?.value,
+                      !LiveNavigation.mentionsSerial(plan.expected) else { throw PhoneIssue.invalid }
+                review = .path(plan)
+                status = ""
+            } catch {
+                guard token == generation else { return }
+                issue = true
+                status = PhoneIssue.invalid.localizedDescription
+            }
+            busy = false
+            work = nil
+        }
+    }
+
     func confirm(_ reviewID: UUID) {
         guard generation == reviewID, let review, !device.busy else { return }
         begin(review)
@@ -129,8 +185,10 @@ final class PhoneTasks: ObservableObject {
             return
         }
         let requestID = origin
+        let originalRequest = requestText
         app.stopAllVoiceAndActions()
         reset()
+        requestText = originalRequest
         origin = requestID
         let token = generation
         busy = true
@@ -197,6 +255,11 @@ final class PhoneTasks: ObservableObject {
                     status = submitted ? "Check Reminders before retrying." : "Allow Reminders access in Settings."
                 } else {
                     deviceFailure = device.failure
+                    if case .path(let plan) = action, let visible = device.scene {
+                        scene = visible
+                        failedPlan = plan
+                        stoppedStep = device.stoppedStep
+                    }
                     status = submitted && device.failure == nil ? PhoneIssue.timeout.localizedDescription :
                         ((error as? PhoneIssue) ?? .disconnected).localizedDescription
                 }
@@ -318,6 +381,17 @@ struct PhoneDesk: View {
                             if tasks.issue, let code = tasks.deviceFailure {
                                 Text(DeviceSetup.explanation(code, chinese: locale.language.languageCode?.identifier == "zh"))
                                     .font(.callout).foregroundStyle(.orange)
+                            }
+                            if tasks.canRevise, let visible = tasks.scene {
+                                Button("Plan correction from visible screen") { tasks.revise() }
+                                    .buttonStyle(.borderedProminent)
+                                    .accessibilityIdentifier("phone.revise")
+                                Text("Visible controls captured when it stopped:")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                ForEach(Array(visible.elements.prefix(4).enumerated()), id: \.offset) { _, element in
+                                    Text("\(element.kind) · \(element.label)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                             if !tasks.evidence.isEmpty { Text(tasks.evidence).textSelection(.enabled).accessibilityIdentifier("phone.evidence") }
                         }

@@ -120,6 +120,23 @@ public struct PhonePlan: Equatable, Sendable, Codable {
         return try PhonePlan(steps: draft.steps, expected: draft.expected)
     }
 
+
+    public func encodedForPrompt() -> String {
+        String(decoding: (try? JSONEncoder().encode(self)) ?? Data(), as: UTF8.self)
+    }
+
+    public static func correctionPrompt(original: String, failed: PhonePlan, completed: Int, scene: PhoneScene) -> String {
+        """
+        Original request: \(original)
+        Previously approved plan JSON: \(failed.encodedForPrompt())
+        It stopped after completing \(completed) of \(failed.steps.count) approved steps.
+        \(scene.prompt)
+        Create one replacement full plan. It must launch the same app bundle first, then continue from the visible screen.
+        Use exact visible control labels where possible. Do not repeat completed typing or irreversible steps.
+        If the visible controls are insufficient, return {}.
+        """
+    }
+
     public static let instructions = """
     Plan the requested iPhone navigation. Only return JSON. Do not include reasoning or markdown.
     Example {"steps":[{"kind":"launch","value":"com.apple.Preferences"},{"kind":"tap","value":"General"},{"kind":"tap","value":"About"}],"expected":"iOS Version"}

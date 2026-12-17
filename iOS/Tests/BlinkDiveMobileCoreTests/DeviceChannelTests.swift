@@ -117,3 +117,18 @@ final class PhoneSceneTests: XCTestCase {
         XCTAssertTrue(scene.prompt.contains("button \"General\" at 500,300"))
     }
 }
+
+final class PhoneCorrectionPromptTests: XCTestCase {
+    func testPromptIncludesApprovedPlanProgressAndVisibleControls() throws {
+        let plan = try PhonePlan(steps: [.init(.launch, "com.apple.Preferences"), .init(.tap, "General")], expected: "About")
+        let scene = PhoneScene(elements: [
+            .init(kind: "cell", label: "General", x: 500, y: 300, width: 900, height: 55)
+        ], truncated: false)
+        let prompt = PhonePlan.correctionPrompt(original: "Check iOS version", failed: plan, completed: 1, scene: scene)
+        XCTAssertTrue(prompt.contains("Check iOS version"))
+        XCTAssertTrue(prompt.contains("com.apple.Preferences"))
+        XCTAssertTrue(prompt.contains("completing 1 of 2"))
+        XCTAssertTrue(prompt.contains("cell \"General\" at 500,300"))
+        XCTAssertTrue(prompt.contains("must launch the same app bundle first"))
+    }
+}
