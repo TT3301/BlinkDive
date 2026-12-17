@@ -4437,6 +4437,159 @@
           }
         }
       }
+    },
+    "Launch": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "打开"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "打開"
+                      }
+                }
+          }
+    },
+    "Tap": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "点按"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "點按"
+                      }
+                }
+          }
+    },
+    "Scroll to": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "滚动至"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "捲動至"
+                      }
+                }
+          }
+    },
+    "Type": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "输入"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "輸入"
+                      }
+                }
+          }
+    },
+    "Swipe": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "滑动"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "滑動"
+                      }
+                }
+          }
+    },
+    "Wait": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "等待"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "等待"
+                      }
+                }
+          }
+    },
+    "Tap coordinate": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "点按坐标"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "點按座標"
+                      }
+                }
+          }
+    },
+    "Normalized screen point": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "归一化屏幕坐标"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "標準化螢幕座標"
+                      }
+                }
+          }
+    },
+    "Control details stay on this iPhone; visible text is included only when labels are missing.": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "控件详情只会保留在这台 iPhone 上；缺少标签时才会包含可见文字。"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "控制項目詳情只會保留在這台 iPhone 上；缺少標籤時才會包含可見文字。"
+                      }
+                }
+          }
     }
   },
   "version": "1.0"

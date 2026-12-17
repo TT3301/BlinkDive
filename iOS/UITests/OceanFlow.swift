@@ -47,9 +47,16 @@ final class OceanFlow: XCTestCase {
         let initial = try await setup.value
         XCTAssertTrue(initial.verifies(about.plan), initial.fault ?? "Could not open About")
         let visible = PhoneRunner.scene(settings)
-        print("Visible scene after About: " + (visible?.prompt ?? "none"))
         XCTAssertFalse(visible?.elements.isEmpty ?? true, "Expected bounded visible controls after opening About")
+        if let version = visible?.elements.first(where: { $0.label.localizedCaseInsensitiveContains("iOS Version") }) {
+            XCTAssertTrue(PhoneRunner.coordinateEvidence(in: settings, label: "iOS Version", x: version.x, y: version.y),
+                          "Expected the visible row to prove its normalized coordinate")
+            let point = try PhoneRunner.normalizedCoordinate(in: settings, x: version.x, y: version.y)
+            XCTAssertGreaterThan(point.screenPoint.x, 0)
+        }
         XCTAssertFalse(visible?.prompt.contains("passcode") ?? true)
+        XCTAssertFalse(visible?.elements.contains(where: { $0.label.localizedCaseInsensitiveContains("Serial Number") }) ?? true,
+                       "Diagnostic scenes must scrub device identifiers")
         for phrase in ["在桌面找设置", "下拉搜索设置"] {
             let route = try XCTUnwrap(LiveNavigation.parse(phrase))
             XCTAssertNotEqual(route.launch, .direct)

@@ -19,14 +19,19 @@ public enum PhoneIssue: Error, Equatable, LocalizedError {
 /// Revalidate the typed steps on both sides of the per-run local channel.
 public struct PhonePlan: Equatable, Sendable, Codable {
     public struct Step: Codable, Equatable, Sendable {
-        public enum Kind: String, Codable, Sendable { case launch, tap, scroll_to, type, swipe, wait }
+        public enum Kind: String, Codable, Sendable { case launch, tap, scroll_to, type, swipe, wait, tap_at }
         public let kind: Kind
         public let value: String
         public let field: String?
-        public init(_ kind: Kind, _ value: String, field: String? = nil) {
+        /// Normalized screen coordinates, 0...1000, required only by tap_at.
+        public let x: Int?
+        public let y: Int?
+        public init(_ kind: Kind, _ value: String, field: String? = nil, x: Int? = nil, y: Int? = nil) {
             self.kind = kind
             self.value = value
             self.field = field
+            self.x = x
+            self.y = y
         }
     }
     public let steps: [Step]
@@ -46,6 +51,9 @@ public struct PhonePlan: Equatable, Sendable, Codable {
             else { throw PhoneIssue.invalid }
             if s.kind == .swipe, !["up", "down", "left", "right"].contains(s.value) { throw PhoneIssue.invalid }
             if s.kind == .wait, (Int(s.value).map { (100...5000).contains($0) } ?? false) == false { throw PhoneIssue.invalid }
+            if s.kind == .tap_at {
+                guard let x = s.x, let y = s.y, (0...1000).contains(x), (0...1000).contains(y) else { throw PhoneIssue.invalid }
+            } else if s.x != nil || s.y != nil { throw PhoneIssue.invalid }
         }
         guard steps[0].value.range(of: #"^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$"#, options: .regularExpression) != nil else {
             throw PhoneIssue.invalid
@@ -166,6 +174,7 @@ public struct PhonePlan: Equatable, Sendable, Codable {
     First launch one app by exact bundle id. Then tap exact control labels, scroll_to visible text,
     or type text using {"kind":"type","field":"Search","value":"requested text"}.
     Use {"kind":"swipe","value":"down"} only to reveal content in a direction, and {"kind":"wait","value":"1000"} for loading.
+    When visible-control context supplies normalized coordinates, prefer accessibility labels; use {"kind":"tap_at","value":"label","x":500,"y":300} only when no hittable label control exists.
     Use the phone's UI language for labels. At most 10 steps. expected is specific text visible at the destination.
     Never plan purchases, irreversible changes, sending messages, credentials or permissions. If uncertain return {}.
     """

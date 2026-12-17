@@ -397,6 +397,8 @@ struct PhoneDesk: View {
                                     Text("\(element.kind) · \(element.label)")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
+                                Text("Control details stay on this iPhone; visible text is included only when labels are missing.")
+                                    .font(.caption2).foregroundStyle(.secondary)
                             }
                             if !tasks.evidence.isEmpty { Text(tasks.evidence).textSelection(.enabled).accessibilityIdentifier("phone.evidence") }
                         }
@@ -414,6 +416,13 @@ struct PhoneDesk: View {
                                         Text(LocalizedStringKey(step.kind.title)).font(.caption).foregroundStyle(.secondary)
                                         if let field = step.field { Text(field).bold() }
                                         Text(step.value).fixedSize(horizontal: false, vertical: true)
+                                        if step.kind == .tap_at, let x = step.x, let y = step.y {
+                                            HStack(spacing: 4) {
+                                                Text("Normalized screen point")
+                                                Text("\(x), \(y)").monospaced()
+                                            }
+                                            .font(.caption).foregroundStyle(.secondary)
+                                        }
                                     }
                                 }
                                 LabeledContent("Verify", value: plan.expected)
@@ -461,6 +470,7 @@ private extension PhonePlan.Step.Kind {
         case .type: "Type"
         case .swipe: "Swipe"
         case .wait: "Wait"
+        case .tap_at: "Tap coordinate"
         }
     }
 }

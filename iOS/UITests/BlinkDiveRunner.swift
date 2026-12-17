@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import Vision
 import BlinkDiveMobileCore
 
 /// The physical runner has exactly one test. It takes a one-use channel from
@@ -75,6 +76,14 @@ enum PhoneRunner {
                         guard !sensitive(control.label), control.enabled, control.element.isHittable else { throw Halt("blocked") }
                         control.element.tap()
                     }
+                case .tap_at:
+                    guard let x = step.x, let y = step.y, !sensitive(step.value) else { throw Halt("blocked") }
+                    try requireTarget(target)
+                    guard target.secureTextFields.count == 0,
+                          coordinateEvidence(in: target, label: step.value, x: x, y: y) else { throw Halt("missing") }
+                    let point = try normalizedCoordinate(in: target, x: x, y: y)
+                    try requireTarget(target)
+                    point.tap()
                 case .type:
                     guard let field = step.field, !sensitive(field) else { throw Halt("blocked") }
                     let control = try locate(target, terms: [field], scrolls: 0, editing: true)
@@ -320,6 +329,21 @@ enum PhoneRunner {
         return words.contains { text.localizedCaseInsensitiveContains($0) }
     }
 
+
+    /// Device identifiers are not dangerous to tap, but they are unnecessary
+    /// diagnostic context. They are scrubbed only from scenes/OCR evidence;
+    /// the deterministic live serial-number feature has its own redaction path.
+    private static func privateIdentifier(_ text: String) -> Bool {
+        let words = ["serial number", "imei", "meid", "iccid", "eid", "udid", "phone number",
+                     "wi-fi address", "wifi address", "mac address", "序列号", "序列號", "序號",
+                     "電話號碼", "电话号码", "无线局域网地址", "無線區域網路位址"]
+        return words.contains { text.localizedCaseInsensitiveContains($0) }
+    }
+
+    private static func hiddenFromScene(_ text: String) -> Bool {
+        sensitive(text) || privateIdentifier(text)
+    }
+
     // XCTest waits poll on a timer. Reuse an immediate query result when the
     // current screen already contains the requested elements. Never cache it
     // across interactions, and keep the bounded fallback for slow transitions.
@@ -366,17 +390,114 @@ enum PhoneRunner {
     }
 
 
+    private static func screenBounds(_ app: XCUIApplication) -> CGRect {
+        let window = app.windows.firstMatch.frame
+        return window.size.width > 0 && window.size.height > 0 ? window : UIScreen.main.bounds
+    }
+
+    /// OCR is a bounded fallback for custom controls that do not expose useful
+    /// accessibility labels. It runs only for coordinate evidence or when a
+    /// failure scene has too little accessibility structure, never on the
+    /// ordinary happy path, and never when a secure field or alert is present.
+    private static func visibleText(in app: XCUIApplication) -> [PhoneScene.Element] {
+        guard app.secureTextFields.count == 0, !app.alerts.firstMatch.exists else { return [] }
+        let image = XCUIScreen.main.screenshot().image
+        guard let cgImage = image.cgImage else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.usesLanguageCorrection = false
+        let orientation: CGImagePropertyOrientation = switch image.imageOrientation {
+        case .up: .up
+        case .down: .down
+        case .left: .left
+        case .right: .right
+        case .upMirrored: .upMirrored
+        case .downMirrored: .downMirrored
+        case .leftMirrored: .leftMirrored
+        case .rightMirrored: .rightMirrored
+        @unknown default: .up
+        }
+        do {
+            try VNImageRequestHandler(cgImage: cgImage, orientation: orientation).perform([request])
+        } catch { return [] }
+        guard let results = request.results else { return [] }
+        var marks = [PhoneScene.Element]()
+        for observation in results {
+            guard observation.confidence >= 0.35, let text = observation.topCandidates(1).first?.string else { continue }
+            let clean = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, clean.utf16.count <= 96, !hiddenFromScene(clean) else { continue }
+            let box = observation.boundingBox
+            let x = Int((box.origin.x + box.size.width / 2) * 1000)
+            let y = Int((1 - (box.origin.y + box.size.height / 2)) * 1000)
+            let mark = PhoneScene.Element(kind: "visible text", label: String(clean.prefix(96)),
+                                          x: x, y: y,
+                                          width: Int(box.size.width * 1000), height: Int(box.size.height * 1000))
+            if !marks.contains(where: { $0.label == mark.label && abs($0.x - mark.x) < 12 && abs($0.y - mark.y) < 12 }) {
+                marks.append(mark)
+            }
+            if marks.count >= 32 { break }
+        }
+        // OCR often splits an identifier label and its value into neighboring
+        // lines. Suppress the whole row, not merely the line containing words
+        // such as "Serial Number".
+        let privateRows = marks.filter { privateIdentifier($0.label) }
+        if !privateRows.isEmpty {
+            marks.removeAll { mark in
+                privateRows.contains { row in abs(row.y - mark.y) <= max(24, row.height / 2 + mark.height / 2 + 8) }
+            }
+        }
+        return marks
+    }
+
+    private static func sameText(_ candidate: String, _ target: String) -> Bool {
+        func clean(_ text: String) -> String {
+            text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        let a = clean(candidate), b = clean(target)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        return a == b || (b.utf16.count >= 2 && a.contains(b)) || (a.utf16.count >= 2 && b.contains(a))
+    }
+
+    private static func contains(_ element: PhoneScene.Element, x: Int, y: Int) -> Bool {
+        // OCR and accessibility frames are approximate. A small normalized
+        // tolerance avoids rejecting the control the evidence was attached to,
+        // while still requiring the reviewed point to be inside its vicinity.
+        abs(x - element.x) <= element.width / 2 + 22 && abs(y - element.y) <= element.height / 2 + 22
+    }
+
+    static func coordinateEvidence(in app: XCUIApplication, label: String, x: Int, y: Int) -> Bool {
+        var elements = scene(app)?.elements ?? []
+        // A screen can expose enough accessibility structure to suppress the
+        // diagnostic OCR fallback while still missing the custom control being
+        // approved. Coordinate proof therefore checks visible text directly.
+        elements.append(contentsOf: visibleText(in: app))
+        return elements.contains { sameText($0.label, label) && contains($0, x: x, y: y) }
+    }
+
+    static func normalizedCoordinate(in app: XCUIApplication, x: Int, y: Int) throws -> XCUICoordinate {
+        guard (0...1000).contains(x), (0...1000).contains(y) else { throw Halt("missing") }
+        let bounds = screenBounds(app)
+        let point = CGPoint(x: bounds.origin.x + bounds.size.width * CGFloat(x) / 1000,
+                            y: bounds.origin.y + bounds.size.height * CGFloat(y) / 1000)
+        guard point.x >= bounds.origin.x, point.x <= bounds.origin.x + bounds.size.width,
+              point.y >= bounds.origin.y, point.y <= bounds.origin.y + bounds.size.height else { throw Halt("missing") }
+        let base = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        let origin = base.screenPoint
+        return base.withOffset(CGVector(dx: point.x - origin.x, dy: point.y - origin.y))
+    }
+
     /// Capture a small interactive-control summary after a failure only. The
     /// snapshot is intentionally not gathered on the happy path because deep
-    /// accessibility trees can be expensive. Personal static text, secure fields
-    /// and sensitive labels are excluded; coordinates are normalized before they
-    /// leave the runner.
+    /// accessibility trees can be expensive. Secure fields, alerts and sensitive
+    /// identifiers are excluded; sparse scenes may add bounded visible text as a
+    /// local fallback. Coordinates are normalized before they leave the runner.
     static func scene(_ app: XCUIApplication) -> PhoneScene? {
         guard let root = try? app.snapshot() else { return nil }
         // Application elements do not always expose a useful frame. Screen
         // coordinates are the same coordinate space used by element snapshots.
-        let window = app.windows.firstMatch.frame
-        let bounds = window.size.width > 0 && window.size.height > 0 ? window : UIScreen.main.bounds
+        let bounds = screenBounds(app)
         var elements = [PhoneScene.Element]()
         var truncated = false
 
@@ -400,20 +521,21 @@ enum PhoneRunner {
             // than on the interactive cell itself. Keep only a short local
             // summary; it never leaves the phone except in the diagnostic
             // correction flow owned by the app.
+            if node.children.contains(where: { privateIdentifier($0.label) }) { return "" }
             let parts = node.children.compactMap { child -> String? in
                 guard child.elementType == .staticText || child.elementType == .button else { return nil }
                 let text = child.label.trimmingCharacters(in: .whitespacesAndNewlines)
-                return text.isEmpty || sensitive(text) ? nil : text
+                return text.isEmpty || hiddenFromScene(text) ? nil : text
             }
             return parts.prefix(2).joined(separator: " ")
         }
 
         func walk(_ node: XCUIElementSnapshot, depth: Int) {
             guard elements.count < 48 else { truncated = true; return }
-            if depth > 9 { truncated = true; return }
+            if depth > 22 { truncated = true; return }
             let label = accessibleLabel(node)
             if let kind = kind(of: node.elementType), node.isEnabled,
-               !sensitive(label), node.elementType != .secureTextField,
+               !hiddenFromScene(label), node.elementType != .secureTextField,
                let element = PhoneScene.sanitized(kind: kind, label: label, frame: node.frame, in: bounds),
                !elements.contains(where: { $0.kind == element.kind && $0.label == element.label &&
                    abs($0.x - element.x) < 4 && abs($0.y - element.y) < 4 }) {
@@ -425,6 +547,14 @@ enum PhoneRunner {
             }
         }
         walk(root, depth: 0)
+        if elements.count < 8 {
+            for mark in visibleText(in: app) {
+                guard elements.count < 48 else { truncated = true; break }
+                if !elements.contains(where: { $0.label == mark.label && abs($0.x - mark.x) < 12 && abs($0.y - mark.y) < 12 }) {
+                    elements.append(mark)
+                }
+            }
+        }
         return elements.isEmpty ? nil : PhoneScene(elements: elements, truncated: truncated)
     }
 

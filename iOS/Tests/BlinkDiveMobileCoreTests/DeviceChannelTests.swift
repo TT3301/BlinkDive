@@ -183,3 +183,23 @@ final class PhoneGesturePlanTests: XCTestCase {
         XCTAssertThrowsError(try PhonePlan(steps: [.init(.wait, "100"), .init(.launch, "com.apple.mobilenotes")], expected: "Notes"))
     }
 }
+
+final class PhoneCoordinatePlanTests: XCTestCase {
+    func testCoordinateTapRequiresNormalizedPoint() throws {
+        let plan = try PhonePlan(steps: [.init(.launch, "com.apple.mobilenotes"),
+                                         .init(.tap_at, "New Note", x: 500, y: 900)], expected: "New Note")
+        XCTAssertEqual(plan.steps[1].x, 500)
+        XCTAssertThrowsError(try PhonePlan(steps: [.init(.launch, "com.apple.mobilenotes"),
+                                                   .init(.tap_at, "New Note", x: 1001, y: 900)], expected: "New Note"))
+        XCTAssertThrowsError(try PhonePlan(steps: [.init(.launch, "com.apple.mobilenotes"),
+                                                   .init(.tap, "New Note", x: 500, y: 900)], expected: "New Note"))
+    }
+
+    func testCoordinateTapSurvivesJSON() throws {
+        let json = #"{"steps":[{"kind":"launch","value":"com.apple.mobilenotes"},{"kind":"tap_at","value":"New Note","x":500,"y":900}],"expected":"New Note"}"#
+        let plan = try PhonePlan.decode(json)
+        XCTAssertEqual(plan.steps[1].kind, .tap_at)
+        XCTAssertEqual(plan.steps[1].x, 500)
+        XCTAssertEqual(plan.steps[1].y, 900)
+    }
+}
