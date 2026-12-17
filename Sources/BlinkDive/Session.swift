@@ -46,6 +46,7 @@ final class Session: ObservableObject {
     private var awaitingFinal: Task<Void, Never>?
 
     private let speech = Dictation()
+    private let localRoutines = LocalRoutineStore()
     private let geminiEar = GeminiEar()
     private lazy var geminiPlayback: StreamingAudioPlayer = {
         let player = StreamingAudioPlayer()
@@ -666,6 +667,7 @@ final class Session: ObservableObject {
             }
             return
         }
+        let routine = LocalRoutineCommand.parse(text)
         let intent = Intent.parse(text)
         let keepEar = liveAudio && intent != .stop &&
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -678,6 +680,11 @@ final class Session: ObservableObject {
         let complete = !transcriptNeedsReview && (!listening || final)
         stop(tearDownAudio: !keepEar)
         if keepEar { reopenEar() }
+        if let routine {
+            handleRoutine(routine, previous: previous, fromMicrophone: fromMicrophone,
+                          reliablyLocal: complete)
+            return
+        }
         guard intent != .stop, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if case .ask(let question, let followUp) = intent {
             voiceCommand = true
@@ -709,6 +716,46 @@ final class Session: ObservableObject {
             }
             observe(intent, in: window, complete: complete)
         } catch { finish(error.localizedDescription) }
+    }
+
+    private func handleRoutine(_ routine: LocalRoutineCommand, previous: DiveCore.Window?,
+                               fromMicrophone: Bool, reliablyLocal: Bool) {
+        do {
+            switch routine {
+            case .list where !fromMicrophone:
+                let recipes = try localRoutines.list()
+                text = ""
+                finish(recipes.isEmpty ? "No saved routines." : recipes.map(\.name).joined(separator: " · "))
+            case .forget(let name) where !fromMicrophone:
+                try localRoutines.forget(name)
+                text = ""
+                finish("Forgot “\(name)”.")
+            case .save(let name, let command) where !fromMicrophone:
+                let window = try Desktop.current()
+                let appID = Desktop.applicationIdentifier(for: window) ?? ""
+                try localRoutines.save(name: name, command: command, appID: appID)
+                text = ""
+                finish("Saved “\(name)” for this app. Nothing was clicked.")
+            case .run(let name):
+                guard !fromMicrophone || (reliablyLocal && previous != nil) else {
+                    stop("Type the routine name or use local dictation.")
+                    return
+                }
+                let window = try Desktop.current()
+                guard previous == nil || previous == window else { throw WorkflowError.expired }
+                let command = try localRoutines.command(named: name,
+                    in: Desktop.applicationIdentifier(for: window) ?? "")
+                target = window
+                voiceCommand = fromMicrophone
+                observe(.sequence(command), in: window, complete: reliablyLocal)
+            case .invalid:
+                throw LocalRoutineStore.Failure.format
+            default:
+                stop("Type this command to manage saved routines.")
+            }
+        } catch {
+            finish(error.localizedDescription)
+        }
     }
 
     private func stage(_ action: Action, in window: DiveCore.Window, ticket: Int,

@@ -633,6 +633,10 @@ enum Desktop {
         up.post(tap: .cghidEventTap)
     }
 
+    static func applicationIdentifier(for window: DiveCore.Window) -> String? {
+        NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier
+    }
+
     static func exactApplication(named name: String) -> String? {
         guard ApplicationMatch.validRequest(name) else { return nil }
         return ApplicationMatch.exactMatch(name, in: installedApplications().map(\.name))

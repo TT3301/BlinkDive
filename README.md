@@ -92,6 +92,8 @@ Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. E
 | `Click` / `Double click` / `Right click` | Use the current pointer position inside the active window after local preview and confirmation. |
 | `Click point 500 250 for Blue square` | Preview a coordinate-normalized visual click; double-click and right-click forms are also supported. |
 | `Drag point 100 200 to 800 700 for File icon` | Preview a guarded visual drag inside the active window. |
+| `Save routine Dark layout: Click Settings then click Dark then verify Dark mode enabled` | Save a per-app recipe without clicking anything. |
+| `Run routine Dark layout` | Revalidate the saved steps in the same app, review them, then run and verify the visible result. |
 | `Turn on notifications` | Check the current state and propose a click only if the checkbox is off. |
 | `Follow Target for 10 seconds` | Click the control each time it settles at a new position. |
 
