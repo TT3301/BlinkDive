@@ -88,3 +88,32 @@ final class DeviceChannelTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(PhonePlan.self, from: Data(invalid.utf8)))
     }
 }
+
+final class PhoneSceneTests: XCTestCase {
+    func testSanitizesAndNormalizesVisibleControl() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let frame = CGRect(x: 100, y: 200, width: 200, height: 44)
+        let element = PhoneScene.sanitized(kind: "button", label: "  General   Settings  ", frame: frame, in: bounds)
+        XCTAssertEqual(element?.kind, "button")
+        XCTAssertEqual(element?.label, "General Settings")
+        XCTAssertEqual(element?.x, 500)
+        XCTAssertEqual(element?.y, 278)
+        XCTAssertEqual(element?.width, 500)
+        XCTAssertEqual(element?.height, 55)
+    }
+
+    func testRejectsEmptyControlAndOutOfBoundsText() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+        XCTAssertNil(PhoneScene.sanitized(kind: "button", label: " \n ", frame: CGRect(x: 0, y: 0, width: 10, height: 10), in: bounds))
+        XCTAssertNil(PhoneScene.sanitized(kind: "button", label: "General", frame: .zero, in: bounds))
+        XCTAssertNil(PhoneScene.sanitized(kind: "button", label: "General", frame: CGRect(x: 500, y: 0, width: 10, height: 10), in: bounds))
+    }
+
+    func testPromptIsBoundedAndDoesNotUseAbsoluteScreenPoints() {
+        let scene = PhoneScene(elements: [
+            PhoneScene.Element(kind: "button", label: "General", x: 500, y: 300, width: 900, height: 55)
+        ], truncated: false)
+        XCTAssertTrue(scene.prompt.contains("1000x1000"))
+        XCTAssertTrue(scene.prompt.contains("button \"General\" at 500,300"))
+    }
+}

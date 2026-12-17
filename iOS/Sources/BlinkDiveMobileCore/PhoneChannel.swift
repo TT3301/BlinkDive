@@ -11,12 +11,17 @@ public struct DeviceReceipt: Codable, Sendable, Equatable {
     public let value: String
     public let returned: Bool
     public let fault: String?
-    public init(count: Int, label: String, value: String, returned: Bool, fault: String? = nil) {
+    /// Bounded visible-control context captured after a stop. It is not part of
+    /// execution proof and is only used to help the owner review a correction.
+    public let scene: PhoneScene?
+    public init(count: Int, label: String, value: String, returned: Bool, fault: String? = nil,
+                scene: PhoneScene? = nil) {
         self.count = count
         self.label = label
         self.value = value
         self.returned = returned
         self.fault = fault
+        self.scene = scene
     }
     public func verifies(_ plan: PhonePlan) -> Bool {
         guard fault == nil, plan.steps.count == count, plan.alternatives(plan.expected).contains(label),

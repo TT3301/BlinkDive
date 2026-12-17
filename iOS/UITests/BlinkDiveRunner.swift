@@ -103,7 +103,8 @@ enum PhoneRunner {
             home.activate()
             returned = home.wait(for: .runningForeground, timeout: 7)
         }
-        try link.finish(DeviceReceipt(count: count, label: label, value: value, returned: returned, fault: fault))
+        try link.finish(DeviceReceipt(count: count, label: label, value: value, returned: returned,
+                                      fault: fault, scene: fault == nil ? nil : scene(target)))
         return fault == nil
     }
 
@@ -311,6 +312,51 @@ enum PhoneRunner {
             if attempt < scrolls { try requireTarget(app); app.swipeUp() }
         }
         throw Halt("missing")
+    }
+
+
+    /// Capture a small interactive-control summary after a failure only. The
+    /// snapshot is intentionally not gathered on the happy path because deep
+    /// accessibility trees can be expensive. Personal static text, secure fields
+    /// and sensitive labels are excluded; coordinates are normalized before they
+    /// leave the runner.
+    static func scene(_ app: XCUIApplication) -> PhoneScene? {
+        guard let root = try? app.snapshot() else { return nil }
+        let bounds = app.frame
+        var elements = [PhoneScene.Element]()
+        var truncated = false
+
+        func kind(of type: XCUIElementType) -> String? {
+            switch type {
+            case .button: return "button"
+            case .cell: return "cell"
+            case .link: return "link"
+            case .switch: return "switch"
+            case .textField: return "text field"
+            case .searchField: return "search field"
+            case .textView: return "text view"
+            case .navigationBar: return "navigation bar"
+            default: return nil
+            }
+        }
+
+        func walk(_ node: XCUIElementSnapshot, depth: Int) {
+            guard elements.count < 48 else { truncated = true; return }
+            if depth > 9 { truncated = true; return }
+            if let kind = kind(of: node.elementType), node.isEnabled,
+               !sensitive(node.label), node.elementType != .secureTextField,
+               let element = PhoneScene.sanitized(kind: kind, label: node.label, frame: node.frame, in: bounds),
+               !elements.contains(where: { $0.kind == element.kind && $0.label == element.label &&
+                   abs($0.x - element.x) < 4 && abs($0.y - element.y) < 4 }) {
+                elements.append(element)
+            }
+            for child in node.children {
+                walk(child, depth: depth + 1)
+                if elements.count >= 48 { truncated = true; return }
+            }
+        }
+        walk(root, depth: 0)
+        return elements.isEmpty ? nil : PhoneScene(elements: elements, truncated: truncated)
     }
 
     private static func read(_ app: XCUIApplication, plan: PhonePlan) throws -> (String, String) {
