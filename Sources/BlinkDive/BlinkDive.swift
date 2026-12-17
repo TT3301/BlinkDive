@@ -80,6 +80,10 @@ private struct TargetMarker: View {
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     let session = Session()
     let preferences = AppPreferences()
+    private let layout = CommandLayout()
+    private var keyboardOwnerBeforePanel: NSRunningApplication?
+    private var lastExternalKeyboardOwner: NSRunningApplication?
+    private var lastExternalWindow: DiveCore.Window?
     private let replies = SpokenReplies()
     private var settingsWindow: SettingsWindowController?
     private weak var repliesMenuItem: NSMenuItem?
@@ -146,6 +150,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.level = .floating
         panel.isMovableByWindowBackground = true
         let host = NSHostingView(rootView: CommandBar(session: session,
+                                                      layout: layout,
                                                       dismiss: { [weak self] in self?.hide() },
                                                       resize: { [weak self] size in self?.resize(to: size) }))
         host.sizingOptions = []
@@ -164,9 +169,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         session.showPanel = { [weak self] visible in
             guard let self else { return }
             if visible {
-                if !self.panel.isVisible { self.panel.orderFrontRegardless() }
+                if !self.panel.isVisible { self.presentPanel() }
             } else {
-                self.panel.orderOut(nil)
+                self.withdrawPanel()
             }
         }
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
@@ -208,14 +213,29 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             let monitor = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
                 MainActor.assumeIsolated {
-                    self?.session.applicationChanged(pid: app.processIdentifier,
-                                                     active: name == NSWorkspace.didActivateApplicationNotification)
+                    guard let self else { return }
+                    let active = name == NSWorkspace.didActivateApplicationNotification
+                    let own = Int32(ProcessInfo.processInfo.processIdentifier)
+                    if active, app.processIdentifier != own {
+                        self.lastExternalKeyboardOwner = app
+                        if let window = try? Desktop.current() { self.lastExternalWindow = window }
+                    }
+                    self.session.applicationChanged(pid: app.processIdentifier, active: active)
                 }
             }
             monitors.append(monitor)
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.session.trackWindow() }
+            Task { @MainActor in
+                guard let self else { return }
+                let own = Int32(ProcessInfo.processInfo.processIdentifier)
+                if let frontmost = NSWorkspace.shared.frontmostApplication,
+                   frontmost.processIdentifier != own {
+                    self.lastExternalKeyboardOwner = frontmost
+                    if let window = try? Desktop.current() { self.lastExternalWindow = window }
+                }
+                self.session.trackWindow()
+            }
         }
         show()
     }
@@ -281,8 +301,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             if !wasVisible && !reduceMotion {
                 panel.setFrameOrigin(CGPoint(x: targetOrigin.x, y: targetOrigin.y + 6))
                 panel.alphaValue = 0
-                panel.makeKeyAndOrderFront(nil)
-                panel.orderFrontRegardless()
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.16
                     context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -290,13 +308,41 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     panel.animator().alphaValue = 1
                     panel.animator().setFrameOrigin(targetOrigin)
                 }
-                return
+            } else {
+                panel.setFrameOrigin(targetOrigin)
+                panel.alphaValue = 1
             }
-            panel.setFrameOrigin(targetOrigin)
         }
-        panel.alphaValue = 1
+        presentPanel()
+    }
+
+    private func presentPanel() {
+        let own = Int32(ProcessInfo.processInfo.processIdentifier)
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        if let frontmost, frontmost.processIdentifier != own {
+            keyboardOwnerBeforePanel = frontmost
+        } else {
+            keyboardOwnerBeforePanel = lastExternalKeyboardOwner
+        }
+        session.noteKeyboardWindow((try? Desktop.current()) ?? lastExternalWindow)
+        session.setOverlayKeyboardOwnership(true)
+        session.noteKeyboardTransition()
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
+        layout.focusRequest += 1
+    }
+
+    private func withdrawPanel() {
+        panel.orderOut(nil)
+        panel.alphaValue = 1
+        session.noteKeyboardWindow(nil)
+        session.setOverlayKeyboardOwnership(false)
+        session.noteKeyboardTransition()
+        if let app = keyboardOwnerBeforePanel {
+            keyboardOwnerBeforePanel = nil
+            app.activate()
+        }
     }
 
     private func resize(to size: CGSize) {
@@ -350,14 +396,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openSettings() {
         if panel.isVisible || session.active {
             session.stop("")
-            panel.orderOut(nil)
+            withdrawPanel()
         }
         settingsWindow?.show()
     }
 
     func hide() {
         session.dismiss()
-        panel.orderOut(nil)
+        withdrawPanel()
     }
 
     func mark(_ box: CGRect?) {

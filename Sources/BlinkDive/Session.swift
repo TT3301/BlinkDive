@@ -85,6 +85,9 @@ final class Session: ObservableObject {
     private var spokenClick: (label: DiveCore.Label, goal: String)?
     private var speechTiming: Timings?
     private var target: DiveCore.Window?
+    private var keyboardWindow: DiveCore.Window?
+    private var overlayOwnsKeyboard = false
+    private var keyboardTransitionUntil: TimeInterval = 0
     private var highlightedRect: CGRect?
     private var playbackGeneration = 0
     private var replyEcho = ReplyEchoGuard()
@@ -97,6 +100,18 @@ final class Session: ObservableObject {
     private var geminiToolVoiceTiming: TimeInterval?
     private var geminiToolPreviewRecorded = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    func noteKeyboardWindow(_ window: DiveCore.Window?) {
+        keyboardWindow = window
+    }
+
+    func setOverlayKeyboardOwnership(_ active: Bool) {
+        overlayOwnsKeyboard = active
+    }
+
+    func noteKeyboardTransition() {
+        keyboardTransitionUntil = ProcessInfo.processInfo.systemUptime + 1.25
+    }
 
     func edit(_ value: String) {
         if busy { Timings.event("edit_during_work") }
@@ -327,6 +342,11 @@ final class Session: ObservableObject {
     // event's PID even if the original application is already in front again.
     func applicationChanged(pid: Int32, active: Bool) {
         guard let target else { return }
+        let own = Int32(ProcessInfo.processInfo.processIdentifier)
+        let keyboardTransition = overlayOwnsKeyboard ||
+            ProcessInfo.processInfo.systemUptime < keyboardTransitionUntil
+        if pid == own, active, keyboardTransition { return }
+        if target.pid == pid, !active, keyboardTransition { return }
         if (target.pid == pid) != active {
             Timings.event("foreground_lost")
             stop("Window changed. Try again.")
@@ -334,6 +354,7 @@ final class Session: ObservableObject {
     }
 
     func trackWindow() {
+        guard !overlayOwnsKeyboard else { return }
         guard let target else { return }
         do { try checkWindow(target) }
         catch { stop("Window changed. Try again.") }
@@ -678,11 +699,13 @@ final class Session: ObservableObject {
         let previewStart = review
         let fromMicrophone = listening || transcriptNeedsReview
         let complete = !transcriptNeedsReview && (!listening || final)
+        let pinnedKeyboardWindow = keyboardWindow
+        keyboardWindow = nil
         stop(tearDownAudio: !keepEar)
         if keepEar { reopenEar() }
         if let routine {
-            handleRoutine(routine, previous: previous, fromMicrophone: fromMicrophone,
-                          reliablyLocal: complete)
+            handleRoutine(routine, previous: previous, pinned: pinnedKeyboardWindow,
+                          fromMicrophone: fromMicrophone, reliablyLocal: complete)
             return
         }
         guard intent != .stop, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -698,7 +721,7 @@ final class Session: ObservableObject {
             return
         }
         do {
-            let window = try Desktop.current()
+            let window = try pinnedKeyboardWindow ?? Desktop.current()
             guard previous == nil || previous == window else { finish("Window changed."); return }
             if let voiceRecognition, previous == window { recognition = voiceRecognition }
             if let correction, correction.window == window, now < correction.expires {
@@ -719,7 +742,7 @@ final class Session: ObservableObject {
     }
 
     private func handleRoutine(_ routine: LocalRoutineCommand, previous: DiveCore.Window?,
-                               fromMicrophone: Bool, reliablyLocal: Bool) {
+                               pinned: DiveCore.Window?, fromMicrophone: Bool, reliablyLocal: Bool) {
         do {
             switch routine {
             case .list where !fromMicrophone:
@@ -731,7 +754,7 @@ final class Session: ObservableObject {
                 text = ""
                 finish("Forgot “\(name)”.")
             case .save(let name, let command) where !fromMicrophone:
-                let window = try Desktop.current()
+                let window = try pinned ?? Desktop.current()
                 let appID = Desktop.applicationIdentifier(for: window) ?? ""
                 try localRoutines.save(name: name, command: command, appID: appID)
                 text = ""
@@ -741,7 +764,7 @@ final class Session: ObservableObject {
                     stop("Type the routine name or use local dictation.")
                     return
                 }
-                let window = try Desktop.current()
+                let window = try pinned ?? Desktop.current()
                 guard previous == nil || previous == window else { throw WorkflowError.expired }
                 let command = try localRoutines.command(named: name,
                     in: Desktop.applicationIdentifier(for: window) ?? "")
@@ -786,6 +809,7 @@ final class Session: ObservableObject {
                               width: abs(end.x - start.x) + 28, height: abs(end.y - start.y) + 28)
             setHighlight(rect)
         }
+        showPanel(true)
         proposal = buttonSequence?.summary ?? follow?.summary ?? workflow?.summary ?? action.description
         review = previewStart ?? Timings()
         busy = false
@@ -807,6 +831,29 @@ final class Session: ObservableObject {
         }
     }
 
+    private func restoreTargetForeground(_ window: DiveCore.Window) async throws {
+        noteKeyboardTransition()
+        let own = Int32(ProcessInfo.processInfo.processIdentifier)
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid { return }
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           frontmost.processIdentifier != own, frontmost.processIdentifier != window.pid {
+            throw WorkflowError.expired
+        }
+        NSApp.deactivate()
+        NSRunningApplication(processIdentifier: window.pid)?.activate()
+        for _ in 0..<40 where NSWorkspace.shared.frontmostApplication?.processIdentifier != window.pid {
+            try Task.checkCancellation()
+            if let frontmost = NSWorkspace.shared.frontmostApplication,
+               frontmost.processIdentifier != own, frontmost.processIdentifier != window.pid {
+                throw WorkflowError.expired
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier != window.pid {
+                NSRunningApplication(processIdentifier: window.pid)?.activate()
+            }
+        }
+    }
+
     private func observe(_ intent: Intent, in window: DiveCore.Window, complete: Bool) {
         let submitted = Timings()
         let ticket = control.ticket
@@ -817,9 +864,11 @@ final class Session: ObservableObject {
         }
         busy = true
         status = "Reading the current window…"
+        showPanel(false)
         work = Task {
             do {
                 try Task.checkCancellation()
+                try await restoreTargetForeground(window)
                 let action: Action
                 var localGoal: String?
                 var modelGoal: String?
@@ -1473,9 +1522,11 @@ final class Session: ObservableObject {
         let ticket = control.ticket
         var activeTicket = ticket
         status = "Checking target…"
+        showPanel(false)
         work = Task {
             do {
                 try Task.checkCancellation()
+                try await restoreTargetForeground(window)
                 if (liveAudio || live.armed) && !live.held {
                     earTurn += 1
                     live.beginCommand(window: UInt64(window.id), turn: earTurn,

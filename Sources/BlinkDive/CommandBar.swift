@@ -1,12 +1,78 @@
 import SwiftUI
 
+
+final class CommandLayout: ObservableObject {
+    @Published var focusRequest = 0
+}
+
+private struct NativeCommandField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let focusRequest: Int
+    let submit: () -> Void
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: NativeCommandField
+        weak var field: NSTextField?
+        private var seenFocusRequest = -1
+        private var initialFocusDone = false
+
+        init(parent: NativeCommandField) { self.parent = parent }
+
+        func controlTextDidChange(_ note: Notification) {
+            guard let field else { return }
+            if parent.text != field.stringValue { parent.text = field.stringValue }
+        }
+
+        @objc func submitText(_ sender: NSTextField) {
+            parent.submit()
+        }
+
+        func focusIfNeeded() {
+            let shouldFocus = !initialFocusDone || seenFocusRequest != parent.focusRequest
+            guard shouldFocus, let field else { return }
+            initialFocusDone = true
+            seenFocusRequest = parent.focusRequest
+            DispatchQueue.main.async { [weak field] in
+                guard let field, let window = field.window else { return }
+                window.makeFirstResponder(field)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.maximumNumberOfLines = 1
+        field.lineBreakMode = .byTruncatingTail
+        field.font = .systemFont(ofSize: 16)
+        field.textColor = .labelColor
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.submitText(_:))
+        context.coordinator.field = field
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+        field.placeholderString = placeholder
+        context.coordinator.focusIfNeeded()
+    }
+}
+
 @MainActor
 struct CommandBar: View {
     @ObservedObject var session: Session
+    @ObservedObject var layout: CommandLayout
     let dismiss: () -> Void
     let resize: (CGSize) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @FocusState private var typing: Bool
 
     private var active: Bool { session.active }
     private var accent: Color { session.listening ? .teal : .accentColor }
@@ -37,16 +103,17 @@ struct CommandBar: View {
                     .help("Stop and change command (⌘E)")
                     .accessibilityLabel("Stop and change command")
                 } else {
-                    TextField("What should I do?", text: Binding(get: { session.text }, set: { value in
-                        // AppKit can echo a programmatic field update back to the binding.
-                        if value != session.text { session.edit(value) }
-                    }))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 16))
-                        .focused($typing)
-                        .onAppear { typing = true }
-                        .onSubmit { session.submit() }
-                        .accessibilityLabel("Command")
+                    NativeCommandField(
+                        text: Binding(get: { session.text }, set: { value in
+                            // AppKit can echo a programmatic field update back to the binding.
+                            if value != session.text { session.edit(value) }
+                        }),
+                        placeholder: "What should I do?",
+                        focusRequest: layout.focusRequest,
+                        submit: session.submit
+                    )
+                    .frame(height: 21)
+                    .accessibilityLabel("Command")
                     if session.busy { ProgressView().controlSize(.small) }
                 }
                 microphone
