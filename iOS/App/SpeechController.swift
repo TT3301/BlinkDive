@@ -262,7 +262,7 @@ final class SpeechController: NSObject, ObservableObject {
         receiver.withLockUnchecked { $0 = process }
         if !hasTap {
             let receiver = self.receiver
-            node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            node.installTap(onBus: 0, bufferSize: 512, format: format) { buffer, _ in
                 let consume = receiver.withLockUnchecked { $0 }
                 consume?(buffer)
             }

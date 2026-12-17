@@ -144,13 +144,24 @@ struct Shore: View, Animatable {
     var body: some View {
         let still = paused || scene != .active || lowPower
         GeometryReader { proxy in
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { clock in
+            // The ocean is intentionally soft. Shade a small backing surface and
+            // upscale it instead of evaluating the procedural waves at native
+            // retina resolution; motion stays fluid while avoiding a full-screen
+            // GPU cost in the conversation surface.
+            let scale: CGFloat = 0.32
+            let shaded = CGSize(width: max(1, proxy.size.width * scale),
+                                height: max(1, proxy.size.height * scale))
+            TimelineView(.animation(minimumInterval: 1.0 / 15, paused: still)) { clock in
                 let time = still ? 0 : max(0, clock.date.timeIntervalSince(start))
                 Rectangle()
                     .fill(.white)
+                    .frame(width: shaded.width, height: shaded.height)
                     .colorEffect(ShaderLibrary.blinkOcean(
-                        .float2(proxy.size), .float(time), .float(phase), .float(still ? 0 : level)
+                        .float2(shaded), .float(time), .float(phase), .float(still ? 0 : level)
                     ))
+                    .scaleEffect(1 / scale, anchor: .topLeading)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                    .clipped()
             }
         }
         .allowsHitTesting(false)
