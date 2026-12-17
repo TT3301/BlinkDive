@@ -168,8 +168,22 @@ enum Desktop {
     }
 
     private static func validate(_ window: DiveCore.Window, streamBadge: DiveCore.Window? = nil) throws {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
-              try current(streamBadge: streamBadge) == window
+        // Enumerating every on-screen window before each click is needlessly slow
+        // in a tracking loop. Query the pinned target directly; the final AX
+        // hit-test still proves that another window is not covering the point.
+        _ = streamBadge
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid else {
+            throw Failure.windowChanged
+        }
+        let options: CGWindowListOption = [.optionIncludingWindow, .excludeDesktopElements]
+        guard let entries = CGWindowListCopyWindowInfo(options, window.id) as? [[String: Any]],
+              let entry = entries.first,
+              number(entry[kCGWindowOwnerPID as String])?.int32Value == window.pid,
+              number(entry[kCGWindowLayer as String])?.int32Value == 0,
+              (number(entry[kCGWindowAlpha as String])?.doubleValue ?? 1) > 0,
+              let boundsDictionary = entry[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: boundsDictionary),
+              bounds == window.bounds
         else { throw Failure.windowChanged }
     }
 
