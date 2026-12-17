@@ -67,11 +67,13 @@ From your local copy of the repository, open the [reaction test](Benchmarks/Reac
 open "file://$PWD/Benchmarks/Reaction.html#visual"
 ```
 
-Keep the grid visible. Choose **Show BlinkDive** from the menu bar and type the command from the recording.
+Keep the grid visible. Add `?seed=1&seconds=20` before `#visual` for a reproducible short benchmark layout. Choose **Show BlinkDive** from the menu bar and type the command from the recording.
 
 > Follow blue square for 20 seconds
 
-Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. Each click moves the square. BlinkDive finds its new position and clicks again. Select **Stop** or press <kbd>Esc</kbd> to end tracking early.
+Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. Each click moves the square. BlinkDive finds its new position and clicks again. Select **Stop** or press <kbd>Esc</kbd> to end tracking early. The page can download per-hit latency JSON for repeatable comparisons.
+
+For a keyboard-focus regression check, open [Focus.html](Benchmarks/Focus.html), select **Start check**, then type only in BlinkDive. The page's key, edit, click and wheel counters should stay at zero while the command bar owns input.
 
 ## Commands
 

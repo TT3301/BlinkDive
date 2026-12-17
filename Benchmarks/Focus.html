@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Focus check · A</title>
+<style>
+* { box-sizing:border-box }
+:root { color-scheme:light dark; --paper:#faf9f6; --ink:#252a36; --muted:#576173; --line:#d4d8df; --accent:#1545bd; --tint:#e9efff; --alert:#923411 }
+@media (prefers-color-scheme:dark) {
+  :root { --paper:#181b21; --ink:#f3f4f9; --muted:#c1c7d6; --line:#454a53; --accent:#a3bdff; --tint:#26375a; --alert:#ffb496 }
+}
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif }
+main { max-width:42rem; margin:0 auto; padding:clamp(24px,10vh,120px) 24px 32px }
+header,section,footer { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap }
+header { color:var(--muted); font-size:.87rem }
+strong { color:var(--ink) }
+h1 { margin:26px 0 4px; font-size:clamp(1.6rem,5vw,2.2rem); letter-spacing:-.04em; line-height:1.18 }
+p { color:var(--muted); margin:10px 0 18px }
+button,input { color:inherit; padding:10px 16px; border:1px solid var(--line); border-radius:12px; font:inherit }
+button { font-weight:600; cursor:pointer; background:var(--tint); color:var(--accent) }
+button:hover { text-decoration:underline }
+button:focus-visible,input:focus { outline:3px solid var(--accent); outline-offset:3px }
+input { background:transparent; min-width:0; width:100%; flex:1 1 190px }
+input::placeholder { color:var(--muted) }
+#arm { background:var(--accent); color:var(--paper); border-color:var(--accent) }
+#status { font-weight:600; color:var(--accent) }
+#status[data-hit] { color:var(--alert) }
+dl { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px; border-block:1px solid var(--line); padding:20px 0; margin:26px 0 }
+dt,footer { font-size:.85rem; color:var(--muted) }
+dd { margin:0; font-size:1.8rem; font-weight:550; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+@media (max-width:590px) {
+  main { padding:24px 16px }
+  dl { grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; padding:14px 0; margin:20px 0 }
+  dt { font-size:.76rem }
+}
+</style>
+<main>
+  <header><strong>BlinkDive</strong><span id="window">Window A</span></header>
+  <h1>Did the page receive input?</h1>
+  <p>Start here, then choose Show BlinkDive from the Mac menu bar. Use only the command bar and its notes. Watch for changes below.</p>
+  <section aria-label="Test surface">
+    <input id="sink" aria-label="Test input" autocomplete="off" autocorrect="off" autocapitalize="off"
+           spellcheck="false" placeholder="Test input · auto-clears" disabled>
+    <button type="button">Cobalt</button>
+  </section>
+  <dl>
+    <div><dt>Key downs</dt><dd id="keydown">0</dd></div>
+    <div><dt>Text edits</dt><dd id="input">0</dd></div>
+    <div><dt>Presses</dt><dd id="pointerdown">0</dd></div>
+    <div><dt>Clicks</dt><dd id="click">0</dd></div>
+    <div><dt>Wheel</dt><dd id="wheel">0</dd></div>
+  </dl>
+  <section aria-label="Measurement">
+    <span id="status" role="status">Not counting yet</span>
+    <button id="arm" type="button">Start check</button>
+  </section>
+  <p>Only browser event counts are shown. Switching focus is normal. This page cannot see other apps or tell who caused an event.</p>
+  <footer><span>Focus losses: <strong id="blur">0</strong></span><span>Reload to reset · Use dummy text only</span></footer>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const sink = byId('sink');
+const statusLine = byId('status');
+if (location.hash === '#b') {
+  byId('window').textContent = 'Window B';
+  document.title = 'Focus check · B';
+}
+let armed = false;
+function tally(event) {
+  if (!event.isTrusted || !armed) return;
+  const field = byId(event.type);
+  field.textContent = String(Number(field.textContent) + 1);
+  if (event.type !== 'blur' && !statusLine.hasAttribute('data-hit')) {
+    statusLine.setAttribute('data-hit', '');
+    statusLine.textContent = 'Page input detected';
+  }
+}
+// Capture the start click while unarmed. A subsequent click cannot erase evidence.
+for (const type of ['keydown', 'pointerdown', 'click', 'wheel']) {
+  document.addEventListener(type, tally, {capture:true, passive:true});
+}
+sink.addEventListener('input', event => {
+  sink.value = '';
+  tally(event);
+});
+window.addEventListener('blur', tally);
+byId('arm').addEventListener('click', event => {
+  if (armed || !event.isTrusted) return;
+  byId('arm').hidden = true;
+  sink.disabled = false;
+  sink.focus({preventScroll:true});
+  statusLine.textContent = 'Watching for page input';
+  armed = true;
+});
+</script>
+</html>
