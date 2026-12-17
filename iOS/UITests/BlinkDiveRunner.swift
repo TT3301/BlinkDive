@@ -83,6 +83,18 @@ enum PhoneRunner {
                     try requireTarget(target)
                     guard control.element.exists, control.element.isHittable, target.secureTextFields.count == 0 else { throw Halt("blocked") }
                     control.element.typeText(step.value)
+                case .swipe:
+                    try requireTarget(target)
+                    switch step.value {
+                    case "up": target.swipeUp()
+                    case "down": target.swipeDown()
+                    case "left": target.swipeLeft()
+                    case "right": target.swipeRight()
+                    default: throw Halt("missing")
+                    }
+                case .wait:
+                    guard let milliseconds = Int(step.value), (100...5000).contains(milliseconds) else { throw Halt("blocked") }
+                    Thread.sleep(forTimeInterval: Double(milliseconds) / 1000)
                 }
                 count += 1
                 stepMilliseconds.append(max(0, Int((ProcessInfo.processInfo.systemUptime - started) * 1000)))
@@ -353,7 +365,10 @@ enum PhoneRunner {
     /// leave the runner.
     static func scene(_ app: XCUIApplication) -> PhoneScene? {
         guard let root = try? app.snapshot() else { return nil }
-        let bounds = app.frame
+        // Application elements do not always expose a useful frame. Screen
+        // coordinates are the same coordinate space used by element snapshots.
+        let window = app.windows.firstMatch.frame
+        let bounds = window.size.width > 0 && window.size.height > 0 ? window : XCUIScreen.main.bounds
         var elements = [PhoneScene.Element]()
         var truncated = false
 

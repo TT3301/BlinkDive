@@ -459,6 +459,8 @@ private extension PhonePlan.Step.Kind {
         case .tap: "Tap"
         case .scroll_to: "Scroll to"
         case .type: "Type"
+        case .swipe: "Swipe"
+        case .wait: "Wait"
         }
     }
 }

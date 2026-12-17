@@ -19,7 +19,7 @@ public enum PhoneIssue: Error, Equatable, LocalizedError {
 /// Revalidate the typed steps on both sides of the per-run local channel.
 public struct PhonePlan: Equatable, Sendable, Codable {
     public struct Step: Codable, Equatable, Sendable {
-        public enum Kind: String, Codable, Sendable { case launch, tap, scroll_to, type }
+        public enum Kind: String, Codable, Sendable { case launch, tap, scroll_to, type, swipe, wait }
         public let kind: Kind
         public let value: String
         public let field: String?
@@ -44,6 +44,8 @@ public struct PhonePlan: Equatable, Sendable, Codable {
                   (s.kind == .launch) == (i == 0),
                   (s.kind == .type ? valid(s.field ?? "", 96) : s.field == nil)
             else { throw PhoneIssue.invalid }
+            if s.kind == .swipe, !["up", "down", "left", "right"].contains(s.value) { throw PhoneIssue.invalid }
+            if s.kind == .wait, (Int(s.value).map { (100...5000).contains($0) } ?? false) == false { throw PhoneIssue.invalid }
         }
         guard steps[0].value.range(of: #"^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$"#, options: .regularExpression) != nil else {
             throw PhoneIssue.invalid
@@ -102,6 +104,22 @@ public struct PhonePlan: Equatable, Sendable, Codable {
                 steps.append(Step(.tap, label))
             } else if let label = tail(s, ["scroll to ", "滚动到", "捲動到"]) {
                 steps.append(Step(.scroll_to, label))
+            } else if let direction = tail(s, ["swipe ", "滚动", "滾動"]) {
+                let key = direction.lowercased()
+                let directions = ["up":"up", "down":"down", "left":"left", "right":"right",
+                                  "上":"up", "下":"down", "左":"left", "右":"right"]
+                guard let mapped = directions[key] else { return nil }
+                steps.append(Step(.swipe, mapped))
+            } else if let amount = tail(s, ["wait ", "等待"]) {
+                let number = amount.replacingOccurrences(of: "ms", with: "").replacingOccurrences(of: "毫秒", with: "")
+                    .trimmingCharacters(in: .whitespaces)
+                let milliseconds: Int?
+                if number.hasSuffix("seconds") || number.hasSuffix("second") || number.hasSuffix("秒") {
+                    let digits = number.filter { $0.isNumber }
+                    milliseconds = Int(digits).map { $0 * 1000 }
+                } else { milliseconds = Int(number) }
+                guard let milliseconds, (100...5000).contains(milliseconds) else { return nil }
+                steps.append(Step(.wait, String(milliseconds)))
             } else if let entry = tail(s, ["type ", "输入", "輸入"]) {
                 // Keep field and text distinct in the review, including embedded spaces.
                 let pair = entry.split(maxSplits: 1, omittingEmptySubsequences: false) {
@@ -147,6 +165,7 @@ public struct PhonePlan: Equatable, Sendable, Codable {
     Example {"steps":[{"kind":"launch","value":"com.apple.Preferences"},{"kind":"tap","value":"General"},{"kind":"tap","value":"About"}],"expected":"iOS Version"}
     First launch one app by exact bundle id. Then tap exact control labels, scroll_to visible text,
     or type text using {"kind":"type","field":"Search","value":"requested text"}.
+    Use {"kind":"swipe","value":"down"} only to reveal content in a direction, and {"kind":"wait","value":"1000"} for loading.
     Use the phone's UI language for labels. At most 10 steps. expected is specific text visible at the destination.
     Never plan purchases, irreversible changes, sending messages, credentials or permissions. If uncertain return {}.
     """

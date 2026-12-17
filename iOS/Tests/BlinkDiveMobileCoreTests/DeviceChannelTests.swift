@@ -170,3 +170,16 @@ final class DeviceReceiptDiagnosticsTests: XCTestCase {
         XCTAssertLessThan(data.count, 4096)
     }
 }
+
+final class PhoneGesturePlanTests: XCTestCase {
+    func testSwipeAndWaitAreValidated() throws {
+        XCTAssertNotNil(PhonePlan.local("Open Notes, swipe down, wait 1 second, verify Notes"))
+        XCTAssertNil(PhonePlan.local("Open Notes, swipe sideways, verify Notes"))
+        XCTAssertNil(PhonePlan.local("Open Notes, wait 20 seconds, verify Notes"))
+        XCTAssertThrowsError(try PhonePlan(steps: [.init(.launch, "com.apple.mobilenotes"), .init(.swipe, "diagonal")], expected: "Notes"))
+    }
+
+    func testOnlyFirstStepCanLaunch() {
+        XCTAssertThrowsError(try PhonePlan(steps: [.init(.wait, "100"), .init(.launch, "com.apple.mobilenotes")], expected: "Notes"))
+    }
+}
