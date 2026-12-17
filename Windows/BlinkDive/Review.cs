@@ -167,14 +167,23 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             foreach (string milestone in future) RequireAbsent(milestone, labels);
             progress($"Step {i + 1} of {steps.Length}   ·   {current.Name}");
             Admit();
-            await window.PointAsync(current.Center, null, token, async () =>
+            // Controls exposing a semantic pattern are invoked without moving
+            // the pointer: no hover side effects, no motion latency, and the
+            // live element is re-verified in the same bounded read. Milestone
+            // absence was proven above on the same observation that produced
+            // the target. Everything else keeps the physical path.
+            if (i == 0) CheckPreview();
+            if (!await window.TryInvokeAsync(current, () => Admit(), token))
             {
-                var hovered = await window.ObserveAsync(command, token);
-                CheckHover(current, i == 0 ? First(command, hovered) : Target.Resolve(steps[i], hovered));
-                foreach (string milestone in future) RequireAbsent(milestone, hovered);
-                if (i == 0) CheckPreview();
-                Admit();
-            });
+                await window.PointAsync(current.Center, null, token, async () =>
+                {
+                    var hovered = await window.ObserveAsync(command, token);
+                    CheckHover(current, i == 0 ? First(command, hovered) : Target.Resolve(steps[i], hovered));
+                    foreach (string milestone in future) RequireAbsent(milestone, hovered);
+                    if (i == 0) CheckPreview();
+                    Admit();
+                });
+            }
             if (next == null) return $"Sent {steps.Length} click{(steps.Length == 1 ? "" : "s")}.";
             progress($"Checking for “{next}”…");
             (current, labels) = await WaitForAsync(next, i == steps.Length - 1, future.Skip(1).ToArray(), token);

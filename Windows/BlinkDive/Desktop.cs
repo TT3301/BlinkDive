@@ -87,10 +87,16 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
     }
 
+    // Element proxies captured by the most recent read. They are never reused
+    // across reads for targeting decisions: semantic dispatch re-verifies the
+    // live element before invoking and falls back to physical input otherwise.
+    private List<(AutomationElement Element, Target Target)>? elements;
+
     private List<Target> Controls(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (this != Read(Handle)) throw new InvalidOperationException("Window changed. Preview again.");
+        var pairs = new List<(AutomationElement, Target)>();
         var root = AutomationElement.FromHandle(Handle);
         var cache = new CacheRequest();
         foreach (var property in new[] { AutomationElement.NameProperty, AutomationElement.BoundingRectangleProperty,
@@ -140,9 +146,72 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             }
             if (target.Role is "ListItem" or "TreeItem") rows[item] = target;
             targets.Add(target);
+            pairs.Add((item, target));
             if (targets.Count == 700) throw new InvalidOperationException("Too many controls. Narrow the window first.");
         }
+        elements = pairs;
         return targets;
+    }
+
+    /// Dispatch a click through the control's own UI Automation pattern when it
+    /// exposes one. This skips the physical pointer entirely: no hover side
+    /// effects, no pointer race and no motion latency. The target still has to
+    /// pass the same identity, state, front-window and occlusion checks as a
+    /// physical click, and anything unusual falls back to the pointer path.
+    public async Task<bool> TryInvokeAsync(Target target, Action admit, CancellationToken token)
+    {
+        if (target.Role is not ("Button" or "Hyperlink" or "MenuItem" or "SplitButton" or "CheckBox")) return false;
+        var captured = elements;
+        if (captured == null) return false;
+        var pair = captured.FirstOrDefault(p => ReferenceEquals(p.Target, target) || p.Target.Matches(target));
+        if (pair.Element == null) return false;
+        try
+        {
+            return await Reads.ReadAsync(Pid, ct =>
+            {
+                ct.ThrowIfCancellationRequested();
+                RequireFront();
+                var current = pair.Element.Current;
+                if (current.IsOffscreen || !current.IsEnabled || current.Name.Trim() != target.Name) return false;
+                var box = Rect.Intersect(current.BoundingRectangle, Bounds);
+                if (box.Width < 2 || box.Height < 2 ||
+                    Math.Abs(box.Left - target.Box.Left) > 3 || Math.Abs(box.Top - target.Box.Top) > 3 ||
+                    Math.Abs(box.Right - target.Box.Right) > 3 || Math.Abs(box.Bottom - target.Box.Bottom) > 3)
+                    return false;
+                var center = new Point(box.X + box.Width / 2, box.Y + box.Height / 2);
+                if (!Visible(center)) return false;
+                if (target.Role == "CheckBox")
+                {
+                    if (!pair.Element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)) return false;
+                    bool? state = ((TogglePattern)toggle).Current.ToggleState switch
+                    {
+                        ToggleState.On => true, ToggleState.Off => false, _ => null
+                    };
+                    if (state != target.Checked)
+                        throw new InvalidOperationException("The checkbox state changed. Preview again.");
+                    ct.ThrowIfCancellationRequested();
+                    admit();
+                    ((TogglePattern)toggle).Toggle();
+                }
+                else
+                {
+                    if (!pair.Element.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) return false;
+                    ct.ThrowIfCancellationRequested();
+                    admit();
+                    ((InvokePattern)invoke).Invoke();
+                }
+                LocalTiming.Mark(TimingStage.InputSent);
+                return true;
+            }, TimeSpan.FromSeconds(2), token);
+        }
+        catch (Exception error) when (error is ElementNotAvailableException or COMException)
+        {
+            // A vanished or misbehaving control leaves the physical path to
+            // re-read the window and report precisely what changed. State
+            // changes, window changes, lane timeouts and cancellation must
+            // stop the run rather than fall back to a stale physical click.
+            return false;
+        }
     }
 
     public Task<Target> FocusedEditorAsync(CancellationToken token) =>
