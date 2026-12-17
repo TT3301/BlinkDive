@@ -80,6 +80,50 @@ final class OceanFlow: XCTestCase {
 
 
 
+
+    @MainActor
+    func testDirectInputLatencyBenchmark() throws {
+        // Controlled comparison on one stable screen: alternate swipe up/down
+        // so the list stays in place, measure public XCTest dispatch against
+        // BlinkDive's evidence-checked direct synthesis.
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        let cancel = settings.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Cancel", "取消"])
+        ).firstMatch
+        if cancel.exists, cancel.isHittable { cancel.tap() }
+        _ = try PhoneRunner.settingsPage(settings, goal: 0)
+        let general = settings.buttons["com.apple.settings.general"]
+        XCTAssertTrue(general.waitForExistence(timeout: 20))
+
+        func bench(_ body: () -> Void, iterations: Int) -> Double {
+            // Warm up once so both paths include no first-use setup.
+            body()
+            Thread.sleep(forTimeInterval: 0.3)
+            var total = 0.0
+            for _ in 0..<iterations {
+                let started = ProcessInfo.processInfo.systemUptime
+                body()
+                total += ProcessInfo.processInfo.systemUptime - started
+                Thread.sleep(forTimeInterval: 0.15)
+            }
+            return total / Double(iterations) * 1000
+        }
+
+        var up = false
+        let publicMs = bench {
+            up.toggle()
+            if up { settings.swipeUp() } else { settings.swipeDown() }
+        }
+        let directMs = bench {
+            up.toggle()
+            XCTAssertTrue(PhoneRunner.fastSwipe(in: settings, direction: up ? "up" : "down"))
+        }
+        print(String(format: "Swipe latency benchmark ms public=%.0f direct=%.0f", publicMs, directMs))
+        XCTAssertLessThan(directMs, publicMs,
+                          "Direct synthesis should beat public dispatch (public \(publicMs) ms, direct \(directMs) ms)")
+    }
+
     @MainActor
     func testFastSwipeChangesSettingsScrollPosition() throws {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
@@ -134,7 +178,7 @@ final class OceanFlow: XCTestCase {
     func testIntroAndReviewedPhoneTask() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified", "-blinkdive.reset"]
         let ticket = DeviceTicket(port: UInt16.random(in: 50000...60000))
         let review = DeviceTicket(port: UInt16.random(in: 40000...49000))
         let live = DeviceTicket(port: UInt16.random(in: 30000...39000))
