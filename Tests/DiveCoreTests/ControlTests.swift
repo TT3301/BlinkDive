@@ -107,6 +107,10 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(Intent.parse("Scroll up half a page"), .scroll(up: true, amount: .pages(0.5)))
         XCTAssertEqual(Intent.parse("Again"), .repeatScroll(scale: 1))
         XCTAssertEqual(Intent.parse("A little more"), .repeatScroll(scale: 0.5))
+        XCTAssertEqual(Intent.parse("Back"), .browserCommand(.back))
+        XCTAssertEqual(Intent.parse("Reload page"), .browserCommand(.reload))
+        XCTAssertEqual(Intent.parse("Open new tab"), .browserCommand(.newTab))
+        XCTAssertEqual(Intent.parse("Zoom in"), .browserCommand(.zoomIn))
         XCTAssertEqual(Intent.parse("Press Return"), .key(.return))
         XCTAssertEqual(Intent.parse("Press escape"), .key(.escape))
         XCTAssertEqual(Intent.parse("Press right arrow"), .key(.right))
@@ -351,6 +355,15 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(ScrollAmount.lines(99).lines(in: window), 10)
         XCTAssertEqual(ScrollAmount.pages(1).lines(in: window), 9)
         XCTAssertEqual(ScrollAmount.pages(0.5).lines(in: window), 4)
+    }
+
+    func testBrowserApplicationMatching() {
+        for name in ["Safari", "Google Chrome", "Google Chrome Canary", "Firefox", "Microsoft Edge Beta", "Arc"] {
+            XCTAssertTrue(BrowserMatch.isBrowser(name), name)
+        }
+        for name in ["Notes", "TextEdit", "Safari Installer", nil] {
+            XCTAssertFalse(BrowserMatch.isBrowser(name), name ?? "nil")
+        }
     }
 
     func testWindowSwitchAndExpiry() {

@@ -12,6 +12,7 @@ public enum Intent: Equatable {
     case shortcut(KeyboardShortcut)
     case openApplication(String)
     case clickAtPointer(PointClickKind)
+    case browserCommand(BrowserCommand)
     case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
     case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: String?)
     case pressInOrder(String)
@@ -33,6 +34,7 @@ public enum Intent: Equatable {
         if let keyboardKey = Self.keyboardKeys[key] { return .key(keyboardKey) }
         if let shortcut = Self.keyboardShortcuts[key] { return .shortcut(shortcut) }
         if let pointerClick = Self.pointerClicks[key] { return .clickAtPointer(pointerClick) }
+        if let browser = Self.browserCommands[key] { return .browserCommand(browser) }
         if let application = parseOpenApplication(text) { return application }
 
         if let point = parseClickPoint(text) { return point }
@@ -218,6 +220,21 @@ public enum Intent: Equatable {
         }
         return .drag(fromX: from.0, fromY: from.1, toX: to.0, toY: to.1, target: target)
     }
+
+    private static let browserCommands: [String: BrowserCommand] = [
+        "back": .back,
+        "goback": .back,
+        "forward": .forward,
+        "goforward": .forward,
+        "reload": .reload,
+        "reloadpage": .reload,
+        "refresh": .reload,
+        "refreshpage": .reload,
+        "newtab": .newTab,
+        "opennewtab": .newTab,
+        "zoomin": .zoomIn,
+        "zoomout": .zoomOut
+    ]
 
     private static let pointerClicks: [String: PointClickKind] = [
         "click": .single,

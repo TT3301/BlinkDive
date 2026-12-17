@@ -85,6 +85,7 @@ Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. E
 | `Type invoice in the search field` | Focus a validated editable field and type one non-private line into it; add `then press Return` to submit after review. |
 | `Scroll down`, `Scroll down 3 times`, `Page down` | Preview a viewport-aware scroll in the current window; say `Again` or `A little more` within fifteen seconds to repeat it. |
 | `Press Return` / `Press Escape` | Send one whitelisted key after validation; key presses stay blocked in secure password fields. |
+| `Back`, `Reload page`, `Open new tab`, `Zoom in` | Run browser navigation only when a known browser is active; reload always waits for review. |
 | `Press Command Space` / `Press Command Shift Z` | Send one whitelisted Command-key shortcut after validation. |
 | `Launch Safari` / `Open the Notes app` | Open a matching installed app without typing a path. |
 | `Click` / `Double click` / `Right click` | Use the current pointer position inside the active window after local preview and confirmation. |

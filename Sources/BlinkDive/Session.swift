@@ -796,6 +796,13 @@ final class Session: ObservableObject {
                 case .key(let key): action = .key(key)
                 case .shortcut(let shortcut): action = .shortcut(shortcut)
                 case .openApplication(let name): action = .openApplication(name)
+                case .browserCommand(let command):
+                    let appName = NSRunningApplication(processIdentifier: window.pid)?.localizedName
+                    guard BrowserMatch.isBrowser(appName) else {
+                        stop("Browser commands only run when a known browser is active.")
+                        return
+                    }
+                    action = .shortcut(command.shortcut)
                 case .clickAtPointer(let kind):
                     guard let pointer = CGEvent(source: nil)?.location,
                           window.bounds.contains(pointer) else {

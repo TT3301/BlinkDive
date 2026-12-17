@@ -59,6 +59,12 @@ public enum KeyboardShortcut: String, Equatable, Sendable {
     case commandS = "command_s"
     case commandN = "command_n"
     case commandO = "command_o"
+    case commandT = "command_t"
+    case commandR = "command_r"
+    case commandLeftBracket = "command_left_bracket"
+    case commandRightBracket = "command_right_bracket"
+    case commandEqual = "command_equal"
+    case commandMinus = "command_minus"
 
     public var title: String {
         switch self {
@@ -73,10 +79,54 @@ public enum KeyboardShortcut: String, Equatable, Sendable {
         case .commandS: return "Command S"
         case .commandN: return "Command N"
         case .commandO: return "Command O"
+        case .commandT: return "Command T"
+        case .commandR: return "Command R"
+        case .commandLeftBracket: return "Command ["
+        case .commandRightBracket: return "Command ]"
+        case .commandEqual: return "Command ="
+        case .commandMinus: return "Command -"
         }
     }
 
     public var usesShift: Bool { self == .commandShiftZ }
+}
+
+public enum BrowserCommand: String, Equatable, Sendable {
+    case back
+    case forward
+    case reload
+    case newTab
+    case zoomIn
+    case zoomOut
+
+    public var shortcut: KeyboardShortcut {
+        switch self {
+        case .back: return .commandLeftBracket
+        case .forward: return .commandRightBracket
+        case .reload: return .commandR
+        case .newTab: return .commandT
+        case .zoomIn: return .commandEqual
+        case .zoomOut: return .commandMinus
+        }
+    }
+}
+
+public enum BrowserMatch {
+    private static let exact: Set<String> = [
+        "arc", "brave browser", "chrome", "chromium", "duckduckgo", "edge", "firefox",
+        "librewolf", "msedge", "opera", "orion", "safari", "safari technology preview", "vivaldi", "zen", "zen browser"
+    ]
+    private static let families = [
+        "google chrome", "microsoft edge", "mozilla firefox", "firefox",
+        "brave browser", "brave", "opera", "chromium"
+    ]
+
+    public static func isBrowser(_ applicationName: String?) -> Bool {
+        guard let applicationName else { return false }
+        let name = applicationName.replacingOccurrences(of: ".app", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return exact.contains(name) || families.contains(where: { name == $0 || name.hasPrefix($0 + " ") })
+    }
 }
 
 public enum ScrollAmount: Equatable, Sendable {

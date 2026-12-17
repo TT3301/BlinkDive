@@ -697,6 +697,12 @@ enum Desktop {
         case .commandC: return 8
         case .commandV: return 9
         case .commandO: return 31
+        case .commandT: return 17
+        case .commandR: return 15
+        case .commandLeftBracket: return 33
+        case .commandRightBracket: return 30
+        case .commandEqual: return 24
+        case .commandMinus: return 27
         case .commandN: return 45
         case .commandSpace: return 49
         }
