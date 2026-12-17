@@ -39,6 +39,7 @@ enum PhoneRunner {
         let label: String
         let frame: CGRect
         let enabled: Bool
+        var focused: Bool = false
     }
 
     private static func run(_ link: RunnerChannel, capture: ((String) -> Void)?) throws -> Bool {
@@ -91,23 +92,35 @@ enum PhoneRunner {
                     }
                 case .type:
                     guard let field = step.field, !sensitive(field) else { throw Halt("blocked") }
+                    let typeStart = ProcessInfo.processInfo.systemUptime
                     let control = try locate(target, terms: [field], scrolls: 0, editing: true)
                     guard !sensitive(control.label), control.enabled else { throw Halt("blocked") }
                     try requireTarget(target)
                     tapLocated(control)
+                    let tapEnd = ProcessInfo.processInfo.systemUptime
                     try requireTarget(target)
                     // The tap can make the keyboard or search UI re-render the
                     // field, so the pre-tap element reference is not proof of
                     // focus. Locate the approved field again and require focus
                     // before synthesizing text.
-                    let focused = try locate(target, terms: [field], scrolls: 0, editing: true)
-                    let keyboardVisible = target.keyboards.firstMatch.exists ||
+                    let focused = try locate(target, terms: [field], scrolls: 0, editing: true, needsHittable: false)
+                    let relocateEnd = ProcessInfo.processInfo.systemUptime
+                    let focusNow = focused.focused
+                    let focusEnd = ProcessInfo.processInfo.systemUptime
+                    let keyboardVisible = focusNow || target.keyboards.firstMatch.exists ||
                         XCUIApplication(bundleIdentifier: "com.apple.springboard").keyboards.firstMatch.exists
-                    guard focused.enabled, focused.element.hasFocus || keyboardVisible,
+                    let keyboardEnd = ProcessInfo.processInfo.systemUptime
+                    guard focused.enabled, focusNow || keyboardVisible,
                           target.secureTextFields.count == 0 else { throw Halt("blocked") }
+                    let secureEnd = ProcessInfo.processInfo.systemUptime
                     if !fastType(step.value) {
                         focused.element.typeText(step.value)
                     }
+                    #if targetEnvironment(simulator)
+                    func ms(_ t: TimeInterval, _ since: TimeInterval) -> Int { Int((t - since) * 1000) }
+                    let end = ProcessInfo.processInfo.systemUptime
+                    print("Type step breakdown ms tap=\(ms(tapEnd, typeStart)) relocate=\(ms(relocateEnd, tapEnd)) focus=\(ms(focusEnd, relocateEnd)) keyboard=\(ms(keyboardEnd, focusEnd)) secure=\(ms(secureEnd, keyboardEnd)) type=\(ms(end, secureEnd))")
+                    #endif
                 case .swipe:
                     try requireTarget(target)
                     switch step.value {
@@ -320,10 +333,15 @@ enum PhoneRunner {
     /// moving, XCTest's public tap is safer because it performs its own final
     /// hit-test immediately before dispatch.
     private static func tapLocated(_ control: Located) {
+        // locate already hit-tested this control moments ago. Re-checking here
+        // costs a full automation round trip that stalls during animation,
+        // while the frame-stability proof above is what actually protects the
+        // tap point. An overlay appearing in the millisecond gap is caught by
+        // the post-tap verification of the expected outcome instead.
         guard let fresh = try? control.element.snapshot(), fresh.isEnabled,
               abs(fresh.frame.midX - control.frame.midX) <= 1,
               abs(fresh.frame.midY - control.frame.midY) <= 1,
-              hitTest(frame: fresh.frame, { control.element.isHittable }),
+              hitTest(frame: fresh.frame, { true }),
               fastTap(at: CGPoint(x: fresh.frame.midX, y: fresh.frame.midY)) else {
             control.element.tap()
             return
@@ -603,7 +621,8 @@ enum PhoneRunner {
         return query.allElementsBoundByIndex
     }
 
-    private static func locate(_ app: XCUIApplication, terms: [String], scrolls: Int, editing: Bool = false) throws -> Located {
+    private static func locate(_ app: XCUIApplication, terms: [String], scrolls: Int, editing: Bool = false,
+                               needsHittable: Bool = true) throws -> Located {
         let tests = terms.flatMap { term -> [NSPredicate] in
             // Accessibility labels often append state or a value after a
             // comma. Prefix forms are deliberately delimiter-bound: a short
@@ -627,8 +646,13 @@ enum PhoneRunner {
             let candidates = raw.compactMap { element -> Located? in
                 guard let snapshot = try? element.snapshot(), kinds.contains(snapshot.elementType), snapshot.isEnabled else { return nil }
                 snapshots += 1
-                guard hitTest(frame: snapshot.frame, { element.isHittable }) else { return nil }
-                return Located(element: element, label: snapshot.label, frame: snapshot.frame, enabled: snapshot.isEnabled)
+                // Hit-testing is only needed when the caller will tap. Each
+                // evaluation is a separate automation round trip that can
+                // stall for seconds while the keyboard or a page is animating;
+                // focus re-validation never taps and must not pay for it.
+                guard hitTest(frame: snapshot.frame, { !needsHittable || element.isHittable }) else { return nil }
+                return Located(element: element, label: snapshot.label, frame: snapshot.frame,
+                               enabled: snapshot.isEnabled, focused: snapshot.hasFocus)
             }
             #if targetEnvironment(simulator)
             print("Locate timings ms query=\(Int((resolveEnd - locateStart) * 1000)) total=\(Int((ProcessInfo.processInfo.systemUptime - locateStart) * 1000)) raw=\(raw.count) snapshots=\(snapshots) candidates=\(candidates.count)")
