@@ -137,8 +137,8 @@ enum Desktop {
         switch action {
         case .click(let label):
             try await click(label, in: window, streamBadge: streamBadge)
-        case .scroll(let up):
-            try scroll(up: up, in: window)
+        case .scroll(let up, let lines):
+            try scroll(up: up, lines: lines, in: window)
         case .type(let text):
             try await type(text, in: window, editor: editor)
         case .typeIn(let label, let text, let submit):
@@ -599,11 +599,11 @@ enum Desktop {
         try Task.checkCancellation()
     }
 
-    private static func scroll(up: Bool, in window: DiveCore.Window) throws {
+    private static func scroll(up: Bool, lines: Int, in window: DiveCore.Window) throws {
         let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
         try ensureActionPoint(center, in: window)
         let source = CGEventSource(stateID: .combinedSessionState)
-        let amount: Int32 = up ? 5 : -5
+        let amount: Int32 = Int32(max(1, min(60, lines)) * (up ? 1 : -1))
         guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1,
                                   wheel1: amount, wheel2: 0, wheel3: 0)
         else { throw Failure.targetNotVisible }

@@ -100,7 +100,13 @@ final class ControlTests: XCTestCase {
     func testIntentAndPartialInput() {
         XCTAssertEqual(Intent.parse("Click Save."), .click("Save."))
         XCTAssertEqual(Intent.parse("CLICK Save"), .click("Save"))
-        XCTAssertEqual(Intent.parse("Scroll down"), .scrollDown)
+        XCTAssertEqual(Intent.parse("Scroll down"), .scroll(up: false, amount: .lines(5)))
+        XCTAssertEqual(Intent.parse("Scroll up a little"), .scroll(up: true, amount: .lines(1)))
+        XCTAssertEqual(Intent.parse("Scroll down 3 times"), .scroll(up: false, amount: .lines(3)))
+        XCTAssertEqual(Intent.parse("Page down"), .scroll(up: false, amount: .pages(1)))
+        XCTAssertEqual(Intent.parse("Scroll up half a page"), .scroll(up: true, amount: .pages(0.5)))
+        XCTAssertEqual(Intent.parse("Again"), .repeatScroll(scale: 1))
+        XCTAssertEqual(Intent.parse("A little more"), .repeatScroll(scale: 0.5))
         XCTAssertEqual(Intent.parse("Press Return"), .key(.return))
         XCTAssertEqual(Intent.parse("Press escape"), .key(.escape))
         XCTAssertEqual(Intent.parse("Press right arrow"), .key(.right))
@@ -121,8 +127,11 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(Intent.parse("Type hello in the search field"), .typeIn("hello", target: "the search field", submit: false))
         XCTAssertEqual(Intent.parse("Type hello in the search field then press return"), .typeIn("hello", target: "the search field", submit: true))
         XCTAssertEqual(Intent.parse("Stop!"), .stop)
+        XCTAssertEqual(Intent.parse("Click"), .clickAtPointer(.single))
+        XCTAssertEqual(Intent.parse("Double click"), .clickAtPointer(.double))
+        XCTAssertEqual(Intent.parse("Right click"), .clickAtPointer(.secondary))
         XCTAssertEqual(Intent.parse("Save"), .point("Save"))
-        XCTAssertEqual(Intent.parse("Click "), .point("Click"))
+        XCTAssertEqual(Intent.parse("Click "), .clickAtPointer(.single))
     }
 
     func testAmbiguityAndSubstring() {
@@ -336,6 +345,14 @@ final class ControlTests: XCTestCase {
         }
     }
 
+    func testScrollAmountUsesViewportHeight() {
+        let window = Window(pid: 1, id: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 400))
+        XCTAssertEqual(ScrollAmount.lines(0).lines(in: window), 1)
+        XCTAssertEqual(ScrollAmount.lines(99).lines(in: window), 10)
+        XCTAssertEqual(ScrollAmount.pages(1).lines(in: window), 9)
+        XCTAssertEqual(ScrollAmount.pages(0.5).lines(in: window), 4)
+    }
+
     func testWindowSwitchAndExpiry() {
         for other in [Window(pid: 2, id: 10, bounds: window.bounds),
                       Window(pid: 1, id: 11, bounds: window.bounds),
@@ -345,7 +362,7 @@ final class ControlTests: XCTestCase {
             XCTAssertNil(control.take(ticket: 0, in: other, labels: [], now: 2))
         }
         var control = Control()
-        control.stage(.scroll(up: true), in: window, ticket: 0, now: 1)
+        control.stage(.scroll(up: true, lines: 5), in: window, ticket: 0, now: 1)
         XCTAssertNil(control.take(ticket: 0, in: window, labels: [], now: 14))
     }
 

@@ -120,7 +120,7 @@ final class CodexTools {
             }
             guard review == nil else { result(id, "Another action is pending.", failed: true); return }
             switch Intent.parse(command) {
-            case .click, .scrollUp, .scrollDown, .type, .sequence: break
+            case .click, .scroll, .repeatScroll, .type, .sequence: break
             default: result(id, "Use Click, Scroll or Type.", failed: true); return
             }
             pendingID = validID

@@ -31,6 +31,7 @@ final class Session: ObservableObject {
     private var workflow: Workflow?
     private var buttonSequence: ButtonSequence?
     private var follow: Follow?
+    private var lastScroll: (up: Bool, lines: Int, window: DiveCore.Window, at: TimeInterval)?
     private var visualTarget: VisualTarget?
     private var streamBadge: DiveCore.Window?
     private var startingStream = false
@@ -783,11 +784,27 @@ final class Session: ObservableObject {
                     else { stop("Use 1–128 characters on one line."); return }
                     if codexResult != nil { reviewedEditor = try Desktop.reviewedEditor(in: window) }
                     action = .type(value)
-                case .scrollDown: action = .scroll(up: false)
-                case .scrollUp: action = .scroll(up: true)
+                case .scroll(let up, let amount):
+                    action = .scroll(up: up, lines: amount.lines(in: window))
+                case .repeatScroll(let scale):
+                    guard let lastScroll, lastScroll.window == window, now - lastScroll.at <= 15 else {
+                        stop("Scroll first, then say Again within fifteen seconds.")
+                        return
+                    }
+                    let lines = max(1, Int((Double(lastScroll.lines) * scale).rounded()))
+                    action = .scroll(up: lastScroll.up, lines: lines)
                 case .key(let key): action = .key(key)
                 case .shortcut(let shortcut): action = .shortcut(shortcut)
                 case .openApplication(let name): action = .openApplication(name)
+                case .clickAtPointer(let kind):
+                    guard let pointer = CGEvent(source: nil)?.location,
+                          window.bounds.contains(pointer) else {
+                        stop("Move the pointer over the target window, then say Click.")
+                        return
+                    }
+                    let x = max(0, min(1000, Int(((pointer.x - window.bounds.minX) / window.bounds.width) * 1000)))
+                    let y = max(0, min(1000, Int(((pointer.y - window.bounds.minY) / window.bounds.height) * 1000)))
+                    action = .clickPoint(x: x, y: y, target: nil, kind: kind)
                 case .clickPoint(let x, let y, let target, let kind):
                     action = .clickPoint(x: x, y: y, target: target, kind: kind)
                 case .drag(let fromX, let fromY, let toX, let toY, let target):
@@ -1374,6 +1391,9 @@ final class Session: ObservableObject {
         defer { showPanel(true) }
         try await Desktop.perform(action, in: window, editor: reviewedEditor)
         try Task.checkCancellation()
+        if case .scroll(let up, let lines) = action {
+            lastScroll = (up: up, lines: lines, window: window, at: now)
+        }
     }
 
     func confirm(revision: Int) {

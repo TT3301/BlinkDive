@@ -4,11 +4,14 @@ import CoreGraphics
 #endif
 
 public enum Intent: Equatable {
-    case stop, scrollDown, scrollUp
+    case stop
+    case scroll(up: Bool, amount: ScrollAmount)
+    case repeatScroll(scale: Double)
     case point(String), click(String), type(String), typeIn(String, target: String, submit: Bool), task(String), sequence(String)
     case key(KeyboardKey)
     case shortcut(KeyboardShortcut)
     case openApplication(String)
+    case clickAtPointer(PointClickKind)
     case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
     case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: String?)
     case pressInOrder(String)
@@ -26,10 +29,10 @@ public enum Intent: Equatable {
         let text = requestText(utterance)
         let key = normalize(text)
         if ["stop", "cancel"].contains(key) { return .stop }
-        if key == "scrolldown" { return .scrollDown }
-        if key == "scrollup" { return .scrollUp }
+        if let scroll = parseScroll(text) { return scroll }
         if let keyboardKey = Self.keyboardKeys[key] { return .key(keyboardKey) }
         if let shortcut = Self.keyboardShortcuts[key] { return .shortcut(shortcut) }
+        if let pointerClick = Self.pointerClicks[key] { return .clickAtPointer(pointerClick) }
         if let application = parseOpenApplication(text) { return application }
 
         if let point = parseClickPoint(text) { return point }
@@ -74,6 +77,50 @@ public enum Intent: Equatable {
             return makeIntent(value)
         }
         return .point(text)
+    }
+
+    private static func parseScroll(_ text: String) -> Intent? {
+        let lower = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+        if ["again", "once more", "one more time", "keep going", "keep scrolling", "scroll more"].contains(lower) {
+            return .repeatScroll(scale: 1)
+        }
+        if ["a little more", "little more"].contains(lower) { return .repeatScroll(scale: 0.5) }
+        if lower == "page down" { return .scroll(up: false, amount: .pages(1)) }
+        if lower == "page up" { return .scroll(up: true, amount: .pages(1)) }
+        if ["another page", "one more page"].contains(lower) { return .scroll(up: false, amount: .pages(1)) }
+        var rest: Substring?
+        var up = false
+        for (prefix, direction) in [("scroll down ", false), ("scroll up ", true), ("go down ", false), ("go up ", true)] {
+            if lower.hasPrefix(prefix) {
+                rest = Substring(text.dropFirst(prefix.count).trimmingCharacters(in: CharacterSet(charactersIn: " .!?")))
+                up = direction
+                break
+            }
+        }
+        if rest == nil {
+            if lower == "scroll down" || lower == "go down" { return .scroll(up: false, amount: .lines(5)) }
+            if lower == "scroll up" || lower == "go up" { return .scroll(up: true, amount: .lines(5)) }
+            return nil
+        }
+        guard let value = rest.map(String.init)?.lowercased(), !value.isEmpty else { return nil }
+        if ["a little", "a little bit", "little", "a bit", "bit"].contains(value) {
+            return .scroll(up: up, amount: .lines(1))
+        }
+        if value == "more" { return .scroll(up: up, amount: .lines(5)) }
+        if value == "a lot" { return .scroll(up: up, amount: .lines(8)) }
+        if ["a page", "page", "a full page", "full page"].contains(value) {
+            return .scroll(up: up, amount: .pages(1))
+        }
+        if value == "half a page" || value == "half page" { return .scroll(up: up, amount: .pages(0.5)) }
+        let tokens = value.split(separator: " ").map(String.init)
+        if tokens.count == 2, let count = Int(tokens[0]), (1...10).contains(count),
+           ["times", "notches", "steps", "lines"].contains(tokens[1]) {
+            return .scroll(up: up, amount: .lines(count))
+        }
+        if tokens.count == 2, let count = Int(tokens[0]), (1...3).contains(count), tokens[1] == "pages" {
+            return .scroll(up: up, amount: .pages(Double(count)))
+        }
+        return nil
     }
 
     private static func parseClickPoint(_ text: String) -> Intent? {
@@ -172,6 +219,13 @@ public enum Intent: Equatable {
         return .drag(fromX: from.0, fromY: from.1, toX: to.0, toY: to.1, target: target)
     }
 
+    private static let pointerClicks: [String: PointClickKind] = [
+        "click": .single,
+        "doubleclick": .double,
+        "rightclick": .secondary,
+        "secondaryclick": .secondary
+    ]
+
     private static let keyboardShortcuts: [String: KeyboardShortcut] = [
         "presscommandspace": .commandSpace,
         "presscmdspace": .commandSpace,
@@ -247,7 +301,7 @@ public enum Intent: Equatable {
               let prefix = latestPrefix(before: changes, in: text) else { return nil }
         let replacement = requestText(String(text[change.upperBound...]))
         let key = normalize(replacement)
-        if key.isEmpty || ["stop", "cancel", "scrollup", "scrolldown"].contains(key) ||
+        if key.isEmpty || ["stop", "cancel"].contains(key) || parseScroll(replacement) != nil ||
             prefixes.contains(where: { replacement.lowercased().hasPrefix($0.0) }) ||
             replacement.range(of: #"(?i)^(?:ask|follow[ -]up)(?:[,:]\s*|\s+|$)"#,
                               options: .regularExpression) != nil {

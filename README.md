@@ -83,10 +83,11 @@ Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. E
 | `Focus the search field` | Select the search field or leave the cursor there if it already has focus. |
 | `Type Draft 1` | Insert one line into a focused, non-secure text field. |
 | `Type invoice in the search field` | Focus a validated editable field and type one non-private line into it; add `then press Return` to submit after review. |
-| `Scroll down` | Preview a scroll in the current window. |
+| `Scroll down`, `Scroll down 3 times`, `Page down` | Preview a viewport-aware scroll in the current window; say `Again` or `A little more` within fifteen seconds to repeat it. |
 | `Press Return` / `Press Escape` | Send one whitelisted key after validation; key presses stay blocked in secure password fields. |
 | `Press Command Space` / `Press Command Shift Z` | Send one whitelisted Command-key shortcut after validation. |
 | `Launch Safari` / `Open the Notes app` | Open a matching installed app without typing a path. |
+| `Click` / `Double click` / `Right click` | Use the current pointer position inside the active window after local preview and confirmation. |
 | `Click point 500 250 for Blue square` | Preview a coordinate-normalized visual click; double-click and right-click forms are also supported. |
 | `Drag point 100 200 to 800 700 for File icon` | Preview a guarded visual drag inside the active window. |
 | `Turn on notifications` | Check the current state and propose a click only if the checkbox is off. |
