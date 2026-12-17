@@ -1,6 +1,6 @@
 # BlinkDive for iPhone 0.4.0 (Beta)
 
-[中文使用与验证说明](VALIDATION.md) · [UI smoke test](UITests/OceanFlow.swift)
+[中文使用与验证说明](VALIDATION.md) · [UI smoke test](UITests/OceanFlow.swift) · [Control performance](../docs/iOS-Performance.md)
 
 Open **BlinkDive.xcodeproj** in Xcode 26 or newer, select **BlinkDiveiOS** and run on an iPhone or simulator with iOS 17 or later. For a physical device, build the Rust library and sign the app, widget and UI test target as described below. Keep the full repository checkout. The iPhone app also compiles LiveGate.swift and SpeechPause.swift from the shared desktop source in ../Sources/DiveCore. The mobile core remains an independent Swift package.
 
