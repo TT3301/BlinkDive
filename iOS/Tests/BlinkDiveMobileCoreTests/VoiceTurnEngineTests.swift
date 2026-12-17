@@ -2,6 +2,77 @@ import XCTest
 @testable import BlinkDiveMobileCore
 
 final class VoiceTurnEngineTests: XCTestCase {
+    func testDelayedBargeInCannotStartMicOrSubmitPartialTranscript() {
+        var engine = VoiceTurnEngine()
+        _ = engine.startOrInterrupt()
+        engine.updatePartialTranscript("Open")
+        let id = engine.activeGeneration
+        XCTAssertEqual(engine.bargeIn(), [])
+        XCTAssertEqual(engine.activeGeneration, id)
+        XCTAssertEqual(engine.liveTranscript, "Open")
+        XCTAssertTrue(engine.messages.isEmpty)
+        _ = engine.stopAll()
+        XCTAssertEqual(engine.bargeIn(), [])
+        XCTAssertEqual(engine.phase, .idle)
+        XCTAssertFalse(engine.isVoiceTurn)
+    }
+
+    func testTypedReplacementCancelsTheRunningLocalTaskAndBlocksLateReceipt() {
+        var engine = VoiceTurnEngine()
+        _ = engine.startOrInterrupt()
+        _ = engine.finishUtterance("Open Settings")
+        let old = engine.activeGeneration
+        XCTAssertTrue(engine.beginLocalRun(generation: old))
+        let actions = engine.submitTyped("A new question")
+        XCTAssertEqual(actions.first, .cancelInFlightRequest)
+        XCTAssertFalse(engine.isVoiceTurn)
+        XCTAssertEqual(engine.finishLocalRun(history: "Late", speech: "Late", generation: old, speak: true), [])
+        XCTAssertEqual(engine.phase, .thinking)
+        XCTAssertEqual(engine.messages.last?.text, "A new question")
+    }
+
+    func testStoppedPartialRemainsReadableButNeverBecomesModelContext() {
+        var engine = VoiceTurnEngine()
+        _ = engine.submitTyped("First")
+        _ = engine.receiveAnswer("Complete", forQuestion: "First", generation: engine.activeGeneration, speakReplies: false)
+        _ = engine.submitTyped("Second")
+        let old = engine.activeGeneration
+        XCTAssertEqual(engine.stopAll(partialAnswer: "Half", interruptedBadge: "Stopped"), [.cancelInFlightRequest])
+        XCTAssertEqual(engine.messages.last?.modeBadge, "Stopped")
+        XCTAssertEqual(engine.messages.last?.text, "Half")
+        _ = engine.stopAll(partialAnswer: "Half")
+        _ = engine.receiveAnswer("Late", forQuestion: "Second", generation: old, speakReplies: true)
+        XCTAssertEqual(engine.messages.map(\.text), ["First", "Complete", "Second", "Half"])
+        let action = engine.submitTyped("Next")
+        XCTAssertEqual(action, [.submitPrompt(text: "Next", previous: .init(question: "First", answer: "Complete"),
+                                             generation: engine.activeGeneration)])
+    }
+
+    func testLocalReviewRejectsLateErrorWithoutChangingRemoteContext() {
+        var engine = VoiceTurnEngine()
+        _ = engine.submitTyped("Question")
+        _ = engine.receiveAnswer("Remote answer", forQuestion: "Question",
+                                 generation: engine.activeGeneration, speakReplies: false)
+        _ = engine.submitTyped("phone: Check iOS version")
+        let old = engine.activeGeneration
+        engine.awaitLocalReview()
+        engine.receiveError("Late error", generation: old)
+        XCTAssertEqual(engine.previousExchange, .init(question: "Question", answer: "Remote answer"))
+        XCTAssertEqual(engine.messages.count, 3)
+    }
+
+    func testIslandRoutesAndBrowserRedaction() {
+        let routes: [ActivitySurface: String] = [.talk: "voice", .phone: "phone", .browser: "browser", .desktop: "desktop"]
+        for (surface, destination) in routes {
+            XCTAssertEqual(surface.destination.absoluteString, "blinkdive://" + destination)
+        }
+        for phase in [VoicePhase.listening, .thinking, .running, .reviewing, .idle, .waitingPC, .speaking] {
+            XCTAssertFalse(ActivitySurface.browser.publicDetail("https://private.test?q=secret", phase: phase)
+                            .contains("private"))
+        }
+        XCTAssertEqual(ActivitySurface.browser.publicDetail("Delete", phase: .reviewing), "Open BlinkDive to confirm.")
+    }
+
     func testAPIEditKeepsCompletedTurnsWithoutSharingThemWithTheNextModel() {
         var engine = VoiceTurnEngine()
         _ = engine.submitTyped("First")

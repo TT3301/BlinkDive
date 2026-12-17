@@ -76,19 +76,42 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "通过局域网将请求发送到配对的电脑。"
+            "value": "通过本机回环检查 iPhone 开发者会话，也可按你的请求连接已配对的电脑。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "透過區域網路將要求傳送到配對的電腦。"
+            "value": "透過本機迴路檢查 iPhone 開發者工作階段，也可依要求連接已配對的電腦。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "BlinkDive connects to your paired computer over your local network to send your requests."
+            "value": "BlinkDive checks your iPhone developer session through the local loopback and connects to your paired computer when requested."
+          }
+        }
+      }
+    },
+    "NSRemindersFullAccessUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "经你确认后，BlinkDive 会创建提醒事项，并读回核对标题。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "經你確認後，BlinkDive 會建立提醒事項，並讀回核對標題。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "BlinkDive creates a reminder only after you confirm and reads it back to verify the title."
           }
         }
       }

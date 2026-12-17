@@ -1,0 +1,347 @@
+import XCTest
+import BlinkDiveMobileCore
+
+/// The physical runner has exactly one test. It takes a one-use channel from
+/// the test session and asks the foreground app for the approved order.
+#if !targetEnvironment(simulator)
+final class BlinkDiveDeviceSession: XCTestCase {
+    @MainActor
+    func testReviewedOrder() throws {
+        let raw = try XCTUnwrap(ProcessInfo.processInfo.environment["BLINK_CHANNEL"])
+        try PhoneRunner.perform(try XCTUnwrap(DeviceTicket(raw)))
+    }
+}
+#endif
+
+@MainActor
+enum PhoneRunner {
+    private struct Halt: Error {
+        let reason: String
+        init(_ reason: String) { self.reason = reason }
+    }
+
+    static func perform(_ ticket: DeviceTicket, capture: ((String) -> Void)? = nil,
+                        completed: ((LiveNavigation.Destination) -> Void)? = nil) throws {
+        let link = try RunnerChannel(ticket: ticket)
+        repeat {
+            let ok = try run(link, capture: capture)
+            guard ok, let live = link.order.live else { return }
+            completed?(live.destination)
+            do { try link.nextLiveOrder() } catch { return }
+        } while true
+    }
+
+    private static func run(_ link: RunnerChannel, capture: ((String) -> Void)?) throws -> Bool {
+        let order = link.order, plan = order.plan
+        let home = XCUIApplication(bundleIdentifier: order.owner)
+        let target = XCUIApplication(bundleIdentifier: plan.steps[0].value)
+        var count = 0
+        var depth = 0
+        var label = "", value = ""
+        var fault: String?
+        do {
+            guard order.owner != plan.steps[0].value else { throw Halt("target") }
+            for (index, step) in plan.steps.enumerated() {
+                try link.authorize(index)
+                if index > 0 { try requireTarget(target) }
+                switch step.kind {
+                case .launch:
+                    if let live = order.live {
+                        depth = try open(live, target)
+                    } else if step.value == "com.apple.Preferences" {
+                        _ = try settingsPage(target, goal: 0)
+                    } else { target.activate() }
+                    guard target.wait(for: .runningForeground, timeout: 6) else { throw Halt("target") }
+                    try requireTarget(target)
+                case .tap, .scroll_to:
+                    // A follow-up may start on General or About. Only skip
+                    // navigation proven by the current front page.
+                    if order.live != nil, index <= depth { break }
+                    let terms = plan.alternatives(step.value)
+                    let scrolls = step.kind == .scroll_to ? 5 : (plan.steps[0].value == "com.apple.Preferences" ? 2 : 0)
+                    let control = try locate(target, terms: terms, scrolls: scrolls)
+                    if step.kind == .tap {
+                        try requireTarget(target)
+                        guard !sensitive(control.label), control.isEnabled, control.isHittable else { throw Halt("blocked") }
+                        control.tap()
+                    }
+                case .type:
+                    guard let field = step.field, !sensitive(field) else { throw Halt("blocked") }
+                    let control = try locate(target, terms: [field], scrolls: 0, editing: true)
+                    guard !sensitive(control.label), control.isEnabled else { throw Halt("blocked") }
+                    try requireTarget(target)
+                    control.tap()
+                    try requireTarget(target)
+                    guard control.exists, control.isHittable, target.secureTextFields.count == 0 else { throw Halt("blocked") }
+                    control.typeText(step.value)
+                }
+                count += 1
+            }
+            try requireTarget(target)
+            if order.live == nil { capture?("External") }
+            if let live = order.live, live.destination.settingsDepth == nil {
+                // Known app launch only. The foreground state above is the evidence.
+                label = plan.expected
+            } else {
+                (label, value) = try read(target, plan: plan)
+            }
+        } catch let stop as Halt {
+            #if targetEnvironment(simulator)
+            if order.live == nil {
+                capture?("Stopped-\(count)-" + stop.reason)
+            } else {
+                print("Live stopped after \(count) steps: " + stop.reason)
+            }
+            #endif
+            fault = stop.reason
+        } catch {
+            // Cancellation or loss of the owner stops the sequence immediately.
+            return false
+        }
+        var returned = false
+        if order.live == nil {
+            home.activate()
+            returned = home.wait(for: .runningForeground, timeout: 7)
+        }
+        try link.finish(DeviceReceipt(count: count, label: label, value: value, returned: returned, fault: fault))
+        return fault == nil
+    }
+
+    private static func open(_ live: LiveNavigation, _ target: XCUIApplication) throws -> Int {
+        let goal = live.destination.settingsDepth
+        if live.launch != .direct {
+            let app: LiveNavigation.Destination = goal == nil ? live.destination : .settings
+            try launchFromHome(app, via: live.launch, target: target)
+            if goal == nil { return 0 }
+        }
+        guard let goal else { target.activate(); return 0 }
+        return try settingsPage(target, goal: goal)
+    }
+
+    // During a Settings transition XCTest may expose a button with a null
+    // frame. Asking for isHittable then records a failure instead of returning
+    // false. Keep the hit test lazy, even for elements that already exist.
+    static func hitTest(frame: CGRect, _ evaluate: () -> Bool) -> Bool {
+        guard !frame.isInfinite, frame.origin.x.isFinite, frame.origin.y.isFinite,
+              frame.size.width.isFinite, frame.size.height.isFinite,
+              frame.size.width > 0, frame.size.height > 0 else { return false }
+        return evaluate()
+    }
+
+    private static func ready(_ button: XCUIElement) -> Bool {
+        guard button.exists, let snapshot = try? button.snapshot(), snapshot.isEnabled else { return false }
+        return hitTest(frame: snapshot.frame) { button.isHittable }
+    }
+
+    /// Reuse a known foreground page, including between separate spoken turns.
+    /// Only navigate backwards on a confirmed Settings > General > About path.
+    private static func settingsPage(_ target: XCUIApplication, goal: Int) throws -> Int {
+        if target.state != .runningForeground { target.activate() }
+        guard target.wait(for: .runningForeground, timeout: 6) else { throw Halt("target") }
+        func bar(_ name: String) -> XCUIElement {
+            let aliases = PhonePlan.settingsTerms(name)
+            return target.navigationBars.matching(
+                NSPredicate(format: "identifier IN %@ OR label IN %@", aliases, aliases)).firstMatch
+        }
+        let root = target.buttons["com.apple.settings.general"]
+        let about = bar("About"), general = bar("General")
+        var previousDepth = 3
+        var deadline = ProcessInfo.processInfo.systemUptime + 2
+        repeat {
+            try requireTarget(target)
+            if ready(root) { return 0 }
+            let depth = about.exists ? 2 : (general.exists ? 1 : 0)
+            // Re-query while the new page settles. Never tap Back twice on
+            // the same page, even if its navigation bar lingers after a tap.
+            if depth > 0, depth < previousDepth {
+                if goal >= depth { return depth }
+                let nav = depth == 2 ? about : general
+                let labels = depth == 2 ? PhonePlan.settingsTerms("General") : ["Settings", "设置", "設定"]
+                let allowed = labels + ["Back", "返回", "上一頁"]
+                let button = nav.buttons.matching(NSPredicate(format: "label IN %@", allowed)).firstMatch
+                if ready(button) {
+                    try requireTarget(target)
+                    button.tap()
+                    previousDepth = depth
+                    deadline = ProcessInfo.processInfo.systemUptime + 2
+                    continue
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.08)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        // A different, unrelated pane must not receive the next approved tap.
+        // Launch a clean Settings view and re-check the expected controls.
+        try requireTarget(target)
+        target.launch()
+        return 0
+    }
+
+    private static func launchFromHome(_ app: LiveNavigation.Destination, via: LiveNavigation.Launch,
+                                       target: XCUIApplication) throws {
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        guard board.wait(for: .runningForeground, timeout: 4) else { throw Halt("target") }
+        try requireTarget(board)
+        // The first press returns to the previously used page. A second
+        // press on the Home Screen returns to page one, even if the owner
+        // started from a folder or a later page.
+        let library = board.searchFields["dewey-search-field"]
+        if via == .home || (library.exists && library.isHittable) {
+            XCUIDevice.shared.press(.home)
+            try requireTarget(board)
+        }
+        let match = NSPredicate(format: "label IN %@", app.names)
+        var surface = board
+        if via == .spotlight {
+            let start = board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37))
+            start.press(forDuration: 0.12, thenDragTo: board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)))
+            let search = XCUIApplication(bundleIdentifier: "com.apple.Spotlight")
+            if search.state == .runningForeground { surface = search }
+            try requireTarget(surface)
+            let fields = resolve(surface.searchFields, timeout: 1).filter { $0.isHittable && $0.identifier != "dewey-search-field" }
+            guard fields.count <= 1 else { throw Halt("ambiguous") }
+            // First-run keyboard tips and some iOS versions expose no
+            // editable Spotlight field. Never dismiss onboarding or type
+            // blindly. The only fallback is the requested system bundle.
+            guard let field = fields.first, field.isEnabled,
+                  surface.keyboards.keys.firstMatch.exists || board.keyboards.keys.firstMatch.exists else {
+                #if targetEnvironment(simulator)
+                recordLaunchPage(via, page: 0)
+                #endif
+                try requireTarget(surface)
+                target.activate()
+                return
+            }
+            guard surface.secureTextFields.count == 0,
+                  (field.value as? String ?? "").isEmpty || field.value as? String == field.placeholderValue else {
+                throw Halt("blocked")
+            }
+            try requireTarget(surface)
+            field.tap()
+            field.typeText(app.title(Locale.current))
+        }
+        let pages = via == .home ? 3 : 1
+        for page in 0..<pages {
+            try requireTarget(surface)
+            let bounds = surface.frame
+            let query = surface.icons.matching(match)
+            // A matching off-screen icon exists even before Spotlight shows
+            // its first results. Wait for a visible match, not mere existence.
+            let deadline = ProcessInfo.processInfo.systemUptime + (via == .spotlight ? 1.8 : 0.35)
+            var icons = [XCUIElement]()
+            repeat {
+                icons = query.allElementsBoundByAccessibilityElement.filter { icon in
+                    let frame = icon.frame
+                    guard !frame.isEmpty, bounds.contains(CGPoint(x: frame.midX, y: frame.midY)),
+                          icon.isEnabled else { return false }
+                    return icon.isHittable
+                }
+                if !icons.isEmpty || ProcessInfo.processInfo.systemUptime >= deadline { break }
+                Thread.sleep(forTimeInterval: 0.12)
+            } while true
+            #if targetEnvironment(simulator)
+            recordLaunchPage(via, page: page)
+            #endif
+            guard icons.count <= 1 else { throw Halt("ambiguous") }
+            if let icon = icons.first {
+                try requireTarget(surface)
+                guard icon.exists, icon.isHittable, app.names.contains(icon.label) else { throw Halt("missing") }
+                icon.tap()
+                guard target.wait(for: .runningForeground, timeout: 5) else { throw Halt("target") }
+                return
+            }
+            if page + 1 < pages { board.swipeLeft() }
+        }
+        // App Library-only apps and OS versions without accessible icons.
+        try requireTarget(surface)
+        target.activate()
+    }
+
+    #if targetEnvironment(simulator)
+    private static func recordLaunchPage(_ route: LiveNavigation.Launch, page: Int) {
+        let name = "Before-" + route.rawValue + "-" + String(page)
+        XCTContext.runActivity(named: name) { activity in
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            activity.add(shot)
+        }
+    }
+    #endif
+
+    private static func requireTarget(_ app: XCUIApplication) throws {
+        guard app.state == .runningForeground else { throw Halt("target") }
+        guard !app.alerts.firstMatch.exists, !XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists
+        else { throw Halt("blocked") }
+    }
+
+    private static func sensitive(_ text: String) -> Bool {
+        let words = ["passcode", "password", "verification code", "delete", "erase", "payment", "pay now",
+                     "send", "purchase", "allow", "transfer", "install profile", "密码", "密碼", "验证码", "驗證碼",
+                     "支付", "购买", "購買", "删除", "刪除", "抹掉", "转账", "轉帳", "发送", "傳送", "允许", "允許"]
+        return words.contains { text.localizedCaseInsensitiveContains($0) }
+    }
+
+    // XCTest waits poll on a timer. Reuse an immediate query result when the
+    // current screen already contains the requested elements. Never cache it
+    // across interactions, and keep the bounded fallback for slow transitions.
+    private static func resolve(_ query: XCUIElementQuery, timeout: TimeInterval) -> [XCUIElement] {
+        let current = query.allElementsBoundByIndex
+        if !current.isEmpty { return current }
+        guard query.firstMatch.waitForExistence(timeout: timeout) else { return [] }
+        return query.allElementsBoundByIndex
+    }
+
+    private static func locate(_ app: XCUIApplication, terms: [String], scrolls: Int, editing: Bool = false) throws -> XCUIElement {
+        let test = NSPredicate(format: "label IN %@ OR identifier IN %@", terms, terms)
+        let kinds: [XCUIElement.ElementType] = editing ? [.textField, .searchField, .textView] :
+            [.button, .cell, .staticText, .link, .switch, .image, .other]
+        for attempt in 0...scrolls {
+            let query = app.descendants(matching: .any).matching(test)
+            let candidates = resolve(query, timeout: attempt == 0 ? 1.6 : 0.5)
+                .filter { kinds.contains($0.elementType) && $0.isHittable }
+            if let first = candidates.first {
+                if candidates.count == 1 { return first }
+                let rect = first.frame
+                guard candidates.dropFirst().allSatisfy({ rect.contains($0.frame) || $0.frame.contains(rect) }) else {
+                    throw Halt("ambiguous")
+                }
+                return first
+            }
+            if attempt < scrolls { try requireTarget(app); app.swipeUp() }
+        }
+        throw Halt("missing")
+    }
+
+    private static func read(_ app: XCUIApplication, plan: PhonePlan) throws -> (String, String) {
+        let labels = plan.alternatives(plan.expected)
+        guard !sensitive(plan.expected) else { throw Halt("blocked") }
+        let tests = labels.map { NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+                                             $0, $0 + ", ", $0 + "，") }
+        let matches = app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates: tests))
+        for element in resolve(matches, timeout: 3) {
+            guard element.elementType != .secureTextField, element.isHittable else { continue }
+            let text = element.label
+            guard let name = labels.first(where: { text == $0 || text.hasPrefix($0 + ", ") ||
+                text.hasPrefix($0 + "，") }) else { continue }
+            let tail = String(text.dropFirst(name.count)).trimmingCharacters(in: CharacterSet(charactersIn: "，, "))
+            var fieldValue = ""
+            if plan.steps[0].value == "com.apple.Preferences" {
+                fieldValue = tail.isEmpty ? (element.value as? String ?? "") : tail
+                if fieldValue.isEmpty, labels.contains("iOS Version") || labels.contains("Model Name") || labels.contains("Serial Number") {
+                    let rect = element.frame
+                    let adjacent = app.staticTexts.allElementsBoundByIndex.filter {
+                        let other = $0.frame
+                        return abs(other.midY - rect.midY) < 9 && other.minX > rect.midX && !labels.contains($0.label)
+                    }
+                    if adjacent.count == 1 { fieldValue = adjacent[0].label }
+                }
+            }
+            let value = String(fieldValue.prefix(180)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if DeviceReceipt(count: plan.steps.count, label: name, value: value, returned: true).verifies(plan) {
+                return (name, value)
+            }
+        }
+        throw Halt("proof")
+    }
+}

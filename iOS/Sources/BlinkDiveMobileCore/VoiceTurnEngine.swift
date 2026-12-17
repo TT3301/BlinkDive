@@ -99,7 +99,7 @@ public struct VoiceTurnEngine: Sendable {
             phase = .listening
             liveTranscript = ""
             actions.append(.startListening)
-        case .thinking:
+        case .thinking, .running:
             activeGeneration &+= 1
             actions.append(.cancelInFlightRequest)
             phase = .listening
@@ -113,7 +113,7 @@ public struct VoiceTurnEngine: Sendable {
                 phase = .idle
                 actions.append(.stopListening)
             }
-        case .idle, .reviewing, .running, .waitingPC:
+        case .idle, .reviewing, .waitingPC:
             activeGeneration &+= 1
             phase = .listening
             liveTranscript = ""
@@ -122,26 +122,31 @@ public struct VoiceTurnEngine: Sendable {
         return actions
     }
 
-    /// Barge-in triggered while TTS is speaking (e.g., user starts speaking or taps mic).
+    /// An acoustic event is not an explicit microphone tap. A late onset must
+    /// neither restart a stopped microphone nor submit an unfinished transcript.
     public mutating func bargeIn() -> [Action] {
-        guard phase == .speaking || phase == .thinking else {
-            return startOrInterrupt()
-        }
+        guard phase == .speaking || phase == .thinking || phase == .running else { return [] }
         return startOrInterrupt()
     }
 
     /// Stops all voice activity immediately and returns to idle.
-    public mutating func stopAll() -> [Action] {
+    public mutating func stopAll(partialAnswer: String = "", interruptedBadge: String = "") -> [Action] {
         activeGeneration &+= 1
+        // Keep a user-stopped stream readable without ever using a fragment
+        // as the previous successful exchange for the next model call.
+        if phase == .thinking, messages.last?.role == .user,
+           !partialAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messages.append(ChatMessage(role: .assistant, text: partialAnswer, modeBadge: interruptedBadge))
+        }
         var actions: [Action] = []
         switch phase {
         case .listening:
             actions.append(.stopListening)
-        case .thinking:
+        case .thinking, .running:
             actions.append(.cancelInFlightRequest)
         case .speaking:
             actions.append(.stopSpeaking)
-        case .idle, .reviewing, .running, .waitingPC:
+        case .idle, .reviewing, .waitingPC:
             break
         }
         phase = .idle
@@ -169,7 +174,7 @@ public struct VoiceTurnEngine: Sendable {
             actions.append(.stopListening)
         } else if phase == .speaking {
             actions.append(.stopSpeaking)
-        } else if phase == .thinking {
+        } else if phase == .thinking || phase == .running {
             actions.append(.cancelInFlightRequest)
         }
         liveTranscript = ""
@@ -186,10 +191,42 @@ public struct VoiceTurnEngine: Sendable {
         return actions
     }
 
+    public mutating func beginLocalRun(generation: UInt64) -> Bool {
+        guard generation == activeGeneration, isVoiceTurn, phase == .thinking else { return false }
+        phase = .running
+        previousExchange = nil
+        return true
+    }
+
+    public mutating func finishLocalRun(history: String, speech: String, generation: UInt64,
+                                        speak: Bool, failed: Bool = false) -> [Action] {
+        guard generation == activeGeneration, phase == .running, isVoiceTurn else { return [] }
+        messages.append(ChatMessage(role: failed ? .system : .assistant, text: history, modeBadge: "BlinkDive Live"))
+        if speak && !speech.isEmpty {
+            phase = .speaking
+            return [.speak(text: speech, generation: generation)]
+        }
+        if continuousListening {
+            phase = .listening
+            return [.startListening]
+        }
+        phase = .idle
+        return []
+    }
+
     /// Hand off to an explicit review button without carrying local requests into model history.
     public mutating func awaitLocalReview() {
+        activeGeneration &+= 1
         phase = .idle
         liveTranscript = ""
+    }
+
+    /// A reviewed local action can finish after the owner switches tabs or clears
+    /// the thread. Never attach a receipt to another turn or include it in model context.
+    public mutating func recordLocalReceipt(for request: UUID, text: String, badge: String, failed: Bool) {
+        guard phase == .idle, messages.last?.id == request, messages.last?.role == .user,
+              !text.isEmpty else { return }
+        messages.append(ChatMessage(role: failed ? .system : .assistant, text: text, modeBadge: badge))
     }
 
     /// Called when the assistant backend returns an answer. Drops stale responses if interrupted.
@@ -237,6 +274,21 @@ public struct VoiceTurnEngine: Sendable {
             phase = .idle
             return []
         }
+    }
+
+    /// A provider outage should not turn off the user's local controls.
+    /// Preserve the previously completed exchange and do not repeat the request.
+    public mutating func recoverLiveQuestion(generation: UInt64, message: String,
+                                             speak: Bool) -> [Action] {
+        guard generation == activeGeneration, phase == .thinking, isVoiceTurn,
+              continuousListening else { return [] }
+        messages.append(ChatMessage(role: .system, text: message))
+        if speak {
+            phase = .speaking
+            return [.speak(text: message, generation: generation)]
+        }
+        phase = .listening
+        return [.startListening]
     }
 
     /// Called when the backend fails. Records a system error message and returns to idle.

@@ -39,7 +39,7 @@ final class BrowserController: NSObject, ObservableObject {
     /// and `verifyAndRunControlAction` enforce identical editable, safe-label, and sensitive
     /// control classification rules.
     private static let sharedDOMHelpersJS = """
-    const sensitivePattern = /(password|passwd|passcode|one[-_ ]?time|\\botp\\b|\\btotp\\b|\\b2fa\\b|\\bmfa\\b|verification[-_ ]?code|security[-_ ]?code|auth[-_ ]?code|sms[-_ ]?code|\\bpin\\b|card[-_ ]?number|credit[-_ ]?card|debit[-_ ]?card|cardholder|\\bcvv\\b|\\bcvc\\b|\\bcsc\\b|expir|routing|\\biban\\b|bank[-_ ]?account|\\bssn\\b|social[-_ ]?security)/i;
+    const sensitivePattern = /(密码|密碼|验证码|驗證碼|银行卡|銀行卡|信用卡|安全码|安全碼|password|passwd|passcode|one[-_ ]?time|\\botp\\b|\\btotp\\b|\\b2fa\\b|\\bmfa\\b|verification[-_ ]?code|security[-_ ]?code|auth[-_ ]?code|sms[-_ ]?code|\\bpin\\b|card[-_ ]?number|credit[-_ ]?card|debit[-_ ]?card|cardholder|\\bcvv\\b|\\bcvc\\b|\\bcsc\\b|expir|routing|\\biban\\b|bank[-_ ]?account|\\bssn\\b|social[-_ ]?security)/i;
 
     function normalizeIdentifierMeta(text) {
       return text
@@ -379,7 +379,8 @@ final class BrowserController: NSObject, ObservableObject {
         expectedDocToken: String,
         expectedPageURL: String,
         isFirst: Bool,
-        isLast: Bool
+        isLast: Bool,
+        expectedText: String? = nil
     ) async throws -> String {
         try Task.checkCancellation()
         guard let webView else {
@@ -407,10 +408,14 @@ final class BrowserController: NSObject, ObservableObject {
                 snapshot: snapshot,
                 expectedDocToken: expectedDocToken,
                 expectedPageURL: expectedPageURL,
-                fillText: nil
+                fillText: nil, expectedText: expectedText
             )
             guard verdict == "ok" else {
                 throw BrowserPlanError.targetChanged(verdict)
+            }
+            if let expectedText {
+                try await waitForText(expectedText, token: expectedDocToken, url: expectedPageURL)
+                return "✓ " + expectedText
             }
             if !isLast { try await Task.sleep(for: .milliseconds(450)) }
             try Task.checkCancellation()
@@ -450,12 +455,64 @@ final class BrowserController: NSObject, ObservableObject {
         }
     }
 
+    // Only return a boolean. Page text and control values stay in the isolated world.
+    private static let visibleTextJS = """
+    function containsVisibleText(expected) {
+      if (!document.body || !expected) return false;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let node, remaining = 12000;
+      while ((node = walker.nextNode()) && remaining-- > 0) {
+        const el = node.parentElement;
+        if (!el || !node.data.includes(expected) || el.isContentEditable ||
+            el.closest('input,textarea,select,script,style,[role="textbox"],[hidden],[aria-hidden="true"]')) continue;
+        if (getComputedStyle(el).visibility !== 'visible') continue;
+        let parent = el;
+        while (parent && getComputedStyle(parent).opacity !== '0') parent = parent.parentElement;
+        if (parent) continue;
+        const range = document.createRange();
+        const start = node.data.indexOf(expected);
+        range.setStart(node, start);
+        range.setEnd(node, start + expected.length);
+        for (const box of range.getClientRects()) {
+          if (box.width <= 0 || box.height <= 0) continue;
+          const hit = document.elementFromPoint(box.left + box.width/2, box.top + box.height/2);
+          if (hit && (hit === el || el.contains(hit))) return true;
+        }
+      }
+      if (remaining < 0) throw Error('Page too large to verify');
+      return false;
+    }
+    """
+
+    private func waitForText(_ expected: String, token: String, url: String) async throws {
+        let js = """
+        \(Self.visibleTextJS)
+        if (window.__blinkdiveDocToken !== \(escapeJS(token)) || location.href !== \(escapeJS(url))) return 'changed';
+        return containsVisibleText(\(escapeJS(expected))) ? 'visible' : 'waiting';
+        """
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(4))
+        var seen = false
+        repeat {
+            try Task.checkCancellation()
+            guard !pageUnavailable, let verdict = try await evaluateIsolatedJS(js) as? String, verdict != "changed" else {
+                throw BrowserPlanError.targetChanged("Review the new page. The tap was already sent.")
+            }
+            try Task.checkCancellation()
+            if seen && verdict == "visible" { return }
+            seen = verdict == "visible"
+            try await Task.sleep(for: .milliseconds(90))
+        } while clock.now < deadline
+        throw BrowserPlanError.targetChanged("Tap sent. Could not verify “" + expected + "”. Check before repeating.")
+    }
+
     private func verifyAndRunControlAction(
         id: String,
         snapshot: VerifiedElementSnapshot?,
         expectedDocToken: String,
         expectedPageURL: String,
-        fillText: String?
+        fillText: String?,
+        expectedText: String? = nil
     ) async throws -> String {
         let spec: [String: Any] = [
             "id": id,
@@ -467,6 +524,7 @@ final class BrowserController: NSObject, ObservableObject {
             "href": snapshot?.href as Any,
             "hasSnapshot": snapshot != nil,
             "fillText": fillText as Any,
+            "expected": expectedText as Any,
             "isFill": fillText != nil
         ]
         let specData = try JSONSerialization.data(withJSONObject: spec)
@@ -474,6 +532,7 @@ final class BrowserController: NSObject, ObservableObject {
 
         let js = """
         \(Self.sharedDOMHelpersJS)
+        \(Self.visibleTextJS)
         const spec = \(specLiteral);
 
         function verifyTarget(el) {
@@ -561,6 +620,7 @@ final class BrowserController: NSObject, ObservableObject {
             return 'control is not editable';
           }
         } else {
+          if (spec.expected && containsVisibleText(spec.expected)) return 'expected text already visible before tap';
           el.click();
         }
         return 'ok';

@@ -120,19 +120,23 @@ public struct BrowserActionPlan: Equatable, Sendable {
     public let question: String?
     public let requiresExtraApproval: Bool
     public let riskReason: String?
+    /// Set only by the exact, local, single-tap grammar. Never inferred from a page or remote reply.
+    public let expectedText: String?
 
     public init(
         summary: String,
         steps: [BrowserAction],
         question: String? = nil,
         requiresExtraApproval: Bool = false,
-        riskReason: String? = nil
+        riskReason: String? = nil,
+        expectedText: String? = nil
     ) {
         self.summary = summary
         self.steps = steps
         self.question = question
         self.requiresExtraApproval = requiresExtraApproval
         self.riskReason = riskReason
+        self.expectedText = expectedText
     }
 }
 
@@ -181,16 +185,47 @@ public enum BrowserAgentPlanner {
         return BrowserActionPlan(summary: "On this page", steps: [action])
     }
 
+    /// Resolve a unique exact name locally. An explicit postcondition must never be
+    /// silently discarded by falling back to a model, even if the target is missing.
+    public static func localTap(for goal: String, elements: [WebElement]) throws -> BrowserActionPlan? {
+        let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let prefix = ["tap ", "click ", "点击", "點擊", "轻点", "點按"].first(where: {
+            text.lowercased().hasPrefix($0)
+        }) else { return nil }
+        let rest = String(text.dropFirst(prefix.count))
+        let separator = rest.range(of: #"(?:[,，]\s*(?:verify\s+|验证|驗證)|\s+then verify\s+)"#,
+                                   options: [.regularExpression, .caseInsensitive])
+        let label = (separator.map { String(rest[..<$0.lowerBound]) } ?? rest).trimmingCharacters(in: .whitespaces)
+        let expected = separator.map { rest[$0.upperBound...].trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".。!！")) }
+        if let expected, expected.isEmpty || expected.utf16.count > 120 ||
+            expected.rangeOfCharacter(from: .controlCharacters) != nil {
+            throw BrowserPlanError.invalidAction("verify")
+        }
+        let matches = elements.filter { !$0.label.isEmpty && $0.label.caseInsensitiveCompare(label) == .orderedSame }
+        if matches.isEmpty && expected == nil { return nil }
+        guard let target = matches.first else { throw BrowserPlanError.unknownElement(label) }
+        guard matches.count == 1 else { throw BrowserPlanError.targetChanged("multiple controls named " + label) }
+        guard !isSensitiveEditableControl(target) else { throw BrowserPlanError.sensitiveControlBlocked(label) }
+        let risk = detectSensitivity(in: target.label, inputType: target.inputType, text: nil)
+        return BrowserActionPlan(summary: "On this page",
+                                 steps: [.tap(elementID: target.id, label: target.label,
+                                              snapshot: VerifiedElementSnapshot(element: target))],
+                                 requiresExtraApproval: risk != nil, riskReason: risk, expectedText: expected)
+    }
+
     public static let maxSteps = 6
     public static let maxPromptUTF16 = PairingPayload.maxAskQuestionUTF16
 
     private static let sensitiveKeywords: [String] = [
+        "支付", "付款", "购买", "購買", "下单", "下單", "转账", "轉帳", "删除", "刪除", "授权", "授權", "发送", "傳送",
         "pay", "payment", "checkout", "purchase", "buy now", "place order", "confirm order",
         "wallet", "credit card", "debit", "transfer", "wire", "delete", "remove account",
         "erase", "deactivate", "password", "passcode", "sign out", "log out", "authorize"
     ]
 
     private static let sensitiveInputSubstrings: [String] = [
+        "密码", "密碼", "验证码", "驗證碼", "银行卡", "銀行卡", "信用卡", "安全码", "安全碼",
         "password", "passwd", "passcode", "one-time", "verification code",
         "security code", "auth code", "sms code", "card number", "credit card",
         "debit card", "cardholder", "expir", "routing", "bank account", "social security"

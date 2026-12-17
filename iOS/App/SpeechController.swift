@@ -15,6 +15,19 @@ final class SpeechController: NSObject, ObservableObject {
     var onFailure: ((String) -> Void)?
     var onListening: (() -> Void)?
 
+    var liveEnabled = true
+    var onBargeIn: (() -> Void)?
+    // Compile the same gate and acoustic pause estimator as BlinkDive on macOS.
+    private var liveGate = LiveGate()
+    private var pause = SpeechPause()
+    private var onset = LiveOnset()
+    private var turn = 0
+    private var bufferingInterruption = false
+    private var monitorID: UUID?
+    private var echoProcessed = false
+    private var prefix: [AVAudioPCMBuffer] = []
+    private var keepPrefix = false
+
     private lazy var audioEngine = AVAudioEngine()
     private lazy var synthesizer: AVSpeechSynthesizer = {
         let voice = AVSpeechSynthesizer()
@@ -28,6 +41,7 @@ final class SpeechController: NSObject, ObservableObject {
     private var finishStream: (() -> Void)?
     private var speechTurn = SpokenRequest()
     private var silenceTask: Task<Void, Never>?
+    private var renewDictation: Task<Void, Never>?
     private var latestCommandText = ""
     private var sessionID = UUID()
     private var hasTap = false
@@ -69,6 +83,8 @@ final class SpeechController: NSObject, ObservableObject {
     func startListening(locale: Locale) {
         stopSpeaking()
         stopListening(keepingInput: hasActiveInput)
+        pause = SpeechPause()
+        turn &+= 1
         self.locale = locale
         speechTurn = SpokenRequest()
         preparation = "Preparing microphone…"
@@ -179,6 +195,18 @@ final class SpeechController: NSObject, ObservableObject {
             request.append(buffer)
             return true
         }
+        // Legacy on-device recognition limits each individual request.
+        // Rotate only at a silent boundary and keep the existing audio tap.
+        if liveEnabled {
+            renewDictation = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(48)) } catch { return }
+                guard let self, self.sessionID == id, self.hasActiveInput,
+                      self.latestCommandText.isEmpty,
+                      self.pause.isQuiet(at: ProcessInfo.processInfo.systemUptime) else { return }
+                self.renewDictation = nil
+                self.startListening(locale: self.locale)
+            }
+        }
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
                 guard let self, self.sessionID == id else { return }
@@ -197,6 +225,10 @@ final class SpeechController: NSObject, ObservableObject {
         try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setActive(true)
         audioSessionActive = true
+        if audioEngine.inputNode.isVoiceProcessingEnabled != liveEnabled {
+            try? audioEngine.inputNode.setVoiceProcessingEnabled(liveEnabled)
+        }
+        echoProcessed = audioEngine.inputNode.isVoiceProcessingEnabled
         let format = audioEngine.inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceError.noAudio }
         return format
@@ -206,6 +238,7 @@ final class SpeechController: NSObject, ObservableObject {
         let node = audioEngine.inputNode
         guard node.outputFormat(forBus: 0) == format else { throw VoiceError.noAudio }
         let process: Consumer = { [weak self] buffer in
+            let time = ProcessInfo.processInfo.systemUptime
             let valid = consume(buffer)
             let level = Self.computeLevel(buffer: buffer)
             Task { @MainActor in
@@ -214,9 +247,18 @@ final class SpeechController: NSObject, ObservableObject {
                     self.fail(VoiceError.noAudio.localizedDescription, id: id)
                     return
                 }
+                self.pause.sample(rms: Float(level) / 8, at: time)
                 self.normalizedAudioLevel = level
             }
         }
+        // Replay only the short onset captured during a real interruption. The mic
+        // tap owns its backing store, so monitor buffers are copied before dispatch.
+        monitorID = nil
+        bufferingInterruption = false
+        for sample in prefix where sample.format == format {
+            guard consume(sample) else { throw VoiceError.noAudio }
+        }
+        prefix.removeAll()
         receiver.withLockUnchecked { $0 = process }
         if !hasTap {
             let receiver = self.receiver
@@ -247,10 +289,60 @@ final class SpeechController: NSObject, ObservableObject {
         onFailure?(message)
     }
 
+    private func monitorSpeech(request: String) {
+        guard liveEnabled, echoProcessed, hasActiveInput else { return }
+        let id = UUID()
+        monitorID = id
+        liveGate.beginCommand(window: 0, turn: turn, revision: 0, request: request)
+        onset = LiveOnset()
+        receiver.withLockUnchecked { receiver in
+            receiver = { [weak self] buffer in
+                let level = Self.computeLevel(buffer: buffer)
+                guard !buffer.format.isInterleaved, buffer.frameLength > 0,
+                      let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
+                      let from = buffer.floatChannelData, let to = copy.floatChannelData else { return }
+                copy.frameLength = buffer.frameLength
+                for channel in 0..<Int(buffer.format.channelCount) {
+                    to[channel].update(from: from[channel], count: Int(buffer.frameLength))
+                }
+                Task { @MainActor in
+                    guard let self, self.monitorID == id else { return }
+                    self.prefix.append(copy)
+                    let dt = Double(copy.frameLength) / copy.format.sampleRate
+                    // Keep sampling across recognizer startup after an interruption.
+                    let seconds = self.bufferingInterruption ? 1.2 : 0.32
+                    let limit = min(56, max(2, Int(seconds / max(dt, 0.001))))
+                    if self.prefix.count > limit { self.prefix.removeFirst() }
+                    guard !self.bufferingInterruption else { return }
+                    // Echo-processed audio can still have speaker tails. Feed quiet
+                    // and sustained events, never the initial playback transient.
+                    let sustained = self.onset.sample(level: Double(level), duration: dt)
+                    guard level < 0.04 || sustained else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if self.liveGate.sample(rms: Float(level) / 8, at: now) == .onset {
+                        self.bufferingInterruption = true
+                        self.keepPrefix = true
+                        self.onBargeIn?()
+                        self.keepPrefix = false
+                    }
+                }
+            }
+        }
+    }
+
     func stopListening(keepingInput: Bool = false) {
-        receiver.withLockUnchecked { $0 = nil }
+        let request = latestCommandText
+        if !keepingInput || !keepPrefix {
+            monitorID = nil
+            bufferingInterruption = false
+            prefix.removeAll()
+            receiver.withLockUnchecked { $0 = nil }
+        }
+        liveGate.reset()
         sessionID = UUID()
         preparation = nil
+        renewDictation?.cancel()
+        renewDictation = nil
         silenceTask?.cancel()
         listeningTask?.cancel()
         listeningTask = nil
@@ -265,6 +357,7 @@ final class SpeechController: NSObject, ObservableObject {
         finishStream = nil
         normalizedAudioLevel = 0
         latestCommandText = ""
+        if keepingInput && !keepPrefix && !request.isEmpty { monitorSpeech(request: request) }
         deactivateAudioSessionIfIdle()
     }
 
@@ -279,12 +372,14 @@ final class SpeechController: NSObject, ObservableObject {
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: locale.identifier.replacingOccurrences(of: "_", with: "-"))
         spokenTurn = (utterance, generation)
+        liveGate.playback(true)
         synthesizer.speak(utterance)
     }
 
     func stopSpeaking() {
         guard spokenTurn != nil else { return }
         spokenTurn = nil
+        liveGate.playback(false)
         synthesizer.stopSpeaking(at: .immediate)
         deactivateAudioSessionIfIdle()
     }
@@ -313,9 +408,18 @@ final class SpeechController: NSObject, ObservableObject {
                 commitCurrentUtterance()
             } else {
                 let delay = SpokenRequest.pause(after: revised)
-                silenceTask = Task {
-                    try? await Task.sleep(for: delay)
-                    if !Task.isCancelled { commitCurrentUtterance() }
+                let id = sessionID
+                silenceTask = Task { [weak self] in
+                    do { try await Task.sleep(for: delay) } catch { return }
+                    while !Task.isCancelled, let self, id == self.sessionID {
+                        // Silence overlaps recognition time. Do not send a stale
+                        // partial while the speaker is still finishing a sentence.
+                        if !self.liveEnabled || self.pause.isQuiet(at: ProcessInfo.processInfo.systemUptime) {
+                            self.commitCurrentUtterance()
+                            return
+                        }
+                        do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                    }
                 }
             }
         }

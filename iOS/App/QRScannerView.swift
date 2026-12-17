@@ -12,7 +12,7 @@ struct QRScannerSheet: View {
     @State private var connection: Task<Void, Never>?
 
     private enum Phase: Equatable {
-        case camera, unavailable, connecting, connected, failed(String)
+        case camera, unavailable, review, connecting, connected, failed(String)
     }
 
     var body: some View {
@@ -22,7 +22,9 @@ struct QRScannerSheet: View {
                     Group {
                         switch phase {
                         case .camera:
-                            CameraQRView(onCode: scan) {
+                            CameraQRView(onCode: { code in
+                                if phase == .camera { scan(code) }
+                            }) {
                                 if phase == .camera { phase = .unavailable }
                             }
                                 .background(.black)
@@ -35,6 +37,8 @@ struct QRScannerSheet: View {
                                         .padding(15)
                                         .accessibilityHidden(true)
                                 }
+                        case .review:
+                            symbol("desktopcomputer", .accentColor)
                         case .connecting:
                             ProgressView().controlSize(.large)
                         case .connected:
@@ -47,7 +51,7 @@ struct QRScannerSheet: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .aspectRatio(1, contentMode: .fit)
-                    .frame(maxWidth: 278)
+                    .frame(maxWidth: phase == .camera ? 278 : 104)
                     .padding(.top, 24)
                     .accessibilityHidden(true)
 
@@ -58,11 +62,39 @@ struct QRScannerSheet: View {
                     }
                     .multilineTextAlignment(.center)
                     .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
                     .id(title)
 
+                    if let candidate, phase != .connected {
+                        VStack(spacing: 6) {
+                            Text(candidate.displayAddress)
+                                .font(.body.monospacedDigit().weight(.semibold))
+                                .accessibilityIdentifier("pair.destination")
+                            Text("SHA-256  " + candidate.shortFingerprint)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        .privacySensitive()
+                    }
                     if phase == .connected {
                         Button("Done") { dismiss() }
                             .buttonStyle(.borderedProminent)
+                    } else if phase == .review, let candidate {
+                        if !app.voiceEngine.messages.isEmpty || app.voiceTaskActive {
+                            Text("This ends the current Talk session and clears its messages.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        if app.pairedPayload != nil {
+                            Text("Pairing replaces the current connection and clears its command history.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        Button("Pair Computer") { verify(candidate) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(app.isSendingDesktopCommand || scene != .active)
+                            .accessibilityIdentifier("pair.confirm")
+                        Button("Scan Again") { rescan() }
                     } else if phase != .connecting {
                         if phase == .unavailable {
                             Button("Open Settings") {
@@ -75,8 +107,9 @@ struct QRScannerSheet: View {
                             if let candidate {
                                 Button("Try Again") { verify(candidate) }
                                     .buttonStyle(.borderedProminent)
+                                    .disabled(app.isSendingDesktopCommand)
                             }
-                            Button("Scan Again") { phase = .camera }
+                            Button("Scan Again") { rescan() }
                         }
                         PasteButton(payloadType: String.self) { values in
                             if let code = values.first { scan(code) }
@@ -105,6 +138,10 @@ struct QRScannerSheet: View {
                 if new == .active && phase == .unavailable && AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
                     phase = .camera
                 }
+                if new == .background && phase == .connecting {
+                    connection?.cancel()
+                    phase = .review
+                }
             }
             .onDisappear { connection?.cancel() }
         }
@@ -118,6 +155,7 @@ struct QRScannerSheet: View {
         switch phase {
         case .camera: return "Scan the code"
         case .unavailable: return "Camera unavailable"
+        case .review: return "Check your computer"
         case .connecting: return "Connecting…"
         case .connected: return "Connected"
         case .failed: return "Couldn’t connect"
@@ -130,6 +168,8 @@ struct QRScannerSheet: View {
             return "On your PC, go to Settings → Connections → Pair iPhone. Keep both devices on the same Wi-Fi."
         case .unavailable:
             return "Allow camera access in Settings or paste a BlinkDive pairing code."
+        case .review:
+            return "Match the IP address with the one selected on your PC. Pairing makes this computer your assistant for new questions."
         case .connecting:
             return "Checking the connection to your PC."
         case .connected:
@@ -139,22 +179,35 @@ struct QRScannerSheet: View {
     }
 
     private func scan(_ code: String) {
-        guard phase != .connecting && phase != .connected else { return }
+        guard phase != .connecting, phase != .connected, phase != .review else { return }
         candidate = nil
         guard let payload = try? PairingPayload.parse(jsonString: code) else {
             phase = .failed("Use the code from Pair iPhone in BlinkDive Settings on your PC.")
             return
         }
-        verify(payload)
+        candidate = payload
+        phase = .review
+    }
+
+    private func rescan() {
+        candidate = nil
+        phase = .camera
     }
 
     private func verify(_ payload: PairingPayload) {
+        guard candidate == payload, phase != .connecting, phase != .connected,
+              scene == .active, !app.isSendingDesktopCommand else { return }
+        connection?.cancel()
         phase = .connecting
-        candidate = payload
         connection = Task {
             do {
+                try Task.checkCancellation()
                 try await app.connect(payload)
+                guard !Task.isCancelled else { return }
+                candidate = nil
                 phase = .connected
+            } catch is CancellationError {
+                if !Task.isCancelled { phase = .review }
             } catch let error as PairingError where error.shouldDisconnectSession {
                 guard !Task.isCancelled else { return }
                 candidate = nil

@@ -5,8 +5,13 @@ import Foundation
 @MainActor
 final class LiveActivityManager: ObservableObject {
     @Published private(set) var isActive: Bool = false
-    private(set) var isDesktop = false
+    private(set) var surface: ActivitySurface?
+    var isDesktop: Bool { surface == .desktop }
     var currentID: String? { currentActivity?.id }
+    private var start: Date?
+    private var pending: Task<Void, Never>?
+    private var queued: BlinkDiveActivityAttributes.ContentState?
+    private var latest: BlinkDiveActivityAttributes.ContentState?
     private var currentActivity: Activity<BlinkDiveActivityAttributes>?
 
     init() {
@@ -16,6 +21,7 @@ final class LiveActivityManager: ObservableObject {
     }
 
     func update(
+        surface: ActivitySurface,
         phase: VoicePhase,
         headline: String,
         detail: String,
@@ -24,7 +30,10 @@ final class LiveActivityManager: ObservableObject {
         stopLabel: String,
         stepIndex: Int = 0,
         totalSteps: Int = 0,
-        requiresApproval: Bool = false
+        requiresApproval: Bool = false,
+        voiceActive: Bool = false,
+        interruptLabel: String? = nil,
+        turnToken: String? = nil
     ) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             end()
@@ -41,14 +50,34 @@ final class LiveActivityManager: ObservableObject {
             requiresApproval: requiresApproval
         )
 
-        isDesktop = phase == .waitingPC
+        state.surface = surface
         state.stopLabel = stopLabel
         state.openLabel = openLabel
+        if self.surface != surface { end() }
+        if let activity = currentActivity, activity.activityState == .dismissed || activity.activityState == .ended {
+            end()
+        }
+        self.surface = surface
+        if !voiceActive { start = nil }
+        if voiceActive && start == nil { start = Date() }
+        state.voiceActive = voiceActive
+        state.interruptLabel = interruptLabel
+        state.turnToken = turnToken
+        state.startedAt = voiceActive ? start : nil
+        guard state != latest else { return }
+        latest = state
         if let activity = currentActivity {
-            Task {
-                await activity.update(ActivityContent(state: state, staleDate: nil))
+            // Coalesce frequent progress events. Serially awaiting every old
+            // snapshot can leave the Island showing obsolete controls.
+            queued = state
+            guard pending == nil else { return }
+            pending = Task {
+                while !Task.isCancelled, self.currentID == activity.id, let next = self.queued {
+                    self.queued = nil
+                    await activity.update(ActivityContent(state: next, staleDate: nil))
+                }
+                if self.currentID == activity.id { self.pending = nil }
             }
-            isActive = true
         } else {
             let attributes = BlinkDiveActivityAttributes(sessionTitle: "BlinkDive")
             do {
@@ -59,14 +88,19 @@ final class LiveActivityManager: ObservableObject {
                 )
                 isActive = true
             } catch {
-                isDesktop = false
-                isActive = false
+                end()
             }
         }
     }
 
-    func end() {
-        isDesktop = false
+    func end(only owner: ActivitySurface? = nil) {
+        if let owner, surface != owner { return }
+        pending?.cancel()
+        pending = nil
+        queued = nil
+        latest = nil
+        start = nil
+        surface = nil
         guard let activity = currentActivity else {
             isActive = false
             return

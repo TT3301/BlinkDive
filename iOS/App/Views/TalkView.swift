@@ -6,6 +6,7 @@ struct TalkView: View {
     @FocusState private var typing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSkills = false
+    @State private var setup = false
     @State private var followAnswer = true
 
     private var draft: String { app.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -54,10 +55,18 @@ struct TalkView: View {
                         }
                         if !app.partialAnswer.isEmpty {
                             Text(app.partialAnswer)
+                                .textSelection(.enabled)
+                                .accessibilityIdentifier("talk.streaming")
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 10)
                                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if app.needsControlSetup {
+                            Button("Device setup") {
+                                app.stopAllVoiceAndActions()
+                                setup = true
+                            }.buttonStyle(.borderedProminent)
                         }
                         if let action = app.phoneAction {
                             VStack(alignment: .leading, spacing: 12) {
@@ -87,11 +96,33 @@ struct TalkView: View {
                 .simultaneousGesture(DragGesture(minimumDistance: 15).onChanged { value in
                     if value.translation.height > 0 { followAnswer = false }
                 })
+                .overlay(alignment: .bottomTrailing) {
+                    if !followAnswer && !atShore {
+                        Button {
+                            followAnswer = true
+                            withAnimation(reduceMotion ? nil : .smooth(duration: 0.23)) {
+                                scroll.scrollTo("end", anchor: .bottom)
+                            }
+                        } label: {
+                            Image(systemName: "arrow.down")
+                                .font(.headline)
+                                .frame(width: 46, height: 46)
+                                .background(.regularMaterial, in: Circle())
+                        }
+                        .accessibilityLabel("Jump to latest reply")
+                        .accessibilityIdentifier("talk.latest")
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 8)
+                    }
+                }
+                .onChange(of: app.selectedTab) { _, tab in
+                    if tab == .talk && followAnswer { scroll.scrollTo("end", anchor: .bottom) }
+                }
                 .onChange(of: app.partialAnswer) { _, answer in
                     if followAnswer && !answer.isEmpty { scroll.scrollTo("end", anchor: .bottom) }
                 }
                 .onChange(of: app.voiceEngine.messages.count) { _, _ in
-                    if app.voiceEngine.messages.last?.role == .user { followAnswer = true }
+                    if atShore || app.voiceEngine.messages.last?.role == .user { followAnswer = true }
                     guard followAnswer else { return }
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.23)) {
                         scroll.scrollTo("end", anchor: .bottom)
@@ -103,10 +134,10 @@ struct TalkView: View {
                     if atShore && !app.voiceTaskActive && !typing && !compact { suggestions }
                     composer
                 }
+                .padding(.bottom, TideDock.reservedHeight)
             }
             .background {
-                Shore(page: app.voiceTaskActive ? 0 : 2, paused: reduceMotion || !shoreVisible,
-                      hapticsEnabled: shoreVisible && !app.voiceTaskActive)
+                TalkOcean(speech: app.speechController, listening: app.voiceTaskActive, paused: reduceMotion || !shoreVisible)
                     .ignoresSafeArea()
                     .overlay {
                         if !atShore || compact {
@@ -141,6 +172,7 @@ struct TalkView: View {
                 if focused { app.prepareForQuestion() }
             }
             .sheet(isPresented: $showSkills) { skills }
+            .sheet(isPresented: $setup) { DeviceSetup(device: app.phone.device) }
         }
     }
 
@@ -249,11 +281,11 @@ struct TalkView: View {
                             .background(Color(uiColor: .label), in: Circle())
                             .foregroundStyle(Color(.systemBackground))
                     }
-                    .accessibilityLabel(app.voiceEngine.phase == .listening ? "Finish speaking" : "Speak")
+                    .accessibilityIdentifier("talk.mic")
+                    .accessibilityLabel(micLabel)
                 } else {
                     Button {
-                        submit(draft)
-                        app.draft = ""
+                        if submit(draft) { app.draft = "" }
                     } label: {
                         Image(systemName: "arrow.up").font(.title3.bold())
                             .frame(width: 46, height: 46)
@@ -261,6 +293,7 @@ struct TalkView: View {
                             .foregroundStyle(.white)
                     }
                     .accessibilityLabel("Send")
+                    .accessibilityIdentifier("talk.send")
                 }
             }
             .padding(4)
@@ -271,9 +304,18 @@ struct TalkView: View {
         .background { if !atShore { Rectangle().fill(.bar) } }
     }
 
-    private func submit(_ request: String) {
+    private var micLabel: LocalizedStringKey {
+        guard app.voiceTaskActive else { return "Speak" }
+        if app.voiceEngine.phase == .listening {
+            return app.voiceEngine.liveTranscript.isEmpty ? "Stop" : "Finish speaking"
+        }
+        return "Interrupt"
+    }
+
+    @discardableResult
+    private func submit(_ request: String) -> Bool {
         typing = false
-        app.sendTypedMessage(request)
+        return app.sendTypedMessage(request)
     }
 }
 
@@ -300,13 +342,18 @@ private struct VoiceStatus: View {
                     Text(engine.liveTranscript).lineLimit(3)
                 }
             } else {
-                if app.partialAnswer.isEmpty {
+                if engine.phase == .running {
+                    Label(app.liveStep, systemImage: "iphone.gen3").accessibilityIdentifier("live.step")
+                } else if app.partialAnswer.isEmpty {
                     Text(engine.phase == .speaking ? "Speaking…" : "Thinking…")
+                } else {
+                    Label("Receiving reply…", systemImage: "text.alignleft")
                 }
             }
             Spacer()
             Button("Stop") { app.stopAllVoiceAndActions() }
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityIdentifier("talk.stop")
         }
         .font(.subheadline)
     }
