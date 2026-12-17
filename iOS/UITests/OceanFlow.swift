@@ -78,6 +78,58 @@ final class OceanFlow: XCTestCase {
         }
     }
 
+
+
+    @MainActor
+    func testFastSwipeChangesSettingsScrollPosition() throws {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        // The typing test can leave Settings state restoration inside Search.
+        // Dismiss that mode explicitly so this gesture check is independent of
+        // test ordering.
+        let cancel = settings.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Cancel", "取消"])
+        ).firstMatch
+        if cancel.exists, cancel.isHittable { cancel.tap() }
+        _ = try PhoneRunner.settingsPage(settings, goal: 0)
+        // Language-independent row identifier; visible labels vary by locale.
+        let general = settings.buttons["com.apple.settings.general"]
+        XCTAssertTrue(general.waitForExistence(timeout: 20))
+        let before = general.frame
+        XCTAssertTrue(PhoneRunner.fastSwipe(in: settings, direction: "up"))
+        Thread.sleep(forTimeInterval: 0.4)
+        // Scrolling up pushes upper rows off screen or moves them up.
+        if general.exists {
+            XCTAssertLessThan(general.frame.midY, before.midY - 20,
+                              "Swipe up did not move the Settings list")
+        }
+        XCTAssertTrue(PhoneRunner.fastSwipe(in: settings, direction: "down"))
+        Thread.sleep(forTimeInterval: 0.4)
+        XCTAssertTrue(general.waitForExistence(timeout: 5),
+                      "Swipe down did not bring the General row back")
+        XCTAssertLessThan(abs(general.frame.midY - before.midY), 60,
+                          "Swipe down did not restore the list near its original position")
+    }
+
+    @MainActor
+    func testReviewedSettingsSearchTyping() async throws {
+        continueAfterFailure = false
+        let plan = try PhonePlan(steps: [.init(.launch, "com.apple.Preferences"),
+                                         .init(.type, "General", field: "Search")],
+                                 expected: "General")
+        let listener = try DeviceListener(interrupted: { false })
+        let worker = Task.detached {
+            try listener.receive(plan: plan, owner: "com.byte271.blinkdive.ios") { _ in }
+        }
+        try PhoneRunner.perform(listener.ticket)
+        let receipt = try await worker.value
+        XCTAssertTrue(receipt.verifies(plan), receipt.fault ?? "Could not type in Settings search")
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        let field = settings.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertEqual(field.value as? String, "General")
+    }
+
     @MainActor
     func testIntroAndReviewedPhoneTask() throws {
         continueAfterFailure = false

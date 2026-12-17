@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import Vision
+import ObjectiveC
 import BlinkDiveMobileCore
 
 /// The physical runner has exactly one test. It takes a one-use channel from
@@ -54,7 +55,9 @@ enum PhoneRunner {
             for (index, step) in plan.steps.enumerated() {
                 let started = ProcessInfo.processInfo.systemUptime
                 try link.authorize(index)
-                if index > 0 { try requireTarget(target) }
+                // Read-only lookup may happen on a transitional page. Every
+                // mutation below performs its own fresh target/alert check, so
+                // a duplicate check here only adds automation round trips.
                 switch step.kind {
                 case .launch:
                     if let live = order.live {
@@ -73,8 +76,8 @@ enum PhoneRunner {
                     let control = try locate(target, terms: terms, scrolls: scrolls)
                     if step.kind == .tap {
                         try requireTarget(target)
-                        guard !sensitive(control.label), control.enabled, control.element.isHittable else { throw Halt("blocked") }
-                        control.element.tap()
+                        guard !sensitive(control.label), control.enabled else { throw Halt("blocked") }
+                        tapLocated(control)
                     }
                 case .tap_at:
                     guard let x = step.x, let y = step.y, !sensitive(step.value) else { throw Halt("blocked") }
@@ -83,23 +86,35 @@ enum PhoneRunner {
                           coordinateEvidence(in: target, label: step.value, x: x, y: y) else { throw Halt("missing") }
                     let point = try normalizedCoordinate(in: target, x: x, y: y)
                     try requireTarget(target)
-                    point.tap()
+                    if !fastTap(at: point.screenPoint) {
+                        point.tap()
+                    }
                 case .type:
                     guard let field = step.field, !sensitive(field) else { throw Halt("blocked") }
                     let control = try locate(target, terms: [field], scrolls: 0, editing: true)
                     guard !sensitive(control.label), control.enabled else { throw Halt("blocked") }
                     try requireTarget(target)
-                    control.element.tap()
+                    tapLocated(control)
                     try requireTarget(target)
-                    guard control.element.exists, control.element.isHittable, target.secureTextFields.count == 0 else { throw Halt("blocked") }
-                    control.element.typeText(step.value)
+                    // The tap can make the keyboard or search UI re-render the
+                    // field, so the pre-tap element reference is not proof of
+                    // focus. Locate the approved field again and require focus
+                    // before synthesizing text.
+                    let focused = try locate(target, terms: [field], scrolls: 0, editing: true)
+                    let keyboardVisible = target.keyboards.firstMatch.exists ||
+                        XCUIApplication(bundleIdentifier: "com.apple.springboard").keyboards.firstMatch.exists
+                    guard focused.enabled, focused.element.hasFocus || keyboardVisible,
+                          target.secureTextFields.count == 0 else { throw Halt("blocked") }
+                    if !fastType(step.value) {
+                        focused.element.typeText(step.value)
+                    }
                 case .swipe:
                     try requireTarget(target)
                     switch step.value {
-                    case "up": target.swipeUp()
-                    case "down": target.swipeDown()
-                    case "left": target.swipeLeft()
-                    case "right": target.swipeRight()
+                    case "up": if !fastSwipe(in: target, direction: "up") { target.swipeUp() }
+                    case "down": if !fastSwipe(in: target, direction: "down") { target.swipeDown() }
+                    case "left": if !fastSwipe(in: target, direction: "left") { target.swipeLeft() }
+                    case "right": if !fastSwipe(in: target, direction: "right") { target.swipeRight() }
                     default: throw Halt("missing")
                     }
                 case .wait:
@@ -158,6 +173,232 @@ enum PhoneRunner {
         return try settingsPage(target, goal: goal)
     }
 
+    /// Synthesize only the text-input event after the owner-approved field has
+    /// been focused and checked. Public typeText remains the fallback and is
+    /// always used if XCTest's private event primitives are unavailable.
+    private static func fastType(_ text: String) -> Bool {
+        guard !text.isEmpty,
+              let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+              let pathClass = NSClassFromString("XCPointerEventPath"),
+              let symbol = dlsym(dlopen(nil, RTLD_LAZY), "objc_msgSend") else { return false }
+        let allocSel = NSSelectorFromString("alloc")
+        let initRecordSel = NSSelectorFromString("initWithName:")
+        let initPathSel = NSSelectorFromString("initForTextInput")
+        let typeSel = NSSelectorFromString("typeText:atOffset:typingSpeed:shouldRedact:")
+        let addSel = NSSelectorFromString("addPointerEventPath:")
+        let synthesizeSel = NSSelectorFromString("synthesizeWithError:")
+        guard class_respondsToSelector(recordClass, initRecordSel),
+              class_respondsToSelector(recordClass, addSel),
+              class_respondsToSelector(recordClass, synthesizeSel),
+              class_respondsToSelector(pathClass, initPathSel),
+              class_respondsToSelector(pathClass, typeSel) else { return false }
+
+        typealias AllocSend = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+        typealias RecordInitSend = @convention(c) (AnyObject, Selector, NSString) -> Unmanaged<AnyObject>?
+        typealias PathInitSend = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+        typealias TypeTextSend = @convention(c) (AnyObject, Selector, NSString, Double, UInt, Bool) -> Void
+        typealias VoidObjectSend = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        typealias SynthesizeSend = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<AnyObject?>?) -> Bool
+        let allocSend = unsafeBitCast(symbol, to: AllocSend.self)
+        let recordInit = unsafeBitCast(symbol, to: RecordInitSend.self)
+        let pathInit = unsafeBitCast(symbol, to: PathInitSend.self)
+        let typeSend = unsafeBitCast(symbol, to: TypeTextSend.self)
+        let addSend = unsafeBitCast(symbol, to: VoidObjectSend.self)
+        let synthesizeSend = unsafeBitCast(symbol, to: SynthesizeSend.self)
+
+        guard let recordAlloc = allocSend(recordClass, allocSel),
+              let pathAlloc = allocSend(pathClass, allocSel),
+              let recordRef = recordInit(recordAlloc.takeUnretainedValue(), initRecordSel,
+                                         "BlinkDive reviewed text" as NSString),
+              let pathRef = pathInit(pathAlloc.takeUnretainedValue(), initPathSel) else { return false }
+        let record = recordRef.takeRetainedValue()
+        let path = pathRef.takeRetainedValue()
+        // XCTest's default is sixty characters per second. Keep that proven
+        // input cadence; the saving here comes from avoiding idle waits, not
+        // from emitting physically implausible keyboard events.
+        typeSend(path, typeSel, text as NSString, 0, 60, false)
+        addSend(record, addSel, path)
+        var failure: AnyObject?
+        return withUnsafeMutablePointer(to: &failure) { error in
+            synthesizeSend(record, synthesizeSel, error)
+        }
+    }
+
+    /// Rebuild XCTest's default 1000 pt/s swipe as a touch event path. The
+    /// geometry matches XCTest: start opposite the gesture direction, travel
+    /// at most 200 points across the screen center, then lift immediately.
+    static func fastSwipe(in app: XCUIApplication, direction: String) -> Bool {
+        guard let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+              let pathClass = NSClassFromString("XCPointerEventPath"),
+              let symbol = dlsym(dlopen(nil, RTLD_LAZY), "objc_msgSend") else { return false }
+        let allocSel = NSSelectorFromString("alloc")
+        let initRecordSel = NSSelectorFromString("initWithName:displayID:interfaceOrientation:")
+        let initPathSel = NSSelectorFromString("initForTouchAtPoint:offset:")
+        let moveSel = NSSelectorFromString("moveToPoint:atOffset:")
+        let liftSel = NSSelectorFromString("liftUpAtOffset:")
+        let addSel = NSSelectorFromString("addPointerEventPath:")
+        let offsetSel = NSSelectorFromString("setOriginalOffset:")
+        let synthesizeSel = NSSelectorFromString("synthesizeWithError:")
+        guard class_respondsToSelector(recordClass, initRecordSel),
+              class_respondsToSelector(recordClass, addSel),
+              class_respondsToSelector(recordClass, offsetSel),
+              class_respondsToSelector(recordClass, synthesizeSel),
+              class_respondsToSelector(pathClass, initPathSel),
+              class_respondsToSelector(pathClass, moveSel),
+              class_respondsToSelector(pathClass, liftSel) else { return false }
+
+        let bounds = screenBounds(app)
+        let horizontal = direction == "left" || direction == "right"
+        let travel = min((horizontal ? bounds.size.width : bounds.size.height) - 10, 200)
+        guard travel >= 40 else { return false }
+        let half = travel / 2
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let start: CGPoint
+        let end: CGPoint
+        switch direction {
+        case "up":
+            start = CGPoint(x: center.x, y: center.y + half); end = CGPoint(x: center.x, y: center.y - half)
+        case "down":
+            start = CGPoint(x: center.x, y: center.y - half); end = CGPoint(x: center.x, y: center.y + half)
+        case "left":
+            start = CGPoint(x: center.x + half, y: center.y); end = CGPoint(x: center.x - half, y: center.y)
+        case "right":
+            start = CGPoint(x: center.x - half, y: center.y); end = CGPoint(x: center.x + half, y: center.y)
+        default:
+            return false
+        }
+
+        typealias AllocSend = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+        typealias RecordInitSend = @convention(c) (AnyObject, Selector, NSString, UInt64, Int) -> Unmanaged<AnyObject>?
+        typealias PathInitSend = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
+        typealias MoveSend = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+        typealias VoidDoubleSend = @convention(c) (AnyObject, Selector, Double) -> Void
+        typealias VoidObjectSend = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        typealias VoidVectorSend = @convention(c) (AnyObject, Selector, CGVector) -> Void
+        typealias SynthesizeSend = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<AnyObject?>?) -> Bool
+        let allocSend = unsafeBitCast(symbol, to: AllocSend.self)
+        let recordInit = unsafeBitCast(symbol, to: RecordInitSend.self)
+        let pathInit = unsafeBitCast(symbol, to: PathInitSend.self)
+        let moveSend = unsafeBitCast(symbol, to: MoveSend.self)
+        let liftSend = unsafeBitCast(symbol, to: VoidDoubleSend.self)
+        let addSend = unsafeBitCast(symbol, to: VoidObjectSend.self)
+        let offsetSend = unsafeBitCast(symbol, to: VoidVectorSend.self)
+        let synthesizeSend = unsafeBitCast(symbol, to: SynthesizeSend.self)
+
+        guard let recordAlloc = allocSend(recordClass, allocSel),
+              let pathAlloc = allocSend(pathClass, allocSel) else { return false }
+        if displayCache == nil {
+            displayCache = (XCUIScreen.main.value(forKey: "displayID") as? NSNumber)?.uint64Value ?? 0
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let orientation: Int
+        if let cached = orientationCache, now - cached.at < 1 {
+            orientation = cached.value
+        } else {
+            orientation = max(1, XCUIDevice.shared.orientation.rawValue)
+            orientationCache = (orientation, now)
+        }
+        guard let recordRef = recordInit(recordAlloc.takeUnretainedValue(), initRecordSel,
+                                         "BlinkDive reviewed swipe" as NSString,
+                                         displayCache ?? 0, orientation),
+              let pathRef = pathInit(pathAlloc.takeUnretainedValue(), initPathSel, start, 0) else { return false }
+        let record = recordRef.takeRetainedValue()
+        let path = pathRef.takeRetainedValue()
+        let duration = travel / 1000
+        moveSend(path, moveSel, end, duration)
+        liftSend(path, liftSel, duration)
+        addSend(record, addSel, path)
+        offsetSend(record, offsetSel, CGVector(dx: 0, dy: 0))
+        var failure: AnyObject?
+        return withUnsafeMutablePointer(to: &failure) { error in
+            synthesizeSend(record, synthesizeSel, error)
+        }
+    }
+
+    /// Re-read the located element just long enough to reject a transition or
+    /// moving row, then use the fresh frame for direct synthesis. If the UI is
+    /// moving, XCTest's public tap is safer because it performs its own final
+    /// hit-test immediately before dispatch.
+    private static func tapLocated(_ control: Located) {
+        guard let fresh = try? control.element.snapshot(), fresh.isEnabled,
+              abs(fresh.frame.midX - control.frame.midX) <= 1,
+              abs(fresh.frame.midY - control.frame.midY) <= 1,
+              hitTest(frame: fresh.frame, { control.element.isHittable }),
+              fastTap(at: CGPoint(x: fresh.frame.midX, y: fresh.frame.midY)) else {
+            control.element.tap()
+            return
+        }
+    }
+
+    /// XCTest's public tap waits for application quiescence before and after
+    /// every event. After BlinkDive has already resolved, hit-tested and
+    /// target-checked the control, rebuild the same touch event record and
+    /// synthesize only that event. This private XCTest primitive is optional:
+    /// any missing symbol or failure falls back to the public element tap.
+    private static var orientationCache: (value: Int, at: TimeInterval)?
+    private static var displayCache: UInt64?
+
+    private static func fastTap(at point: CGPoint) -> Bool {
+        guard let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+              let pathClass = NSClassFromString("XCPointerEventPath"),
+              let symbol = dlsym(dlopen(nil, RTLD_LAZY), "objc_msgSend") else { return false }
+        let allocSel = NSSelectorFromString("alloc")
+        let initRecordSel = NSSelectorFromString("initWithName:displayID:interfaceOrientation:")
+        let initPathSel = NSSelectorFromString("initForTouchAtPoint:offset:")
+        let liftSel = NSSelectorFromString("liftUpAtOffset:")
+        let addSel = NSSelectorFromString("addPointerEventPath:")
+        let offsetSel = NSSelectorFromString("setOriginalOffset:")
+        let synthesizeSel = NSSelectorFromString("synthesizeWithError:")
+        guard class_respondsToSelector(recordClass, initRecordSel),
+              class_respondsToSelector(recordClass, addSel),
+              class_respondsToSelector(recordClass, offsetSel),
+              class_respondsToSelector(recordClass, synthesizeSel),
+              class_respondsToSelector(pathClass, initPathSel),
+              class_respondsToSelector(pathClass, liftSel) else { return false }
+
+        typealias AllocSend = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+        typealias RecordInitSend = @convention(c) (AnyObject, Selector, NSString, UInt64, Int) -> Unmanaged<AnyObject>?
+        typealias PathInitSend = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
+        typealias VoidDoubleSend = @convention(c) (AnyObject, Selector, Double) -> Void
+        typealias VoidObjectSend = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        typealias VoidVectorSend = @convention(c) (AnyObject, Selector, CGVector) -> Void
+        typealias SynthesizeSend = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<AnyObject?>?) -> Bool
+        let allocSend = unsafeBitCast(symbol, to: AllocSend.self)
+        let recordInit = unsafeBitCast(symbol, to: RecordInitSend.self)
+        let pathInit = unsafeBitCast(symbol, to: PathInitSend.self)
+        let liftSend = unsafeBitCast(symbol, to: VoidDoubleSend.self)
+        let addSend = unsafeBitCast(symbol, to: VoidObjectSend.self)
+        let offsetSend = unsafeBitCast(symbol, to: VoidVectorSend.self)
+        let synthesizeSend = unsafeBitCast(symbol, to: SynthesizeSend.self)
+
+        guard let recordAlloc = allocSend(recordClass, allocSel),
+              let pathAlloc = allocSend(pathClass, allocSel) else { return false }
+        if displayCache == nil {
+            displayCache = (XCUIScreen.main.value(forKey: "displayID") as? NSNumber)?.uint64Value ?? 0
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let orientation: Int
+        if let cached = orientationCache, now - cached.at < 1 {
+            orientation = cached.value
+        } else {
+            orientation = max(1, XCUIDevice.shared.orientation.rawValue)
+            orientationCache = (orientation, now)
+        }
+        let displayID = displayCache ?? 0
+        guard let recordRef = recordInit(recordAlloc.takeUnretainedValue(), initRecordSel,
+                                         "BlinkDive reviewed tap" as NSString, displayID, orientation),
+              let pathRef = pathInit(pathAlloc.takeUnretainedValue(), initPathSel, point, 0) else { return false }
+        let record = recordRef.takeRetainedValue()
+        let path = pathRef.takeRetainedValue()
+        liftSend(path, liftSel, 0.05)
+        addSend(record, addSel, path)
+        offsetSend(record, offsetSel, CGVector(dx: 0, dy: 0))
+        var failure: AnyObject?
+        return withUnsafeMutablePointer(to: &failure) { error in
+            synthesizeSend(record, synthesizeSel, error)
+        }
+    }
+
     // During a Settings transition XCTest may expose a button with a null
     // frame. Asking for isHittable then records a failure instead of returning
     // false. Keep the hit test lazy, even for elements that already exist.
@@ -175,7 +416,7 @@ enum PhoneRunner {
 
     /// Reuse a known foreground page, including between separate spoken turns.
     /// Only navigate backwards on a confirmed Settings > General > About path.
-    private static func settingsPage(_ target: XCUIApplication, goal: Int) throws -> Int {
+    static func settingsPage(_ target: XCUIApplication, goal: Int) throws -> Int {
         if target.state != .runningForeground { target.activate() }
         guard target.wait(for: .runningForeground, timeout: 6) else { throw Halt("target") }
         func bar(_ name: String) -> XCUIElement {
@@ -286,7 +527,9 @@ enum PhoneRunner {
             if let icon = icons.first {
                 try requireTarget(surface)
                 guard icon.exists, icon.isHittable, app.names.contains(icon.label) else { throw Halt("missing") }
-                icon.tap()
+                if !fastTap(at: CGPoint(x: icon.frame.midX, y: icon.frame.midY)) {
+                    icon.tap()
+                }
                 if target.wait(for: .runningForeground, timeout: 2.5) { return }
                 // Simulator and Home Screen occasionally consume an otherwise
                 // valid icon tap without activating the app. The destination
@@ -371,11 +614,19 @@ enum PhoneRunner {
             // Attribute reads on XCUIElement are separate automation round trips.
             // Take one coherent snapshot per match, then hit-test only controls
             // whose snapshot already has the requested type, label and enabled state.
-            let candidates = resolve(query, timeout: attempt == 0 ? 1.6 : 0.5).compactMap { element -> Located? in
-                guard let snapshot = try? element.snapshot(), kinds.contains(snapshot.elementType),
-                      snapshot.isEnabled, hitTest(frame: snapshot.frame, { element.isHittable }) else { return nil }
+            let locateStart = ProcessInfo.processInfo.systemUptime
+            let raw = resolve(query, timeout: attempt == 0 ? 1.6 : 0.5)
+            let resolveEnd = ProcessInfo.processInfo.systemUptime
+            var snapshots = 0
+            let candidates = raw.compactMap { element -> Located? in
+                guard let snapshot = try? element.snapshot(), kinds.contains(snapshot.elementType), snapshot.isEnabled else { return nil }
+                snapshots += 1
+                guard hitTest(frame: snapshot.frame, { element.isHittable }) else { return nil }
                 return Located(element: element, label: snapshot.label, frame: snapshot.frame, enabled: snapshot.isEnabled)
             }
+            #if targetEnvironment(simulator)
+            print("Locate timings ms query=\(Int((resolveEnd - locateStart) * 1000)) total=\(Int((ProcessInfo.processInfo.systemUptime - locateStart) * 1000)) raw=\(raw.count) snapshots=\(snapshots) candidates=\(candidates.count)")
+            #endif
             if let first = candidates.first {
                 if candidates.count == 1 { return first }
                 let rect = first.frame
@@ -384,7 +635,7 @@ enum PhoneRunner {
                 }
                 return first
             }
-            if attempt < scrolls { try requireTarget(app); app.swipeUp() }
+            if attempt < scrolls { try requireTarget(app); if !fastSwipe(in: app, direction: "up") { app.swipeUp() } }
         }
         throw Halt("missing")
     }
@@ -564,8 +815,15 @@ enum PhoneRunner {
         let tests = labels.map { NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
                                              $0, $0 + ", ", $0 + "，") }
         let matches = app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates: tests))
+        let bounds = screenBounds(app)
         for element in resolve(matches, timeout: 3) {
-            guard element.elementType != .secureTextField, element.isHittable else { continue }
+            guard element.elementType != .secureTextField else { continue }
+            // Proof requires visible text, not hit-testability. Search results
+            // and rows partly covered by a keyboard can be valid destinations
+            // even though XCTest correctly refuses to tap them.
+            let frame = element.frame
+            guard hitTest(frame: frame, { true }),
+                  bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
             let text = element.label
             guard let name = labels.first(where: { text == $0 || text.hasPrefix($0 + ", ") ||
                 text.hasPrefix($0 + "，") }) else { continue }
