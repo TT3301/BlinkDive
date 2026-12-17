@@ -88,6 +88,7 @@ Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. E
 | `Back`, `Reload page`, `Open new tab`, `Zoom in` | Run browser navigation only when a known browser is active; reload always waits for review. |
 | `Press Command Space` / `Press Command Shift Z` | Send one whitelisted Command-key shortcut after validation. |
 | `Launch Safari` / `Open the Notes app` | Open a matching installed app without typing a path. |
+| `Open example.com` / `Go to https://example.com` | Open a validated HTTP or HTTPS address after review. |
 | `Click` / `Double click` / `Right click` | Use the current pointer position inside the active window after local preview and confirmation. |
 | `Click point 500 250 for Blue square` | Preview a coordinate-normalized visual click; double-click and right-click forms are also supported. |
 | `Drag point 100 200 to 800 700 for File icon` | Preview a guarded visual drag inside the active window. |

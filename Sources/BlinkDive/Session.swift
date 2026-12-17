@@ -796,6 +796,7 @@ final class Session: ObservableObject {
                 case .key(let key): action = .key(key)
                 case .shortcut(let shortcut): action = .shortcut(shortcut)
                 case .openApplication(let name): action = .openApplication(name)
+                case .openAddress(let address): action = .openAddress(address)
                 case .browserCommand(let command):
                     let appName = NSRunningApplication(processIdentifier: window.pid)?.localizedName
                     guard BrowserMatch.isBrowser(appName) else {

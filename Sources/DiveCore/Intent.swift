@@ -11,6 +11,7 @@ public enum Intent: Equatable {
     case key(KeyboardKey)
     case shortcut(KeyboardShortcut)
     case openApplication(String)
+    case openAddress(String)
     case clickAtPointer(PointClickKind)
     case browserCommand(BrowserCommand)
     case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
@@ -36,6 +37,7 @@ public enum Intent: Equatable {
         if let pointerClick = Self.pointerClicks[key] { return .clickAtPointer(pointerClick) }
         if let browser = Self.browserCommands[key] { return .browserCommand(browser) }
         if let application = parseOpenApplication(text) { return application }
+        if let address = parseOpenAddress(text) { return address }
 
         if let point = parseClickPoint(text) { return point }
         if let drag = parseDragPoint(text) { return drag }
@@ -176,6 +178,37 @@ public enum Intent: Equatable {
               target.rangeOfCharacter(from: .controlCharacters) == nil, namesField
         else { return nil }
         return .typeIn(value, target: target, submit: submit)
+    }
+
+    private static func parseOpenAddress(_ text: String) -> Intent? {
+        let lower = text.lowercased()
+        var value: String?
+        for prefix in ["open ", "go to ", "visit "] where lower.hasPrefix(prefix) {
+            value = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        guard var address = value, !address.isEmpty, address.utf16.count <= 2048,
+              address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              address.rangeOfCharacter(from: .controlCharacters) == nil,
+              !address.contains("@") else { return nil }
+        if !address.lowercased().hasPrefix("http://") && !address.lowercased().hasPrefix("https://") {
+            // Dictation often adds a sentence period to a bare host. Drop one
+            // trailing period only when the host still has a real dot.
+            if address.hasSuffix("."), address.dropLast().contains(".") { address.removeLast() }
+            guard let components = URLComponents(string: "https://" + address),
+                  let host = components.host, host.contains("."),
+                  host.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil,
+                  host.split(separator: ".").allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") && !$0.hasSuffix("-") }),
+                  let topLevel = host.split(separator: ".").last, topLevel.count >= 2,
+                  topLevel.range(of: #"^[A-Za-z]+$"#, options: .regularExpression) != nil
+            else { return nil }
+            address = "https://" + address
+        }
+        guard let components = URLComponents(string: address),
+              ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
+              components.host?.isEmpty == false, components.user == nil, components.password == nil
+        else { return nil }
+        return .openAddress(address)
     }
 
     private static func parseOpenApplication(_ text: String) -> Intent? {

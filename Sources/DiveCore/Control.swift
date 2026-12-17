@@ -165,6 +165,7 @@ public enum Action: Equatable, Sendable {
     case key(KeyboardKey)
     case shortcut(KeyboardShortcut)
     case openApplication(String)
+    case openAddress(String)
     case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
     case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: String?)
 
@@ -178,6 +179,7 @@ public enum Action: Equatable, Sendable {
         case .key(let key): return "Press \(key.title)"
         case .shortcut(let shortcut): return "Press \(shortcut.title)"
         case .openApplication(let name): return "Open \(name)"
+        case .openAddress(let address): return "Open \(address)"
         case .clickPoint(_, _, let target, let kind):
             if let target { return "\(kind.verb) visual target “\(target)”" }
             return "\(kind.verb) the highlighted point"

@@ -157,6 +157,8 @@ enum Desktop {
             try await press(shortcut, in: window)
         case .openApplication(let name):
             try await openApplication(named: name, in: window)
+        case .openAddress(let address):
+            try openAddress(address, in: window)
         case .clickPoint(let x, let y, _, let kind):
             try await clickPoint(x: x, y: y, kind: kind, in: window, streamBadge: streamBadge)
         case .drag(let fromX, let fromY, let toX, let toY, _):
@@ -634,6 +636,16 @@ enum Desktop {
     static func exactApplication(named name: String) -> String? {
         guard ApplicationMatch.validRequest(name) else { return nil }
         return ApplicationMatch.exactMatch(name, in: installedApplications().map(\.name))
+    }
+
+    private static func openAddress(_ address: String, in window: DiveCore.Window) throws {
+        try validate(window)
+        guard let components = URLComponents(string: address),
+              ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
+              components.host?.isEmpty == false, components.user == nil, components.password == nil,
+              let url = components.url, address.utf16.count <= 2048
+        else { throw Failure.invalidText }
+        guard NSWorkspace.shared.open(url) else { throw Failure.targetNotVisible }
     }
 
     private static func openApplication(named name: String, in window: DiveCore.Window) async throws {
