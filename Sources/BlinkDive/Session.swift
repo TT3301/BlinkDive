@@ -601,7 +601,20 @@ final class Session: ObservableObject {
 
     private func scheduleLeadingAction() {
         guard !speechUncertain else { return }
-        guard let spokenClick, !AppPreferencesStore.holdsForReview(spokenClick.label.text) else { return }
+        // Two low-regret categories may fire while the speaker is finishing:
+        // a resolved click whose target is already verified, and simple
+        // self-contained commands whose worst mishearing outcome is a scroll
+        // or keystroke the user can undo with the reverse command. Anything
+        // that types text, opens things or chains steps still waits.
+        let leadingSimple: Bool
+        switch Intent.parse(text) {
+        case .scroll, .repeatScroll, .key, .shortcut:
+            leadingSimple = true
+        default:
+            leadingSimple = false
+        }
+        let leadingClick = spokenClick != nil && !AppPreferencesStore.holdsForReview(spokenClick!.label.text)
+        guard leadingClick || leadingSimple else { return }
         let ticket = control.ticket
         let voice = voiceTicket
         let command = text

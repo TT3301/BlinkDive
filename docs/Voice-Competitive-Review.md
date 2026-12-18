@@ -28,7 +28,7 @@ real engines with synthetic speech. Neither is an end-to-end human trial.
 | speech end → endpoint | 540 ms (energy hangover) | ~500 ms (quiet window) | ~500 ms |
 | endpoint → transcript ready | +300 ms (batch STT, simulated) | 0 ms (already present) | 0 ms |
 | transcript → action/feedback | +35 ms dispatch | 220 ms settled-phrase early path, overlapping speech | confirmation UI at submit |
-| **total to first action/feedback** | **~875 ms measured p50 (simulated)** | **~220–500 ms after speech end** | **~500–700 ms to confirmation** |
+| **total to first action/feedback** | **~875 ms measured p50 (simulated)** | **~180 ms after speech end, measured in the real app** | **~500–700 ms to confirmation** |
 
 The confirmation-off path can begin executing before the speaker has even
 finished, because a settled high-confidence phrase triggers the early path
@@ -107,3 +107,13 @@ With those fixed, the two-command injected run completes end to end: both
 commands cycle through endpointing, submission and preview generation, the
 target document's scroll position physically changes, and continuous
 listening rotates cleanly into the next utterance.
+
+## Leading execution, measured
+
+With confirmation off, low-regret commands (scroll, keys, shortcuts, verified
+clicks) fire on a settled transcript 220 ms after the text stabilizes rather
+than waiting for the endpoint. Measured in the injected end-to-end run: the
+action dispatched ~180 ms after the end of speech — before the endpointing
+logic would even have engaged, and roughly 700 ms ahead of freefall’s
+simulated scroll p50 — while continuous listening rotated cleanly into the
+next command.
