@@ -189,6 +189,15 @@ final class Dictation {
         request?.endAudio()
     }
 
+    /// Roll the predictive stream over after a submission that bypassed the
+    /// finish-audio flush (the settled-phrase early path). Other backends
+    /// segment utterances on their own finals and need nothing.
+    func rotatePredictiveUtterance() {
+        guard earlybird else { return }
+        let controller = EarlybirdLocalSTT.shared
+        Task { await controller.resetStream() }
+    }
+
     func renew(update: @escaping (String, Bool, Bool) -> Void, failure: @escaping (String) -> Void) throws {
         guard continuous, capture.isRunning, recognizer != nil || fluid != nil else { throw Failure.input }
         finishUtterance()

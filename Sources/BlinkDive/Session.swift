@@ -585,6 +585,10 @@ final class Session: ObservableObject {
             try? await Task.sleep(for: .milliseconds(220))
             guard let self, !Task.isCancelled, self.control.ticket == ticket,
                   self.voiceTicket == voice, self.text == command, !self.busy else { return }
+            // This path submits without flushing recognition, so roll the
+            // predictive stream over explicitly; otherwise the next command
+            // would append to this one's words.
+            self.speech.rotatePredictiveUtterance()
             self.submit(final: true)
         }
     }
