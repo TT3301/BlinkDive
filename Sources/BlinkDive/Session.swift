@@ -556,8 +556,14 @@ final class Session: ObservableObject {
             }
             let ticket = control.ticket
             let currentVoiceTicket = voiceTicket
+            // Graduated endpointing: a command that is already complete submits
+            // as soon as the microphone confirms quiet; one that trails off or
+            // still awaits its target keeps the conservative stall, because a
+            // mid-thought pause must not cut it short.
+            let resolved = spokenClick != nil || Endpointing.isSelfContained(Intent.parse(command))
+            let stall = Endpointing.stallMilliseconds(for: command, resolved: resolved)
             silence = Task {
-                try? await Task.sleep(for: .milliseconds(1400))
+                try? await Task.sleep(for: .milliseconds(stall))
                 while !Task.isCancelled, self.control.ticket == ticket,
                       self.voiceTicket == currentVoiceTicket {
                     if self.speech.pause.isQuiet(at: self.now) {
