@@ -74,3 +74,14 @@ machine the full correct transcript is present 340-400 ms before the audio
 ends across utterances from 0.8 s to 4.2 s, at 4.8-8.9x real-time inference —
 versus a batch pipeline where transcription only starts after the endpoint
 closes. Anyone can rerun it; no microphone, model key or network is needed.
+
+## Reproducing the end-to-end pipeline timing
+
+`scripts/validate-voice-pipeline.sh` injects synthetic speech into the real
+app’s capture path (no microphone needed) and reconstructs the timeline.
+Measured on this machine, averaged across runs: voice startup 150-175 ms,
+first partial 240-310 ms into speech, endpoint submission 480-539 ms after
+the end of speech with the final transcript flushing 16 ms later. The batch
+comparison — freefall’s scroll action p50 of 875 ms after speech end — is
+the number this pipeline’s 500 ms quiet window replaces, before counting
+the confirmation-off early path that acts during the pause itself.

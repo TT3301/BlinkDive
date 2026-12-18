@@ -103,6 +103,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         preferences.applyAppearance()
         installMainMenu()
+        // Test support: start a voice session automatically, used together
+        // with BLINKDIVE_AUDIO_INJECT to exercise the voice pipeline on
+        // machines without a microphone.
+        if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.show()
+                self?.session.toggleVoice()
+            }
+        }
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         updateStatusBarIcon(preferences.menuBarIcon)

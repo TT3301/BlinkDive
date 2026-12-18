@@ -375,6 +375,7 @@ final class Session: ObservableObject {
     }
 
     func toggleVoice() {
+        Timings.event("voice_toggle")
         if listening { submit(); return }
         let useGemini = AppPreferencesStore().liveVoice == .gemini
         if useGemini && geminiKey.isEmpty {
@@ -419,11 +420,13 @@ final class Session: ObservableObject {
                         guard let self, self.voiceTicket == ticket else { return }
                         self.receiveSpeech(words, final: final, needsReview: needsReview)
                     } failure: { [weak self] message in
+                        Timings.event("dictation_failure")
                         guard let self, self.voiceTicket == ticket else { return }
                         self.stop(message)
                     }
                 }
                 guard ticket == voiceTicket, !Task.isCancelled else { return }
+                Timings.event("voice_started")
                 liveAudio = true
                 voiceStartup?.cancel()
                 voiceStartup = nil
@@ -486,6 +489,8 @@ final class Session: ObservableObject {
             awaitingFinal = nil
         }
         let received = Timings()
+        if !final, heard.isEmpty { Timings.event("recog_first") }
+        if final { Timings.event("recog_final") }
         silence?.cancel()
         silence = nil
         leading?.cancel()
@@ -572,6 +577,7 @@ final class Session: ObservableObject {
                 while !Task.isCancelled, self.control.ticket == ticket,
                       self.voiceTicket == currentVoiceTicket {
                     if self.speech.pause.isQuiet(at: self.now) {
+                        Timings.event("endpoint_quiet")
                         self.submit()
                         return
                     }
@@ -668,6 +674,7 @@ final class Session: ObservableObject {
     }
 
     private func submit(final: Bool) {
+        Timings.event(final ? "voice_submit" : "manual_submit")
         let preferences = AppPreferencesStore()
         if typedGeminiInput, !final, liveAudio, preferences.liveVoice == .gemini {
             let outgoing = text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -213,11 +213,17 @@ final class Dictation {
         stop()
         continuous = live
         pause = SpeechPause()
+        if !AudioInput.hasAvailableDevice { Timings.event("no_input_device") }
         guard AudioInput.hasAvailableDevice else { throw Failure.input }
         let id = session
+        // Injected-audio test runs exercise the predictive path, which needs
+        // neither the microphone nor Apple Speech; bypass both prompts.
+        let injecting = AudioInjection.path != nil
         let allowed: Bool
         let status: SFSpeechRecognizerAuthorizationStatus
-        if Self.authorizationIsSettled {
+        if injecting {
+            (allowed, status) = (true, .authorized)
+        } else if Self.authorizationIsSettled {
             async let microphone = AVCaptureDevice.requestAccess(for: .audio)
             async let speech = Self.requestSpeechAuthorization()
             (allowed, status) = await (microphone, speech)
@@ -227,6 +233,7 @@ final class Dictation {
         }
         try Task.checkCancellation()
         guard id == session else { throw CancellationError() }
+        if !(allowed && status == .authorized) { Timings.event("speech_permission_denied") }
         guard allowed, status == .authorized else { throw Failure.permission }
         FluidEngine.shared.warm()
         let resident = FluidEngine.shared.resident()

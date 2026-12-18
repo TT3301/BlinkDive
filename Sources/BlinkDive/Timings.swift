@@ -10,6 +10,7 @@ struct Timings {
     static func event(_ name: String, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard enabled else { return }
         print("BlinkDive,event,\(name),\(uptime)")
+        fflush(stdout)
     }
 
     static func metric(_ name: String, _ milliseconds: Double) {

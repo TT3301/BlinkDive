@@ -9,7 +9,48 @@ enum AudioInput {
             mediaType: .audio,
             position: .unspecified
         )
+        if AudioInjection.path != nil { return true }
         return !session.devices.isEmpty
+    }
+}
+
+/// Test support: when BLINKDIVE_AUDIO_INJECT names a 16-bit mono WAV file,
+/// capture reads it instead of the microphone, paced in real time, followed
+/// by silence. This exercises the full voice pipeline — recognition,
+/// endpointing, confidence gating — on machines with no audio input device.
+enum AudioInjection {
+    static var path: String? {
+        guard let value = ProcessInfo.processInfo.environment["BLINKDIVE_AUDIO_INJECT"],
+              !value.isEmpty, FileManager.default.fileExists(atPath: value) else { return nil }
+        return value
+    }
+
+    static func loadWav(_ path: String) -> (samples: [Float], rate: Double)? {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), data.count > 44 else { return nil }
+        var offset = 12
+        var rate: Double = 16000
+        while offset + 8 <= data.count {
+            let chunkID = data[offset..<offset + 4]
+            let size = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self) })
+            if chunkID == Data("fmt ".utf8), offset + 8 + size <= data.count {
+                let rateBits = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset + 12, as: UInt32.self) }
+                rate = Double(rateBits)
+            }
+            if chunkID == Data("data".utf8) {
+                let start = offset + 8
+                let count = min(size, data.count - start) / 2
+                var floats = [Float]()
+                floats.reserveCapacity(count)
+                data.withUnsafeBytes { ptr in
+                    for i in 0..<count {
+                        floats.append(Float(ptr.loadUnaligned(fromByteOffset: start + i * 2, as: Int16.self)) / 32768)
+                    }
+                }
+                return (floats, rate)
+            }
+            offset += 8 + size + (size % 2)
+        }
+        return nil
     }
 }
 
@@ -26,11 +67,12 @@ final class AudioCapture {
     private static let tapBufferSize: AVAudioFrameCount = 512
     private let engine = AVAudioEngine()
     private var hasTap = false
+    private var injecting = false
     private var session = UUID()
     private(set) var usesVoiceProcessing = false
     var onLevel: ((Float, TimeInterval) -> Void)?
 
-    var isRunning: Bool { hasTap && engine.isRunning }
+    var isRunning: Bool { injecting || (hasTap && engine.isRunning) }
     var inputFormat: AVAudioFormat { engine.inputNode.outputFormat(forBus: 0) }
 
     /// Configure input before a client reads `inputFormat`. Voice processing
@@ -47,6 +89,10 @@ final class AudioCapture {
 
     func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
         stopCapture(resetVoiceProcessing: false)
+        if let path = AudioInjection.path {
+            try startInjected(path: path, onBuffer: onBuffer)
+            return
+        }
         try prepareInput()
         let input = engine.inputNode
         let id = session
@@ -78,6 +124,7 @@ final class AudioCapture {
 
     private func stopCapture(resetVoiceProcessing: Bool) {
         session = UUID()
+        injecting = false
         if engine.isRunning { engine.stop() }
         if hasTap { engine.inputNode.removeTap(onBus: 0) }
         hasTap = false
@@ -88,6 +135,58 @@ final class AudioCapture {
         engine.reset()
         if !resetVoiceProcessing, usesVoiceProcessing {
             usesVoiceProcessing = (try? engine.inputNode.setVoiceProcessingEnabled(true)) != nil
+        }
+    }
+
+    private func startInjected(path: String, onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
+        guard let (samples, rate) = AudioInjection.loadWav(path),
+              let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else { throw Failure.input }
+        injecting = true
+        let id = session
+        let chunkFrames = 512
+        let pace = Double(chunkFrames) / rate
+        Timings.event("audio_injected")
+        Thread.detachNewThread { [weak self] in
+            var offset = 0
+            var announcedEnd = false
+            let startedAt = ProcessInfo.processInfo.systemUptime
+            while true {
+                let atEnd = offset >= samples.count
+                let frames = atEnd ? chunkFrames : min(chunkFrames, samples.count - offset)
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { return }
+                buffer.frameLength = AVAudioFrameCount(frames)
+                if let channel = buffer.floatChannelData?[0] {
+                    for i in 0..<frames {
+                        channel[i] = atEnd ? 0 : samples[offset + i]
+                    }
+                }
+                let time = ProcessInfo.processInfo.systemUptime
+                if let level = AudioCapture.level(of: buffer) {
+                    Task { @MainActor [level] in
+                        guard let self, self.session == id else { return }
+                        self.onLevel?(level, time)
+                    }
+                }
+                onBuffer(buffer)
+                offset += frames
+                if !announcedEnd, offset >= samples.count {
+                    announcedEnd = true
+                    Task { @MainActor in Timings.event("inject_end") }
+                }
+                // Pace against the absolute clock: per-chunk sleeps overshoot
+                // and the drift would masquerade as endpointing latency.
+                let deadline = startedAt + Double(offset) / rate
+                let remaining = deadline - ProcessInfo.processInfo.systemUptime
+                if remaining > 0 { Thread.sleep(forTimeInterval: remaining) }
+                var stillActive = false
+                let semaphore = DispatchSemaphore(value: 0)
+                Task { @MainActor in
+                    stillActive = self?.injecting == true && self?.session == id
+                    semaphore.signal()
+                }
+                semaphore.wait()
+                if !stillActive { return }
+            }
         }
     }
 
