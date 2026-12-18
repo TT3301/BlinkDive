@@ -1,67 +1,141 @@
-# BlinkDive for iPhone 0.4.0 (Beta)
+<p align="center">
+  <img src="../docs/media/icon.png" width="88" alt="">
+</p>
 
-[中文使用与验证说明](VALIDATION.md) · [UI smoke test](UITests/OceanFlow.swift) · [Control performance](../docs/iOS-Performance.md)
+<h1 align="center">BlinkDive for iPhone</h1>
 
-Open **BlinkDive.xcodeproj** in Xcode 26 or newer, select **BlinkDiveiOS** and run on an iPhone or simulator with iOS 17 or later. For a physical device, build the Rust library and sign the app, widget and UI test target as described below. Keep the full repository checkout. The iPhone app also compiles LiveGate.swift and SpeechPause.swift from the shared desktop source in ../Sources/DiveCore. The mobile core remains an independent Swift package.
+<p align="center">
+  <strong>Your voice, your iPhone, under your control.</strong><br>
+  On-device speech · reviewed automation · no model subscription required
+</p>
 
-## Live on iPhone
+<p align="center">
+  <a href="#install">Install</a> &thinsp;·&thinsp;
+  <a href="#what-it-does">Features</a> &thinsp;·&thinsp;
+  <a href="#pairing-your-device">Pairing</a> &thinsp;·&thinsp;
+  <a href="../docs/iOS-Performance.md">Performance</a>
+</p>
 
-After the initial device check and Settings verification, use **Voice and device setup** to enable BlinkDive Live, continuous listening, spoken replies and hands-free navigation. Start once. Try “Open Settings”, “General”, “About”, then “Read my serial number”. The target stays in front between turns. Local serial values are spoken when enabled and omitted from history and Live Activity content. Be mindful of anyone within earshot.
+> [!WARNING]
+> **Beta software.** The automation Runner operates your own device through
+> Apple's developer instrumentation. Pair only your own iPhone, review every
+> step list before running it, and keep sensitive work out of scope. There is
+> no always-on background service.
 
-Long-press the Dynamic Island for progress, finishing an utterance, interrupting a turn or stopping. iOS controls presentation. Supported built-in app launches and read-only Settings routes are recognized locally in English and Chinese. Direct launch is the default. “From Home open Settings” and “Spotlight Settings” request the icon and search routes. Other actions can still require review. Interruptions do not undo taps.
+---
 
-Each live order has a unique ID. The Runner can stay connected for the next utterance for up to 38 seconds between requests. This is independent of the microphone session. The test harness supplies deterministic transcripts and speech completion callbacks on Simulator, while navigation and reading still use Settings. Verify real microphone routes, pairing, the developer image, signing and Dynamic Island interactions on a physical iPhone.
+## What it does
 
-## Try it
+| Surface | Capability |
+| --- | --- |
+| **Talk** | Continuous on-device voice in English and Chinese. Spoken replies, interruption by speech, skills you can save and replay. |
+| **Browser** | A built-in browser whose pages you control by voice — scroll, go back, read the page, tap reviewed controls. Actions stay inside BlinkDive. |
+| **iPhone tasks** | Literal reviewed automation of your own device through a second, development-signed Runner: open apps, tap exact labels, scroll, type into named fields, verify the result. |
+| **Computer** | Optional pairing with BlinkDive on Windows over Wi-Fi. Every desktop command is reviewed locally on the PC. |
 
-- Swipe through morning, golden hour, dusk and night. The waves and sky are rendered with Metal. Settings → Replay introduction opens it again. Reduce Motion and Low Power Mode pause the sea and disable the animated dock effect.
-- The dock opens Talk, Browser, Skills, iPhone tasks and Computer. The droplet never delays switching tabs.
-- In Talk, try “Add reminder Buy milk”. Check the title, then tap **Run approved steps**. When you authorize Reminders, BlinkDive saves a title in the default list and checks the result by identifier. Dates, alerts and recurring schedules are unsupported.
+Direct requests are answered on device. Apple Intelligence answers locally where available; an OpenAI-compatible endpoint is optional and uses per-host keys in Keychain.
 
-- Choose **Start a task** to check microphone access, speech downloads, Live Activities and your assistant. Grant access when prompted. You can also type “Find coffee in Maps”, “Search for live music tonight” or “Run shortcut Home”. Review the destination before opening it. Home should match the name of a shortcut on your phone.
-- Hold a request in Talk and choose **Save as Skill**. Tap the bookmark to run it again or swipe to delete.
-- In Browser, open a site and use its microphone or type “Scroll down”, “Go back” or “Read page”. Review the steps before tapping **Run**. “Tap Details, verify Specifications” resolves a unique button in the scanned controls locally and checks that the requested text newly appears in the same document on two successive reads. Navigation or missing evidence stops the check. Other requests use the selected assistant, which receives the page title, address and visible control descriptions. Browser actions are limited to the page inside BlinkDive.
+## Install
 
-## iPhone tasks and developer setup
+BlinkDive for iPhone is distributed as source. You sign the two IPA packages
+with **your own Apple development certificate** — the same flow as any
+sideloaded app. Nothing is uploaded; the certificate never leaves your keychain.
 
-The beta uses a second, development-signed app called BlinkDive Runner. Install both packages from the same build. Each manual order or live utterance receives its own checked XCUITest receipt over an authenticated local connection. No other automation server, computer bridge, or model subscription is needed for a literal path. Developer services and a local loopback provider are required. The voice, reminders, browser and desktop features work independently.
+```
+Device          BlinkDive.ipa               the app you use
+                BlinkDiveUITests-Runner.ipa the automation runner
+```
 
-1. Use a supported iPhone running iOS 17 or later. Enable Developer Mode under Privacy & Security and confirm after restart. Connect to your Mac and let Xcode prepare the device in Devices and Simulators. Enable UI Automation in Settings → Developer. Device preparation may be needed again after a reboot.
-2. Use one development signing team for both IPAs. Preserve the widget and the Runner’s nested BlinkDiveUITests.xctest bundle. Alternatively, from the repository root with Xcode 26, rustup and a developer account in Xcode, run `bash scripts/ios-install.sh TEAM_ID IPHONE_UDID` to build and install both with Xcode automatic signing. This can register identifiers and update your profiles. If IDs are unavailable, set unique bundle IDs for the three targets in Xcode. Keep the widget under the main app’s identifier. Keep the product names unchanged. To produce ad hoc IPAs for a signing tool use `bash scripts/ios-ipa.sh`.
-3. Connect only your own unlocked iPhone by USB. On your Mac, run the supplied BlinkDive-Pair tool or `cargo run --release --locked --manifest-path iOS/DeviceSetup/Cargo.toml` from the root. Confirm the device before entering YES and approve Trust on the phone. AirDrop the new pairing file to your own phone and choose On My iPhone. The pairing file grants sensitive developer access. Never upload or share it.
-4. Start LocalDevVPN for the local route to 10.7.0.1. Open **BlinkDive → iPhone tasks → Device setup** and import the pairing file. Delete the source copies after importing. Local storage uses AES-GCM with a device-only Keychain key while unlocked. Forget pairing deletes the local copy and key. It does not revoke trust on the iPhone.
-5. **Check environment** tests the local connection, trust, Developer Mode, mounted image and presence of one Runner. **Open Settings and verify control** then has to navigate to General → About, read the iOS version and return to BlinkDive. Only this last step enables task execution. Do not launch the Runner manually.
+### Requirements
 
-Try “Check iOS version” or “Open Settings, tap General, tap About, verify Model Name”. In Talk prefix a custom request with “Phone task”. A literal plan supports one app, exact label taps, scrolling and named input, such as “type Search=weekend”. Include a final “verify” label. App names outside the built-in list require an exact bundle identifier. Apple Intelligence can draft other plans on supported devices. Review all steps and the expected label before running. A skill saves request text locally. Avoid saving personal data.
+- iPhone with **iOS 17 or later**, Developer Mode on (Privacy & Security → Developer Mode)
+- A Mac with **Xcode 26** and a signing identity (a free Apple ID works; the profile expires weekly, a paid program yearly)
+- [rustup](https://rustup.rs) for the device host library
 
-The Runner stops on alerts, conflicting controls or changes in the active app. It does not solve arbitrary interfaces or retry after partial execution. Matching a destination label does not establish that a transaction completed. Test only on your own device with non-sensitive tasks. This is experimental developer tooling, with no always-on background service. A locked phone or suspended process can break the session. Check the screen before trying again.
+### Build and sign
 
-The device host and USB tool use [idevice](https://github.com/jkcoxson/idevice/tree/49e95846aede47a819177fcd51fcfbf92f1087a1) under its [MIT license](DeviceHost/idevice-LICENSE.txt). Both builds are locked. The first build requires network access.
+1. Clone the repository and open `iOS/BlinkDive.xcodeproj` in Xcode.
+2. Select the **BlinkDiveiOS** scheme. In **Signing & Capabilities** pick your team for the app, the widget and the Runner target, keeping the product names unchanged. If the bundle identifiers are taken, set unique ones — keep the widget nested under the app's identifier.
+3. Build the device host library once:
 
-## Voice and answers
+   ```sh
+   cd iOS
+   rustup target add aarch64-apple-ios
+   cargo build --locked --manifest-path DeviceHost/Cargo.toml --target aarch64-apple-ios --release
+   ```
 
-Settings offers system, light and dark appearances. Interface language follows the system or uses English, Simplified Chinese or Traditional Chinese. Choose a voice locale separately in Settings or Start a task. It controls recognition, synthesized speech and the language instruction for local and API answers. Paired computers retain their own response settings.
+4. Archive or build for your device, then install both `BlinkDive.app` and `BlinkDiveUITests-Runner.app` — Xcode's *Devices and Simulators* window, Apple Configurator, or your preferred signer all work. `bash scripts/ios-ipa.sh` produces unsigned IPAs if you sign with an external tool.
+5. Prefer automation? `bash scripts/ios-install.sh` walks through team detection, device detection, signing and installation interactively.
 
-Apple transcribes speech on the device. The first use may download a language model. Voice availability depends on your device and language. Tap the microphone to interrupt a reply or **Stop** to end the conversation.
+> [!IMPORTANT]
+> Both packages must carry the **same team** and be installed together. The
+> Runner is useless — and inert — without the main app, and the main app
+> refuses automation until the verification pass below succeeds.
 
-Once Talk shows **Listening**, swipe Home to keep the voice session active. The microphone stays active until Stop, interruption, an error, review or the end of a single turn. With BlinkDive Live enabled on echo-processed audio routes, sustained speech after a quiet period can interrupt thinking or playback. A short rolling buffer in memory preserves the start of the next utterance. On other routes, tap the microphone to interrupt. For a noisy room, tap the microphone to finish dictation manually. Use the Live Activity to stop the task or reopen BlinkDive for approval. Browser dictation and execution require the foreground. iOS controls background availability and access to other apps.
+## Pairing your device
 
-On supported iPhones with Apple Intelligence enabled, iOS 26 can answer questions locally. You can also choose an OpenAI-compatible HTTPS endpoint in Settings. Talk shows replies as they arrive from Apple Intelligence or a streaming Chat Completions endpoint. API keys are stored per HTTPS host and port in Keychain. Re-enter a key saved by an older build. Web search uses DuckDuckGo.
+The Runner drives your iPhone through developer services over a pairing file
+that **grants sensitive control of the device**. Treat it like a password:
+AirDrop it only to your own phone, never upload it, delete the copies after
+import.
 
-## Signing and renewal
+1. Connect the iPhone by USB, unlock it, approve **Trust**.
+2. From the repository root, run the pairing tool:
 
-**Settings → Signing & renewal** displays the embedded provisioning profile expiration when available. The Shortcuts action **Get BlinkDive Profile Expiration** returns that date. Check the installer for current validity, especially when a new profile was installed separately.
+   ```sh
+   cargo run --release --locked --manifest-path iOS/DeviceSetup/Cargo.toml
+   ```
 
-For an existing SideStore installation, sign in through SideStore and verify that it manages BlinkDive. Create a shortcut to connect its local VPN, wait for the connection and run the installer’s **Refresh All Apps** action. Run it manually, verify the result in SideStore and schedule it daily in Shortcuts. This refreshes all apps managed by SideStore. The app can launch the named shortcut. Signing and initial installer setup belong to the installer. Xcode installs require rebuilding in Xcode.
+   Confirm the device, type `YES`, and AirDrop the resulting pairing file to
+   the phone. Choose **On My iPhone** when saving it.
+3. Start a local tunnel (for example LocalDevVPN) so the phone can reach
+   `10.7.0.1`.
+4. In the app open **iPhone tasks → Device setup**, import the pairing file,
+   then delete the source copies. Storage uses AES-GCM with a device-only
+   Keychain key while unlocked.
+5. Run **Check environment**, then **Open Settings and verify control**. The
+   app navigates to General → About, reads the iOS version and returns. Only
+   after this pass does automation unlock.
 
-## Optional Windows connection
+## Using it
 
-On the same Wi-Fi network, choose **Settings → Connections → Pair iPhone** in BlinkDive on Windows and select the Wi-Fi address. In the iPhone app, open Settings, choose **Pair Computer** and scan the code. Close Settings on Windows to review incoming desktop commands. The iPhone checks the connection again when you return to the app. Scan again after quitting the app or ending the computer session. A Windows session lasts up to 24 hours.
+- Say `Open Settings`, `General`, `About`, `Read my serial number`. Launches of built-in apps and read-only Settings routes are recognized locally in English and Chinese.
+- Prefix a custom request with `Phone task`. A literal plan supports one app, exact label taps, scrolling, swipes, coordinate taps with evidence and named input — always with a final `verify` label. Review every step before running.
+- The Runner stops on alerts, conflicting controls or a change of the front app. It does not retry partial executions or solve arbitrary interfaces.
+- Long-press the Dynamic Island for progress or to stop. A locked phone or a suspended process ends the session.
 
-Windows still requires local review. With receipt support, the Computer tab checks the command status for about two minutes while iOS allows the app to run. Tap refresh next to a command to check again without sending it twice. Dismissing the Live Activity hides the status. Use Stop on Windows to cancel execution. With an older Windows build, check the result on the computer.
+## Voice and privacy
+
+| What | Where it goes |
+| --- | --- |
+| Speech recognition | Apple on-device transcription |
+| Voice replies | Synthesized on device |
+| Serial numbers | Spoken locally, never written to history or Live Activities |
+| Page titles and visible controls | Only to the assistant you explicitly selected |
+| Pairing file | AES-GCM on your phone only |
+
+## Renewal
+
+Free provisioning profiles expire after seven days. **Settings → Signing &
+renewal** shows the embedded profile's expiration; the Shortcuts action
+**Get BlinkDive Profile Expiration** returns it for automations. SideStore
+users can schedule its refresh shortcut daily. Xcode installs renew by
+rebuilding.
 
 ## Tests
 
-Run `swift test` and `cargo test --locked --manifest-path DeviceHost/Cargo.toml` in this directory on macOS. The local bridge tests use Python 3 and OpenSSL. Run the scheme’s tests on a clean simulator for the Chinese introduction and both phone review paths. The simulator runs the Settings check with the same Runner code and a test channel. It does not exercise device pairing or provisioning. Screenshots are kept with the test result. Use a physical iPhone to check microphone input, camera scanning, Apple Intelligence and Live Activities.
+```sh
+cd iOS && swift test
+cargo test --locked --manifest-path DeviceHost/Cargo.toml
+```
 
-[Ocean photograph](https://images.unsplash.com/photo-1518837695005-2083093ee35b) via [Unsplash](https://unsplash.com/license).
+The simulator suite exercises the reviewed automation paths end to end with
+the same Runner code. Microphone input, camera scanning, Apple Intelligence
+and Live Activities need a physical iPhone. Measured control latencies and
+their method are documented in [iOS performance](../docs/iOS-Performance.md).
+
+---
+
+<p align="center">
+  <sub>Ocean photograph via <a href="https://unsplash.com/license">Unsplash</a> · Apache License 2.0</sub>
+</p>

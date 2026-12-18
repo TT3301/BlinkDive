@@ -12,4 +12,4 @@ cp Info.plist "$app/Contents/"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
 build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")
-echo "BlinkDive Preview (Build $build) at $app"
+echo "BlinkDive (Build $build) at $app"

@@ -31,7 +31,7 @@ BlinkDive lives in the Windows system tray. It finds controls with Windows UI Au
 
 **Windows 11 or Windows 10 version 2004 and later, x64.** Extract the Windows preview to a permanent folder or [build it from source](#build-and-test). Run `BlinkDive.exe` as a regular user. Look for the bird in the system tray, including the hidden icons menu.
 
-Try a two-click task in a browser. Download the [source ZIP](https://github.com/byte271/BlinkDive/archive/refs/heads/main.zip), extract it and open [Benchmarks/Appearance.html](../Benchmarks/Appearance.html) from disk.
+Try a two-click task in a browser. Clone the repository and open [Benchmarks/Appearance.html](../Benchmarks/Appearance.html) from disk.
 
 1. Keep the example in front and press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>. Type `Find Settings` and press <kbd>Enter</kbd>. A ring marks the button for five seconds. The page should still say **No clicks**.
 2. Open the bar again and paste the command below. Press <kbd>Enter</kbd> to preview the first target and the sequence.
