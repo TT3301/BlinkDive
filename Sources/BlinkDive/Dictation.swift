@@ -1,10 +1,33 @@
 @preconcurrency import AVFoundation
 import DiveCore
+import FluidAudio
 import Speech
 
 private final class EarTap: @unchecked Sendable {
     let lock = NSLock()
     var request: SFSpeechAudioBufferRecognitionRequest?
+}
+
+/// Buffers captured on the real-time audio thread until the main actor drains
+/// them into the streaming recognizer. Mirrors EarTap's locking pattern.
+private final class FluidTap: @unchecked Sendable {
+    let lock = NSLock()
+    var buffers: [AVAudioPCMBuffer] = []
+}
+
+/// Forwards transcript events out of the recognizer's @Sendable callbacks
+/// without capturing actor state in them. Installed once per utterance; the
+/// main actor replaces or clears the handler.
+private final class TranscriptSink: @unchecked Sendable {
+    let lock = NSLock()
+    var handler: ((String, Bool) -> Void)?
+
+    func send(_ text: String, final: Bool) {
+        lock.lock()
+        let handler = self.handler
+        lock.unlock()
+        handler?(text, final)
+    }
 }
 
 @MainActor
@@ -21,6 +44,11 @@ final class Dictation {
     private var voiceBegan: TimeInterval?
     private var lastVoice: TimeInterval?
     private var reportedPartial = false
+    private var fluid: StreamingEouAsrManager?
+    private var fluidPartial = ""
+    private var fluidProcessing = false
+    private let fluidBox = FluidTap()
+    private let sink = TranscriptSink()
     private(set) var pause = SpeechPause()
     var usesVoiceProcessing: Bool { capture.usesVoiceProcessing }
 
@@ -60,6 +88,11 @@ final class Dictation {
         tap.request = nil
         tap.lock.unlock()
         request?.endAudio()
+        if fluid != nil {
+            // End-of-utterance normally delivers the final transcript. When
+            // the user finishes manually mid-utterance, flush what remains.
+            drainFluid()
+        }
         guard !continuous else { return }
         capture.stop()
     }
@@ -67,6 +100,10 @@ final class Dictation {
     // End one recognition pass. The audio tap stays installed for the next one.
     func finishUtterance() {
         utterance = UUID()
+        if let fluid {
+            fluidPartial = ""
+            Task { await fluid.reset() }
+        }
         recognition?.cancel()
         recognition = nil
         tap.lock.lock()
@@ -77,7 +114,7 @@ final class Dictation {
     }
 
     func renew(update: @escaping (String, Bool, Bool) -> Void, failure: @escaping (String) -> Void) throws {
-        guard continuous, capture.isRunning, recognizer != nil else { throw Failure.input }
+        guard continuous, capture.isRunning, recognizer != nil || fluid != nil else { throw Failure.input }
         finishUtterance()
         try listen(update: update, failure: failure)
     }
@@ -102,12 +139,19 @@ final class Dictation {
         try Task.checkCancellation()
         guard id == session else { throw CancellationError() }
         guard allowed, status == .authorized else { throw Failure.permission }
-        guard let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-              speechRecognizer.isAvailable,
-              speechRecognizer.supportsOnDeviceRecognition else { throw Failure.offline }
+        FluidEngine.shared.warm()
+        let resident = FluidEngine.shared.resident()
+        let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        if resident == nil {
+            guard let speechRecognizer,
+                  speechRecognizer.isAvailable,
+                  speechRecognizer.supportsOnDeviceRecognition else { throw Failure.offline }
+        }
         guard AudioInput.hasAvailableDevice else { throw Failure.input }
 
         recognizer = speechRecognizer
+        fluid = resident
+        fluidPartial = ""
         capture.onLevel = { [weak self] level, time in
             guard let self, self.session == id else { return }
             self.pause.sample(rms: level, at: time)
@@ -115,6 +159,7 @@ final class Dictation {
             self.levelHandler?(level, time)
         }
         let ear = tap
+        let fluidBox = self.fluidBox
         do {
             try listen(update: update, failure: failure)
             try capture.start { buffer in
@@ -122,6 +167,15 @@ final class Dictation {
                 let request = ear.request
                 ear.lock.unlock()
                 request?.append(buffer)
+                fluidBox.lock.lock()
+                fluidBox.buffers.append(buffer)
+                let pending = fluidBox.buffers.count
+                fluidBox.lock.unlock()
+                if pending >= 8 {
+                    Task { @MainActor [weak self] in
+                        self?.drainFluid()
+                    }
+                }
             }
         } catch {
             stop()
@@ -133,6 +187,15 @@ final class Dictation {
         session = UUID()
         utterance = UUID()
         continuous = false
+        fluid = nil
+        fluidPartial = ""
+        fluidProcessing = false
+        sink.lock.lock()
+        sink.handler = nil
+        sink.lock.unlock()
+        fluidBox.lock.lock()
+        fluidBox.buffers.removeAll()
+        fluidBox.lock.unlock()
         capture.stop()
         tap.lock.lock()
         let request = tap.request
@@ -156,13 +219,88 @@ final class Dictation {
         }
     }
 
+    /// Feed buffered audio into the streaming recognizer, then process any
+    /// complete chunks. Runs on the main actor; the heavy inference happens
+    /// inside the manager actor off the main thread.
+    private func drainFluid() {
+        fluidBox.lock.lock()
+        let pending = fluidBox.buffers
+        fluidBox.buffers.removeAll()
+        fluidBox.lock.unlock()
+        guard !pending.isEmpty, let fluid, !fluidProcessing else { return }
+        let id = session
+        fluidProcessing = true
+        Task { [weak self] in
+            do {
+                for buffer in pending { try await fluid.appendAudio(buffer) }
+                try await fluid.processBufferedAudio()
+            } catch {
+                await MainActor.run { FluidEngine.shared.markUnavailable() }
+            }
+            await MainActor.run { [weak self] in
+                guard let self, self.session == id else { return }
+                self.fluidProcessing = false
+                self.drainFluid()
+            }
+        }
+    }
+
     private func listen(update: @escaping (String, Bool, Bool) -> Void,
                         failure: @escaping (String) -> Void) throws {
-        guard let recognizer else { throw Failure.input }
         let id = session
         let turn = UUID()
         utterance = turn
         reportedPartial = false
+
+        if let fluid {
+            // Model-based streaming: partials arrive at chunk rate and the
+            // end-of-utterance callback produces the final transcript without
+            // waiting for a silence timeout. The sink trampolines events back
+            // to the main actor so the recognizer's @Sendable callbacks never
+            // capture mutable state.
+            sink.lock.lock()
+            sink.handler = { [weak self] text, final in
+                Task { @MainActor [weak self] in
+                    guard let self, self.session == id, self.utterance == turn else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if !final {
+                        guard !text.isEmpty else { return }
+                        self.fluidPartial = text
+                        if !self.reportedPartial, let began = self.voiceBegan {
+                            Timings.metric("speech_first_partial", max(0, now - began) * 1000)
+                            self.reportedPartial = true
+                            self.voiceBegan = nil
+                        }
+                        update(text, false, false)
+                        return
+                    }
+                    let words = text.isEmpty ? self.fluidPartial : text
+                    guard !words.isEmpty else { return }
+                    if let lastVoice = self.lastVoice {
+                        Timings.metric("speech_final_after_voice", max(0, now - lastVoice) * 1000)
+                    }
+                    let engine = fluid
+                    if self.continuous {
+                        // The callbacks stay installed for the session; only
+                        // the decoding state rolls over.
+                        Task { await engine.reset() }
+                    } else {
+                        self.stop()
+                    }
+                    update(words, true, false)
+                }
+            }
+            sink.lock.unlock()
+            let sinkRef = sink
+            Task {
+                await fluid.setPartialCallback { text in sinkRef.send(text, final: false) }
+                await fluid.setEouCallback { text in sinkRef.send(text, final: true) }
+                await fluid.reset()
+            }
+            return
+        }
+
+        guard let recognizer else { throw Failure.input }
         let stream = SFSpeechAudioBufferRecognitionRequest()
         stream.requiresOnDeviceRecognition = true
         stream.shouldReportPartialResults = true
