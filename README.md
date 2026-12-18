@@ -97,7 +97,7 @@ One confirmation runs the chain. Between clicks the next label must appear in th
 <details>
 <summary><strong>Dictation and spoken corrections</strong></summary>
 
-Press <kbd>⌘</kbd> <kbd>D</kbd> or use the microphone in the bar. On-device US English recognition keeps audio on this Mac. In **Settings → General → Live** choose **BlinkDive Live**: it can stop the next action while you speak, and an early settled phrase can start sooner with confirmation off. Delete, Send and model plans always wait for review.
+Press <kbd>⌘</kbd> <kbd>D</kbd> or use the microphone in the bar. Recognition is predictive and on-device: the bundled Earlybird-29M streaming engine emits each word as you finish it rather than a beat later, with per-word confidence deciding when a transcript must be eyeballed first. Audio never leaves this Mac. In **Settings → General → Live** choose **BlinkDive Live**: it can stop the next action while you speak, and an early settled phrase can start sooner with confirmation off. Delete, Send and model plans always wait for review.
 
 Say `Click Save, actually… Print` — the first preview is discarded at the correction, and a correction during confirmation cancels the pending click. Words after `Type` are literal. `Stop` halts dictation; spoken replies can be interrupted by speech when echo-cancelling voice processing is available.
 

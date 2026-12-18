@@ -28,7 +28,7 @@
 
 | Surface | Capability |
 | --- | --- |
-| **Talk** | Continuous on-device voice in English and Chinese. Spoken replies, interruption by speech, skills you can save and replay. |
+| **Talk** | Continuous on-device voice in English and Chinese. English runs on a predictive streaming engine that recognizes each word as it ends. Spoken replies, interruption by speech, skills you can save and replay. |
 | **Browser** | A built-in browser whose pages you control by voice — scroll, go back, read the page, tap reviewed controls. Actions stay inside BlinkDive. |
 | **iPhone tasks** | Literal reviewed automation of your own device through a second, development-signed Runner: open apps, tap exact labels, scroll, type into named fields, verify the result. |
 | **Computer** | Optional pairing with BlinkDive on Windows over Wi-Fi. Every desktop command is reviewed locally on the PC. |
