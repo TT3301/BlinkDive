@@ -6,6 +6,20 @@ import DiveCore
 import ScreenCaptureKit
 import Vision
 
+/// Marks events synthesized by BlinkDive itself so the user-takeover monitor
+/// can tell them apart from physical input regardless of how the window
+/// server attributes their source process.
+public enum SynthesizedEventTag {
+    public static let value: Int64 = 0x626C6E6B
+}
+
+extension CGEvent {
+    public func postTagged(tap: CGEventTapLocation) {
+        setIntegerValueField(.eventSourceUserData, value: SynthesizedEventTag.value)
+        post(tap: tap)
+    }
+}
+
 enum RecognitionMode: Equatable, Sendable {
     case fast, accurate
 }
@@ -524,7 +538,7 @@ enum Desktop {
                                  mouseCursorPosition: center, mouseButton: .left)
         else { throw Failure.targetNotVisible }
         let before = CGEvent(source: nil)?.location
-        move.post(tap: .cghidEventTap)
+        move.postTagged(tap: .cghidEventTap)
         try await Task.sleep(for: .milliseconds(4))
         if let now = CGEvent(source: nil)?.location, let before {
             let atTarget = hypot(now.x - center.x, now.y - center.y) <= 3
@@ -547,11 +561,11 @@ enum Desktop {
             else { throw Failure.targetNotVisible }
             down.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))
             up.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))
-            down.post(tap: .cghidEventTap)
+            down.postTagged(tap: .cghidEventTap)
             let pressed = ProcessInfo.processInfo.systemUptime
             // Once the button is down, always release it, including on cancellation.
             await pause(6)
-            up.post(tap: .cghidEventTap)
+            up.postTagged(tap: .cghidEventTap)
             let released = ProcessInfo.processInfo.systemUptime
             Timings.event("mouse_down", at: pressed)
             Timings.event("mouse_up", at: released)
@@ -596,7 +610,7 @@ enum Desktop {
             dragEvents.append(event)
         }
         let before = CGEvent(source: nil)?.location
-        move.post(tap: .cghidEventTap)
+        move.postTagged(tap: .cghidEventTap)
         try await Task.sleep(for: .milliseconds(4))
         if let now = CGEvent(source: nil)?.location, let before {
             let atTarget = hypot(now.x - start.x, now.y - start.y) <= 3
@@ -606,14 +620,14 @@ enum Desktop {
         try validate(window, streamBadge: streamBadge)
         try ensureActionPoint(start, in: window)
         try Task.checkCancellation()
-        down.post(tap: .cghidEventTap)
+        down.postTagged(tap: .cghidEventTap)
         // Once the button is down, always release it, including on cancellation.
         await pause(8)
         for event in dragEvents {
-            event.post(tap: .cghidEventTap)
+            event.postTagged(tap: .cghidEventTap)
             await pause(11)
         }
-        up.post(tap: .cghidEventTap)
+        up.postTagged(tap: .cghidEventTap)
         try Task.checkCancellation()
     }
 
@@ -628,7 +642,7 @@ enum Desktop {
                                   wheel1: amount, wheel2: 0, wheel3: 0)
         else { throw Failure.targetNotVisible }
         event.location = center
-        event.post(tap: .cghidEventTap)
+        event.postTagged(tap: .cghidEventTap)
     }
 
     static func reviewedEditor(in window: DiveCore.Window) throws -> AXUIElement {
@@ -646,9 +660,9 @@ enum Desktop {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode(key), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode(key), keyDown: false)
         else { throw Failure.invalidText }
-        down.post(tap: .cghidEventTap)
+        down.postTagged(tap: .cghidEventTap)
         await pause(5)
-        up.post(tap: .cghidEventTap)
+        up.postTagged(tap: .cghidEventTap)
     }
 
     static func applicationIdentifier(for window: DiveCore.Window) -> String? {
@@ -718,9 +732,9 @@ enum Desktop {
         if shortcut.usesShift { flags.insert(.maskShift) }
         down.flags = flags
         up.flags = flags
-        down.post(tap: .cghidEventTap)
+        down.postTagged(tap: .cghidEventTap)
         await pause(8)
-        up.post(tap: .cghidEventTap)
+        up.postTagged(tap: .cghidEventTap)
     }
 
     private static func shortcutKeyCode(_ shortcut: KeyboardShortcut) -> CGKeyCode {
@@ -791,9 +805,9 @@ enum Desktop {
                 down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: buffer.baseAddress)
                 up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: buffer.baseAddress)
             }
-            down.post(tap: .cghidEventTap)
+            down.postTagged(tap: .cghidEventTap)
             await pause(5)
-            up.post(tap: .cghidEventTap)
+            up.postTagged(tap: .cghidEventTap)
             await pause(2)
         }
     }

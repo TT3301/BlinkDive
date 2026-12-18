@@ -199,7 +199,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel],
                                                             handler: { [weak self] event in
             guard let self else { return }
-            if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) {
+            let cg = event.cgEvent
+            if cg?.getIntegerValueField(.eventSourceUserData) == SynthesizedEventTag.value
+                || cg?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) {
                 return
             }
             if self.isShortcut(event) {
