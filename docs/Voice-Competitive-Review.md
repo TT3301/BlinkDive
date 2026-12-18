@@ -44,16 +44,13 @@ owed.
 2. **Multilingual depth.** freefall covers Spanish instant commands and any
    language through the planner. BlinkDive parses English locally, Chinese on
    iOS only, and relies on a connected model otherwise.
-3. **User-takeover pause.** freefall pauses the agent when the user touches
-   the mouse or keyboard. BlinkDive interrupts on speech but does not watch
-   for manual input takeover.
-4. **First-run experience.** freefall offers a zero-permission dry-run demo
+3. **First-run experience.** freefall offers a zero-permission dry-run demo
    and a scripted no-key model. BlinkDive asks for permissions before showing
    anything.
-5. **Guide/dry-run modes.** freefall can explain and point without acting.
+4. **Guide/dry-run modes.** freefall can explain and point without acting.
    BlinkDive's preview highlight is close in spirit but there is no explicit
    non-acting mode.
-6. **Real-world validation.** Every BlinkDive number here is synthetic-speech
+5. **Real-world validation.** Every BlinkDive number here is synthetic-speech
    or component-level. freefall's independent review (5/5 everyday tasks in
    5–20 s, Claude Haiku) is real but small.
 
@@ -65,4 +62,6 @@ owed.
 - Punctuation-flicker folding (endpoint starvation fix).
 - Confidence-gated early execution.
 - System-locale recognition for non-English users.
+- User-takeover detection hardened: synthesized events are tagged and cannot
+  be mistaken for the user grabbing control (physical input stops the session).
 - Mandarin instant commands on macOS (stop/scroll/pages/repeat/keys/click/type) — coverage freefall does not have.
