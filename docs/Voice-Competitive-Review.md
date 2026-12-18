@@ -41,16 +41,16 @@ owed.
 1. **No reproducible end-to-end voice benchmark.** freefall's tables, however
    simulated, are runnable by anyone (`make bench-speed`). BlinkDive has
    component measurements but no offline end-to-end harness.
-2. **Multilingual depth.** freefall covers Spanish instant commands and any
+1. **Multilingual depth.** freefall covers Spanish instant commands and any
    language through the planner. BlinkDive parses English locally, Chinese on
    iOS only, and relies on a connected model otherwise.
-3. **First-run experience.** freefall offers a zero-permission dry-run demo
+2. **First-run experience.** freefall offers a zero-permission dry-run demo
    and a scripted no-key model. BlinkDive asks for permissions before showing
    anything.
-4. **Guide/dry-run modes.** freefall can explain and point without acting.
+3. **Guide/dry-run modes.** freefall can explain and point without acting.
    BlinkDive's preview highlight is close in spirit but there is no explicit
    non-acting mode.
-5. **Real-world validation.** Every BlinkDive number here is synthetic-speech
+4. **Real-world validation.** Every BlinkDive number here is synthetic-speech
    or component-level. freefall's independent review (5/5 everyday tasks in
    5–20 s, Claude Haiku) is real but small.
 
@@ -65,3 +65,12 @@ owed.
 - User-takeover detection hardened: synthesized events are tagged and cannot
   be mistaken for the user grabbing control (physical input stops the session).
 - Mandarin instant commands on macOS (stop/scroll/pages/repeat/keys/click/type) — coverage freefall does not have.
+
+## Reproducing the recognition numbers
+
+`scripts/bench-voice.sh` compiles the benchmark, synthesizes speech locally
+and measures where in the audio the correct transcript first appears. On this
+machine the full correct transcript is present 340-400 ms before the audio
+ends across utterances from 0.8 s to 4.2 s, at 4.8-8.9x real-time inference —
+versus a batch pipeline where transcription only starts after the endpoint
+closes. Anyone can rerun it; no microphone, model key or network is needed.
