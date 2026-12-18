@@ -85,3 +85,25 @@ the end of speech with the final transcript flushing 16 ms later. The batch
 comparison — freefall’s scroll action p50 of 875 ms after speech end — is
 the number this pipeline’s 500 ms quiet window replaces, before counting
 the confirmation-off early path that acts during the pause itself.
+
+## In-vivo validation findings
+
+Driving the real app with injected audio surfaced three production bugs that
+component testing could not reach, all fixed in this line of work:
+
+1. **Confidence calibration.** The review threshold inherited from the donor
+   project (0.96 minimum word confidence) routed virtually every command to
+   manual review — correct transcripts measure 0.23-0.87. Incorrect finals
+   measure 0.08-0.34, so the gate is now 0.5.
+2. **Target capture.** Once the panel is key, the frontmost application is
+   BlinkDive itself, so the live window read fails; the target now falls back
+   to the window pinned when the panel appeared.
+3. **Window-change false positive.** The preview polling loop treated
+   "frontmost is BlinkDive's own panel" as the user switching windows and
+   stopped the voice session within a fraction of a second of capture. The
+   check now only fires when another application's window actually takes focus.
+
+With those fixed, the two-command injected run completes end to end: both
+commands cycle through endpointing, submission and preview generation, the
+target document's scroll position physically changes, and continuous
+listening rotates cleanly into the next utterance.

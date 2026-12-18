@@ -178,14 +178,19 @@ final class AudioCapture {
                 let deadline = startedAt + Double(offset) / rate
                 let remaining = deadline - ProcessInfo.processInfo.systemUptime
                 if remaining > 0 { Thread.sleep(forTimeInterval: remaining) }
-                var stillActive = false
-                let semaphore = DispatchSemaphore(value: 0)
-                Task { @MainActor in
-                    stillActive = self?.injecting == true && self?.session == id
-                    semaphore.signal()
+                // Liveness is checked against the main actor only once a
+                // second: synchronizing every chunk would couple injection
+                // pacing to main-thread load, which real capture never has.
+                if offset % (chunkFrames * 32) < chunkFrames {
+                    var stillActive = true
+                    let semaphore = DispatchSemaphore(value: 0)
+                    Task { @MainActor in
+                        stillActive = self?.injecting == true && self?.session == id
+                        semaphore.signal()
+                    }
+                    semaphore.wait()
+                    if !stillActive { return }
                 }
-                semaphore.wait()
-                if !stillActive { return }
             }
         }
     }

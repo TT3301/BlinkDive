@@ -3003,7 +3003,11 @@ public final class EarlybirdLocalSTT {
     /// Word confidence threshold above which Earlybird's transcript is trusted without Parakeet refinement (0 ms wait!).
     /// Set strictly to 0.96 so Earlybird skips Parakeet only on near-certain words, while Parakeet Ultra (600M, 2.13% WER)
     /// refines all other LLM commands IN PARALLEL with Turn-1 perception (~0–15 ms net wait!).
-    public nonisolated static let highConfidenceThreshold: Float = 0.96
+    // Calibration evidence (docs/benchmarks/voice-recognition.md): incorrect
+    // finals score 0.08-0.34 minimum word confidence; correct finals mostly
+    // land 0.48-0.87 with rare onset-word dips to 0.23. 0.5 accepts clean
+    // recognition while every observed mishearing still routes to review.
+    public nonisolated static let highConfidenceThreshold: Float = 0.5
 
     /// Automatic 20s context reset ONLY runs on idle background speech (`!isCommandActive`) so active utterances are never wiped.
     public nonisolated static func shouldAutoResetContext(durationSeconds: Double, isCommandActive: Bool) -> Bool {

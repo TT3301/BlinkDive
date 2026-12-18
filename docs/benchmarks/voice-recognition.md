@@ -50,3 +50,20 @@ update is uncertain.
 - Synthetic-voice confidences run lower than natural speech. The 0.96
   review threshold is inherited from upstream tuning and needs real-world
   validation.
+
+## Confidence calibration for the review gate
+
+Synthetic speech across voices (Samantha, Fred, Daniel correct; Albert, Wobble,
+Bells deliberately hard), measured with `bench/voice` word confidences:
+
+| outcome | min word confidence |
+| --- | --- |
+| correct finals | 0.23-0.87, most 0.48+ |
+| incorrect finals ("Scroomed on free time", "Scrolled up three times", "Screw down") | 0.08-0.34 |
+
+The inherited 0.96 threshold routed virtually every command to manual review,
+nullifying the predictive pipeline. 0.5 accepts clean recognition while every
+observed mishearing still routes to review. Correct transcripts occasionally
+show onset-word dips to 0.23-0.24, so some good commands will still be
+reviewed; real-speech validation should refine or replace this signal
+(first-word exclusion and stability-aware gating are candidates).

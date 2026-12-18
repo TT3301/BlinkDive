@@ -61,6 +61,7 @@ let audioSec = Double(pcm.count) / 16000.0
 let chunkSamples = 1600 // 100 ms
 var firstCorrect: Double? = nil
 var lastText = ""
+var lastFullUpdate: EarlybirdUpdate? = nil
 var inferStart = Date()
 var offset = 0
 while offset < pcm.count {
@@ -68,7 +69,7 @@ while offset < pcm.count {
     let chunk = Array(pcm[offset..<end])
     let updates = stream.feed(chunk, includeGuess: false)
     for update in updates {
-        if !update.text.isEmpty { lastText = update.text }
+        if !update.text.isEmpty { lastText = update.text; lastFullUpdate = update }
         if firstCorrect == nil, fold(update.text) == expected, !expected.isEmpty {
             firstCorrect = update.time
         }
@@ -96,6 +97,12 @@ if firstCorrect == nil {
 }
 
 let leadMs = ((firstCorrect ?? -1) < 0 ? 0 : (audioSec - (firstCorrect ?? audioSec)) * 1000)
+// Per-word confidence survey of the final update.
+if let lastUpdate = lastFullUpdate {
+    let words = lastUpdate.words.map { String(format: "%@:%.2f", $0.text, $0.confidence) }.joined(separator: " ")
+    let minConf = lastUpdate.words.map(\.confidence).min() ?? 1
+    print(String(format: "words=%s min_conf=%.2f", words, minConf))
+}
 print(String(format: "audio_sec=%.2f first_correct=%@ lead_ms=%.0f tail_ms=%@ rtf=%.2fx load_ms=%.0f final=%@",
              audioSec,
              firstCorrect.map { String(format: "%.2f", $0) } ?? "never",

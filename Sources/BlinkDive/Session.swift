@@ -188,6 +188,7 @@ final class Session: ObservableObject {
     }
 
     private func finish(_ message: String, reply: String? = nil, succeeded: Bool = false) {
+        Timings.event("finish_\(succeeded ? "ok" : "fail")")
         geminiToolTiming?.record(succeeded ? "gemini_tool_completed" : "gemini_tool_finished")
         geminiToolTiming = nil
         geminiToolPreviewRecorded = false
@@ -286,6 +287,7 @@ final class Session: ObservableObject {
     }
 
     func stop(_ message: String = "Stopped", tearDownAudio: Bool = true) {
+        if liveAudio || listening { Timings.event("stop_now") }
         if tearDownAudio {
             completeGeminiTools(status: "cancelled", detail: message.isEmpty ? "Cancelled." : message)
             finishGeminiConfirmation(result: "cancelled")
@@ -435,7 +437,11 @@ final class Session: ObservableObject {
                 if useGemini { startGeminiVideo(ticket: ticket) }
                 // A question needs only the microphone. Never attach a desktop
                 // action to a window that appeared halfway through dictation.
-                let window = try? Desktop.current()
+                // The panel is frontmost by the time dictation starts, so the
+                // live read usually comes back empty; the window pinned when
+                // the panel appeared is the same target the submit path uses.
+                let window = (try? Desktop.current()) ?? keyboardWindow
+                Timings.event(window == nil ? "target_missing" : "target_captured")
                 target = turn.asking ? nil : window
                 let deadline = now + 30
                 var previewAvailable = true
@@ -459,7 +465,13 @@ final class Session: ObservableObject {
                     }
                     guard ticket == voiceTicket, !Task.isCancelled else { return }
                     if turn.asking { continue }
-                    guard try Desktop.current() == window else { stop("Window changed."); return }
+                    // While the panel is key the frontmost application is
+                    // BlinkDive itself and the live read throws; that is the
+                    // panel doing its job, not the user switching windows.
+                    if let current = try? Desktop.current(), current != window {
+                        stop("Window changed.")
+                        return
+                    }
                     // If preview sampling fails, withdraw any early proposal.
                     // Desktop commands will need a full read on submission.
                     previewAvailable = labels != nil
@@ -597,6 +609,7 @@ final class Session: ObservableObject {
             try? await Task.sleep(for: .milliseconds(220))
             guard let self, !Task.isCancelled, self.control.ticket == ticket,
                   self.voiceTicket == voice, self.text == command, !self.busy else { return }
+            Timings.event("leading_fire")
             // This path submits without flushing recognition, so roll the
             // predictive stream over explicitly; otherwise the next command
             // would append to this one's words.
@@ -1498,6 +1511,7 @@ final class Session: ObservableObject {
                 self?.stop(message)
             }
         } catch {
+            Timings.event("ear_reopen_failed")
             // The tap still reports level when recognition cannot restart.
         }
     }
