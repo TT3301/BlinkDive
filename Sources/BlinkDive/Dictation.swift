@@ -15,6 +15,48 @@ private final class FluidTap: @unchecked Sendable {
     var buffers: [AVAudioPCMBuffer] = []
 }
 
+/// Converts tap buffers to 16 kHz mono Int16 on the serialized audio thread
+/// and feeds Earlybird's lock-free sink. All state is confined to that one
+/// thread, matching how CoreAudio serializes tap callbacks.
+private final class EarlybirdTap: @unchecked Sendable {
+    var converter: AVAudioConverter?
+    var scratch: AVAudioPCMBuffer?
+    let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
+    var feed: (@Sendable ([Int16]) -> Void)?
+    var active = false
+
+    func process(_ buffer: AVAudioPCMBuffer) {
+        guard active, let feed, buffer.frameLength > 0 else { return }
+        if converter == nil
+            || converter?.inputFormat.sampleRate != buffer.format.sampleRate
+            || converter?.inputFormat.channelCount != buffer.format.channelCount {
+            converter = AVAudioConverter(from: buffer.format, to: format)
+        }
+        guard let converter else { return }
+        let ratio = 16000.0 / max(1.0, buffer.format.sampleRate)
+        let frames = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 64
+        if scratch == nil || (scratch?.frameCapacity ?? 0) < frames {
+            scratch = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: max(4096, frames))
+        }
+        guard let scratch else { return }
+        scratch.frameLength = scratch.frameCapacity
+        var provided = false
+        var error: NSError?
+        let status = converter.convert(to: scratch, error: &error) { _, outStatus in
+            if provided {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            provided = true
+            outStatus.pointee = .haveData
+            return buffer
+        }
+        guard status != .error, error == nil, scratch.frameLength > 0,
+              let ptr = scratch.int16ChannelData?[0] else { return }
+        feed(Array(UnsafeBufferPointer(start: ptr, count: Int(scratch.frameLength))))
+    }
+}
+
 /// Forwards transcript events out of the recognizer's @Sendable callbacks
 /// without capturing actor state in them. Installed once per utterance; the
 /// main actor replaces or clears the handler.
@@ -49,6 +91,9 @@ final class Dictation {
     private var fluidProcessing = false
     private let fluidBox = FluidTap()
     private let sink = TranscriptSink()
+    private let earlybirdTap = EarlybirdTap()
+    private var earlybird = false
+    private var updateHandler: ((String, Bool, Bool) -> Void)?
     private(set) var pause = SpeechPause()
     var usesVoiceProcessing: Bool { capture.usesVoiceProcessing }
 
@@ -93,6 +138,30 @@ final class Dictation {
             // the user finishes manually mid-utterance, flush what remains.
             drainFluid()
         }
+        if earlybird {
+            // Endpointing decided the utterance is over; flush the predictive
+            // stream. The controller rolls decoding state over for the next
+            // utterance as part of the finish, so continuous listening
+            // survives without rebinding anything.
+            let controller = EarlybirdLocalSTT.shared
+            let id = session
+            let wasContinuous = continuous
+            Task { [weak self] in
+                guard let final = await controller.finishCurrentUtterance() else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.session == id, self.earlybird else { return }
+                    let words = final.text
+                    guard !words.isEmpty else { return }
+                    if let lastVoice = self.lastVoice {
+                        let elapsed = ProcessInfo.processInfo.systemUptime - lastVoice
+                        Timings.metric("speech_final_after_voice", max(0, elapsed) * 1000)
+                    }
+                    let review = final.minWordConfidence < EarlybirdLocalSTT.highConfidenceThreshold
+                    if !wasContinuous { self.stop() }
+                    self.updateHandler?(words, true, review)
+                }
+            }
+        }
         guard !continuous else { return }
         capture.stop()
     }
@@ -100,6 +169,10 @@ final class Dictation {
     // End one recognition pass. The audio tap stays installed for the next one.
     func finishUtterance() {
         utterance = UUID()
+        if earlybird {
+            let controller = EarlybirdLocalSTT.shared
+            Task { await controller.resetStream() }
+        }
         if let fluid {
             fluidPartial = ""
             Task { await fluid.reset() }
@@ -150,7 +223,12 @@ final class Dictation {
         guard AudioInput.hasAvailableDevice else { throw Failure.input }
 
         recognizer = speechRecognizer
-        fluid = resident
+        // Predictive streaming recognition is the primary path whenever its
+        // bundled weights are present: words land in the transcript as they
+        // end rather than a chunk later, which is what the speculative
+        // preview pipeline downstream is built on.
+        earlybird = EarlybirdLocalSTT.isAvailableOnDisk()
+        fluid = earlybird ? nil : resident
         fluidPartial = ""
         capture.onLevel = { [weak self] level, time in
             guard let self, self.session == id else { return }
@@ -162,11 +240,13 @@ final class Dictation {
         let fluidBox = self.fluidBox
         do {
             try listen(update: update, failure: failure)
+            let earlybirdTap = self.earlybirdTap
             try capture.start { buffer in
                 ear.lock.lock()
                 let request = ear.request
                 ear.lock.unlock()
                 request?.append(buffer)
+                earlybirdTap.process(buffer)
                 fluidBox.lock.lock()
                 fluidBox.buffers.append(buffer)
                 let pending = fluidBox.buffers.count
@@ -190,6 +270,10 @@ final class Dictation {
         fluid = nil
         fluidPartial = ""
         fluidProcessing = false
+        earlybird = false
+        earlybirdTap.active = false
+        earlybirdTap.feed = nil
+        updateHandler = nil
         sink.lock.lock()
         sink.handler = nil
         sink.lock.unlock()
@@ -251,6 +335,47 @@ final class Dictation {
         let turn = UUID()
         utterance = turn
         reportedPartial = false
+        updateHandler = update
+
+        if earlybird {
+            let controller = EarlybirdLocalSTT.shared
+            earlybirdTap.feed = controller.makeAudioFeedHandler()
+            earlybirdTap.active = false
+            let tapRef = earlybirdTap
+            Task { [weak self] in
+                let started = await controller.startStreaming { [weak self] blip in
+                    guard let self, self.session == id, self.utterance == turn else { return }
+                    let words = blip.text
+                    guard !words.isEmpty else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if !self.reportedPartial, let began = self.voiceBegan {
+                        Timings.metric("speech_first_partial", max(0, now - began) * 1000)
+                        self.reportedPartial = true
+                        self.voiceBegan = nil
+                    }
+                    // Confidence-calibrated review: a transcript whose weakest
+                    // word is uncertain must be eyeballed before it runs.
+                    let review = blip.minWordConfidence < EarlybirdLocalSTT.highConfidenceThreshold
+                    update(words, false, review)
+                }
+                guard started else {
+                    Task { @MainActor [weak self] in
+                        guard let self, self.session == id else { return }
+                        // Weights missing or unloadable: fall back to the
+                        // chunked Neural Engine stream or Apple Speech.
+                        self.earlybird = false
+                        self.fluid = FluidEngine.shared.resident()
+                        try? self.listen(update: update, failure: failure)
+                    }
+                    return
+                }
+                Task { @MainActor in
+                    tapRef.active = true
+                }
+                await controller.setCommandActive(true)
+            }
+            return
+        }
 
         if let fluid {
             // Model-based streaming: partials arrive at chunk rate and the
