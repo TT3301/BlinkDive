@@ -91,6 +91,7 @@ final class SpeechController: NSObject, ObservableObject {
     private var locale = Locale.current
     private let earlybirdTap = EarlybirdAudioTap()
     private var earlybirdActive = false
+    private var earlybirdForwarded = ""
     // Keep a single audio route for a hands-free task. No samples go to the
     // recognizer while the assistant thinks or speaks.
     private typealias Consumer = (AVAudioPCMBuffer) -> Void
@@ -201,6 +202,11 @@ final class SpeechController: NSObject, ObservableObject {
             guard let self, self.sessionID == id else { return }
             let words = update.text
             guard !words.isEmpty else { return }
+            // Trailing punctuation oscillates as silence settles; forwarding
+            // every flicker would endlessly re-arm the pause commit timer.
+            let folding = words.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .,!?;:"))
+            guard folding != self.earlybirdForwarded else { return }
+            self.earlybirdForwarded = folding
             self.handleTranscript(words, isFinal: false)
         }
         guard started else { throw VoiceError.unsupported }
@@ -463,6 +469,7 @@ final class SpeechController: NSObject, ObservableObject {
     func stopListening(keepingInput: Bool = false) {
         earlybirdActive = false
         earlybirdTap.active = false
+        earlybirdForwarded = ""
         let request = latestCommandText
         if !keepingInput || !keepPrefix {
             monitorID = nil
@@ -560,6 +567,7 @@ final class SpeechController: NSObject, ObservableObject {
     private func commitCurrentUtterance() {
         onFinalUtterance?(latestCommandText)
         if earlybirdActive {
+            earlybirdForwarded = ""
             let controller = EarlybirdLocalSTT.shared
             Task { await controller.resetStream() }
         }

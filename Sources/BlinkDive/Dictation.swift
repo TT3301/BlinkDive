@@ -94,6 +94,7 @@ final class Dictation {
     private let earlybirdTap = EarlybirdTap()
     private var earlybird = false
     private var updateHandler: ((String, Bool, Bool) -> Void)?
+    private var earlybirdForwarded = ""
     private(set) var pause = SpeechPause()
     var usesVoiceProcessing: Bool { capture.usesVoiceProcessing }
 
@@ -150,6 +151,7 @@ final class Dictation {
                 guard let final = await controller.finishCurrentUtterance() else { return }
                 await MainActor.run { [weak self] in
                     guard let self, self.session == id, self.earlybird else { return }
+                    self.earlybirdForwarded = ""
                     let words = final.text
                     guard !words.isEmpty else { return }
                     if let lastVoice = self.lastVoice {
@@ -173,6 +175,7 @@ final class Dictation {
     func finishUtterance() {
         utterance = UUID()
         if earlybird {
+            earlybirdForwarded = ""
             let controller = EarlybirdLocalSTT.shared
             Task { await controller.resetStream() }
         }
@@ -194,6 +197,7 @@ final class Dictation {
     /// segment utterances on their own finals and need nothing.
     func rotatePredictiveUtterance() {
         guard earlybird else { return }
+        earlybirdForwarded = ""
         let controller = EarlybirdLocalSTT.shared
         Task { await controller.resetStream() }
     }
@@ -285,6 +289,7 @@ final class Dictation {
         earlybird = false
         earlybirdTap.active = false
         earlybirdTap.feed = nil
+        earlybirdForwarded = ""
         updateHandler = nil
         sink.lock.lock()
         sink.handler = nil
@@ -359,6 +364,13 @@ final class Dictation {
                     guard let self, self.session == id, self.utterance == turn else { return }
                     let words = blip.text
                     guard !words.isEmpty else { return }
+                    // The stream oscillates trailing punctuation ("times" /
+                    // "times.") as silence settles. Forwarding every flicker
+                    // would endlessly re-arm endpointing downstream, so only
+                    // meaningful edits leave this layer.
+                    let folding = words.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .,!?;:"))
+                    guard folding != self.earlybirdForwarded else { return }
+                    self.earlybirdForwarded = folding
                     let now = ProcessInfo.processInfo.systemUptime
                     if !self.reportedPartial, let began = self.voiceBegan {
                         Timings.metric("speech_first_partial", max(0, now - began) * 1000)
