@@ -96,6 +96,23 @@ final class SpeechController: NSObject, ObservableObject {
             }
             guard id == sessionID else { return }
             do {
+                // English voice runs on the Neural Engine through Parakeet EOU
+                // once the streaming model is resident. Other languages and the
+                // first run before the download finishes keep the Apple path.
+                if locale.language.languageCode?.identifier.hasPrefix("en") == true {
+                    Task { await FluidVoice.shared.warm() }
+                    if await FluidVoice.shared.ready {
+                        do {
+                            try await transcribeFluid(id: id)
+                            return
+                        } catch {
+                            guard id == sessionID else { return }
+                            if preparation == nil || UIApplication.shared.applicationState != .active { throw error }
+                            finishStream?()
+                            finishStream = nil
+                        }
+                    }
+                }
                 if #available(iOS 26.0, *), SpeechTranscriber.isAvailable,
                    let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
                     try Task.checkCancellation()
@@ -115,6 +132,37 @@ final class SpeechController: NSObject, ObservableObject {
             } catch {
                 fail(error.localizedDescription, id: id)
             }
+        }
+    }
+
+    private func transcribeFluid(id: UUID) async throws {
+        preparation = "Preparing voice…"
+        let input = try microphoneFormat()
+        let installed = await FluidVoice.shared.begin(
+            partial: { text in
+                Task { @MainActor [weak self] in
+                    guard let self, self.sessionID == id else { return }
+                    self.handleTranscript(text, isFinal: false)
+                }
+            },
+            final: { text in
+                Task { @MainActor [weak self] in
+                    guard let self, self.sessionID == id else { return }
+                    self.handleTranscript(text, isFinal: true)
+                    // The stream survives utterances in continuous listening:
+                    // rearm recognition without rebinding the callbacks.
+                    if self.liveEnabled, self.sessionID == id {
+                        Task { await FluidVoice.shared.reset() }
+                    }
+                }
+            })
+        guard installed else { throw VoiceError.unsupported }
+        try capture(format: input, id: id) { buffer in
+            FluidVoice.shared.feed(buffer)
+            return true
+        }
+        finishStream = {
+            Task { await FluidVoice.shared.finish() }
         }
     }
 
