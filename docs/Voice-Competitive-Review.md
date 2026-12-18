@@ -1,0 +1,67 @@
+# Voice competitive review: BlinkDive vs freefall
+
+Evidence base: freefall v0.3.0 source and BENCHMARKS.md, the hands-on review at
+my2cents.ai (2026-12-18), and measurements of BlinkDive's own pipeline in
+`docs/benchmarks/voice-recognition.md`. freefall's published speed numbers are
+simulated with injected latencies (300 ms STT, 1200 ms model first-token,
+400 ms safety decision); BlinkDive's recognition numbers are measured on the
+real engines with synthetic speech. Neither is an end-to-end human trial.
+
+## Architecture comparison
+
+| Layer | freefall v0.3.0 | BlinkDive | Verdict |
+| --- | --- | --- | --- |
+| Recognition | Batch STT after capture ends: whisper.cpp server, Parakeet TDT ONNX, Canary, Whisper | Predictive streaming Earlybird-29M; words complete as speech ends | BlinkDive removes the post-endpoint transcription wait entirely |
+| Recognition latency | 300 ms+ after the endpoint closes | transcript present ~250 ms before speech ends | measured, see benchmark doc |
+| Endpointing | Energy VAD, 500 ms hangover, noise escape for steady fan sound, validated across fixtures | 500 ms quiet window + graduated transcript-stall timers (500 ms complete / 1400 ms open-ended) + noise escape | parity on energy timing; BlinkDive adds semantic completeness |
+| Early transcription | Transcribes during the end-of-speech pause, discards if speech resumes | unnecessary — recognition is already streaming | architecture simplification |
+| Instant commands | Local grammar (scroll/open/tabs/zoom/find/type/again), English + Spanish | Local intent grammar (scroll/open/click/type/keys/drag/browser nav/pointing), English, Chinese on iOS | parity, different coverage |
+| Complex tasks | Cloud planner LLM streaming line-by-line commands | Connected model (Codex/ChatGPT) for tasks that do not parse locally | parity in kind; different model coupling |
+| Privacy | screen + voice + app text go to the chosen cloud model; local-model option costs extra setup | fast paths are fully on-device — no screen or audio leaves the Mac for local commands | BlinkDive advantage |
+| Languages | Multilingual through Whisper/planner | English predictive + system-locale Apple Speech fallback; Chinese parsing on iOS | freefall broader today |
+| Safety | Confirmation for send/delete/pay/credentials; decider model; Esc twice stops; mouse/keyboard touch pauses the agent | Confirmation + per-word confidence review gate + occlusion/window verification + interrupt by speech | different coverage, see gaps |
+
+## Speed chain math for an instant command (scroll)
+
+| Stage | freefall | BlinkDive (confirmation off) | BlinkDive (confirmation on) |
+| --- | ---: | ---: | ---: |
+| speech end → endpoint | 540 ms (energy hangover) | ~500 ms (quiet window) | ~500 ms |
+| endpoint → transcript ready | +300 ms (batch STT, simulated) | 0 ms (already present) | 0 ms |
+| transcript → action/feedback | +35 ms dispatch | 220 ms settled-phrase early path, overlapping speech | confirmation UI at submit |
+| **total to first action/feedback** | **~875 ms measured p50 (simulated)** | **~220–500 ms after speech end** | **~500–700 ms to confirmation** |
+
+The confirmation-off path can begin executing before the speaker has even
+finished, because a settled high-confidence phrase triggers the early path
+while recognition continues. That is architecturally ahead of anything a
+batch-STT pipeline can do; real-world validation on a microphone is still
+owed.
+
+## Gaps in BlinkDive, honestly
+
+1. **No reproducible end-to-end voice benchmark.** freefall's tables, however
+   simulated, are runnable by anyone (`make bench-speed`). BlinkDive has
+   component measurements but no offline end-to-end harness.
+2. **Multilingual depth.** freefall covers Spanish instant commands and any
+   language through the planner. BlinkDive parses English locally, Chinese on
+   iOS only, and relies on a connected model otherwise.
+3. **User-takeover pause.** freefall pauses the agent when the user touches
+   the mouse or keyboard. BlinkDive interrupts on speech but does not watch
+   for manual input takeover.
+4. **First-run experience.** freefall offers a zero-permission dry-run demo
+   and a scripted no-key model. BlinkDive asks for permissions before showing
+   anything.
+5. **Guide/dry-run modes.** freefall can explain and point without acting.
+   BlinkDive's preview highlight is close in spirit but there is no explicit
+   non-acting mode.
+6. **Real-world validation.** Every BlinkDive number here is synthetic-speech
+   or component-level. freefall's independent review (5/5 everyday tasks in
+   5–20 s, Claude Haiku) is real but small.
+
+## Closed in this line of work
+
+- Predictive recognition integrated on macOS and iOS (words land as they end).
+- Graduated endpointing by command completeness (500 ms vs 1400 ms).
+- Quiet window aligned to the validated 500 ms hangover with noise escape.
+- Punctuation-flicker folding (endpoint starvation fix).
+- Confidence-gated early execution.
+- System-locale recognition for non-English users.
