@@ -1,0 +1,52 @@
+# Voice recognition latency
+
+Measured on an Apple Silicon Mac with the streaming recognizers driven from
+16 kHz mono WAV rendered by `say`, fed in real-time chunks exactly as the
+capture tap delivers them. Synthetic voices are crisper than natural speech;
+absolute numbers shift with real microphones, but the ordering of the two
+engines is a property of their architectures, not of the audio.
+
+## Transcript availability for "scroll down three times" (1.76 s of speech)
+
+| Milestone | Earlybird-29M (predictive) | Parakeet EOU 160 ms (chunked) |
+| --- | ---: | ---: |
+| First correct word visible | 423 ms into speech | ~1.3 s into speech |
+| Full correct transcript present | **1.51 s — before speech ends** | 2.72 s (~950 ms after speech end) |
+| End-of-utterance final | flush on demand, ~5 ms | ~2.3 s of trailing silence required |
+
+Earlybird emits each word as it ends (its training target is word prediction
+roughly 90 ms ahead of the acoustics), so a settled command is available to
+the speculative execution pipeline essentially when the speaker finishes.
+The chunked stream emits partials roughly 700–900 ms behind the acoustics
+and its end-of-utterance head needs on the order of two seconds of trailing
+silence regardless of the debounce setting, so finalization always comes
+from silence endpointing rather than the model.
+
+## Accuracy probes (batch transcription, synthetic voice)
+
+| Utterance | Result | Word confidences |
+| --- | --- | --- |
+| scroll down three times | exact | 0.75–1.00 |
+| click settings | exact | 0.95+ |
+| click save then type meeting notes in the search field and press return (4.2 s) | exact | 0.48–1.00, key verbs/nouns ≥ 0.86 |
+
+Low-confidence mishearings during the first syllables self-correct within
+100–200 ms (`Squirtle` 0.04 → `Scrull` 0.07 → `Scroll` 0.77), which is why
+the hands-free early path stands down whenever any word in the latest
+update is uncertain.
+
+## Engine cost
+
+- Inference runs at roughly 80x real time (22 ms for 1.76 s of audio) on the
+  vendored Accelerate implementation, streaming in 80 ms steps.
+- Model weights are 17 MB bundled, loaded in ~55 ms, kept packed in memory.
+- One CPU core of streaming load is on the order of one percent.
+
+## Known artifacts
+
+- Trailing punctuation flickers as silence settles (`times` ↔ `times.`).
+  The dictation layer folds casing and trailing punctuation before
+  forwarding; without that, endpointing starves.
+- Synthetic-voice confidences run lower than natural speech. The 0.96
+  review threshold is inherited from upstream tuning and needs real-world
+  validation.
