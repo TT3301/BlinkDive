@@ -35,6 +35,7 @@
 		BB588C6893C7DF0FFA883D26 /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB70C4F367ED4437EAB8AA91 /* LiveActivityManager.swift */; };
 		E1D600A81E4964D935278514 /* SpeechController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4730A6204AAE1EFAE20011E3 /* SpeechController.swift */; };
 		ECE64997050F67E5D02A2F94 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0D153F1033653D461F01C26B /* Assets.xcassets */; };
+		327BC432A55F4B3A84F1012F /* Earlybird in Resources */ = {isa = PBXBuildFile; fileRef = 082635A6F58E4D3DAB8D4470 /* Earlybird */; };
 		FB7731ED96534399AE94EB90 /* BrowserControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E315712ED0BB37074DAA4B5C /* BrowserControlView.swift */; };
 		BBBBBBBBBBBBBBBBBBBBB011 /* StopTaskIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */; };
 		BBBBBBBBBBBBBBBBBBBBB012 /* StopTaskIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBBBBBBBBBBBBBBBBBBB010 /* StopTaskIntent.swift */; };
@@ -81,6 +82,7 @@
 		B0A17EE12AF46BF41B8D1831 /* OceanFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/OceanFlow.swift; sourceTree = "<group>"; };
 		05FCA54F8CFB54DEE70CAF4B /* BlinkDiveUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BlinkDiveUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0D153F1033653D461F01C26B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		082635A6F58E4D3DAB8D4470 /* Earlybird */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Earlybird; sourceTree = "<group>"; };
 		178EA88DBCFB40E212F65369 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		2B359F79A6FB37CA6725BB44 /* DesktopRemoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopRemoteView.swift; sourceTree = "<group>"; };
 		38977F5F16AF3E69F3AF2774 /* BlinkDiveWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BlinkDiveWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -189,6 +191,7 @@
 				337D8D915437AA22577E7AA0 /* Ocean.metal */,
 				6EC8C69C6F30CF9BC99C1863 /* Ocean.h */,
 				0D153F1033653D461F01C26B /* Assets.xcassets */,
+				082635A6F58E4D3DAB8D4470 /* Earlybird */,
 				A0216FEBACD8C27629B8D562 /* BlinkDiveApp.swift */,
 				6C98C278927CE4871CDC40A7 /* BrowserWebView.swift */,
 				6483A9917BC146336AAC7726 /* KeychainStore.swift */,
@@ -344,6 +347,7 @@
 				BB1800000000000000000000 /* Localizable.xcstrings in Resources */,
 				BB1800000000000000000001 /* InfoPlist.xcstrings in Resources */,
 				ECE64997050F67E5D02A2F94 /* Assets.xcassets in Resources */,
+				327BC432A55F4B3A84F1012F /* Earlybird in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
