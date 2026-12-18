@@ -230,8 +230,19 @@ final class Dictation {
         guard allowed, status == .authorized else { throw Failure.permission }
         FluidEngine.shared.warm()
         let resident = FluidEngine.shared.resident()
-        let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-        if resident == nil {
+        // The predictive and chunked Neural Engine streams are English-only.
+        // Other languages go straight to Apple Speech in the system locale:
+        // their transcripts still parse locally where they can, dictate into
+        // Type, and reach a connected model for everything else.
+        let systemEnglish = Locale.current.language.languageCode?.identifier.hasPrefix("en") ?? true
+        let speechRecognizer = SFSpeechRecognizer(locale: systemEnglish ? Locale(identifier: "en-US") : Locale.current)
+        // Predictive streaming recognition is the primary English path
+        // whenever its bundled weights are present: words land in the
+        // transcript as they end rather than a chunk later, which is what the
+        // speculative preview pipeline downstream is built on.
+        earlybird = systemEnglish && EarlybirdLocalSTT.isAvailableOnDisk()
+        fluid = earlybird || !systemEnglish ? nil : resident
+        if fluid == nil, !earlybird {
             guard let speechRecognizer,
                   speechRecognizer.isAvailable,
                   speechRecognizer.supportsOnDeviceRecognition else { throw Failure.offline }
@@ -239,12 +250,6 @@ final class Dictation {
         guard AudioInput.hasAvailableDevice else { throw Failure.input }
 
         recognizer = speechRecognizer
-        // Predictive streaming recognition is the primary path whenever its
-        // bundled weights are present: words land in the transcript as they
-        // end rather than a chunk later, which is what the speculative
-        // preview pipeline downstream is built on.
-        earlybird = EarlybirdLocalSTT.isAvailableOnDisk()
-        fluid = earlybird ? nil : resident
         fluidPartial = ""
         capture.onLevel = { [weak self] level, time in
             guard let self, self.session == id else { return }
