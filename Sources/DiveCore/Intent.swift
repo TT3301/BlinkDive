@@ -31,6 +31,8 @@ public enum Intent: Equatable {
         let text = requestText(utterance)
         let key = normalize(text)
         if ["stop", "cancel"].contains(key) { return .stop }
+        if text.unicodeScalars.contains(where: { (0x4e00...0x9fff).contains($0.value) }),
+           let chinese = parseChinese(text) { return chinese }
         if let scroll = parseScroll(text) { return scroll }
         if let keyboardKey = Self.keyboardKeys[key] { return .key(keyboardKey) }
         if let shortcut = Self.keyboardShortcuts[key] { return .shortcut(shortcut) }
@@ -81,6 +83,60 @@ public enum Intent: Equatable {
             return makeIntent(value)
         }
         return .point(text)
+    }
+
+    /// Mandarin voice commands map onto the same intent structures as
+    /// English: the labels they carry are matched against the on-screen text
+    /// downstream, which is language-agnostic. Speech recognition in Chinese
+    /// reaches this parser through the system-locale Apple Speech fallback.
+    private static func parseChinese(_ text: String) -> Intent? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let flat = trimmed.replacingOccurrences(of: " ", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
+        if ["停止", "取消", "停", "停下来", "停下"].contains(flat) { return .stop }
+        if ["继续", "再来一次", "再来", "继续滚动"].contains(flat) { return .repeatScroll(scale: 1) }
+        if ["再来一点", "再来一点儿"].contains(flat) { return .repeatScroll(scale: 0.5) }
+        if flat == "回车" || flat == "按回车" || flat == "确认键" { return .key(.return) }
+        if flat == "空格" || flat == "按空格" { return .key(.space) }
+        if flat == "制表" || flat == "切换键" { return .key(.tab) }
+        if flat == "退出键" { return .key(.escape) }
+        if flat == "向上箭头" || flat == "上箭头" { return .key(.up) }
+        if flat == "向下箭头" || flat == "下箭头" { return .key(.down) }
+        if flat == "向左箭头" || flat == "左箭头" { return .key(.left) }
+        if flat == "向右箭头" || flat == "右箭头" { return .key(.right) }
+
+        if flat.contains("滚") || flat.contains("翻页") || flat.contains("滑动") {
+            if flat.contains("上一页") || flat.contains("往回翻") { return .scroll(up: true, amount: .pages(1)) }
+            if flat.contains("下一页") || flat.contains("翻页") { return .scroll(up: false, amount: .pages(1)) }
+            let small = flat.contains("一点")
+            if flat.contains("上") { return .scroll(up: true, amount: .lines(small ? 2 : 5)) }
+            if flat.contains("下") { return .scroll(up: false, amount: .lines(small ? 2 : 5)) }
+        }
+        if flat == "上一页" { return .scroll(up: true, amount: .pages(1)) }
+        if flat == "下一页" { return .scroll(up: false, amount: .pages(1)) }
+
+        for marker in ["点击", "点一下", "按下", "选择", "按", "点"] {
+            if flat.hasPrefix(marker) {
+                let label = String(flat.dropFirst(marker.count))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
+                if !label.isEmpty { return .click(label) }
+            }
+        }
+        if flat.hasPrefix("打开") {
+            let label = String(flat.dropFirst(2)).trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
+            // Same contract as English "open": resolve as an on-screen label
+            // first and fall back to launching the application of that name.
+            if !label.isEmpty { return .click(label) }
+        }
+        for marker in ["输入", "打字", "打"] {
+            if flat.hasPrefix(marker) {
+                var value = String(flat.dropFirst(marker.count))
+                value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\u{201C}\u{201D}\u{2018}\u{2019}\"'"))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
+                if !value.isEmpty { return .type(value) }
+            }
+        }
+        return nil
     }
 
     private static func parseScroll(_ text: String) -> Intent? {

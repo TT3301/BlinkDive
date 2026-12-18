@@ -18,7 +18,7 @@ real engines with synthetic speech. Neither is an end-to-end human trial.
 | Instant commands | Local grammar (scroll/open/tabs/zoom/find/type/again), English + Spanish | Local intent grammar (scroll/open/click/type/keys/drag/browser nav/pointing), English, Chinese on iOS | parity, different coverage |
 | Complex tasks | Cloud planner LLM streaming line-by-line commands | Connected model (Codex/ChatGPT) for tasks that do not parse locally | parity in kind; different model coupling |
 | Privacy | screen + voice + app text go to the chosen cloud model; local-model option costs extra setup | fast paths are fully on-device — no screen or audio leaves the Mac for local commands | BlinkDive advantage |
-| Languages | Multilingual through Whisper/planner | English predictive + system-locale Apple Speech fallback; Chinese parsing on iOS | freefall broader today |
+| Languages | Multilingual through Whisper/planner | English predictive + system-locale Apple Speech fallback; Chinese instant commands on macOS and iOS | freefall broader today |
 | Safety | Confirmation for send/delete/pay/credentials; decider model; Esc twice stops; mouse/keyboard touch pauses the agent | Confirmation + per-word confidence review gate + occlusion/window verification + interrupt by speech | different coverage, see gaps |
 
 ## Speed chain math for an instant command (scroll)
@@ -65,3 +65,4 @@ owed.
 - Punctuation-flicker folding (endpoint starvation fix).
 - Confidence-gated early execution.
 - System-locale recognition for non-English users.
+- Mandarin instant commands on macOS (stop/scroll/pages/repeat/keys/click/type) — coverage freefall does not have.
