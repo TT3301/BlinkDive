@@ -286,6 +286,10 @@ final class Dictation {
         fluid = nil
         fluidPartial = ""
         fluidProcessing = false
+        if earlybird {
+            let controller = EarlybirdLocalSTT.shared
+            Task { await controller.setCommandActive(false) }
+        }
         earlybird = false
         earlybirdTap.active = false
         earlybirdTap.feed = nil
@@ -388,6 +392,8 @@ final class Dictation {
                         // Weights missing or unloadable: fall back to the
                         // chunked Neural Engine stream or Apple Speech.
                         self.earlybird = false
+                        self.earlybirdTap.active = false
+                        self.earlybirdTap.feed = nil
                         self.fluid = FluidEngine.shared.resident()
                         try? self.listen(update: update, failure: failure)
                     }
