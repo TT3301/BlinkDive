@@ -42,6 +42,10 @@ final class Session: ObservableObject {
     private var previousExchange: Planner.Exchange?
     private var voiceCommand = false
     private var transcriptNeedsReview = false
+    /// Confidence state of the latest recognition update, partials included.
+    /// Predictive recognition emits low-confidence guesses while it is still
+    /// correcting itself; the early path must never act on those.
+    private var speechUncertain = false
     private var typedGeminiInput = false
     private var awaitingFinal: Task<Void, Never>?
 
@@ -470,6 +474,7 @@ final class Session: ObservableObject {
     }
 
     private func receiveSpeech(_ words: String, final: Bool, needsReview: Bool) {
+        speechUncertain = needsReview
         if replyEcho.isEcho(words) {
             if final { reopenEar() }
             return
@@ -577,6 +582,7 @@ final class Session: ObservableObject {
     }
 
     private func scheduleLeadingAction() {
+        guard !speechUncertain else { return }
         guard let spokenClick, !AppPreferencesStore.holdsForReview(spokenClick.label.text) else { return }
         let ticket = control.ticket
         let voice = voiceTicket
