@@ -157,8 +157,11 @@ final class Dictation {
                         Timings.metric("speech_final_after_voice", max(0, elapsed) * 1000)
                     }
                     let review = final.minWordConfidence < EarlybirdLocalSTT.highConfidenceThreshold
+                    // Capture before stop clears it: the final must still
+                    // reach the consumer in single-shot dictation.
+                    let handler = self.updateHandler
                     if !wasContinuous { self.stop() }
-                    self.updateHandler?(words, true, review)
+                    handler?(words, true, review)
                 }
             }
         }
