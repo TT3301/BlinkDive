@@ -586,9 +586,15 @@ final class Session: ObservableObject {
             }
             // A settled phrase can start before the recognizer closes the utterance.
             // Another word cancels this. Delete and Send still wait for confirmation.
-            guard AppPreferencesStore().confirmBeforeRunning else {
+            // The endpoint task below is scheduled either way: in confirm-off
+            // it is the safety net for everything the leading path declines —
+            // above all steady noise, where the speech gate keeps leading from
+            // firing and streaming recognition never produces a final, which
+            // measurably stranded noise-floor commands with no submission at
+            // all. In clean speech the leading fire simply wins the race and
+            // the submission cancels this task.
+            if !AppPreferencesStore().confirmBeforeRunning {
                 scheduleLeadingAction()
-                return
             }
             let ticket = control.ticket
             let currentVoiceTicket = voiceTicket
