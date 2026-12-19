@@ -77,6 +77,24 @@ struct CommandBar: View {
     private var active: Bool { session.active }
     private var accent: Color { session.listening ? .teal : .accentColor }
 
+    // First-run teaching: while the field is empty the placeholder rotates
+    // through concrete commands the product actually performs, so a new user
+    // learns the vocabulary without reading any documentation.
+    private static let hints = [
+        "What should I do?",
+        "Say: scroll down",
+        "Say: click Save",
+        "Say: open Safari",
+        "Say: type hello in the search field",
+        "Say: page down",
+        "Say: press return",
+        "Say: go back"
+    ]
+    @State private var hintIndex = 0
+    private var placeholder: String {
+        session.text.isEmpty ? Self.hints[hintIndex % Self.hints.count] : "What should I do?"
+    }
+
     private var microphone: some View {
         Button(action: session.toggleVoice) {
             Image(systemName: session.listening ? "waveform" : "mic")
@@ -108,12 +126,20 @@ struct CommandBar: View {
                             // AppKit can echo a programmatic field update back to the binding.
                             if value != session.text { session.edit(value) }
                         }),
-                        placeholder: "What should I do?",
+                        placeholder: placeholder,
                         focusRequest: layout.focusRequest,
                         submit: session.submit
                     )
                     .frame(height: 21)
                     .accessibilityLabel("Command")
+                    .onAppear {
+                        Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
+                            Task { @MainActor in
+                                guard session.text.isEmpty, !session.active else { return }
+                                hintIndex += 1
+                            }
+                        }
+                    }
                     if session.busy { ProgressView().controlSize(.small) }
                 }
                 microphone
