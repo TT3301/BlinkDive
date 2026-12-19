@@ -180,3 +180,28 @@ audio before firing. Post-fix fire lands ~250ms after speech end
 consistently, still ~640ms ahead of freefall's scroll reference in
 absolute terms, and the executed command is the complete one. iOS commits
 at endpoint only, so it never had this bug class.
+
+## End-to-end physical execution verified (2026-12-18, second pass)
+
+The first validation pass measured pipeline events only. Driving the full
+matrix with physical measurement exposed and fixed a critical execution bug:
+the leading fire precedes the first final transcript, so the conservative
+voice-start review hold downgraded every leading submission to a staged
+preview that never ran. Fixed by clearing the hold in the fire path (the
+fire decision already encodes the low-regret and uncertainty gates) and by
+cancelling endpoint/leading tasks on every stop so a surviving endpoint can
+no longer interrupt execution with a second submit.
+
+Measured after the fix, injection harness, physical assertions:
+
+| scenario | result |
+|---|---|
+| clean, confirm-off leading | fire ~250ms after speech end; document view physically scrolls (visible-character range 1 -> 63); "Action sent" |
+| clean, confirm-on endpoint | 503ms after speech end (freefall reference 875ms) |
+| continuous noise, confirm-on | endpoint 636ms after speech end with an 8s noise tail (was ~1.9s before the double-submit fix) |
+| rotation, two commands | both execute, physical scroll verified mid-run, ROTATION OK |
+
+Measurement caveat worth remembering: the osascript scroll-bar value is
+unreliable on overlay scrollbars — it read 0.0 while the document visibly
+scrolled. AXVisibleCharacterRange is the dependable probe and is what the
+validation script now asserts on.
