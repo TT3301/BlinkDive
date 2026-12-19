@@ -792,6 +792,19 @@ final class Session: ObservableObject {
     }
 
     func submit() {
+        // Any edit discards the staged proposal through edit(), so a surviving
+        // proposal means the text is untouched and plain Return can only mean
+        // "run it" — no modifier key needed. Measured in the injection harness:
+        // a voice-staged scroll confirmed by plain Return physically scrolls
+        // the target document.
+        // Continuous listening never drops the listening flag across command
+        // rotation, so gating on !listening would make plain Return useless in
+        // exactly the mode voice users live in — measured: the keypress fell
+        // through to a redundant re-submission and the staged scroll never ran.
+        if proposal != nil {
+            confirm(revision: proposalRevision)
+            return
+        }
         // Return finishes dictation, but only Confirm can consume a staged action.
         guard listening || proposal == nil else { return }
         if transcriptNeedsReview && !voiceCommand {
