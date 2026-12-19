@@ -15,7 +15,19 @@ LOG=$(mktemp /tmp/bd-voice-log-XXXX.log)
 say -o "$AIFF" "$TEXT"
 afconvert -f WAVE -d LEI16@16000 -c 1 "$AIFF" "$WAV" 2>/dev/null
 NOISE_SECONDS=0
-if [ "$MODE" = "noise" ]; then
+if [ "$MODE" = "rotation" ]; then
+    # Two commands back to back with a silence gap: both must fire. Uses
+    # confirm-off because the leading path is what this mode exercises.
+    defaults write org.blinkdive.app RunDirectCommands -bool true
+    AIFF2=$(mktemp /tmp/bd-voice2-XXXX.aiff)
+    WAV2=$(mktemp /tmp/bd-voice2-XXXX.wav)
+    say -o "$AIFF2" "scroll up"
+    afconvert -f WAVE -d LEI16@16000 -c 1 "$AIFF2" "$WAV2" 2>/dev/null
+    CLEAN_WAV="$WAV"
+    WAV=$(mktemp /tmp/bd-voice-rot-XXXX.wav)
+    python3 scripts/make-rotation-fixture.py "$CLEAN_WAV" "$WAV2" "$WAV" 1.9 >/dev/null
+    rm -f "$CLEAN_WAV" "$WAV2" "$AIFF2"
+elif [ "$MODE" = "noise" ]; then
     # Continuous noise bed under and after speech (fan/AC scenario). The escape
     # path should submit within a couple of seconds of speech end instead of
     # waiting out the noise tail.
@@ -27,8 +39,11 @@ if [ "$MODE" = "noise" ]; then
 fi
 
 pkill -f "BlinkDive.app/Contents/MacOS" 2>/dev/null || true
-# The endpoint timeline this script measures is the confirmation-on path.
-defaults write org.blinkdive.app RunDirectCommands -bool false
+# The endpoint timeline the clean/noise modes measure is the confirmation-on
+# path; rotation mode exercises the confirm-off leading path and sets its own.
+if [ "$MODE" != "rotation" ]; then
+    defaults write org.blinkdive.app RunDirectCommands -bool false
+fi
 BLINKDIVE_AUDIO_INJECT="$WAV" BLINKDIVE_AUTOVOICE=1 \
     dist/BlinkDive.app/Contents/MacOS/BlinkDive --timings > "$LOG" 2>&1 &
 APP_PID=$!
@@ -46,7 +61,7 @@ print(struct.unpack('<I', data[idx+4:idx+8])[0] / 2 / 16000)")
 python3 -c "import time; time.sleep(min(max($WAV_SECONDS + 4, 8), 16))"
 pkill -f "BlinkDive.app/Contents/MacOS" 2>/dev/null || true
 
-python3 - "$LOG" "$NOISE_SECONDS" "$WAV_SECONDS" <<'PYEOF'
+python3 - "$LOG" "$NOISE_SECONDS" "$WAV_SECONDS" "$MODE" <<'PYEOF'
 import sys, re
 
 rows = []
@@ -61,6 +76,12 @@ events = {}
 for name, t in rows:
     events.setdefault(name, t)
 
+rotation_mode = len(sys.argv) > 4 and sys.argv[4] == "rotation"
+if rotation_mode:
+    fires = [t for name, t in rows if name == "leading_fire"]
+    print(f"leading fires: {len(fires)} (need 2)")
+    print("ROTATION OK" if len(fires) >= 2 else "ROTATION FAILED")
+    sys.exit(0 if len(fires) >= 2 else 1)
 missing = [k for k in ("audio_injected", "endpoint_quiet") if k not in events]
 if missing:
     print(f"PIPELINE INCOMPLETE — missing: {', '.join(missing)}")
