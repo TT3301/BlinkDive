@@ -235,4 +235,7 @@ validation script now asserts on.
   which is AX-only today. The promising local design: OCR-locate the field
   label in browsers, click to focus, verify the focused element is editable
   via the focused-UI-element AX read, then type. freefall covers this with
-  cloud vision instead.
+  cloud vision instead. Root cause in one line: OCR produces labels with
+  rects but no roles, so `isEditableTarget` is never true for OCR-sourced
+  labels — the web input may already be visible to the pipeline yet can
+  never qualify as a typeIn target.
