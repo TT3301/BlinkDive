@@ -531,7 +531,17 @@ final class SpeechController: NSObject, ObservableObject {
 
     private func handleTranscript(_ transcript: String, isFinal: Bool) {
         if !isFinal && transcript == latestCommandText { return }
-        silenceTask?.cancel()
+        // Noise-artifact transcript updates arrive faster than any endpoint
+        // pause; cancelling and re-arming for each one starves the endpoint.
+        // Once the level gate proves the room quiet keep the existing task —
+        // it re-checks quiet every 60ms and commit stays gated on quiet at
+        // fire time. A speaker who resumes breaks the level gate within a
+        // couple of audio chunks, long before their next transcript arrives.
+        let quietNow = !isFinal && pause.isQuiet(at: ProcessInfo.processInfo.systemUptime)
+        if !quietNow {
+            silenceTask?.cancel()
+            silenceTask = nil
+        }
         switch speechTurn.receive(transcript) {
         case .stop:
             stopListening()
@@ -546,7 +556,8 @@ final class SpeechController: NSObject, ObservableObject {
             if isFinal {
                 commitCurrentUtterance()
             } else {
-                let delay = SpokenRequest.pause(after: revised)
+                guard silenceTask == nil else { return }
+                let delay = quietNow ? .milliseconds(100) : SpokenRequest.pause(after: revised)
                 let id = sessionID
                 silenceTask = Task { [weak self] in
                     do { try await Task.sleep(for: delay) } catch { return }
