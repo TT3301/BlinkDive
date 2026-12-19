@@ -38,12 +38,13 @@ owed.
 
 ## Gaps in BlinkDive, honestly
 
-1. **No reproducible end-to-end voice benchmark.** freefall's tables, however
-   simulated, are runnable by anyone (`make bench-speed`). BlinkDive has
-   component measurements but no offline end-to-end harness.
+1. ~~No reproducible end-to-end voice benchmark.~~ Closed:
+   `scripts/validate-voice-pipeline.sh` runs the real app end to end with
+   injected speech and prints the full timeline; `scripts/bench-voice.sh`
+   measures the recognition layer.
 1. **Multilingual depth.** freefall covers Spanish instant commands and any
-   language through the planner. BlinkDive parses English locally, Chinese on
-   iOS only, and relies on a connected model otherwise.
+   language through the planner. BlinkDive parses English and Chinese locally
+   on both macOS and iOS, and relies on a connected model otherwise.
 2. **First-run experience.** freefall offers a zero-permission dry-run demo
    and a scripted no-key model. BlinkDive asks for permissions before showing
    anything.

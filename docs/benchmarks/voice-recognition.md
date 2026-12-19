@@ -67,3 +67,20 @@ observed mishearing still routes to review. Correct transcripts occasionally
 show onset-word dips to 0.23-0.24, so some good commands will still be
 reviewed; real-speech validation should refine or replace this signal
 (first-word exclusion and stability-aware gating are candidates).
+
+
+## Command-vocabulary calibration sweep (December 2026)
+
+`say`-synthesized commands through the bench harness; all transcribe exactly
+and every minimum word confidence clears the 0.5 review threshold:
+
+| command | min conf | correct transcript lead vs speech end |
+| --- | ---: | ---: |
+| click save | 0.79 | 288 ms |
+| open safari | 0.66 | 235 ms |
+| press return | 0.91 | 278 ms |
+| type hello in the search field | 0.53 | 246 ms |
+| go back | 0.99 | 350 ms |
+| page down | 0.56 | 306 ms |
+
+Inference runs 5.9-10x realtime on this machine across the sweep.
