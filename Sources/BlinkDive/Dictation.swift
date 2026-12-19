@@ -92,6 +92,7 @@ final class Dictation {
     private let fluidBox = FluidTap()
     private let sink = TranscriptSink()
     private let earlybirdTap = EarlybirdTap()
+    private var levelTrace: FileHandle?
     private var earlybird = false
     private var updateHandler: ((String, Bool, Bool) -> Void)?
     private var earlybirdForwarded = ""
@@ -261,9 +262,22 @@ final class Dictation {
         fluidPartial = ""
         capture.onLevel = { [weak self] level, time in
             guard let self, self.session == id else { return }
+            if let handle = self.levelTrace {
+                let db = 20 * log10(max(level, 0.00001))
+                let line = String(format: "%.4f,%.2f\n", time, db)
+                handle.write(Data(line.utf8))
+            }
             self.pause.sample(rms: level, at: time)
             self.observeVoice(rms: level, at: time)
             self.levelHandler?(level, time)
+        }
+        if AudioInjection.path != nil {
+            // Harness diagnostics: the exact level series the pause tracker
+            // sees, one line per chunk, only in injected runs.
+            let tracePath = "/tmp/blinkdive-levels.csv"
+            try? "".write(toFile: tracePath, atomically: true, encoding: .utf8)
+            let handle = FileHandle(forWritingAtPath: tracePath)
+            levelTrace = handle
         }
         let ear = tap
         let fluidBox = self.fluidBox
