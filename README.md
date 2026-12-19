@@ -101,6 +101,8 @@ Press <kbd>⌘</kbd> <kbd>D</kbd> or use the microphone in the bar. Recognition 
 
 Say `Click Save, actually… Print` — the first preview is discarded at the correction, and a correction during confirmation cancels the pending click. Words after `Type` are literal. `Stop` halts dictation; spoken replies can be interrupted by speech when echo-cancelling voice processing is available.
 
+Measured end to end with injected speech (`scripts/validate-voice-pipeline.sh`, reproducible without a microphone): a low-regret command with confirmation off starts executing about a quarter second after you stop speaking, and the confirmation path submits in about half a second — against a published 875 ms reference for cloud-planner pipelines. Steady fan noise neither blocks submission nor triggers it early.
+
 </details>
 
 <details>
