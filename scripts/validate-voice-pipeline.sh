@@ -8,20 +8,43 @@ set -e
 cd "$(dirname "$0")/.."
 
 TEXT="${1:-scroll down three times}"
+MODE="${2:-clean}"
 AIFF=$(mktemp /tmp/bd-voice-XXXX.aiff)
 WAV=$(mktemp /tmp/bd-voice-XXXX.wav)
 LOG=$(mktemp /tmp/bd-voice-log-XXXX.log)
 say -o "$AIFF" "$TEXT"
 afconvert -f WAVE -d LEI16@16000 -c 1 "$AIFF" "$WAV" 2>/dev/null
+NOISE_SECONDS=0
+if [ "$MODE" = "noise" ]; then
+    # Continuous noise bed under and after speech (fan/AC scenario). The escape
+    # path should submit within a couple of seconds of speech end instead of
+    # waiting out the noise tail.
+    NOISE_SECONDS=8
+    CLEAN_WAV="$WAV"
+    WAV=$(mktemp /tmp/bd-voice-noise-XXXX.wav)
+    python3 scripts/make-noise-fixture.py "$CLEAN_WAV" "$WAV" 4.5 "$NOISE_SECONDS" >/dev/null
+    rm -f "$CLEAN_WAV"
+fi
 
 pkill -f "BlinkDive.app/Contents/MacOS" 2>/dev/null || true
 BLINKDIVE_AUDIO_INJECT="$WAV" BLINKDIVE_AUTOVOICE=1 \
     dist/BlinkDive.app/Contents/MacOS/BlinkDive --timings > "$LOG" 2>&1 &
 APP_PID=$!
-sleep 12
+# The panel becomes frontmost when it appears; the session captures the window
+# that was frontmost before that. Give the target a real frontmost window.
+sleep 1.2
+osascript -e 'tell application "TextEdit" to activate' 2>/dev/null || true
+# Wait long enough for the whole injection plus the endpoint tail: autovoice
+# fires 2s after launch, then the wav plays, then up to ~2s of endpointing.
+WAV_SECONDS=$(python3 -c "
+import struct, sys
+data = open('$WAV', 'rb').read()
+idx = data.find(b'data')
+print(struct.unpack('<I', data[idx+4:idx+8])[0] / 2 / 16000)")
+python3 -c "import time; time.sleep(min(max($WAV_SECONDS + 4, 8), 16))"
 pkill -f "BlinkDive.app/Contents/MacOS" 2>/dev/null || true
 
-python3 - "$LOG" <<'PYEOF'
+python3 - "$LOG" "$NOISE_SECONDS" "$WAV_SECONDS" <<'PYEOF'
 import sys, re
 
 rows = []
@@ -36,14 +59,18 @@ events = {}
 for name, t in rows:
     events.setdefault(name, t)
 
-missing = [k for k in ("audio_injected", "inject_end", "endpoint_quiet") if k not in events]
+missing = [k for k in ("audio_injected", "endpoint_quiet") if k not in events]
 if missing:
     print(f"PIPELINE INCOMPLETE — missing: {', '.join(missing)}")
     print("raw rows:", rows[:12])
     sys.exit(1)
 
+noise_seconds = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
+wav_seconds = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0
 start = events["audio_injected"]
-end = events["inject_end"]
+# inject_end is not reliable: once the session submits, capture stops and the
+# injection pump stops with it. The wav length is known exactly, so use it.
+end = start + wav_seconds - noise_seconds  # real speech end, not the noise tail
 endpoint = events["endpoint_quiet"]
 first = events.get("recog_first")
 final = events.get("recog_final")
@@ -54,8 +81,13 @@ if first:
 print(f"endpoint after speech:    {(endpoint - end) * 1000:.0f}ms")
 if final:
     print(f"final flush after submit: {(final - endpoint) * 1000:.0f}ms")
+if noise_seconds:
+    budget = noise_seconds - 1.0
+    verdict = "ESCAPE OK" if (endpoint - end) < budget else "ESCAPE FAILED"
+    print(f"noise tail:               {noise_seconds:.0f}s — endpoint {(endpoint - end):.2f}s after speech end: {verdict}")
 print()
-print("reference: freefall v0.3.0 scroll action p50 is 875ms after speech end")
-print(f"this pipeline submitted   {(endpoint - end) * 1000:.0f}ms after speech end")
+if not noise_seconds:
+    print("reference: freefall v0.3.0 scroll action p50 is 875ms after speech end")
+    print(f"this pipeline submitted   {(endpoint - end) * 1000:.0f}ms after speech end")
 PYEOF
 rm -f "$AIFF" "$WAV" "$LOG"
