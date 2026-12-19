@@ -27,6 +27,8 @@ if [ "$MODE" = "noise" ]; then
 fi
 
 pkill -f "BlinkDive.app/Contents/MacOS" 2>/dev/null || true
+# The endpoint timeline this script measures is the confirmation-on path.
+defaults write org.blinkdive.app RunDirectCommands -bool false
 BLINKDIVE_AUDIO_INJECT="$WAV" BLINKDIVE_AUTOVOICE=1 \
     dist/BlinkDive.app/Contents/MacOS/BlinkDive --timings > "$LOG" 2>&1 &
 APP_PID=$!

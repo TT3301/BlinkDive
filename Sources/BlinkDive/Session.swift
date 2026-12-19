@@ -513,9 +513,14 @@ final class Session: ObservableObject {
         if !quietNow {
             silence?.cancel()
             silence = nil
+            leading?.cancel()
+            leading = nil
         }
-        leading?.cancel()
-        leading = nil
+        // When quiet is established the same anti-starvation rule covers the
+        // leading task: recognition keep-alive and rotation updates during
+        // continuous listening must not cancel a fire that is already waiting
+        // out the speech gate — the gate itself re-verifies the text before
+        // dispatching.
         let update = turn.receive(words)
         if turn.asking {
             target = nil
@@ -622,7 +627,7 @@ final class Session: ObservableObject {
     }
 
     private func scheduleLeadingAction() {
-        guard !speechUncertain else { return }
+        guard !speechUncertain else { Timings.event("leading_skip_uncertain"); return }
         // Two low-regret categories may fire while the speaker is finishing:
         // a resolved click whose target is already verified, and simple
         // self-contained commands whose worst mishearing outcome is a scroll
@@ -636,14 +641,19 @@ final class Session: ObservableObject {
             leadingSimple = false
         }
         let leadingClick = spokenClick != nil && !AppPreferencesStore.holdsForReview(spokenClick!.label.text)
-        guard leadingClick || leadingSimple else { return }
+        guard leadingClick || leadingSimple else { Timings.event("leading_skip_kind"); return }
+        Timings.event("leading_sched")
         let ticket = control.ticket
         let voice = voiceTicket
         let command = text
+        if leading != nil, speech.pause.isQuiet(at: now) { return }
         leading = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(220))
             guard let self, !Task.isCancelled, self.control.ticket == ticket,
-                  self.voiceTicket == voice, self.text == command, !self.busy else { return }
+                  self.voiceTicket == voice, self.text == command, !self.busy else {
+                Timings.event("leading_drop_guard")
+                return
+            }
             // Recognition lags speech by roughly a word: without this gate the
             // measured fire time lands mid-word while the user is still saying
             // a qualifier ("scroll down |three times" fired as plain scroll
@@ -670,7 +680,7 @@ final class Session: ObservableObject {
                 speechWait += 40
                 guard !Task.isCancelled, self.text == command else { return }
             }
-            if unvoicedRun < 250 { return }
+            if unvoicedRun < 250 { Timings.event("leading_drop_voiced"); return }
             Timings.event("leading_fire")
             // This path submits without flushing recognition, so roll the
             // predictive stream over explicitly; otherwise the next command
