@@ -205,3 +205,25 @@ Measurement caveat worth remembering: the osascript scroll-bar value is
 unreliable on overlay scrollbars — it read 0.0 while the document visibly
 scrolled. AXVisibleCharacterRange is the dependable probe and is what the
 validation script now asserts on.
+
+## Confirmation UX and review-hold fixes (2026-12-18, third pass)
+
+- Plain Return now confirms a staged action. Any edit discards the proposal
+  through edit(), so a surviving proposal means the text is untouched and
+  the keypress can only mean "run it". Previously it was a no-op — or, in
+  continuous listening, a redundant re-submission. Physically verified.
+- The review hold ("Check the words, then press Return") no longer strands:
+  a manual submission after the prompt is the confirmation and skips the
+  redundant finishAudio wait. In noise the command now executes or fails
+  with a visible reason instead of looping silently.
+- Noise-bed endpoint behaviour is confirmed correct-by-design: the safety
+  net submits, but noise-corrupted transcripts fail the low-regret parse
+  and route to human review rather than executing uncertain commands.
+
+## Known gaps (honest)
+
+- Web-content editable-target resolution (Chrome AX) is shallow: "type
+  hello in the search field" on a plain HTML page failed label resolution.
+  The typing mechanism itself is sound (key synthesis physically verified);
+  browser-label depth is the gap. freefall covers this with cloud vision —
+  BlinkDive's local answer needs deeper AXWebArea traversal.
