@@ -53,6 +53,12 @@ public struct SpeechPause {
                    level >= steadyLo, level <= steadyHi {
                     if time - since >= SpeechPause.escapeHold {
                         floorDB = max(floorDB, steadyHi - SpeechPause.escapeBelowPeak + 10)
+                        // The escape decision means this sound was the room all
+                        // along, not the speaker — so quiet began when the
+                        // steady run began (typically the end of the last
+                        // syllable), not now. Backdating avoids charging the
+                        // full quiet window again after the hold.
+                        quietSince = quietSince.map { min($0, since) } ?? since
                         steadySince = nil
                         peakDB = -120
                     }

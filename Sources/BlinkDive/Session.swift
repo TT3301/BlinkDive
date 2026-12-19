@@ -503,8 +503,17 @@ final class Session: ObservableObject {
         let received = Timings()
         if !final, heard.isEmpty { Timings.event("recog_first") }
         if final { Timings.event("recog_final") }
-        silence?.cancel()
-        silence = nil
+        // Noise-artifact transcript updates arrive faster than any endpoint
+        // stall; cancelling and re-arming the endpoint for each starves it
+        // forever. Once the level gate proves the room quiet, keep the
+        // existing endpoint task — it re-checks quiet on its own. A speaker
+        // who resumes breaks the level gate within a couple of audio chunks,
+        // long before their next transcript update arrives here.
+        let quietNow = !final && speech.pause.isQuiet(at: now)
+        if !quietNow {
+            silence?.cancel()
+            silence = nil
+        }
         leading?.cancel()
         leading = nil
         let update = turn.receive(words)
@@ -583,7 +592,20 @@ final class Session: ObservableObject {
             // still awaits its target keeps the conservative stall, because a
             // mid-thought pause must not cut it short.
             let resolved = spokenClick != nil || Endpointing.isSelfContained(Intent.parse(command))
-            let stall = Endpointing.stallMilliseconds(for: command, resolved: resolved)
+            // When the level gate already proves the room quiet, the quiet
+            // window itself is the mid-thought protection: any further text
+            // the recognizer produces is a noise artifact, and re-arming the
+            // full stall for each artifact starves the endpoint (steady noise
+            // keeps the recognizer decoding variants for seconds). The submit
+            // below is still gated on quiet at fire time.
+            // Once quiet is established the speaker is provably silent, so
+            // further transcript updates are noise artifacts — and noise keeps
+            // the recognizer emitting oscillating variants faster than any
+            // stall, starving the endpoint if each re-arms it. The task
+            // survives (see the conditional cancel above) and re-checks quiet
+            // every 100ms; the submit stays gated on quiet at fire time.
+            guard silence == nil else { return }
+            let stall = quietNow ? 100 : Endpointing.stallMilliseconds(for: command, resolved: resolved)
             silence = Task {
                 try? await Task.sleep(for: .milliseconds(stall))
                 while !Task.isCancelled, self.control.ticket == ticket,

@@ -144,3 +144,27 @@ the noise itself the new peak, so the escape correctly never engaged. Real
 continuous noise never produces that gap — the fixture was wrong, not the
 logic. The escape design assumes noise is continuous with speech, which
 matches real fan/AC environments.
+
+## Noise endpoint starvation analysis (December 2026)
+
+Two principled endpoint fixes landed after tracing injected noise runs:
+
+1. **Quiet backdating.** When the floor escape decides a steady sound is the
+   room, quiet is backdated to the start of the steady run (typically the last
+   syllable's end) instead of charging the full quiet window again.
+2. **Anti-starvation.** Noise keeps the recognizer emitting oscillating text
+   variants faster than any endpoint stall; each one used to cancel and
+   re-arm the endpoint task, starving it forever. Once the level gate proves
+   the room quiet the existing endpoint task survives — it re-checks quiet
+   every 100ms and the submit stays gated on quiet at fire time. A speaker
+   who resumes breaks the level gate within a couple of audio chunks, long
+   before their next transcript update arrives.
+
+Honest limitation: in the synthetic worst case the recognizer appends open
+trailing words ("scroll down three times the") to the transcript *before*
+quiet is established, which flips the graduated stall to the conservative
+1400ms — energy alone cannot distinguish a noise artifact from a user
+pausing mid-thought, so that stall is paid once. Steady-noise endpoint
+measures ~1.8s after speech end in the worst case versus never submitting
+at all before the escape work. Real microphones with sparser artifacts
+benefit fully from the two fixes.
