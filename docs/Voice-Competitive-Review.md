@@ -117,3 +117,15 @@ action dispatched ~180 ms after the end of speech — before the endpointing
 logic would even have engaged, and roughly 700 ms ahead of freefall’s
 simulated scroll p50 — while continuous listening rotated cleanly into the
 next command.
+
+## Noise behavior, in-vivo findings
+
+White noise appended after speech produces no hallucinated transcript updates
+— the recognizer correctly ignores it — and the endpoint fires once the noise
+stops. However the steady-noise escape did not trigger in vivo even though
+its unit tests pass: the endpoint waited for real silence rather than
+escaping the noise floor after 750 ms. The discrepancy between the synthetic
+level profile and real fan noise needs a recording-driven investigation
+before the escape constants are trusted. Notably, with confirmation off the
+leading path submits settled commands before the noise even matters, which
+is the more robust answer to the same problem.

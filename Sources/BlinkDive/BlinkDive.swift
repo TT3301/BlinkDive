@@ -103,6 +103,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         preferences.applyAppearance()
         installMainMenu()
+        // Predictive recognition loads its weights in the background so the
+        // first voice command never pays the cold-start cost.
+        EarlybirdLocalSTT.shared.warmLoadIfAvailable()
         // Test support: start a voice session automatically, used together
         // with BLINKDIVE_AUDIO_INJECT to exercise the voice pipeline on
         // machines without a microphone.

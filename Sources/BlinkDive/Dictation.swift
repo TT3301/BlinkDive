@@ -249,6 +249,7 @@ final class Dictation {
         // speculative preview pipeline downstream is built on.
         earlybird = systemEnglish && EarlybirdLocalSTT.isAvailableOnDisk()
         fluid = earlybird || !systemEnglish ? nil : resident
+        Timings.event(earlybird ? "backend_earlybird" : (fluid != nil ? "backend_fluid" : "backend_apple"))
         if fluid == nil, !earlybird {
             guard let speechRecognizer,
                   speechRecognizer.isAvailable,
