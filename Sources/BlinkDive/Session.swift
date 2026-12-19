@@ -189,6 +189,10 @@ final class Session: ObservableObject {
 
     private func finish(_ message: String, reply: String? = nil, succeeded: Bool = false) {
         Timings.event("finish_\(succeeded ? "ok" : "fail")")
+        if AudioInjection.path != nil {
+            print("BlinkDive,finish_detail,\(succeeded ? "ok" : "fail"),\(message.replacingOccurrences(of: ",", with: ";"))")
+            fflush(stdout)
+        }
         geminiToolTiming?.record(succeeded ? "gemini_tool_completed" : "gemini_tool_finished")
         geminiToolTiming = nil
         geminiToolPreviewRecorded = false
@@ -323,7 +327,12 @@ final class Session: ObservableObject {
         readingPreview = false
         recognition = Desktop.Recognition()
         setHighlight(nil, force: true)
-        target = nil
+        // Rotation (tearDownAudio false) keeps the voice session alive in the
+        // same panel appearance: the target window is still the one the user
+        // is working in, and the polling loop catches a real window change on
+        // its own. Clearing it here left every rotated command targetless —
+        // the capture at voice startup runs once, never per rotation.
+        if tearDownAudio { target = nil }
         reviewedEditor = nil
         proposal = nil
         workflow = nil
@@ -827,7 +836,15 @@ final class Session: ObservableObject {
         let fromMicrophone = listening || transcriptNeedsReview
         let complete = !transcriptNeedsReview && (!listening || final)
         let pinnedKeyboardWindow = keyboardWindow
-        keyboardWindow = nil
+        // Voice listening is continuous: the panel appeared once and rotation
+        // keeps the session alive across commands, so the pinned window stays
+        // the right fallback for every rotated utterance. Clearing it here
+        // measurably stranded every second command in a continuous stream —
+        // the panel is frontmost during dictation, the live read throws, and
+        // with the pin consumed the rotated command had no target at all
+        // ("Open a window before giving a desktop command"). Typed commands
+        // keep the old consume-on-submit behavior.
+        if !fromMicrophone { keyboardWindow = nil }
         stop(tearDownAudio: !keepEar)
         if keepEar { reopenEar() }
         if let routine {
