@@ -305,17 +305,22 @@ final class Session: ObservableObject {
         timeout?.cancel()
         timeout = nil
         review = nil
+        // Endpoint and leading tasks must die on ANY stop. A submission runs
+        // through here, and a surviving endpoint task fires a second submit a
+        // beat later whose own stop interrupts the first execution mid-flight
+        // — measured: leading-fired scrolls never completed, no finish, no
+        // physical effect. Cancelling the task you are inside is harmless.
+        silence?.cancel()
+        silence = nil
+        leading?.cancel()
+        leading = nil
+        awaitingFinal?.cancel()
+        awaitingFinal = nil
         if tearDownAudio {
             liveAudio = false
             live.reset()
             finishVoice()
         } else {
-            silence?.cancel()
-            silence = nil
-            leading?.cancel()
-            leading = nil
-            awaitingFinal?.cancel()
-            awaitingFinal = nil
             speech.finishUtterance()
             live.suspend()
             turn = SpeechTurn()
@@ -555,6 +560,7 @@ final class Session: ObservableObject {
             control.interrupt()
             busy = false
             spokenClick = nil
+            Timings.event("busy_interrupt")
         }
         switch update {
         case .stop:
@@ -710,6 +716,15 @@ final class Session: ObservableObject {
             }
             if unvoicedRun < 250 { Timings.event("leading_drop_voiced"); return }
             Timings.event("leading_fire")
+            // transcriptNeedsReview stays at its conservative voice-start
+            // default until the first final transcript arrives, and a leading
+            // fire always precedes that final. Left set, the submission is
+            // downgraded to a staged preview that waits for a confirmation
+            // nobody is watching for — measured: leading-fired commands
+            // reached stage() but never executed, no finish, no physical
+            // effect. The fire decision itself already encode the low-regret
+            // and uncertainty gates, so clear the hold here.
+            self.transcriptNeedsReview = false
             // This path submits without flushing recognition, so roll the
             // predictive stream over explicitly; otherwise the next command
             // would append to this one's words.
@@ -865,7 +880,9 @@ final class Session: ObservableObject {
             return
         }
         do {
+            Timings.event("submit_resolve_window")
             let window = try pinnedKeyboardWindow ?? Desktop.current()
+            Timings.event("submit_window_ok")
             guard previous == nil || previous == window else { finish("Window changed."); return }
             if let voiceRecognition, previous == window { recognition = voiceRecognition }
             if let correction, correction.window == window, now < correction.expires {
@@ -881,6 +898,7 @@ final class Session: ObservableObject {
                       previewStart: previewStart)
                 return
             }
+            Timings.event("submit_observe_call")
             observe(intent, in: window, complete: complete)
         } catch { finish(error.localizedDescription) }
     }
@@ -929,7 +947,11 @@ final class Session: ObservableObject {
                        localGoal: String?, modelGoal: String? = nil, runDirectly: Bool,
                        previewStart: Timings? = nil) {
         guard control.stage(action, in: window, ticket: ticket, now: now,
-                            localGoal: localGoal, modelGoal: modelGoal) else { return }
+                            localGoal: localGoal, modelGoal: modelGoal) else {
+            Timings.event("stage_failed")
+            return
+        }
+        Timings.event("stage_ok")
         if !geminiToolPreviewRecorded {
             geminiToolTiming?.record("gemini_tool_preview")
             geminiToolPreviewRecorded = true
@@ -1010,9 +1032,12 @@ final class Session: ObservableObject {
         status = "Reading the current window…"
         showPanel(false)
         work = Task {
+            Timings.event("work_started")
             do {
                 try Task.checkCancellation()
+                Timings.event("work_past_cancel1")
                 try await restoreTargetForeground(window)
+                Timings.event("work_foreground_ok")
                 let action: Action
                 var localGoal: String?
                 var modelGoal: String?
@@ -1151,9 +1176,18 @@ final class Session: ObservableObject {
                     }
                 }
                 try Task.checkCancellation()
-                guard try Desktop.current() == window else { stop("Window changed."); return }
+                Timings.event("work_past_switch")
+                guard try Desktop.current() == window else {
+                    Timings.event("exec_drop_window_changed")
+                    stop("Window changed."); return
+                }
+                Timings.event("work_window_match")
                 let runDirectly = codexResult == nil && AppPreferencesStore().canRunDirectly(
                     intent, complete: complete, resolvedLocally: !usedModel)
+                if CommandLine.arguments.contains("--timings") {
+                    print("BlinkDive,event,run_directly,\(runDirectly)\(complete)\(usedModel)\(codexResult == nil)")
+                    fflush(stdout)
+                }
                 stage(action, in: window, ticket: ticket, localGoal: localGoal, modelGoal: modelGoal,
                       runDirectly: runDirectly)
                 submitted.record("preview")
@@ -1647,14 +1681,21 @@ final class Session: ObservableObject {
 
     func confirm(revision: Int) {
         // A correction may replace the visible target during a button press.
-        guard revision == proposalRevision, proposal != nil else { return }
+        guard revision == proposalRevision, proposal != nil else {
+            Timings.event("confirm_drop_revision")
+            return
+        }
         if let prepared = spokenClick, let window = target {
             silence?.cancel()
             silence = nil
             guard control.stage(.click(prepared.label), in: window, ticket: control.ticket,
                                 now: now, localGoal: prepared.goal) else { return }
         }
-        guard let window = target, let pending = control.pending, proposal != nil else { return }
+        guard let window = target, let pending = control.pending, proposal != nil else {
+            Timings.event("confirm_drop_pending")
+            return
+        }
+        Timings.event("confirm_entered")
         previousExchange = nil
         silenceReply()
         review?.record("confirmation_wait")
@@ -1695,11 +1736,15 @@ final class Session: ObservableObject {
                 } else if case .click = pending {
                     labels = try await read(window)
                 }
-                guard ticket == control.ticket, !Task.isCancelled, live.allowsDispatch else { return }
+                guard ticket == control.ticket, !Task.isCancelled, live.allowsDispatch else {
+                Timings.event("confirm_drop_guard1")
+                return
+            }
                 let current = try Desktop.current(streamBadge: streamBadge)
                 guard let action = control.take(ticket: ticket, in: current, labels: labels, now: now,
                                                 buttonSequence: buttonSequence)
                 else { finish("Preview changed or expired. Try again."); return }
+                Timings.event("confirm_take_ok")
                 // `control.take` advances `control.ticket` on consumption; track the
                 // post-take ticket so a later `stop()` still blocks stale completions.
                 activeTicket = control.ticket
@@ -1756,7 +1801,10 @@ final class Session: ObservableObject {
                     try await send(action, in: window)
                     outcome = "Action sent."
                 }
-                guard control.ticket == activeTicket, !Task.isCancelled else { return }
+                guard control.ticket == activeTicket, !Task.isCancelled else {
+                    Timings.event("confirm_drop_guard2")
+                    return
+                }
                 finish(outcome, reply: workflow?.evidence == nil ? outcome : "I verified the result.", succeeded: true)
             } catch {
                 if control.ticket == activeTicket, !Task.isCancelled {
