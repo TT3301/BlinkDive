@@ -222,8 +222,17 @@ validation script now asserts on.
 
 ## Known gaps (honest)
 
-- Web-content editable-target resolution (Chrome AX) is shallow: "type
-  hello in the search field" on a plain HTML page failed label resolution.
-  The typing mechanism itself is sound (key synthesis physically verified);
-  browser-label depth is the gap. freefall covers this with cloud vision —
-  BlinkDive's local answer needs deeper AXWebArea traversal.
+- Web-content editable-target resolution is shallow: "type hello in the
+  search field" on a plain HTML page failed label resolution. The typing
+  mechanism itself is sound (key synthesis physically verified). Measured
+  probe findings: Chrome exposes only 17 AX nodes for the whole window (the
+  page content is absent entirely; setting AXEnhancedUserInterface on the
+  application element fails with error -25208), and Safari exposes 35 nodes
+  with the address bar but not the page input. Both browsers gate web
+  content behind activation signals. Note clicks already work in browsers
+  through the OCR fallback path (Click Settings verified physically in an
+  earlier pass) — the typeIn gap is specifically editable-target detection,
+  which is AX-only today. The promising local design: OCR-locate the field
+  label in browsers, click to focus, verify the focused element is editable
+  via the focused-UI-element AX read, then type. freefall covers this with
+  cloud vision instead.
