@@ -644,6 +644,33 @@ final class Session: ObservableObject {
             try? await Task.sleep(for: .milliseconds(220))
             guard let self, !Task.isCancelled, self.control.ticket == ticket,
                   self.voiceTicket == voice, self.text == command, !self.busy else { return }
+            // Recognition lags speech by roughly a word: without this gate the
+            // measured fire time lands mid-word while the user is still saying
+            // a qualifier ("scroll down |three times" fired as plain scroll
+            // down, 3/3 runs at 0.83s into 1.76s of speech). Wait out ongoing
+            // speech; a genuinely finished utterance turns unvoiced within a
+            // fraction of a second, still far ahead of the endpoint path.
+            var speechWait = 0
+            var unvoicedRun = 0
+            while speechWait < 1200 {
+                if self.speech.pause.voicedNow {
+                    unvoicedRun = 0
+                } else {
+                    unvoicedRun += 40
+                    // A momentary stop gap inside fluent speech runs tens of
+                    // milliseconds; an utterance the speaker has finished stays
+                    // unvoiced. Requiring a sustained run keeps the action from
+                    // firing inside the gap before a qualifier ("scroll down
+                    // |three times" measured firing mid-gap without this).
+                    // 250ms because TTS and halting speakers pause 120ms+
+                    // between words; accuracy outranks the added latency.
+                    if unvoicedRun >= 250 { break }
+                }
+                try? await Task.sleep(for: .milliseconds(40))
+                speechWait += 40
+                guard !Task.isCancelled, self.text == command else { return }
+            }
+            if unvoicedRun < 250 { return }
             Timings.event("leading_fire")
             // This path submits without flushing recognition, so roll the
             // predictive stream over explicitly; otherwise the next command

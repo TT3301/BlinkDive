@@ -28,8 +28,14 @@ public struct SpeechPause {
     public static let escapeBelowPeak: Float = 10
     public static let escapeBand: Float = 6
 
+    /// Whether the most recent audio chunks carry speech-level energy.
+    /// Mid-word the speaker is always voiced in fluent speech; the leading
+    /// action gate uses this to avoid firing on a truncated command while
+    /// the user is still saying its next word.
+    public private(set) var voicedNow = false
+
     public mutating func sample(rms: Float, at time: TimeInterval) {
-        guard rms.isFinite, rms >= 0 else { quietSince = nil; return }
+        guard rms.isFinite, rms >= 0 else { quietSince = nil; voicedNow = false; return }
         let level = 20 * log10(max(rms, 0.00001))
         let gap = time - (lastSample ?? time)
         if gap < 0 || gap > 0.25 { quietSince = nil }
@@ -40,6 +46,7 @@ public struct SpeechPause {
             floorDB += weight * (max(-75, level) - floorDB)
         }
         let voiced = level > max(-60, floorDB + 10)
+        voicedNow = voiced
         if voiced {
             quietSince = nil
             let wasPeak = level >= peakDB - SpeechPause.escapeBelowPeak
