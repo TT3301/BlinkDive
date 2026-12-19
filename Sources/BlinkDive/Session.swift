@@ -847,7 +847,12 @@ final class Session: ObservableObject {
             if listening { finishVoice() }
             return
         }
-        if let ticket = voiceTicket, !final {
+        // The finishAudio wait exists to capture the final transcript before
+        // executing. In the review-hold state that final is exactly what the
+        // user just read — waiting again strands the confirmation in noise:
+        // measured, Return after "Check the words, then press Return" looped
+        // back into the wait and the command never ran.
+        if let ticket = voiceTicket, !final, !transcriptNeedsReview {
             guard awaitingFinal == nil else { return }
             guard !text.isEmpty else { stop(); return }
             silence?.cancel()
@@ -860,6 +865,9 @@ final class Session: ObservableObject {
             }
             return
         }
+        // Pressing Return on the reviewed transcript is the confirmation —
+        // the user had the text in front of them and chose to run it.
+        if !final, transcriptNeedsReview, voiceCommand { transcriptNeedsReview = false }
         let routine = LocalRoutineCommand.parse(text)
         let intent = Intent.parse(text)
         let keepEar = liveAudio && intent != .stop &&
