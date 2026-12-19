@@ -84,3 +84,20 @@ and every minimum word confidence clears the 0.5 review threshold:
 | page down | 0.56 | 306 ms |
 
 Inference runs 5.9-10x realtime on this machine across the sweep.
+
+
+## Cross-voice robustness (December 2026)
+
+Same command across synthesizer voices:
+
+| voice | min conf | correct transcript lead |
+| --- | ---: | ---: |
+| Samantha | 0.87 | 473 ms |
+| Alex | 0.87 | 473 ms |
+| Karen | 0.73 | 521 ms |
+| Fred (robotic) | 0.48 | only in final flush |
+
+Natural-quality voices clear the 0.5 review gate comfortably. Fred's robotic
+timbre is the hard case: the text is correct but confidence dips just below
+the gate, so the command would be held for review — the designed tradeoff,
+since the review path exists precisely for uncertain recognition.

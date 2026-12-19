@@ -28,5 +28,18 @@ run_case() {
 }
 
 run_case "scroll down three times"
+
+# Voice robustness: the same command across synthesizer voices. Fred's robotic
+# timbre is the known hard case — correct text but confidence below the 0.5
+# review gate, which is the designed tradeoff (review beats a wrong action).
+for voice in Samantha Alex Fred Karen; do
+    aiff=$(mktemp /tmp/benchvoice-XXXX.aiff)
+    wav=$(mktemp /tmp/benchvoice-XXXX.wav)
+    say -v "$voice" -o "$aiff" "scroll down three times" 2>/dev/null
+    afconvert -f WAVE -d LEI16@16000 -c 1 "$aiff" "$wav" 2>/dev/null
+    echo "== voice $voice: scroll down three times"
+    "$BIN" "$wav" "scroll down three times" Resources/Earlybird
+    rm -f "$wav" "$aiff"
+done
 run_case "click settings"
 run_case "click save then type meeting notes in the search field and press return"
