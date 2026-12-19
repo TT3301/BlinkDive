@@ -570,8 +570,21 @@ final class Session: ObservableObject {
                 previewSpeech()
             }
             if final {
-                transcriptNeedsReview = needsReview
-                if needsReview {
+                // Review friction should scale with action regret. A misheard
+                // scroll or keystroke costs the user one reverse command and
+                // is visible immediately; a misheard click or typed text can
+                // act on the wrong thing. Low-regret intents execute despite
+                // uncertain recognition — this is the same tradeoff the
+                // leading path already makes explicit.
+                let lowRegret: Bool
+                switch Intent.parse(command) {
+                case .scroll, .repeatScroll, .key, .shortcut:
+                    lowRegret = true
+                default:
+                    lowRegret = false
+                }
+                transcriptNeedsReview = needsReview && !lowRegret
+                if needsReview && !lowRegret {
                     // End capture and discard the partial preview, keeping the
                     // original window under observation until Return or an edit.
                     finishVoice()
