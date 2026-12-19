@@ -562,6 +562,14 @@ final class Session: ObservableObject {
             spokenClick = nil
             Timings.event("busy_interrupt")
         }
+        if final {
+            switch update {
+            case .stop: Timings.event("final_cls_stop")
+            case .waiting: Timings.event("final_cls_waiting")
+            case .command: Timings.event("final_cls_command")
+            default: Timings.event("final_cls_other")
+            }
+        }
         switch update {
         case .stop:
             text = ""
