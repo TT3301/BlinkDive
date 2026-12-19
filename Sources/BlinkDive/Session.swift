@@ -1184,10 +1184,6 @@ final class Session: ObservableObject {
                 Timings.event("work_window_match")
                 let runDirectly = codexResult == nil && AppPreferencesStore().canRunDirectly(
                     intent, complete: complete, resolvedLocally: !usedModel)
-                if CommandLine.arguments.contains("--timings") {
-                    print("BlinkDive,event,run_directly,\(runDirectly)\(complete)\(usedModel)\(codexResult == nil)")
-                    fflush(stdout)
-                }
                 stage(action, in: window, ticket: ticket, localGoal: localGoal, modelGoal: modelGoal,
                       runDirectly: runDirectly)
                 submitted.record("preview")

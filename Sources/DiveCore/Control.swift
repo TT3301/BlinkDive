@@ -226,13 +226,7 @@ public struct Control {
     @discardableResult
     public mutating func stage(_ action: Action, in window: Window, ticket: Int, now: TimeInterval,
                                localGoal: String? = nil, modelGoal: String? = nil) -> Bool {
-        guard ticket == self.ticket, pending == nil else {
-            if CommandLine.arguments.contains("--timings") {
-                print("BlinkDive,event,control_stage_reject,\(ticket)v\(self.ticket)\(pending == nil ? "x" : "PENDING")")
-                fflush(stdout)
-            }
-            return false
-        }
+        guard ticket == self.ticket, pending == nil else { return false }
         pending = action
         self.window = window
         self.localGoal = localGoal
