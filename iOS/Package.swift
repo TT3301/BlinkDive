@@ -13,9 +13,13 @@ let package = Package(
             targets: ["BlinkDiveMobileCore"]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.4")
+    ],
     targets: [
         .target(
             name: "BlinkDiveMobileCore",
+            dependencies: [.product(name: "FluidAudio", package: "FluidAudio")],
             path: "Sources/BlinkDiveMobileCore"
         ),
         .testTarget(

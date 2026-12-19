@@ -102,6 +102,8 @@ final class DeviceControl: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var failure: Int?
     @Published private(set) var result = ""
+    @Published private(set) var scene: PhoneScene?
+    @Published private(set) var stoppedStep = 0
     @Published private(set) var lastCheck: Date?
     @Published private(set) var step = 0
     @Published private(set) var stage = 0
@@ -184,6 +186,8 @@ final class DeviceControl: ObservableObject {
         failure = nil
         lastCheck = nil
         step = 0
+        scene = nil
+        stoppedStep = 0
     }
 
     func resumed() {
@@ -203,6 +207,8 @@ final class DeviceControl: ObservableObject {
         failure = nil
         step = 0
         result = ""
+        scene = nil
+        stoppedStep = 0
         busy = true
         background = UIApplication.shared.beginBackgroundTask(withName: "BlinkDive device check") { [weak self] in
             Task { @MainActor in if self?.active === run { self?.cancel() } }
@@ -253,6 +259,7 @@ final class DeviceControl: ObservableObject {
 
     func execute(_ plan: PhonePlan, qualifying: Bool = false, navigation: LiveNavigation? = nil,
                  onProgress: (@MainActor @Sendable (Int) -> Void)? = nil) async throws -> DeviceReceipt {
+        try Task.checkCancellation()
         resumed()
         guard !busy else { throw PhoneIssue.busy }
         if let navigation {
@@ -266,6 +273,7 @@ final class DeviceControl: ObservableObject {
         }
         let prior = warm
         let (run, data) = try begin(reusing: prior?.run, live: navigation != nil)
+        let order = sequence
         idleClose?.cancel()
         warm = nil
         defer { end(run) }
@@ -289,14 +297,20 @@ final class DeviceControl: ObservableObject {
             let receipt = try await Task.detached {
                 try listener.receive(plan: plan, owner: bundle, live: navigation) { index in
                     Task { @MainActor in
-                        guard DeviceControl.shared.active === run else { return }
-                        DeviceControl.shared.step = index + 1
+                        // Warm Live runs share a host. A delayed callback from
+                        // the previous order must never advance the new one.
+                        let control = DeviceControl.shared
+                        guard control.active === run, control.sequence == order,
+                              index + 1 > control.step else { return }
+                        control.step = index + 1
                         onProgress?(index)
                     }
                 }
             }.value
             guard active === run, !Task.isCancelled else { throw CancellationError() }
             lastCheck = Date()
+            stoppedStep = receipt.count
+            scene = receipt.scene
             guard receipt.verifies(plan) else {
                 failure = ["ambiguous": 14, "missing": 15, "blocked": 16, "target": 17][receipt.fault ?? ""] ?? 13
                 throw PhoneIssue.rejected
@@ -345,6 +359,7 @@ final class DeviceControl: ObservableObject {
 struct DeviceSetup: View {
     @ObservedObject var device: DeviceControl
     @State private var picking = false
+    @State private var confirmingRemoval = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @Environment(\.locale) private var locale
@@ -380,6 +395,8 @@ struct DeviceSetup: View {
         let failed = (code == failure || (code == 7 && failure == 8) || (code == 9 && failure >= 9))
         let done = code == 2 ? device.hasRecord : (code == 9 ? device.verified :
                         (!device.simulated && (device.checked || device.stage > code || (failure > code && failure <= 9))))
+        let stageLabel = device.busy && device.stage == code ? t("正在检查", "Checking") :
+            failed ? t("检查失败", "Failed") : done ? t("已通过", "Passed") : t("尚未检查", "Not checked")
         return HStack(alignment: .top, spacing: 12) {
             if device.busy && device.stage == code {
                 ProgressView().controlSize(.small)
@@ -393,6 +410,7 @@ struct DeviceSetup: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(Text(stageLabel))
     }
 
     var body: some View {
@@ -419,7 +437,19 @@ struct DeviceSetup: View {
                     row(2, t("设备配对", "Device pairing"), t("用 USB 连接 Mac，运行 BlinkDive-Pair 并确认信任。隔空投送 .mobiledevicepairing 到本机后导入。配对文件仅在本机加密保存，导入后请删除原件。", "Connect via USB, run BlinkDive-Pair on your Mac and confirm Trust. AirDrop the .mobiledevicepairing file to this iPhone. Encrypted on this device. Delete the originals after import."))
                     if !device.simulated {
                         Button(device.hasRecord ? t("更换配对文件", "Replace pairing file") : t("导入配对文件", "Import pairing file")) { picking = true }
-                        if device.hasRecord { Button(t("移除本机配对文件", "Forget pairing file"), role: .destructive) { device.forget() } }
+                        if device.hasRecord {
+                            Button(t("移除本机配对文件", "Forget pairing file"), role: .destructive) {
+                                confirmingRemoval = true
+                            }
+                            .confirmationDialog(t("移除本机配对文件吗", "Forget pairing file?"),
+                                                isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                                Button(t("移除", "Forget"), role: .destructive) { device.forget() }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text(t("重新控制需要再次导入并验证配对文件。此操作不会撤销系统信任。",
+                                       "Import and verify the file again to restore control. This doesn’t revoke system trust."))
+                            }
+                        }
                     }
                     row(3, t("本机回环", "Local loopback"), t("启动 LocalDevVPN，将 10.7.0.1 指向本机。无需配置远程服务器。", "Start LocalDevVPN to route 10.7.0.1 back to this iPhone."))
                     row(4, t("信任本机", "Trust session"), t("解锁 iPhone，确认配对记录仍然有效。", "Unlock this iPhone to verify the pairing session."))

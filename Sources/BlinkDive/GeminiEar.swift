@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import DiveCore
 import Foundation
 
@@ -6,83 +6,177 @@ import Foundation
 /// PCM. It never waits on the socket.
 @MainActor
 final class GeminiEar {
-    private let engine = AVAudioEngine()
-    private let queue = AudioQueue()
+    private let capture = AudioCapture()
+    private let queue = DataQueue(capacity: 8)
+    private let videoQueue = DataQueue(capacity: 2)
+    private let controlQueue = DataQueue()
     private let state = EarState()
     private var socket: URLSessionWebSocketTask?
     private var converter: AVAudioConverter?
-    private var target: AVAudioFormat?
-    private var hasTap = false
     private var session = UUID()
+    private var apiKey: String?
+    private var eventHandler: (([GeminiLiveMessage]) -> Void)?
+    private var failureHandler: ((String) -> Void)?
+    private var resumptionHandle: String?
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectAttempts = 0
 
     func start(apiKey: String, onLevel: @escaping (Float, TimeInterval) -> Void,
                onEvent: @escaping ([GeminiLiveMessage]) -> Void,
                failure: @escaping (String) -> Void) async throws {
         stop()
+        state.begin()
         let id = session
         guard !apiKey.isEmpty else { throw Failure.key }
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
+        self.apiKey = apiKey
+        eventHandler = onEvent
+        failureHandler = failure
+        reconnectAttempts = 0
+        do { try capture.prepareInput() } catch { throw Failure.input }
+        let format = capture.inputFormat
         guard format.channelCount > 0, format.sampleRate > 0,
               let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
                                          channels: 1, interleaved: true),
               let converter = AVAudioConverter(from: format, to: output)
         else { throw Failure.input }
         self.converter = converter
-        target = output
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [queue, state] buffer, _ in
-            guard !state.isStopped else { return }
-            let level = Self.level(of: buffer)
-            let time = ProcessInfo.processInfo.systemUptime
-            if let pcm = Self.pcm(buffer, converter: converter, target: output) {
-                queue.push(pcm)
+        capture.onLevel = onLevel
+        do {
+            try capture.start { [queue, state] buffer in
+                guard !state.isStopped else { return }
+                if let pcm = Self.pcm(buffer, converter: converter, target: output) {
+                    queue.push(pcm)
+                }
             }
-            Task { @MainActor in onLevel(level, time) }
+        } catch {
+            throw Failure.input
         }
-        hasTap = true
-        engine.prepare()
-        try engine.start()
 
+        do {
+            try await connect(id: id, apiKey: apiKey)
+        } catch {
+            stop()
+            throw Failure.unavailable
+        }
+    }
+
+    func stop() {
+        session = UUID()
+        state.stop()
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        queue.clear()
+        videoQueue.clear()
+        controlQueue.clear()
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        capture.stop()
+        converter = nil
+        apiKey = nil
+        eventHandler = nil
+        failureHandler = nil
+        resumptionHandle = nil
+        reconnectAttempts = 0
+    }
+
+    private func connect(id: UUID, apiKey: String) async throws {
+        guard let onEvent = eventHandler, let failure = failureHandler else { throw Failure.unavailable }
         var parts = URLComponents()
         parts.scheme = "wss"
         parts.host = "generativelanguage.googleapis.com"
         parts.path = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-        parts.queryItems = [URLQueryItem(name: "key", value: apiKey)]
         guard let url = parts.url else { throw Failure.input }
         var request = URLRequest(url: url)
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         let task = URLSession.shared.webSocketTask(with: request)
         socket = task
         task.resume()
-        do {
-            try await task.send(.data(GeminiLive.setup()))
-        } catch {
-            stop()
-            throw Failure.unavailable
+        try await task.send(Self.message(GeminiLive.setup(resume: resumptionHandle)))
+        let send = Task.detached(priority: .userInitiated) { [state, queue, videoQueue, controlQueue] in
+            await Self.sendLoop(task, state: state, audioQueue: queue,
+                                videoQueue: videoQueue, controlQueue: controlQueue)
         }
-        let send = Task { await self.sendLoop(task, id: id) }
-        let receive = Task { await self.receiveLoop(task, id: id, onEvent: onEvent, failure: failure) }
+        let receive = Task.detached(priority: .userInitiated) { [state] in
+            await Self.receiveLoop(task, id: id, state: state, owner: self, onEvent: onEvent, failure: failure)
+        }
         state.track([send, receive])
     }
 
-    func stop() {
-        session = UUID()
-        state.stop()
-        queue.clear()
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
-        if engine.isRunning { engine.stop() }
-        if hasTap { engine.inputNode.removeTap(onBus: 0) }
-        hasTap = false
-        engine.reset()
-        converter = nil
-        target = nil
+    private func scheduleReconnect(from id: UUID) {
+        guard session == id, !state.isStopped, apiKey != nil, resumptionHandle != nil else { return }
+        guard reconnectTask == nil else { return }
+        guard reconnectAttempts < 3 else {
+            failureHandler?("Gemini Live disconnected. Check the window before trying again.")
+            return
+        }
+        reconnectAttempts += 1
+        let milliseconds = [250, 500, 1000][min(reconnectAttempts - 1, 2)]
+        reconnectTask = Task {
+            try? await Task.sleep(for: .milliseconds(milliseconds))
+            guard !Task.isCancelled else { return }
+            await reconnect(from: id)
+        }
     }
 
-    private func sendLoop(_ task: URLSessionWebSocketTask, id: UUID) async {
-        while session == id, !state.isStopped {
-            if state.isReady, let chunk = queue.pop() {
-                do { try await task.send(.data(GeminiLive.audioFrame(chunk))) }
+    private func reconnect(from id: UUID) async {
+        reconnectTask = nil
+        guard session == id, !state.isStopped, let apiKey else { return }
+        let newID = UUID()
+        session = newID
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        state.reconnect()
+        queue.clear()
+        videoQueue.clear()
+        do {
+            try await connect(id: newID, apiKey: apiKey)
+        } catch {
+            scheduleReconnect(from: newID)
+        }
+    }
+
+    func sendVideoFrame(_ jpeg: Data) {
+        guard socket != nil else { return }
+        videoQueue.push(GeminiLive.videoFrame(jpeg))
+    }
+
+    func sendToolResponse(id: String, name: String, status: String, detail: String,
+                          scene: [GeminiSceneItem]? = nil) {
+        guard socket != nil else { return }
+        controlQueue.push(GeminiLive.toolResponse(id: id, name: name, status: status,
+                                                  detail: detail, scene: scene))
+    }
+
+    func sendContext(_ text: String) {
+        guard socket != nil else { return }
+        controlQueue.push(GeminiLive.clientContent(text))
+    }
+
+    func sendUserText(_ text: String) {
+        guard socket != nil else { return }
+        controlQueue.push(GeminiLive.clientContent(text))
+    }
+
+    private nonisolated static func sendLoop(
+        _ task: URLSessionWebSocketTask,
+        state: EarState,
+        audioQueue: DataQueue,
+        videoQueue: DataQueue,
+        controlQueue: DataQueue
+    ) async {
+        while !Task.isCancelled, !state.isStopped {
+            var outbound: Data?
+            if state.isReady {
+                if let control = controlQueue.pop() {
+                    outbound = control
+                } else if let chunk = audioQueue.pop() {
+                    outbound = GeminiLive.audioFrame(chunk)
+                } else if let video = videoQueue.pop() {
+                    outbound = video
+                }
+            }
+            if let outbound {
+                do { try await task.send(Self.message(outbound)) }
                 catch { return }
             } else {
                 try? await Task.sleep(for: .milliseconds(20))
@@ -90,10 +184,19 @@ final class GeminiEar {
         }
     }
 
-    private func receiveLoop(_ task: URLSessionWebSocketTask, id: UUID,
-                             onEvent: @escaping ([GeminiLiveMessage]) -> Void,
-                             failure: @escaping (String) -> Void) async {
-        while session == id, !state.isStopped {
+    private nonisolated static func message(_ data: Data) -> URLSessionWebSocketTask.Message {
+        .string(String(decoding: data, as: UTF8.self))
+    }
+
+    private nonisolated static func receiveLoop(
+        _ task: URLSessionWebSocketTask,
+        id: UUID,
+        state: EarState,
+        owner: GeminiEar,
+        onEvent: @escaping ([GeminiLiveMessage]) -> Void,
+        failure: @escaping (String) -> Void
+    ) async {
+        while !Task.isCancelled, !state.isStopped {
             do {
                 let message = try await task.receive()
                 let data: Data
@@ -103,36 +206,53 @@ final class GeminiEar {
                 @unknown default: continue
                 }
                 let decoded = GeminiLive.decode(data)
-                if decoded.contains(where: { $0.kind == .setupComplete }) { state.markReady() }
-                let events = decoded
-                await MainActor.run {
-                    guard self.session == id else { return }
-                    onEvent(events)
-                }
+                await owner.handleGeminiMessages(decoded, connection: id, onEvent: onEvent)
             } catch {
-                await MainActor.run {
-                    guard self.session == id else { return }
-                    failure("Gemini Live disconnected. Check the window before trying again.")
-                }
+                await owner.handleGeminiDisconnection(connection: id, failure: failure)
                 return
             }
         }
     }
 
-    private static func level(of buffer: AVAudioPCMBuffer) -> Float {
-        guard let samples = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
-        var peak: Float = 0
-        let frames = Int(buffer.frameLength)
-        for channel in 0..<Int(buffer.format.channelCount) {
-            var sum: Float = 0
-            let pointer = samples[channel]
-            for index in 0..<frames {
-                let sample = pointer[index]
-                sum += sample * sample
+    private func handleGeminiMessages(
+        _ decoded: [GeminiLiveMessage],
+        connection id: UUID,
+        onEvent: ([GeminiLiveMessage]) -> Void
+    ) {
+        guard session == id, !state.isStopped else { return }
+        var events = [GeminiLiveMessage]()
+        var sawGoAway = false
+        for message in decoded {
+            switch message.kind {
+            case .sessionResumption(let handle, _):
+                if let handle { resumptionHandle = handle }
+            case .goAway:
+                sawGoAway = true
+            default:
+                events.append(message)
             }
-            peak = max(peak, (sum / Float(frames)).squareRoot())
         }
-        return peak
+        if decoded.contains(where: { $0.kind == .setupComplete }) {
+            state.markReady()
+            reconnectAttempts = 0
+        }
+        if !events.isEmpty { onEvent(events) }
+        if sawGoAway {
+            if resumptionHandle != nil {
+                scheduleReconnect(from: id)
+            } else {
+                onEvent([GeminiLiveMessage(.goAway)])
+            }
+        }
+    }
+
+    private func handleGeminiDisconnection(connection id: UUID, failure: (String) -> Void) {
+        guard session == id else { return }
+        if resumptionHandle != nil {
+            scheduleReconnect(from: id)
+        } else {
+            failure("Gemini Live disconnected. Check the window before trying again.")
+        }
     }
 
     private static func pcm(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter,
@@ -168,13 +288,18 @@ final class GeminiEar {
     }
 }
 
-private final class AudioQueue: @unchecked Sendable {
+private final class DataQueue: @unchecked Sendable {
     private let lock = NSLock()
+    private let capacity: Int?
     private var items = [Data]()
+
+    init(capacity: Int? = nil) {
+        self.capacity = capacity
+    }
 
     func push(_ data: Data) {
         lock.lock()
-        if items.count == 8 { items.removeFirst() }
+        if let capacity, items.count >= capacity { items.removeFirst() }
         items.append(data)
         lock.unlock()
     }
@@ -221,6 +346,23 @@ private final class EarState: @unchecked Sendable {
         lock.lock()
         ready = true
         lock.unlock()
+    }
+
+    func begin() {
+        lock.lock()
+        stopped = false
+        ready = false
+        workers = []
+        lock.unlock()
+    }
+
+    func reconnect() {
+        lock.lock()
+        ready = false
+        let pending = workers
+        workers = []
+        lock.unlock()
+        pending.forEach { $0.cancel() }
     }
 
     func stop() {

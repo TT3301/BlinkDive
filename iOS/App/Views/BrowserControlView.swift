@@ -5,7 +5,7 @@ struct BrowserControlView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject var browserController: BrowserController
     @State private var urlDraft: String = ""
-    @State private var sensitiveConfirmed: Bool = false
+    @State private var sensitiveApproval: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -37,7 +37,7 @@ struct BrowserControlView: View {
                         }
                     }
                     if let plan = appState.pendingBrowserPlan {
-                        ScrollView { planReviewCard(plan) }
+                        ScrollView { planReviewCard(plan, reviewID: appState.browserReviewID) }
                             .scrollBounceBehavior(.basedOnSize)
                             .frame(maxHeight: 340, alignment: .bottom)
                             .padding(12)
@@ -103,8 +103,11 @@ struct BrowserControlView: View {
             .onChange(of: browserController.currentURLString) { _, newValue in
                 urlDraft = newValue
             }
-            .onChange(of: appState.pendingBrowserPlan) { _, _ in
-                sensitiveConfirmed = false
+            .onChange(of: appState.browserReviewID) { _, _ in
+                sensitiveApproval = nil
+            }
+            .onChange(of: appState.selectedTab) { _, tab in
+                if tab != .browser { sensitiveApproval = nil }
             }
         }
     }
@@ -152,7 +155,7 @@ struct BrowserControlView: View {
         .background(.bar)
     }
 
-    private func planReviewCard(_ plan: BrowserActionPlan) -> some View {
+    private func planReviewCard(_ plan: BrowserActionPlan, reviewID: UUID) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(
@@ -170,6 +173,15 @@ struct BrowserControlView: View {
             Text(appState.localized(plan.summary))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+
+            if appState.isExecutingBrowser {
+                ProgressView(value: Double(appState.browserStep), total: Double(max(1, plan.steps.count))) {
+                    Text("Running approved steps…")
+                } currentValueLabel: {
+                    Text("\(appState.browserStep)/\(plan.steps.count)").monospacedDigit()
+                }
+                .accessibilityIdentifier("browser.progress")
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(plan.steps.enumerated()), id: \.offset) { index, step in
@@ -190,23 +202,28 @@ struct BrowserControlView: View {
                 LabeledContent("Verify", value: expected).font(.footnote)
             }
             if plan.requiresExtraApproval, let risk = plan.riskReason {
-                Toggle(isOn: $sensitiveConfirmed) {
+                Toggle(isOn: Binding(
+                    get: { sensitiveApproval == reviewID },
+                    set: { sensitiveApproval = $0 ? reviewID : nil }
+                )) {
                     Text(risk)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.red)
                 }
                 .tint(.red)
+                .disabled(appState.isExecutingBrowser)
             }
 
             HStack(spacing: 10) {
-                Button("Cancel", role: .cancel) {
-                    appState.cancelPendingBrowserPlan()
+                Button(appState.isExecutingBrowser ? "Stop" : "Cancel", role: .cancel) {
+                    if reviewID == appState.browserReviewID { appState.cancelPendingBrowserPlan() }
                 }
                 .buttonStyle(.bordered)
                 .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("browser.stop")
 
                 Button {
-                    appState.confirmPendingBrowserPlan(extraApproval: sensitiveConfirmed)
+                    appState.confirmPendingBrowserPlan(reviewID, extraApproval: sensitiveApproval)
                 } label: {
                     if appState.isExecutingBrowser {
                         ProgressView().tint(.white)
@@ -217,8 +234,9 @@ struct BrowserControlView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(plan.requiresExtraApproval ? .red : .blue)
-                .disabled(appState.isExecutingBrowser || (plan.requiresExtraApproval && !sensitiveConfirmed))
+                .disabled(appState.isExecutingBrowser || (plan.requiresExtraApproval && sensitiveApproval != reviewID))
                 .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("browser.run")
             }
         }
         .padding(14)
@@ -249,7 +267,9 @@ struct BrowserControlView: View {
                 Image(systemName: "xmark")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
             }
+            .accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

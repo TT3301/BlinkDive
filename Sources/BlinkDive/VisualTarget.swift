@@ -5,7 +5,8 @@ import DiveCore
 import Foundation
 import ScreenCaptureKit
 
-/// Streamed changes propose positions. Only a fresh capture may confirm one.
+/// Distinct streamed frames propose and confirm positions. A fresh screenshot
+/// remains the fallback when the stream goes idle.
 final class VisualTarget {
     private let detector: SquareDetector
     private let size: CGSize
@@ -52,7 +53,7 @@ final class VisualTarget {
         frames = nil
     }
 
-    func next() async throws -> [DiveCore.Label] {
+    func next() async throws -> [DiveCore.Label]? {
         try Task.checkCancellation()
         guard let frames else { throw CaptureError.frame }
         if let labels = try frames.take() {
@@ -60,7 +61,7 @@ final class VisualTarget {
             return labels
         }
         // Recover from dropped frames on a window that has since gone idle.
-        guard lastChange.duration(to: .now) >= .milliseconds(250) else { return [] }
+        guard lastChange.duration(to: .now) >= .milliseconds(250) else { return nil }
         lastChange = .now
         return try await read()
     }

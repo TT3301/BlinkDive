@@ -46,6 +46,17 @@ final class OceanFlow: XCTestCase {
         try PhoneRunner.perform(start)
         let initial = try await setup.value
         XCTAssertTrue(initial.verifies(about.plan), initial.fault ?? "Could not open About")
+        let visible = PhoneRunner.scene(settings)
+        XCTAssertFalse(visible?.elements.isEmpty ?? true, "Expected bounded visible controls after opening About")
+        if let version = visible?.elements.first(where: { $0.label.localizedCaseInsensitiveContains("iOS Version") }) {
+            XCTAssertTrue(PhoneRunner.coordinateEvidence(in: settings, label: "iOS Version", x: version.x, y: version.y),
+                          "Expected the visible row to prove its normalized coordinate")
+            let point = try PhoneRunner.normalizedCoordinate(in: settings, x: version.x, y: version.y)
+            XCTAssertGreaterThan(point.screenPoint.x, 0)
+        }
+        XCTAssertFalse(visible?.prompt.contains("passcode") ?? true)
+        XCTAssertFalse(visible?.elements.contains(where: { $0.label.localizedCaseInsensitiveContains("Serial Number") }) ?? true,
+                       "Diagnostic scenes must scrub device identifiers")
         for phrase in ["在桌面找设置", "下拉搜索设置"] {
             let route = try XCTUnwrap(LiveNavigation.parse(phrase))
             XCTAssertNotEqual(route.launch, .direct)
@@ -67,11 +78,153 @@ final class OceanFlow: XCTestCase {
         }
     }
 
+
+
+
+    @MainActor
+    func testDirectInputLatencyBenchmark() throws {
+        // Controlled comparison on one stable screen: alternate swipe up/down
+        // so the list stays in place, measure public XCTest dispatch against
+        // BlinkDive's evidence-checked direct synthesis.
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        let cancel = settings.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Cancel", "取消"])
+        ).firstMatch
+        if cancel.exists, cancel.isHittable { cancel.tap() }
+        _ = try PhoneRunner.settingsPage(settings, goal: 0)
+        let general = settings.buttons["com.apple.settings.general"]
+        XCTAssertTrue(general.waitForExistence(timeout: 20))
+
+        func bench(_ body: () -> Void, iterations: Int) -> Double {
+            // Warm up once so both paths include no first-use setup.
+            body()
+            Thread.sleep(forTimeInterval: 0.3)
+            var total = 0.0
+            for _ in 0..<iterations {
+                let started = ProcessInfo.processInfo.systemUptime
+                body()
+                total += ProcessInfo.processInfo.systemUptime - started
+                Thread.sleep(forTimeInterval: 0.15)
+            }
+            return total / Double(iterations) * 1000
+        }
+
+        var up = false
+        let publicMs = bench({
+            up.toggle()
+            if up { settings.swipeUp() } else { settings.swipeDown() }
+        }, iterations: 3)
+        let directMs = bench({
+            up.toggle()
+            XCTAssertTrue(PhoneRunner.fastSwipe(in: settings, direction: up ? "up" : "down"))
+        }, iterations: 3)
+        print(String(format: "Swipe latency benchmark ms public=%.0f direct=%.0f", publicMs, directMs))
+        XCTAssertLessThan(directMs, publicMs,
+                          "Direct synthesis should beat public dispatch (public \(publicMs) ms, direct \(directMs) ms)")
+    }
+
+
+    @MainActor
+    func testFastFlickOpensSpotlightAndPages() throws {
+        // Physics experiment: does a synthesized quick flick open Spotlight,
+        // or does iOS require the slower press-drag gesture?
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(board.wait(for: .runningForeground, timeout: 4))
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertTrue(PhoneRunner.fastSwipe(in: board, direction: "down"))
+        let deadline = ProcessInfo.processInfo.systemUptime + 1.2
+        var opened = false
+        repeat {
+            if board.searchFields.count > 0 ||
+                XCUIApplication(bundleIdentifier: "com.apple.Spotlight").searchFields.count > 0 {
+                opened = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        print("Flick down opened Spotlight: \(opened)")
+        XCTAssertFalse(opened, "If flicks ever start opening Spotlight, the runner route should be re-optimized")
+
+        // A slow drag with the same direction is the gesture iOS expects.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(board.wait(for: .runningForeground, timeout: 4))
+        Thread.sleep(forTimeInterval: 0.5)
+        let bounds = UIScreen.main.bounds
+        let dragStart = CGPoint(x: bounds.midX, y: bounds.height * 0.37)
+        let dragEnd = CGPoint(x: bounds.midX, y: bounds.height * 0.82)
+        XCTAssertTrue(PhoneRunner.fastDrag(in: board, from: dragStart, to: dragEnd, duration: 0.35))
+        let dragDeadline = ProcessInfo.processInfo.systemUptime + 1.5
+        var dragOpened = false
+        repeat {
+            if board.searchFields.count > 0 ||
+                XCUIApplication(bundleIdentifier: "com.apple.Spotlight").searchFields.count > 0 {
+                dragOpened = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while ProcessInfo.processInfo.systemUptime < dragDeadline
+        print("Slow drag opened Spotlight: \(dragOpened)")
+        XCTAssertFalse(dragOpened,
+            "Directly synthesized drags do not open Spotlight either. If this ever changes, replace the slower public press-drag in the runner route.")
+    }
+
+    @MainActor
+    func testFastSwipeChangesSettingsScrollPosition() throws {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        // The typing test can leave Settings state restoration inside Search.
+        // Dismiss that mode explicitly so this gesture check is independent of
+        // test ordering.
+        let cancel = settings.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Cancel", "取消"])
+        ).firstMatch
+        if cancel.exists, cancel.isHittable { cancel.tap() }
+        _ = try PhoneRunner.settingsPage(settings, goal: 0)
+        // Language-independent row identifier; visible labels vary by locale.
+        let general = settings.buttons["com.apple.settings.general"]
+        XCTAssertTrue(general.waitForExistence(timeout: 20))
+        let before = general.frame
+        XCTAssertTrue(PhoneRunner.fastSwipe(in: settings, direction: "up"))
+        Thread.sleep(forTimeInterval: 0.4)
+        // Scrolling up pushes upper rows off screen or moves them up.
+        if general.exists {
+            XCTAssertLessThan(general.frame.midY, before.midY - 20,
+                              "Swipe up did not move the Settings list")
+        }
+        XCTAssertTrue(PhoneRunner.fastSwipe(in: settings, direction: "down"))
+        Thread.sleep(forTimeInterval: 0.4)
+        XCTAssertTrue(general.waitForExistence(timeout: 5),
+                      "Swipe down did not bring the General row back")
+        XCTAssertLessThan(abs(general.frame.midY - before.midY), 60,
+                          "Swipe down did not restore the list near its original position")
+    }
+
+    @MainActor
+    func testReviewedSettingsSearchTyping() async throws {
+        continueAfterFailure = false
+        let plan = try PhonePlan(steps: [.init(.launch, "com.apple.Preferences"),
+                                         .init(.type, "General", field: "Search")],
+                                 expected: "General")
+        let listener = try DeviceListener(interrupted: { false })
+        let worker = Task.detached {
+            try listener.receive(plan: plan, owner: "com.byte271.blinkdive.ios") { _ in }
+        }
+        try PhoneRunner.perform(listener.ticket)
+        let receipt = try await worker.value
+        XCTAssertTrue(receipt.verifies(plan), receipt.fault ?? "Could not type in Settings search")
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        let field = settings.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertEqual(field.value as? String, "General")
+    }
+
     @MainActor
     func testIntroAndReviewedPhoneTask() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-blinkdive.language", "simplified", "-blinkdive.reset"]
         let ticket = DeviceTicket(port: UInt16.random(in: 50000...60000))
         let review = DeviceTicket(port: UInt16.random(in: 40000...49000))
         let live = DeviceTicket(port: UInt16.random(in: 30000...39000))

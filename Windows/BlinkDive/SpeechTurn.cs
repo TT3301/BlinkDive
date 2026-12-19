@@ -10,7 +10,9 @@ internal sealed class SpeechTurn
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private readonly Dictionary<string, int> discarded = new();
     private bool asking;
+    private readonly SpeechGuidanceGuard guidance = new();
     private string? previewLabel;
+    private bool previewIsGuidance;
     private TaskCompletionSource? waiting;
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(150);
 
@@ -38,7 +40,7 @@ internal sealed class SpeechTurn
     public Target? Preview(IReadOnlyList<Target> labels)
     {
         if (previewLabel == null) return null;
-        try { return Target.Resolve(previewLabel, labels, literal: false); }
+        try { return Target.Resolve(previewLabel, labels, find: previewIsGuidance, literal: false); }
         catch (InvalidOperationException) { return null; }
     }
 
@@ -50,6 +52,7 @@ internal sealed class SpeechTurn
         if (command is { Kind: Operation.Click or Operation.Find, Steps: null })
         {
             previewLabel = command.Text;
+            previewIsGuidance = command.Kind == Operation.Find;
             waiting?.TrySetResult();
         }
         return command;
@@ -60,12 +63,13 @@ internal sealed class SpeechTurn
         if (string.IsNullOrWhiteSpace(words)) return null;
         var commandText = words.TrimStart();
         if (Regex.IsMatch(commandText, @"^(?:please[,\s]+)?type ", RegexOptions.IgnoreCase))
-            return asking ? null : Command.Parse(words);
+            return asking ? null : guidance.Accept(words, Command.Parse(words));
         var parts = Correction.Split(words);
         bool pending = parts.Length > 1 && parts[^1].Trim(' ', ',', '.').Length == 0;
         if (pending && string.IsNullOrWhiteSpace(parts[0])) return null;
         var command = Command.Parse(pending ? parts[0].TrimEnd(' ', ',') : words);
         if (command.Kind == Operation.Stop) return command;
+        if (guidance.Accept(words, command) == null) return null;
         if (command.Kind is Operation.Ask or Operation.FollowUp ||
             Regex.IsMatch(words, @"^(?:please )?(?:ask|follow[ -]up)\b", RegexOptions.IgnoreCase))
         {
@@ -106,7 +110,9 @@ internal sealed class SpeechTurn
             Correction.IsMatch(rejected)) return null;
         var command = Receive(rejected);
         if (command?.Kind is not (Operation.Click or Operation.Find) || command.Steps != null) return null;
-        var target = Target.Resolve(command.Text, labels, literal: false);
+        Target? target;
+        try { target = Target.Resolve(command.Text, labels, find: command.Kind == Operation.Find, literal: false); }
+        catch (InvalidOperationException) { return null; }
         return target != null && target.Role != "Edit" ? rejected : null;
     }
 

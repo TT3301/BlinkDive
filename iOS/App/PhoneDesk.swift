@@ -7,24 +7,30 @@ import SwiftUI
 final class PhoneTasks: ObservableObject {
     enum Review: Equatable { case path(PhonePlan), reminder(String) }
     @Published var draft = "" {
-        didSet { if draft != oldValue { reset() } }
+        didSet { if draft != oldValue, !preservingDraft { reset() } }
     }
     @Published private(set) var review: Review?
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     @Published private(set) var evidence = ""
     @Published private(set) var timing = ""
+    @Published private(set) var scene: PhoneScene?
     let device = DeviceControl.shared
     @Published private(set) var issue = false
     @Published private(set) var running = false
 
     private var work: Task<Void, Never>?
-    private var generation = UUID()
+    private var preservingDraft = false
+    private(set) var generation = UUID()
+    @Published private(set) var totalSteps = 0
     private var backgroundID = UIBackgroundTaskIdentifier.invalid
     private var controlsPhone = false
     @Published private(set) var deviceFailure: Int?
     private var submitted = false
     private var origin: UUID?
+    private var requestText = ""
+    private var failedPlan: PhonePlan?
+    private var stoppedStep = 0
     private let store = EKEventStore()
 
     private func endBackgroundTime() {
@@ -37,7 +43,8 @@ final class PhoneTasks: ObservableObject {
     private func release() {
         if controlsPhone && device.busy { device.cancel() }
         controlsPhone = false
-        if running || review != nil && !AppState.shared.voiceTaskActive { AppState.shared.liveActivity.end() }
+        AppState.shared.liveActivity.end(only: .phone)
+        totalSteps = 0
         running = false
         busy = false
         submitted = false
@@ -56,6 +63,10 @@ final class PhoneTasks: ObservableObject {
         evidence = ""
         status = ""
         timing = ""
+        scene = nil
+        failedPlan = nil
+        stoppedStep = 0
+        requestText = ""
     }
 
     func stop() {
@@ -73,6 +84,7 @@ final class PhoneTasks: ObservableObject {
         guard !running else { return }
         reset()
         draft = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        requestText = draft
         origin = requestID
         guard !draft.isEmpty, draft.utf16.count <= 500 else { status = "Name the app, controls and final visible text."; issue = true; return }
         if LiveNavigation.mentionsSerial(draft) {
@@ -91,6 +103,7 @@ final class PhoneTasks: ObservableObject {
         busy = true
         status = "Planning on this iPhone…"
         work = Task {
+            guard token == generation, !Task.isCancelled else { return }
             do {
                 let uiLanguage = Locale.preferredLanguages.first ?? Locale.current.identifier
                 let session = LanguageModelSession(instructions: PhonePlan.instructions + "\nDevice UI locale: " + uiLanguage)
@@ -107,25 +120,75 @@ final class PhoneTasks: ObservableObject {
             }
             busy = false
             work = nil
+            // A newer Talk or PC session may already own the Island.
+            if AppState.shared.liveActivity.surface == .phone { AppState.shared.updatePhoneReview() }
         }
     }
 
-    func confirm() {
-        guard let review else { return }
+    var canRevise: Bool { scene != nil && failedPlan != nil && !busy && !running }
+
+    /// Plan a correction from the bounded control scene captured when the last
+    /// reviewed task stopped. The correction is only a new preview here; it
+    /// cannot run until the owner approves the exact replacement steps.
+    func revise() {
+        guard let visible = scene, let failed = failedPlan, canRevise else { return }
+        let original = requestText.isEmpty ? draft : requestText
+        let completed = stoppedStep
+        reset()
+        requestText = original
+        preservingDraft = true
+        draft = original
+        preservingDraft = false
+        guard #available(iOS 26, *), SystemLanguageModel.default.isAvailable else {
+            status = PhoneIssue.unavailable.localizedDescription
+            issue = true
+            return
+        }
+        let token = generation
+        busy = true
+        status = "Planning a correction on this iPhone…"
+        work = Task {
+            guard token == generation, !Task.isCancelled else { return }
+            do {
+                let uiLanguage = Locale.preferredLanguages.first ?? Locale.current.identifier
+                let prompt = PhonePlan.correctionPrompt(original: original, failed: failed,
+                                                        completed: completed, scene: visible)
+                let session = LanguageModelSession(instructions: PhonePlan.instructions + "\nDevice UI locale: " + uiLanguage)
+                let result = try await session.respond(to: prompt)
+                guard token == generation, !Task.isCancelled else { return }
+                let plan = try PhonePlan.decode(result.content)
+                guard plan.steps.first?.value == failed.steps.first?.value,
+                      !LiveNavigation.mentionsSerial(plan.expected) else { throw PhoneIssue.invalid }
+                review = .path(plan)
+                status = ""
+            } catch {
+                guard token == generation else { return }
+                issue = true
+                status = PhoneIssue.invalid.localizedDescription
+            }
+            busy = false
+            work = nil
+        }
+    }
+
+    func confirm(_ reviewID: UUID) {
+        guard generation == reviewID, let review, !device.busy else { return }
         begin(review)
     }
 
     private func begin(_ action: Review) {
         let app = AppState.shared
-        guard !busy, UIApplication.shared.applicationState == .active else { return }
+        guard !busy, app.selectedTab == .phone, UIApplication.shared.applicationState == .active else { return }
         guard !app.isSendingDesktopCommand else {
             issue = true
             status = "A command is already being sent."
             return
         }
         let requestID = origin
+        let originalRequest = requestText
         app.stopAllVoiceAndActions()
         reset()
+        requestText = originalRequest
         origin = requestID
         let token = generation
         busy = true
@@ -148,6 +211,7 @@ final class PhoneTasks: ObservableObject {
                 }
             }
             do {
+                guard UIApplication.shared.applicationState == .active else { throw CancellationError() }
                 switch action {
                 case .reminder(let title):
                     status = "Checking Reminders access…"
@@ -166,31 +230,54 @@ final class PhoneTasks: ObservableObject {
                     evidence = title
                     status = "Reminder saved and verified"
                 case .path(let plan):
+                    guard !device.busy else { throw PhoneIssue.busy }
                     controlsPhone = true
                     status = "Running approved steps…"
-                    app.liveActivity.update(phase: .running, headline: app.localized("iPhone tasks"),
-                                            detail: app.localized(status), connectionLabel: "BlinkDive",
-                                            openLabel: app.localized("Open"), stopLabel: app.localized("Stop"))
+                    totalSteps = plan.steps.count
+                    showProgress(0)
                     let start = ProcessInfo.processInfo.systemUptime
                     submitted = true
-                    let receipt = try await device.execute(plan)
+                    let receipt = try await device.execute(plan) { [weak self] index in
+                        guard let self, token == self.generation, self.running else { return }
+                        self.showProgress(index + 1)
+                    }
                     guard token == generation, !Task.isCancelled else { return }
-                    timing = "\(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms"
+                    let total = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                    if let steps = receipt.stepMilliseconds, !steps.isEmpty {
+                        timing = "\(total) ms · " + steps.map(String.init).joined(separator: "/") + " ms/step"
+                    } else {
+                        timing = "\(total) ms"
+                    }
                     evidence = device.result
                     status = receipt.returned ? "Verified on screen" : "Verified. Return to BlinkDive manually."
                 }
             } catch {
                 guard generation == token else { return }
                 issue = true
-                if case .reminder = action {
+                if error is CancellationError {
+                    status = submitted ? "Stopped waiting. Check the phone before repeating any step." : "Stopped"
+                } else if case .reminder = action {
                     status = submitted ? "Check Reminders before retrying." : "Allow Reminders access in Settings."
                 } else {
                     deviceFailure = device.failure
+                    if case .path(let plan) = action, let visible = device.scene {
+                        scene = visible
+                        failedPlan = plan
+                        stoppedStep = device.stoppedStep
+                    }
                     status = submitted && device.failure == nil ? PhoneIssue.timeout.localizedDescription :
                         ((error as? PhoneIssue) ?? .disconnected).localizedDescription
                 }
             }
         }
+    }
+
+    private func showProgress(_ step: Int) {
+        let app = AppState.shared
+        app.liveActivity.update(surface: .phone, phase: .running, headline: app.localized("iPhone tasks"),
+                                detail: app.localized(status), connectionLabel: "BlinkDive",
+                                openLabel: app.localized("Open"), stopLabel: app.localized("Stop"),
+                                stepIndex: step, totalSteps: totalSteps)
     }
 }
 
@@ -203,9 +290,9 @@ struct PhoneDesk: View {
     @Environment(\.scenePhase) private var scene
     @Environment(\.locale) private var locale
 
-    @ViewBuilder private func reviewActions(_ review: PhoneTasks.Review) -> some View {
+    @ViewBuilder private func reviewActions(_ review: PhoneTasks.Review, id: UUID) -> some View {
         HStack(spacing: 12) {
-            Button("Cancel", role: .cancel) { tasks.reset() }
+            Button("Cancel", role: .cancel) { if tasks.generation == id { tasks.reset() } }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("phone.cancel")
             if case .path = review, !device.verified {
@@ -215,7 +302,7 @@ struct PhoneDesk: View {
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("phone.configure")
             } else {
-                Button { tasks.confirm() } label: {
+                Button { tasks.confirm(id) } label: {
                     Label("Run approved steps", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -282,6 +369,12 @@ struct PhoneDesk: View {
                     }
                     if !tasks.status.isEmpty {
                         Section {
+                            if tasks.running && tasks.totalSteps > 0 {
+                                ProgressView(value: Double(device.step), total: Double(tasks.totalSteps)) {
+                                    Text("\(device.step)/\(tasks.totalSteps)").monospacedDigit()
+                                }
+                                .accessibilityIdentifier("phone.progress")
+                            }
                             HStack {
                                 if tasks.busy { ProgressView() }
                                 else { Image(systemName: tasks.issue ? "exclamationmark.circle" : "checkmark.circle.fill")
@@ -293,6 +386,19 @@ struct PhoneDesk: View {
                             if tasks.issue, let code = tasks.deviceFailure {
                                 Text(DeviceSetup.explanation(code, chinese: locale.language.languageCode?.identifier == "zh"))
                                     .font(.callout).foregroundStyle(.orange)
+                            }
+                            if tasks.canRevise, let visible = tasks.scene {
+                                Button("Plan correction from visible screen") { tasks.revise() }
+                                    .buttonStyle(.borderedProminent)
+                                    .accessibilityIdentifier("phone.revise")
+                                Text("Visible controls captured when it stopped:")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                ForEach(Array(visible.elements.prefix(4).enumerated()), id: \.offset) { _, element in
+                                    Text("\(element.kind) · \(element.label)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Text("Control details stay on this iPhone; visible text is included only when labels are missing.")
+                                    .font(.caption2).foregroundStyle(.secondary)
                             }
                             if !tasks.evidence.isEmpty { Text(tasks.evidence).textSelection(.enabled).accessibilityIdentifier("phone.evidence") }
                         }
@@ -310,6 +416,13 @@ struct PhoneDesk: View {
                                         Text(LocalizedStringKey(step.kind.title)).font(.caption).foregroundStyle(.secondary)
                                         if let field = step.field { Text(field).bold() }
                                         Text(step.value).fixedSize(horizontal: false, vertical: true)
+                                        if step.kind == .tap_at, let x = step.x, let y = step.y {
+                                            HStack(spacing: 4) {
+                                                Text("Normalized screen point")
+                                                Text("\(x), \(y)").monospaced()
+                                            }
+                                            .font(.caption).foregroundStyle(.secondary)
+                                        }
                                     }
                                 }
                                 LabeledContent("Verify", value: plan.expected)
@@ -328,7 +441,7 @@ struct PhoneDesk: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 if let review = tasks.review {
-                    reviewActions(review)
+                    reviewActions(review, id: tasks.generation)
                 }
             }
             .padding(.bottom, TideDock.reservedHeight)
@@ -355,6 +468,9 @@ private extension PhonePlan.Step.Kind {
         case .tap: "Tap"
         case .scroll_to: "Scroll to"
         case .type: "Type"
+        case .swipe: "Swipe"
+        case .wait: "Wait"
+        case .tap_at: "Tap coordinate"
         }
     }
 }

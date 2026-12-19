@@ -8,6 +8,20 @@ public class ReviewTests
     private static readonly Target Settings = new("Settings", new Rect(10, 20, 60, 24), "Button");
 
     [Theory]
+    [InlineData(-2560, -360, 1.00)]
+    [InlineData(-2560, -360, 1.50)]
+    [InlineData(1920, 1080, 2.00)]
+    public void DockCenterUsesPhysicalMonitorOrigins(int x, int y, double dpi)
+    {
+        var area = new Rect(x, y, 1440, 850);
+        var size = new Size(464 * dpi, 120 * dpi);
+        var point = Bar.DefaultOverlayPosition(area, size, 8 * dpi);
+        Assert.Equal(x + System.Math.Floor((1440 - size.Width) / 2), point.X);
+        Assert.Equal(y + System.Math.Floor(8 * dpi), point.Y);
+        Assert.True(area.Contains(new Rect(point, size)));
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(1.25)]
     [InlineData(1.5)]
@@ -29,8 +43,16 @@ public class ReviewTests
     [InlineData("Click Settings", true)]
     [InlineData("Click Delete", false)]
     [InlineData("Click Send", false)]
+    [InlineData("Click the Send button", false)]
+    [InlineData("Click SendMessage", false)]
+    [InlineData("Click Remove", false)]
+    [InlineData("Click Save then click Publish", false)]
+    [InlineData("Follow Subscribe for 2 seconds", false)]
+    [InlineData("Type Send Message", true)]
     [InlineData("Click Save then click Delete", false)]
-    [InlineData("Click Settings then click Dark", true)]
+    [InlineData("Click Settings then click Dark", false)]
+    [InlineData("Task Click Settings then click Dark", false)]
+    [InlineData("Local task Click Settings then click Dark", false)]
     [InlineData("Focus the search field", true)]
     [InlineData("Type a note", true)]
     [InlineData("Scroll down", true)]
@@ -45,6 +67,36 @@ public class ReviewTests
         Assert.False(submitted.CanRunDirectly(confirmBeforeRunning: true, requireInputReview: false));
         Assert.False(submitted.CanRunDirectly(confirmBeforeRunning: false, requireInputReview: true));
         Assert.Equal(eligible, submitted.CanRunDirectly(confirmBeforeRunning: false, requireInputReview: false));
+    }
+
+    [Theory]
+    [InlineData("Find Settings actually click Delete")]
+    [InlineData("Find Settings then click Dark")]
+    [InlineData("Where's Settings I mean choose Dark")]
+    public void GuidanceNeverBecomesAClick(string command) =>
+        Assert.Equal(Operation.Find, Command.Parse(command).Kind);
+
+    [Fact]
+    public void ClickChainsUseLocalReviewAndMalformedChainsNeverReachModel()
+    {
+        foreach (var prefix in new[] { "Task ", "Local task ", "Local task: " })
+        {
+            var cmd = Command.Parse(prefix + "Click Settings then click Dark then verify Enabled");
+            Assert.Equal(new[] { "Settings", "Dark" }, cmd.Steps);
+            Assert.Equal("Enabled", cmd.Evidence);
+            Assert.False(cmd.CanRunDirectly(false, false));
+            Assert.Throws<InvalidOperationException>(() =>
+                Command.Parse(prefix + "Click Settings then type draft"));
+        }
+    }
+
+    [Fact]
+    public void ResolvedControlCanOnlyIncreaseTheReviewRequirement()
+    {
+        var command = Command.Parse("Click Settings");
+        Assert.False(command.CanRunDirectly(false, false, "Send"));
+        Assert.False(command.CanRunDirectly(false, true, "Settings"));
+        Assert.False(Command.Parse("Click Send").CanRunDirectly(false, false, "Settings"));
     }
 
     [Fact]
@@ -170,10 +222,14 @@ public class ReviewTests
     {
         var clock = new Clock();
         var review = new Review(Command.Parse("Click Settings"), new(0, 0, new()), Settings, null, clock);
+        Assert.False(review.ListenForCorrection);
+        Assert.Equal(12, review.RemainingSeconds);
         clock.Now = clock.TimestampFrequency * 12 - 1;
         Assert.False(review.Expired);
+        Assert.Equal(1, review.RemainingSeconds);
         clock.Now++;
         Assert.True(review.Expired);
+        Assert.Equal(0, review.RemainingSeconds);
     }
 
     [Fact]

@@ -18,8 +18,9 @@ internal static class Vision
         public int Height => (int)Bounds.Height;
     }
 
-    private static Frame Capture(FrontWindow window)
+    private static Frame Capture(FrontWindow window, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         window.RequireFront();
         var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
         Rect rect = Rect.Intersect(window.Bounds, new Rect(screen.X, screen.Y, screen.Width, screen.Height));
@@ -28,6 +29,7 @@ internal static class Vision
         using var bitmap = new Bitmap((int)rect.Width, (int)rect.Height, PixelFormat.Format32bppArgb);
         using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
             graphics.CopyFromScreen((int)rect.X, (int)rect.Y, 0, 0, bitmap.Size);
+        token.ThrowIfCancellationRequested();
         window.RequireFront();
         var pixels = new byte[bitmap.Width * bitmap.Height * 4];
         var data = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, bitmap.Width, bitmap.Height),
@@ -40,7 +42,7 @@ internal static class Vision
     public static Task<List<Target>> WordsAsync(FrontWindow window, Command command, CancellationToken token) =>
         Task.Run(async () =>
         {
-            var labels = await ReadAsync(Capture(window), command, token);
+            var labels = await ReadAsync(Capture(window, token), command, token);
             return labels.Where(t => window.Visible(t.Center)).ToList();
         }, token);
 
@@ -106,7 +108,7 @@ internal static class Vision
     public static Task<List<Target>> SquaresAsync(FrontWindow window, string name, CancellationToken token) =>
         Task.Run(() =>
         {
-            var frame = Capture(window);
+            var frame = Capture(window, token);
             return Detect(frame.Pixels, frame.Bounds, name, token).Where(t => window.Visible(t.Center)).ToList();
         }, token);
 

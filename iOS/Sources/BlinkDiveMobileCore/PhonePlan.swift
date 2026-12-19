@@ -19,14 +19,19 @@ public enum PhoneIssue: Error, Equatable, LocalizedError {
 /// Revalidate the typed steps on both sides of the per-run local channel.
 public struct PhonePlan: Equatable, Sendable, Codable {
     public struct Step: Codable, Equatable, Sendable {
-        public enum Kind: String, Codable, Sendable { case launch, tap, scroll_to, type }
+        public enum Kind: String, Codable, Sendable { case launch, tap, scroll_to, type, swipe, wait, tap_at }
         public let kind: Kind
         public let value: String
         public let field: String?
-        public init(_ kind: Kind, _ value: String, field: String? = nil) {
+        /// Normalized screen coordinates, 0...1000, required only by tap_at.
+        public let x: Int?
+        public let y: Int?
+        public init(_ kind: Kind, _ value: String, field: String? = nil, x: Int? = nil, y: Int? = nil) {
             self.kind = kind
             self.value = value
             self.field = field
+            self.x = x
+            self.y = y
         }
     }
     public let steps: [Step]
@@ -44,6 +49,11 @@ public struct PhonePlan: Equatable, Sendable, Codable {
                   (s.kind == .launch) == (i == 0),
                   (s.kind == .type ? valid(s.field ?? "", 96) : s.field == nil)
             else { throw PhoneIssue.invalid }
+            if s.kind == .swipe, !["up", "down", "left", "right"].contains(s.value) { throw PhoneIssue.invalid }
+            if s.kind == .wait, (Int(s.value).map { (100...5000).contains($0) } ?? false) == false { throw PhoneIssue.invalid }
+            if s.kind == .tap_at {
+                guard let x = s.x, let y = s.y, (0...1000).contains(x), (0...1000).contains(y) else { throw PhoneIssue.invalid }
+            } else if s.x != nil || s.y != nil { throw PhoneIssue.invalid }
         }
         guard steps[0].value.range(of: #"^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$"#, options: .regularExpression) != nil else {
             throw PhoneIssue.invalid
@@ -86,17 +96,38 @@ public struct PhonePlan: Equatable, Sendable, Codable {
             let s = raw.trimmingCharacters(in: .whitespaces)
             guard expected.isEmpty else { return nil }
             if let app = tail(s, ["open ", "打开", "打開"]) {
-                let aliases = ["settings":"com.apple.Preferences", "设置":"com.apple.Preferences", "設定":"com.apple.Preferences",
-                               "notes":"com.apple.mobilenotes", "备忘录":"com.apple.mobilenotes", "備忘錄":"com.apple.mobilenotes",
-                               "safari":"com.apple.mobilesafari", "clock":"com.apple.mobiletimer", "时钟":"com.apple.mobiletimer",
-                               "maps":"com.apple.Maps", "地图":"com.apple.Maps", "地圖":"com.apple.Maps",
-                               "reminders":"com.apple.reminders", "提醒事项":"com.apple.reminders",
-                               "calculator":"com.apple.calculator", "计算器":"com.apple.calculator", "計算機":"com.apple.calculator"]
-                steps.append(Step(.launch, aliases[app.lowercased()] ?? app))
+                let key = app.lowercased().replacingOccurrences(of: " ", with: "")
+                let known = LiveNavigation.Destination.allCases.first { destination in
+                    destination.names.contains { $0.lowercased().replacingOccurrences(of: " ", with: "") == key }
+                }
+                if let known {
+                    steps.append(Step(.launch, known.identifier))
+                    if phrases.count == 1 { expected = known.names[0] }
+                } else {
+                    let aliases = ["settings":"com.apple.Preferences", "设置":"com.apple.Preferences", "設定":"com.apple.Preferences"]
+                    steps.append(Step(.launch, aliases[key] ?? app))
+                    if phrases.count == 1, aliases[key] != nil { expected = "General" }
+                }
             } else if let label = tail(s, ["tap ", "click ", "点击", "點擊", "轻点", "點按"]) {
                 steps.append(Step(.tap, label))
             } else if let label = tail(s, ["scroll to ", "滚动到", "捲動到"]) {
                 steps.append(Step(.scroll_to, label))
+            } else if let direction = tail(s, ["swipe ", "滚动", "滾動"]) {
+                let key = direction.lowercased()
+                let directions = ["up":"up", "down":"down", "left":"left", "right":"right",
+                                  "上":"up", "下":"down", "左":"left", "右":"right"]
+                guard let mapped = directions[key] else { return nil }
+                steps.append(Step(.swipe, mapped))
+            } else if let amount = tail(s, ["wait ", "等待"]) {
+                let number = amount.replacingOccurrences(of: "ms", with: "").replacingOccurrences(of: "毫秒", with: "")
+                    .trimmingCharacters(in: .whitespaces)
+                let milliseconds: Int?
+                if number.hasSuffix("seconds") || number.hasSuffix("second") || number.hasSuffix("秒") {
+                    let digits = number.filter { $0.isNumber }
+                    milliseconds = Int(digits).map { $0 * 1000 }
+                } else { milliseconds = Int(number) }
+                guard let milliseconds, (100...5000).contains(milliseconds) else { return nil }
+                steps.append(Step(.wait, String(milliseconds)))
             } else if let entry = tail(s, ["type ", "输入", "輸入"]) {
                 // Keep field and text distinct in the review, including embedded spaces.
                 let pair = entry.split(maxSplits: 1, omittingEmptySubsequences: false) {
@@ -120,11 +151,30 @@ public struct PhonePlan: Equatable, Sendable, Codable {
         return try PhonePlan(steps: draft.steps, expected: draft.expected)
     }
 
+
+    public func encodedForPrompt() -> String {
+        String(decoding: (try? JSONEncoder().encode(self)) ?? Data(), as: UTF8.self)
+    }
+
+    public static func correctionPrompt(original: String, failed: PhonePlan, completed: Int, scene: PhoneScene) -> String {
+        """
+        Original request: \(original)
+        Previously approved plan JSON: \(failed.encodedForPrompt())
+        It stopped after completing \(completed) of \(failed.steps.count) approved steps.
+        \(scene.prompt)
+        Create one replacement full plan. It must launch the same app bundle first, then continue from the visible screen.
+        Use exact visible control labels where possible. Do not repeat completed typing or irreversible steps.
+        If the visible controls are insufficient, return {}.
+        """
+    }
+
     public static let instructions = """
     Plan the requested iPhone navigation. Only return JSON. Do not include reasoning or markdown.
     Example {"steps":[{"kind":"launch","value":"com.apple.Preferences"},{"kind":"tap","value":"General"},{"kind":"tap","value":"About"}],"expected":"iOS Version"}
     First launch one app by exact bundle id. Then tap exact control labels, scroll_to visible text,
     or type text using {"kind":"type","field":"Search","value":"requested text"}.
+    Use {"kind":"swipe","value":"down"} only to reveal content in a direction, and {"kind":"wait","value":"1000"} for loading.
+    When visible-control context supplies normalized coordinates, prefer accessibility labels; use {"kind":"tap_at","value":"label","x":500,"y":300} only when no hittable label control exists.
     Use the phone's UI language for labels. At most 10 steps. expected is specific text visible at the destination.
     Never plan purchases, irreversible changes, sending messages, credentials or permissions. If uncertain return {}.
     """

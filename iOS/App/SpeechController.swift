@@ -4,6 +4,49 @@ import Speech
 import UIKit
 import os
 
+/// Converts serialized audio-tap buffers to 16 kHz mono Int16 for Earlybird's
+/// lock-free feed. State is confined to the single real-time tap thread.
+nonisolated private final class EarlybirdAudioTap: @unchecked Sendable {
+    var converter: AVAudioConverter?
+    var scratch: AVAudioPCMBuffer?
+    let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
+    var feed: (@Sendable ([Int16]) -> Void)?
+    var active = false
+
+    init() {}
+
+    func process(_ buffer: AVAudioPCMBuffer) {
+        guard active, let feed, buffer.frameLength > 0 else { return }
+        if converter == nil
+            || converter?.inputFormat.sampleRate != buffer.format.sampleRate
+            || converter?.inputFormat.channelCount != buffer.format.channelCount {
+            converter = AVAudioConverter(from: buffer.format, to: format)
+        }
+        guard let converter else { return }
+        let ratio = 16000.0 / max(1.0, buffer.format.sampleRate)
+        let frames = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 64
+        if scratch == nil || (scratch?.frameCapacity ?? 0) < frames {
+            scratch = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: max(4096, frames))
+        }
+        guard let scratch else { return }
+        scratch.frameLength = scratch.frameCapacity
+        var provided = false
+        var error: NSError?
+        let status = converter.convert(to: scratch, error: &error) { _, outStatus in
+            if provided {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            provided = true
+            outStatus.pointee = .haveData
+            return buffer
+        }
+        guard status != .error, error == nil, scratch.frameLength > 0,
+              let ptr = scratch.int16ChannelData?[0] else { return }
+        feed(Array(UnsafeBufferPointer(start: ptr, count: Int(scratch.frameLength))))
+    }
+}
+
 @MainActor
 final class SpeechController: NSObject, ObservableObject {
     @Published private(set) var normalizedAudioLevel: CGFloat = 0
@@ -46,6 +89,9 @@ final class SpeechController: NSObject, ObservableObject {
     private var sessionID = UUID()
     private var hasTap = false
     private var locale = Locale.current
+    private let earlybirdTap = EarlybirdAudioTap()
+    private var earlybirdActive = false
+    private var earlybirdForwarded = ""
     // Keep a single audio route for a hands-free task. No samples go to the
     // recognizer while the assistant thinks or speaks.
     private typealias Consumer = (AVAudioPCMBuffer) -> Void
@@ -96,6 +142,34 @@ final class SpeechController: NSObject, ObservableObject {
             }
             guard id == sessionID else { return }
             do {
+                // English voice runs on the Neural Engine through Parakeet EOU
+                // once the streaming model is resident. Other languages and the
+                // first run before the download finishes keep the Apple path.
+                if locale.language.languageCode?.identifier.hasPrefix("en") == true {
+                    if EarlybirdLocalSTT.isAvailableOnDisk() {
+                        do {
+                            try await transcribeEarlybird(id: id)
+                            return
+                        } catch {
+                            guard id == sessionID else { return }
+                            if preparation == nil || UIApplication.shared.applicationState != .active { throw error }
+                            finishStream?()
+                            finishStream = nil
+                        }
+                    }
+                    Task { await FluidVoice.shared.warm() }
+                    if await FluidVoice.shared.ready {
+                        do {
+                            try await transcribeFluid(id: id)
+                            return
+                        } catch {
+                            guard id == sessionID else { return }
+                            if preparation == nil || UIApplication.shared.applicationState != .active { throw error }
+                            finishStream?()
+                            finishStream = nil
+                        }
+                    }
+                }
                 if #available(iOS 26.0, *), SpeechTranscriber.isAvailable,
                    let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
                     try Task.checkCancellation()
@@ -115,6 +189,68 @@ final class SpeechController: NSObject, ObservableObject {
             } catch {
                 fail(error.localizedDescription, id: id)
             }
+        }
+    }
+
+    private func transcribeEarlybird(id: UUID) async throws {
+        preparation = "Preparing voice…"
+        let input = try microphoneFormat()
+        let controller = EarlybirdLocalSTT.shared
+        earlybirdTap.feed = controller.makeAudioFeedHandler()
+        earlybirdTap.active = false
+        let started = await controller.startStreaming { [weak self] update in
+            guard let self, self.sessionID == id else { return }
+            let words = update.text
+            guard !words.isEmpty else { return }
+            // Trailing punctuation oscillates as silence settles; forwarding
+            // every flicker would endlessly re-arm the pause commit timer.
+            let folding = words.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .,!?;:"))
+            guard folding != self.earlybirdForwarded else { return }
+            self.earlybirdForwarded = folding
+            self.handleTranscript(words, isFinal: false)
+        }
+        guard started else { throw VoiceError.unsupported }
+        await controller.setCommandActive(true)
+        earlybirdActive = true
+        try capture(format: input, id: id) { [earlybirdTap] buffer in
+            earlybirdTap.process(buffer)
+            return true
+        }
+        earlybirdTap.active = true
+        finishStream = { [weak self] in
+            guard let self else { return }
+            self.earlybirdTap.active = false
+        }
+    }
+
+    private func transcribeFluid(id: UUID) async throws {
+        preparation = "Preparing voice…"
+        let input = try microphoneFormat()
+        let installed = await FluidVoice.shared.begin(
+            partial: { text in
+                Task { @MainActor [weak self] in
+                    guard let self, self.sessionID == id else { return }
+                    self.handleTranscript(text, isFinal: false)
+                }
+            },
+            final: { text in
+                Task { @MainActor [weak self] in
+                    guard let self, self.sessionID == id else { return }
+                    self.handleTranscript(text, isFinal: true)
+                    // The stream survives utterances in continuous listening:
+                    // rearm recognition without rebinding the callbacks.
+                    if self.liveEnabled, self.sessionID == id {
+                        Task { await FluidVoice.shared.reset() }
+                    }
+                }
+            })
+        guard installed else { throw VoiceError.unsupported }
+        try capture(format: input, id: id) { buffer in
+            FluidVoice.shared.feed(buffer)
+            return true
+        }
+        finishStream = {
+            Task { await FluidVoice.shared.finish() }
         }
     }
 
@@ -262,7 +398,7 @@ final class SpeechController: NSObject, ObservableObject {
         receiver.withLockUnchecked { $0 = process }
         if !hasTap {
             let receiver = self.receiver
-            node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            node.installTap(onBus: 0, bufferSize: 512, format: format) { buffer, _ in
                 let consume = receiver.withLockUnchecked { $0 }
                 consume?(buffer)
             }
@@ -331,6 +467,9 @@ final class SpeechController: NSObject, ObservableObject {
     }
 
     func stopListening(keepingInput: Bool = false) {
+        earlybirdActive = false
+        earlybirdTap.active = false
+        earlybirdForwarded = ""
         let request = latestCommandText
         if !keepingInput || !keepPrefix {
             monitorID = nil
@@ -392,7 +531,17 @@ final class SpeechController: NSObject, ObservableObject {
 
     private func handleTranscript(_ transcript: String, isFinal: Bool) {
         if !isFinal && transcript == latestCommandText { return }
-        silenceTask?.cancel()
+        // Noise-artifact transcript updates arrive faster than any endpoint
+        // pause; cancelling and re-arming for each one starves the endpoint.
+        // Once the level gate proves the room quiet keep the existing task —
+        // it re-checks quiet every 60ms and commit stays gated on quiet at
+        // fire time. A speaker who resumes breaks the level gate within a
+        // couple of audio chunks, long before their next transcript arrives.
+        let quietNow = !isFinal && pause.isQuiet(at: ProcessInfo.processInfo.systemUptime)
+        if !quietNow {
+            silenceTask?.cancel()
+            silenceTask = nil
+        }
         switch speechTurn.receive(transcript) {
         case .stop:
             stopListening()
@@ -407,7 +556,8 @@ final class SpeechController: NSObject, ObservableObject {
             if isFinal {
                 commitCurrentUtterance()
             } else {
-                let delay = SpokenRequest.pause(after: revised)
+                guard silenceTask == nil else { return }
+                let delay = quietNow ? .milliseconds(100) : SpokenRequest.pause(after: revised)
                 let id = sessionID
                 silenceTask = Task { [weak self] in
                     do { try await Task.sleep(for: delay) } catch { return }
@@ -427,6 +577,11 @@ final class SpeechController: NSObject, ObservableObject {
 
     private func commitCurrentUtterance() {
         onFinalUtterance?(latestCommandText)
+        if earlybirdActive {
+            earlybirdForwarded = ""
+            let controller = EarlybirdLocalSTT.shared
+            Task { await controller.resetStream() }
+        }
     }
 
     nonisolated private static func computeLevel(buffer: AVAudioPCMBuffer) -> CGFloat {

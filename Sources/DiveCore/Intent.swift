@@ -4,8 +4,18 @@ import CoreGraphics
 #endif
 
 public enum Intent: Equatable {
-    case stop, scrollDown, scrollUp
-    case point(String), click(String), type(String), task(String), sequence(String)
+    case stop
+    case scroll(up: Bool, amount: ScrollAmount)
+    case repeatScroll(scale: Double)
+    case point(String), click(String), type(String), typeIn(String, target: String, submit: Bool), task(String), sequence(String)
+    case key(KeyboardKey)
+    case shortcut(KeyboardShortcut)
+    case openApplication(String)
+    case openAddress(String)
+    case clickAtPointer(PointClickKind)
+    case browserCommand(BrowserCommand)
+    case clickPoint(x: Int, y: Int, target: String?, kind: PointClickKind)
+    case drag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: String?)
     case pressInOrder(String)
     case ask(String, followUp: Bool)
     case follow(String, seconds: Int)
@@ -21,10 +31,22 @@ public enum Intent: Equatable {
         let text = requestText(utterance)
         let key = normalize(text)
         if ["stop", "cancel"].contains(key) { return .stop }
-        if key == "scrolldown" { return .scrollDown }
-        if key == "scrollup" { return .scrollUp }
+        if text.unicodeScalars.contains(where: { (0x4e00...0x9fff).contains($0.value) }),
+           let chinese = parseChinese(text) { return chinese }
+        if let scroll = parseScroll(text) { return scroll }
+        if let keyboardKey = Self.keyboardKeys[key] { return .key(keyboardKey) }
+        if let shortcut = Self.keyboardShortcuts[key] { return .shortcut(shortcut) }
+        if let pointerClick = Self.pointerClicks[key] { return .clickAtPointer(pointerClick) }
+        if let browser = Self.browserCommands[key] { return .browserCommand(browser) }
+        if let application = parseOpenApplication(text) { return application }
+        if let address = parseOpenAddress(text) { return address }
 
-        if text.lowercased().hasPrefix("type ") { return .type(String(text.dropFirst(5))) }
+        if let point = parseClickPoint(text) { return point }
+        if let drag = parseDragPoint(text) { return drag }
+        if text.lowercased().hasPrefix("type ") {
+            if let typed = parseTypeIn(text) { return typed }
+            return .type(unquoted(String(text.dropFirst(5))))
+        }
         if text.range(of: #"(?i)\b(?:actually|i mean)[, ]+(?:stop|cancel)[.!?]*$"#,
                       options: .regularExpression) != nil { return .stop }
         if text.lowercased().hasPrefix("task ") { return .task(String(text.dropFirst(5))) }
@@ -63,6 +85,327 @@ public enum Intent: Equatable {
         return .point(text)
     }
 
+    /// Mandarin voice commands map onto the same intent structures as
+    /// English: the labels they carry are matched against the on-screen text
+    /// downstream, which is language-agnostic. Speech recognition in Chinese
+    /// reaches this parser through the system-locale Apple Speech fallback.
+    private static func parseChinese(_ text: String) -> Intent? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let flat = trimmed.replacingOccurrences(of: " ", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
+        if ["停止", "取消", "停", "停下来", "停下"].contains(flat) { return .stop }
+        if ["继续", "再来一次", "再来", "继续滚动"].contains(flat) { return .repeatScroll(scale: 1) }
+        if ["再来一点", "再来一点儿"].contains(flat) { return .repeatScroll(scale: 0.5) }
+        if flat == "回车" || flat == "按回车" || flat == "确认键" { return .key(.return) }
+        if flat == "空格" || flat == "按空格" { return .key(.space) }
+        if flat == "制表" || flat == "切换键" { return .key(.tab) }
+        if flat == "退出键" { return .key(.escape) }
+        if flat == "向上箭头" || flat == "上箭头" { return .key(.up) }
+        if flat == "向下箭头" || flat == "下箭头" { return .key(.down) }
+        if flat == "向左箭头" || flat == "左箭头" { return .key(.left) }
+        if flat == "向右箭头" || flat == "右箭头" { return .key(.right) }
+
+        if flat.contains("滚") || flat.contains("翻页") || flat.contains("滑动") {
+            if flat.contains("上一页") || flat.contains("往回翻") { return .scroll(up: true, amount: .pages(1)) }
+            if flat.contains("下一页") || flat.contains("翻页") { return .scroll(up: false, amount: .pages(1)) }
+            let small = flat.contains("一点")
+            if flat.contains("上") { return .scroll(up: true, amount: .lines(small ? 2 : 5)) }
+            if flat.contains("下") { return .scroll(up: false, amount: .lines(small ? 2 : 5)) }
+        }
+        if flat == "上一页" { return .scroll(up: true, amount: .pages(1)) }
+        if flat == "下一页" { return .scroll(up: false, amount: .pages(1)) }
+
+        for marker in ["点击", "点一下", "按下", "选择", "按", "点"] {
+            if flat.hasPrefix(marker) {
+                let label = String(flat.dropFirst(marker.count))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
+                if !label.isEmpty { return .click(label) }
+            }
+        }
+        if flat.hasPrefix("打开") {
+            let label = String(flat.dropFirst(2)).trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
+            // Same contract as English "open": resolve as an on-screen label
+            // first and fall back to launching the application of that name.
+            if !label.isEmpty { return .click(label) }
+        }
+        for marker in ["输入", "打字", "打"] {
+            if flat.hasPrefix(marker) {
+                var value = String(flat.dropFirst(marker.count))
+                value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\u{201C}\u{201D}\u{2018}\u{2019}\"'"))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
+                if !value.isEmpty { return .type(value) }
+            }
+        }
+        return nil
+    }
+
+    private static func parseScroll(_ text: String) -> Intent? {
+        let lower = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+        if ["again", "once more", "one more time", "keep going", "keep scrolling", "scroll more"].contains(lower) {
+            return .repeatScroll(scale: 1)
+        }
+        if ["a little more", "little more"].contains(lower) { return .repeatScroll(scale: 0.5) }
+        if lower == "page down" { return .scroll(up: false, amount: .pages(1)) }
+        if lower == "page up" { return .scroll(up: true, amount: .pages(1)) }
+        if ["another page", "one more page"].contains(lower) { return .scroll(up: false, amount: .pages(1)) }
+        var rest: Substring?
+        var up = false
+        for (prefix, direction) in [("scroll down ", false), ("scroll up ", true), ("go down ", false), ("go up ", true)] {
+            if lower.hasPrefix(prefix) {
+                rest = Substring(text.dropFirst(prefix.count).trimmingCharacters(in: CharacterSet(charactersIn: " .!?")))
+                up = direction
+                break
+            }
+        }
+        if rest == nil {
+            if lower == "scroll down" || lower == "go down" { return .scroll(up: false, amount: .lines(5)) }
+            if lower == "scroll up" || lower == "go up" { return .scroll(up: true, amount: .lines(5)) }
+            return nil
+        }
+        guard let value = rest.map(String.init)?.lowercased(), !value.isEmpty else { return nil }
+        if ["a little", "a little bit", "little", "a bit", "bit"].contains(value) {
+            return .scroll(up: up, amount: .lines(1))
+        }
+        if value == "more" { return .scroll(up: up, amount: .lines(5)) }
+        if value == "a lot" { return .scroll(up: up, amount: .lines(8)) }
+        if ["a page", "page", "a full page", "full page"].contains(value) {
+            return .scroll(up: up, amount: .pages(1))
+        }
+        if value == "half a page" || value == "half page" { return .scroll(up: up, amount: .pages(0.5)) }
+        let numberWords = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5]
+        let tokens = value.split(separator: " ").map(String.init)
+        if tokens.count == 2, let count = numberWords[tokens[0]] ?? Int(tokens[0]), (1...10).contains(count),
+           ["times", "notches", "steps", "lines"].contains(tokens[1]) {
+            return .scroll(up: up, amount: .lines(count))
+        }
+        if tokens.count == 2, let count = numberWords[tokens[0]] ?? Int(tokens[0]), (1...3).contains(count), tokens[1] == "pages" {
+            return .scroll(up: up, amount: .pages(Double(count)))
+        }
+        return nil
+    }
+
+    private static func parseClickPoint(_ text: String) -> Intent? {
+        let lower = text.lowercased()
+        let forms: [(prefix: String, kind: PointClickKind)] = [
+            ("click point ", .single),
+            ("double click point ", .double),
+            ("right click point ", .secondary),
+            ("secondary click point ", .secondary)
+        ]
+        guard let form = forms.first(where: { lower.hasPrefix($0.prefix) }) else { return nil }
+        let rest = text.dropFirst(form.prefix.count).trimmingCharacters(in: .whitespaces)
+        let pieces = rest.components(separatedBy: " for ")
+        guard let first = pieces.first else { return nil }
+        let tokens = first.replacingOccurrences(of: ",", with: " ")
+            .split { $0.isWhitespace }
+            .map(String.init)
+        guard tokens.count == 2, let x = Int(tokens[0]), let y = Int(tokens[1]),
+              (0...1000).contains(x), (0...1000).contains(y) else { return nil }
+        var target: String?
+        if pieces.count > 1 {
+            let value = pieces.dropFirst().joined(separator: " for ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, value.utf16.count <= 80,
+                  value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            target = value
+        }
+        return .clickPoint(x: x, y: y, target: target, kind: form.kind)
+    }
+
+    private static func unquoted(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return trimmed }
+        if (trimmed.first == "\"" && trimmed.last == "\"") ||
+            (trimmed.first == "'" && trimmed.last == "'") ||
+            (trimmed.first == "“" && trimmed.last == "”") {
+            return String(trimmed.dropFirst().dropLast())
+        }
+        return trimmed
+    }
+
+    private static func parseTypeIn(_ text: String) -> Intent? {
+        var rest = Substring(text.dropFirst(5))
+        var submit = false
+        let submitSuffixes = [
+            " then press return", " and press return", " then hit return", " and hit return",
+            " then press enter", " and press enter", " then hit enter", " and hit enter"
+        ]
+        if let suffix = submitSuffixes.first(where: { rest.lowercased().hasSuffix($0) }) {
+            rest = rest.dropLast(suffix.count)
+            submit = true
+        }
+        guard let separator = rest.range(of: " in ", options: .backwards) else { return nil }
+        let value = unquoted(String(rest[..<separator.lowerBound]))
+        let target = rest[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetKey = target.lowercased()
+        let namesField = ["search", "field", "box", "input", "editor", "text area", "textarea", "address bar"]
+            .contains { targetKey.contains($0) }
+        guard !value.isEmpty, value.utf16.count <= 128,
+              value.rangeOfCharacter(from: .controlCharacters) == nil,
+              !target.isEmpty, target.utf16.count <= 80,
+              target.rangeOfCharacter(from: .controlCharacters) == nil, namesField
+        else { return nil }
+        return .typeIn(value, target: target, submit: submit)
+    }
+
+    private static func parseOpenAddress(_ text: String) -> Intent? {
+        let lower = text.lowercased()
+        var value: String?
+        for prefix in ["open ", "go to ", "visit "] where lower.hasPrefix(prefix) {
+            value = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        guard var address = value, !address.isEmpty, address.utf16.count <= 2048,
+              address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              address.rangeOfCharacter(from: .controlCharacters) == nil,
+              !address.contains("@") else { return nil }
+        if !address.lowercased().hasPrefix("http://") && !address.lowercased().hasPrefix("https://") {
+            // Dictation often adds a sentence period to a bare host. Drop one
+            // trailing period only when the host still has a real dot.
+            if address.hasSuffix("."), address.dropLast().contains(".") { address.removeLast() }
+            guard let components = URLComponents(string: "https://" + address),
+                  let host = components.host, host.contains("."),
+                  host.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil,
+                  host.split(separator: ".").allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") && !$0.hasSuffix("-") }),
+                  let topLevel = host.split(separator: ".").last, topLevel.count >= 2,
+                  topLevel.range(of: #"^[A-Za-z]+$"#, options: .regularExpression) != nil
+            else { return nil }
+            address = "https://" + address
+        }
+        guard let components = URLComponents(string: address),
+              ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
+              components.host?.isEmpty == false, components.user == nil, components.password == nil
+        else { return nil }
+        return .openAddress(address)
+    }
+
+    private static func parseOpenApplication(_ text: String) -> Intent? {
+        let lower = text.lowercased()
+        var name: String?
+        if lower.hasPrefix("launch ") {
+            name = String(text.dropFirst(7))
+        } else if lower.hasPrefix("open the "), lower.hasSuffix(" app") {
+            name = String(text.dropFirst(9).dropLast(4))
+        } else if lower.hasPrefix("open "), lower.hasSuffix(" app") {
+            name = String(text.dropFirst(5).dropLast(4))
+        }
+        guard let value = name?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        guard ApplicationMatch.validRequest(value), !value.isEmpty else { return .stop }
+        return .openApplication(value)
+    }
+
+    private static func parseDragPoint(_ text: String) -> Intent? {
+        let lower = text.lowercased()
+        guard lower.hasPrefix("drag point ") else { return nil }
+        let rest = text.dropFirst(11).trimmingCharacters(in: .whitespaces)
+        let targetPieces = rest.components(separatedBy: " for ")
+        guard let movement = targetPieces.first else { return nil }
+        let ends = movement.components(separatedBy: " to ")
+        guard ends.count == 2 else { return nil }
+        func coordinates(_ value: String) -> (Int, Int)? {
+            let tokens = value.replacingOccurrences(of: ",", with: " ")
+                .split { $0.isWhitespace }
+                .map(String.init)
+            guard tokens.count == 2, let x = Int(tokens[0]), let y = Int(tokens[1]),
+                  (0...1000).contains(x), (0...1000).contains(y) else { return nil }
+            return (x, y)
+        }
+        guard let from = coordinates(ends[0]), let to = coordinates(ends[1]) else { return nil }
+        var target: String?
+        if targetPieces.count > 1 {
+            let value = targetPieces.dropFirst().joined(separator: " for ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, value.utf16.count <= 80,
+                  value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            target = value
+        }
+        return .drag(fromX: from.0, fromY: from.1, toX: to.0, toY: to.1, target: target)
+    }
+
+    private static let browserCommands: [String: BrowserCommand] = [
+        "back": .back,
+        "goback": .back,
+        "forward": .forward,
+        "goforward": .forward,
+        "reload": .reload,
+        "reloadpage": .reload,
+        "refresh": .reload,
+        "refreshpage": .reload,
+        "newtab": .newTab,
+        "opennewtab": .newTab,
+        "zoomin": .zoomIn,
+        "zoomout": .zoomOut,
+        "find": .find,
+        "findonthispage": .find,
+        "findinthispage": .find,
+        "openthefindbar": .find,
+        "openfindbar": .find,
+        "showfindbar": .find,
+        "searchthispage": .find,
+        "searchonthispage": .find,
+        "nexttab": .nextTab,
+        "gotonexttab": .nextTab,
+        "switchtonexttab": .nextTab,
+        "previoustab": .previousTab,
+        "prevtab": .previousTab,
+        "gotoprevioustab": .previousTab,
+        "switchtoprevioustab": .previousTab
+    ]
+
+    private static let pointerClicks: [String: PointClickKind] = [
+        "click": .single,
+        "doubleclick": .double,
+        "rightclick": .secondary,
+        "secondaryclick": .secondary
+    ]
+
+    private static let keyboardShortcuts: [String: KeyboardShortcut] = [
+        "presscommandspace": .commandSpace,
+        "presscmdspace": .commandSpace,
+        "presscommanda": .commandA,
+        "presscmda": .commandA,
+        "presscommandc": .commandC,
+        "presscmdc": .commandC,
+        "presscommandv": .commandV,
+        "presscmdv": .commandV,
+        "presscommandx": .commandX,
+        "presscmdx": .commandX,
+        "presscommandz": .commandZ,
+        "presscmdz": .commandZ,
+        "presscommandshiftz": .commandShiftZ,
+        "presscmdshiftz": .commandShiftZ,
+        "presscommandf": .commandF,
+        "presscmdf": .commandF,
+        "presscommands": .commandS,
+        "presscmds": .commandS,
+        "presscommandn": .commandN,
+        "presscmdn": .commandN,
+        "presscommando": .commandO,
+        "presscmdo": .commandO,
+        "undo": .commandZ,
+        "undothat": .commandZ,
+        "redo": .commandShiftZ,
+        "redothat": .commandShiftZ
+    ]
+
+    private static let keyboardKeys: [String: KeyboardKey] = [
+        "pressreturn": .return,
+        "pressenter": .return,
+        "pressescape": .escape,
+        "pressesc": .escape,
+        "presstab": .tab,
+        "pressspace": .space,
+        "pressspacebar": .space,
+        "pressup": .up,
+        "pressuparrow": .up,
+        "pressdown": .down,
+        "pressdownarrow": .down,
+        "pressleft": .left,
+        "pressleftarrow": .left,
+        "pressright": .right,
+        "pressrightarrow": .right
+    ]
+
     private static let correction = try! NSRegularExpression(pattern: #"(?i)\b(?:actually|i mean)\b[\s,.:;…—–-]*"#)
 
     static func corrections(in text: String) -> [Range<String.Index>] {
@@ -95,7 +438,7 @@ public enum Intent: Equatable {
               let prefix = latestPrefix(before: changes, in: text) else { return nil }
         let replacement = requestText(String(text[change.upperBound...]))
         let key = normalize(replacement)
-        if key.isEmpty || ["stop", "cancel", "scrollup", "scrolldown"].contains(key) ||
+        if key.isEmpty || ["stop", "cancel"].contains(key) || parseScroll(replacement) != nil ||
             prefixes.contains(where: { replacement.lowercased().hasPrefix($0.0) }) ||
             replacement.range(of: #"(?i)^(?:ask|follow[ -]up)(?:[,:]\s*|\s+|$)"#,
                               options: .regularExpression) != nil {
@@ -126,6 +469,7 @@ public func normalize(_ text: String) -> String {
 public struct Label: Equatable, Sendable {
     public let text: String
     public let actionRole: String?
+    public let semanticRole: String?
     public let isChecked: Bool?
     public let isFocused: Bool?
     public let isStaticText: Bool
@@ -135,13 +479,18 @@ public struct Label: Equatable, Sendable {
     private var controlBounds: CGRect?
 
     public init(_ text: String, _ rect: CGRect, actionRole: String? = nil, isChecked: Bool? = nil,
-                isStaticText: Bool = false, isFocused: Bool? = nil) {
+                isStaticText: Bool = false, isFocused: Bool? = nil, semanticRole: String? = nil) {
         self.text = text
         self.rect = rect
         self.actionRole = actionRole
+        self.semanticRole = semanticRole
         self.isChecked = isChecked
         self.isFocused = isFocused
         self.isStaticText = isStaticText
+    }
+
+    public var isEditableTarget: Bool {
+        ["AXTextField", "AXTextArea", "AXComboBox"].contains(semanticRole ?? actionRole)
     }
 
     func sameLocation(as other: Label) -> Bool {
@@ -168,7 +517,8 @@ public struct Label: Equatable, Sendable {
                 if let role = label.actionRole, result[index].actionRole == nil {
                     let original = result[index]
                     result[index] = Label(label.text, original.rect, actionRole: role,
-                                          isChecked: label.isChecked, isFocused: label.isFocused)
+                                          isChecked: label.isChecked, isFocused: label.isFocused,
+                                          semanticRole: label.semanticRole)
                     if label.rect != original.rect { result[index].controlBounds = label.rect }
                 } else if label.isStaticText, result[index].actionRole == nil {
                     result[index] = label

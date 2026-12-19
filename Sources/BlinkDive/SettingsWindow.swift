@@ -35,6 +35,10 @@ final class AppPreferences: ObservableObject {
         didSet { store.liveVoice = liveVoice }
     }
 
+    @Published var geminiScreenVideo: Bool {
+        didSet { store.geminiScreenVideo = geminiScreenVideo }
+    }
+
     var onIconChanged: ((MenuBarIconStyle) -> Void)?
     var onRepliesChanged: ((Bool) -> Void)?
 
@@ -45,6 +49,7 @@ final class AppPreferences: ObservableObject {
         self.confirmBeforeRunning = store.confirmBeforeRunning
         self.repliesEnabled = store.repliesEnabled
         self.liveVoice = store.liveVoice
+        self.geminiScreenVideo = store.geminiScreenVideo
     }
 
     func applyAppearance() {
@@ -237,7 +242,10 @@ private struct SettingsView: View {
                 if preferences.liveVoice == .gemini {
                     SecureField("Gemini API key", text: $session.geminiKey)
                         .textFieldStyle(.roundedBorder)
-                    Text("The key stays in memory until you quit. Gemini Live sends microphone audio to Google while it is listening. Screenshots stay on this Mac.")
+                    Toggle("Share screen context with Gemini", isOn: $preferences.geminiScreenVideo)
+                    Text(preferences.geminiScreenVideo
+                         ? "While listening, compressed window frames and concise visible text/control metadata can be sent to Google. Turn this off to keep screen content on this Mac."
+                         : "The key stays in memory until you quit. Gemini Live sends microphone audio to Google while it is listening. Screen context stays off unless enabled.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {

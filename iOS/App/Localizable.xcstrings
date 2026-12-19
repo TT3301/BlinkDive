@@ -4250,6 +4250,346 @@
           }
         }
       }
+    },
+    "Receiving reply…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在接收回复…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在接收回覆…"
+          }
+        }
+      }
+    },
+    "Jump to latest reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳到最新回复"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳到最新回覆"
+          }
+        }
+      }
+    },
+    "Direct API": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直连 API"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接連線 API"
+          }
+        }
+      }
+    },
+    "Stopped. Check the page before retrying.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停止。重试前请确认网页上的操作结果。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停止。重試前請確認網頁上的操作結果。"
+          }
+        }
+      }
+    },
+    "Check your computer": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "核对电脑"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "核對電腦"
+          }
+        }
+      }
+    },
+    "Match the IP address with the one selected on your PC. Pairing makes this computer your assistant for new questions.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请核对下方 IP 地址与电脑上选中的地址。配对后，新的提问将由这台电脑回答。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請核對下方 IP 位址與電腦上選取的位址。配對後，新的提問將由這台電腦回答。"
+          }
+        }
+      }
+    },
+    "Pairing replaces the current connection and clears its command history.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对将替换当前连接并清除其指令历史。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配對將取代目前連線並清除其指令記錄。"
+          }
+        }
+      }
+    },
+    "This ends the current Talk session and clears its messages.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此操作将结束当前对话并清除其中的消息。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此操作將結束目前對話並清除其中的訊息。"
+          }
+        }
+      }
+    },
+    "Planning a correction on this iPhone…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在本机规划修正…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在本機規劃修正…"
+          }
+        }
+      }
+    },
+    "Plan correction from visible screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根据屏幕可见内容规划修正"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根據螢幕可見內容規劃修正"
+          }
+        }
+      }
+    },
+    "Visible controls captured when it stopped:": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止时捕获的可见控件："
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止時擷取的可見控制項目："
+          }
+        }
+      }
+    },
+    "Launch": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "打开"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "打開"
+                      }
+                }
+          }
+    },
+    "Tap": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "点按"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "點按"
+                      }
+                }
+          }
+    },
+    "Scroll to": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "滚动至"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "捲動至"
+                      }
+                }
+          }
+    },
+    "Type": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "输入"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "輸入"
+                      }
+                }
+          }
+    },
+    "Swipe": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "滑动"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "滑動"
+                      }
+                }
+          }
+    },
+    "Wait": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "等待"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "等待"
+                      }
+                }
+          }
+    },
+    "Tap coordinate": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "点按坐标"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "點按座標"
+                      }
+                }
+          }
+    },
+    "Normalized screen point": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "归一化屏幕坐标"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "標準化螢幕座標"
+                      }
+                }
+          }
+    },
+    "Control details stay on this iPhone; visible text is included only when labels are missing.": {
+          "extractionState": "manual",
+          "localizations": {
+                "zh-Hans": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "控件详情只会保留在这台 iPhone 上；缺少标签时才会包含可见文字。"
+                      }
+                },
+                "zh-Hant": {
+                      "stringUnit": {
+                            "state": "translated",
+                            "value": "控制項目詳情只會保留在這台 iPhone 上；缺少標籤時才會包含可見文字。"
+                      }
+                }
+          }
     }
   },
   "version": "1.0"

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>BlinkDive desktop parity fixture</title>
+<style>
+body { font: 17px system-ui; color: #142f3a; background: #ecf3f5; margin: 0; }
+main { margin: 10vh auto; background: white; max-width: 600px; padding: 28px; border-radius: 17px; }
+h1 { margin: 0 0 8px; }
+a { color: #214ab6; } nav { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
+#stage { min-height: 118px; }
+button { margin: 6px; padding: 13px 20px; font: inherit; color: white; background: #09584a; border: 0; border-radius: 9px; }
+pre { background: #f2f6f7; padding: 14px; min-height: 65px; white-space: pre-wrap; overflow-wrap: anywhere; }
+body.dark { color: #f2f7fa; background: #091423; } body.dark main { background: #19384a; } body.dark a { color: #b9d5ff; } body.dark pre { background: #102332; }
+</style>
+<main>
+  <h1>Appearance practice</h1>
+  <p>Disposable test surface. Reload between runs. Nothing is uploaded.</p>
+  <nav aria-label="Test scenarios">
+    <a href="?case=standard">Standard</a><a href="?case=slow">Slow</a>
+    <a href="?case=duplicate">Duplicate</a><a href="?case=hover">Hover changes target</a>
+    <a href="?case=early">Premature result</a>
+  </nav>
+  <p id="case"></p>
+  <section id="stage"><button type="button">Settings</button></section>
+  <output id="summary">No clicks</output>
+  <pre id="receipt" aria-label="Click times"></pre>
+</main>
+<script>
+'use strict';
+const stage = document.querySelector('#stage');
+const receipt = document.querySelector('#receipt');
+const summary = document.querySelector('#summary');
+const requested = new URLSearchParams(location.search).get('case');
+const mode = ['slow','duplicate','hover','early'].includes(requested) ? requested : 'standard';
+document.querySelector('#case').textContent = 'Case: ' + mode;
+let entered = new WeakMap(), down = new WeakMap(), clicks = [];
+function button(name) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = name; return b;
+}
+function reveal() {
+  const items = [button('Light'), button('Dark')];
+  if (mode === 'duplicate') items.push(button('Dark'));
+  if (mode === 'early') {
+    const proof = document.createElement('div');
+    proof.textContent = 'Dark mode enabled';
+    items.push(proof);
+  }
+  stage.replaceChildren(...items);
+}
+stage.addEventListener('pointerover', e => {
+  const b = e.target.closest('button');
+  if (!e.isTrusted || !b) return;
+  entered.set(b, performance.now());
+  if (mode === 'hover' && b.textContent === 'Settings')
+    b.replaceWith(button('Different control'));
+});
+stage.addEventListener('pointerdown', e => {
+  const b = e.target.closest('button');
+  if (e.isTrusted && b) down.set(b,performance.now());
+});
+stage.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!e.isTrusted || !b) return;
+  const label = b.textContent;
+  clicks.push(label);
+  summary.textContent = clicks.length + ' received · ' + clicks.join(' → ');
+  const start = entered.get(b), end = down.get(b);
+  receipt.textContent += label + ': pointer enter → press ' +
+    (start == null || end == null ? 'not observed' : Math.max(0,end-start).toFixed(1) + ' ms') + '\n';
+  switch(label) {
+    case 'Settings':
+      stage.textContent = 'Loading…';
+      setTimeout(reveal, mode === 'slow' ? 2400 : 120);
+      break;
+    case 'Dark':
+    case 'Light':
+      document.body.classList.toggle('dark',label === 'Dark');
+      stage.textContent = label + ' mode enabled';
+      break;
+  }
+});
+</script>
+</html>

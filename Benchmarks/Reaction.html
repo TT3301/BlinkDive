@@ -29,6 +29,20 @@ const target = document.querySelector("#target");
 const statusLine = document.querySelector("#status");
 const download = document.querySelector("#download");
 const visual = location.hash === "#visual";
+const params = new URLSearchParams(location.search);
+const seedInput = params.get("seed");
+const secondsInput = params.get("seconds");
+const seed = seedInput !== null && /^\d{1,10}$/.test(seedInput) && Number(seedInput) <= 0xffffffff
+    ? Number(seedInput) : crypto.getRandomValues(new Uint32Array(1))[0];
+const seconds = secondsInput !== null && /^\d{1,2}$/.test(secondsInput) &&
+    Number(secondsInput) >= 1 && Number(secondsInput) <= 60 ? Number(secondsInput) : 60;
+const duration = seconds * 1000;
+let randomState = seed;
+// The same seed/layout reproduces target positions, without touching click timing.
+function random() {
+    randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
+    return randomState / 4294967296;
+}
 const board = document.querySelector("#board");
 const context = board.getContext("2d");
 const cell = Math.min(46, Math.floor(Math.min(arena.clientWidth, arena.clientHeight) / 16));
@@ -37,7 +51,10 @@ if (visual) {
     board.width = board.height = 16 * cell;
 }
 const samples = [];
+statusLine.textContent = "The first click starts a " + seconds + "-second run.";
 let misses = 0;
+let betweenFrames = 0;
+let timer;
 let position = -1;
 let shownAt;
 let start;
@@ -49,10 +66,8 @@ const total = columns * rows;
 
 function showNext() {
     if (finished) return;
-    let index;
-    do {
-        index = Math.floor(Math.random() * total);
-    } while (index === position);
+    let index = Math.floor(random() * (total - (position < 0 ? 0 : 1)));
+    if (position >= 0 && index >= position) index++;
     position = index;
     if (visual) {
         context.fillStyle = "#596274";
@@ -72,22 +87,27 @@ function showNext() {
 function finish(reason) {
     if (finished) return;
     finished = true;
+    clearTimeout(timer);
     target.hidden = true;
     board.hidden = true;
     const latencies = samples.map(sample => sample.ms).sort((a, b) => a - b);
     const hits = samples.length;
     const mean = hits ? latencies.reduce((sum, n) => sum + n, 0) / hits : null;
     const percentile = p => hits ? latencies[Math.ceil(p * hits) - 1] : null;
-    const summary = { visual, cell, reason, hits, misses, mean, median: percentile(0.5), p95: percentile(0.95),
-        durationMs: Math.min(performance.now() - start, 60000), columns, rows, samples };
+    const summary = { schema: 2, visual, cell, reason, complete: reason === "Complete", seed,
+        plannedDurationMs: duration, measuredFrom: "target-update", warmupClickExcluded: true,
+        hits, misses, betweenFrames, mean, median: percentile(0.5), p95: percentile(0.95),
+        durationMs: Math.min(performance.now() - start, duration), columns, rows, samples };
     const timing = hits ? " · Mean " + mean.toFixed(1) + " ms · p95 " + summary.p95.toFixed(1) + " ms" : "";
-    statusLine.textContent = reason + " · " + hits + " hits · " + misses + " misses" + timing;
+    statusLine.textContent = reason + " · " + hits + " hits · " + misses + " misses" +
+        (betweenFrames ? " (" + betweenFrames + " between targets)" : "") + timing;
+    download.download = "blinkdive-reaction-" + seed + ".json";
     download.href = URL.createObjectURL(new Blob([JSON.stringify(summary)], {type: "application/json"}));
     download.hidden = false;
 }
 
 document.addEventListener("click", event => {
-    if (!event.isTrusted || !event.detail || finished) return;
+    if (!event.isTrusted || !event.detail || finished || !arena.contains(event.target)) return;
     const now = performance.now();
     if (start !== undefined && now >= end) return finish("Complete");
     const correct = visual
@@ -96,14 +116,17 @@ document.addEventListener("click", event => {
             && event.offsetX % cell < cell - 1 && event.offsetY % cell < cell - 1
         : event.target === target;
     if (!correct || shownAt === undefined) {
-        if (start !== undefined) misses++;
+        if (start !== undefined) {
+            misses++;
+            if (shownAt === undefined) betweenFrames++;
+        }
         return;
     }
     if (start === undefined) {
         start = now;
-        end = now + 60000;
-        statusLine.textContent = "Running";
-        setTimeout(() => finish("Complete"), 60000);
+        end = now + duration;
+        statusLine.textContent = "Running · seed " + seed;
+        timer = setTimeout(() => finish("Complete"), duration);
     } else {
         samples.push({position, shown: shownAt - start, received: now - start, ms: now - shownAt});
     }

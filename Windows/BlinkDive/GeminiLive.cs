@@ -9,7 +9,8 @@ internal enum GeminiLiveDecision { Ignore, Partial, Final, Hold, Freeze, Duplica
 
 internal sealed class GeminiLiveTurn
 {
-    internal string Transcript = "";
+    internal string Transcript { get; private set; } = "";
+    bool finalized;
     readonly HashSet<string> tools = new();
 
     internal GeminiLiveDecision Receive(GeminiMessage message)
@@ -17,13 +18,25 @@ internal sealed class GeminiLiveTurn
         switch (message.Type)
         {
             case GeminiMessageKind.Input:
-                Transcript = message.Text;
-                return message.Text.Length == 0 ? GeminiLiveDecision.Ignore : GeminiLiveDecision.Partial;
+                if (finalized || message.Text.Length == 0) return GeminiLiveDecision.Ignore;
+                // Preserve token boundaries exactly (including leading spaces).
+                Transcript = message.Text.Length > Transcript.Length &&
+                    message.Text.StartsWith(Transcript, StringComparison.Ordinal)
+                    ? message.Text : Transcript + message.Text;
+                if (Transcript.Length <= 2000) return GeminiLiveDecision.Partial;
+                Transcript = "";
+                finalized = true;
+                return GeminiLiveDecision.Freeze;
             case GeminiMessageKind.Turn:
-                return Transcript.Length == 0 ? GeminiLiveDecision.Ignore : GeminiLiveDecision.Final;
+                if (finalized || Transcript.Length == 0) return GeminiLiveDecision.Ignore;
+                finalized = true;
+                return GeminiLiveDecision.Final;
             case GeminiMessageKind.Interrupted:
+                Transcript = "";
                 return GeminiLiveDecision.Hold;
             case GeminiMessageKind.GoAway:
+                finalized = true;
+                Transcript = "";
                 return GeminiLiveDecision.Freeze;
             case GeminiMessageKind.Tool:
                 return tools.Add(message.Id) ? GeminiLiveDecision.Ignore : GeminiLiveDecision.Duplicate;
@@ -55,10 +68,12 @@ internal static class GeminiLive
         try { document = JsonDocument.Parse(json); }
         catch (JsonException) { return messages; }
         using (document)
+        try
         {
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return messages;
-            if (root.TryGetProperty("setupComplete", out _)) messages.Add(new(GeminiMessageKind.Setup));
+            if (root.TryGetProperty("setupComplete", out var ready) && ready.ValueKind == JsonValueKind.Object)
+                messages.Add(new(GeminiMessageKind.Setup));
             if (root.TryGetProperty("goAway", out _)) messages.Add(new(GeminiMessageKind.GoAway));
             if (root.TryGetProperty("toolCall", out var tool) &&
                 tool.TryGetProperty("functionCalls", out var calls))
@@ -91,6 +106,11 @@ internal static class GeminiLive
                 messages.Add(new(GeminiMessageKind.Interrupted));
             if (content.TryGetProperty("turnComplete", out var complete) && complete.ValueKind == JsonValueKind.True)
                 messages.Add(new(GeminiMessageKind.Turn));
+        }
+        catch (InvalidOperationException)
+        {
+            // Wrong JSON shapes must not complete a partial turn.
+            return [new(GeminiMessageKind.GoAway)];
         }
         return messages;
     }

@@ -6,15 +6,14 @@
 
 <p align="center">
   <strong>Control your desktop with a sentence.</strong><br>
-  Speak or type in English. Review the highlighted target and confirm.
+  Speak or type. Review the highlighted target and confirm.
 </p>
 
 <p align="center">
-  <a href="https://github.com/byte271/BlinkDive/releases/tag/v0.4.2"><strong>Download&nbsp;for&nbsp;Mac</strong></a> &ensp;
-  <a href="Windows/README.md">Windows&nbsp;preview</a> &ensp;
-  <a href="iOS/README.md">iPhone&nbsp;beta</a> &ensp;
-  <a href="#build-from-source">Build</a> &thinsp;
+  <a href="#install">Install</a> &thinsp;
   <a href="#commands">Commands</a> &thinsp;
+  <a href="iOS/README.md">iPhone</a> &thinsp;
+  <a href="Windows/README.md">Windows</a> &thinsp;
   <a href="docs/benchmarks/">Benchmarks</a> &thinsp;
   <a href="docs/Models.md">Models</a>
 </p>
@@ -23,34 +22,38 @@
 &thinsp; <a href="https://linux.do/"><img src="docs/media/linux-do.svg" align="absmiddle" width="90" height="32" alt="LINUX DO community"></a>
 </p>
 
+> [!WARNING]
+> **BlinkDive is beta software.** It moves your pointer, types and clicks on
+> your own machines after an on-screen review. Read the preview before every
+> confirmation, keep **Confirm before running** on while you evaluate it, and
+> test with non-sensitive work only. macOS builds are ad hoc signed and not
+> notarized by Apple.
+
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/preview.png">
   <img src="docs/media/BlueSquare.webp" alt="BlinkDive tracking a blue square in the macOS reaction test">
 </picture>
 
-<p align="center">
-  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/f3c109ffd321b3817442eb72957f4289b8d374df/docs/media/BlueSquare.webp">View animation</a> ·
-  <a href="https://raw.githubusercontent.com/byte271/BlinkDive/main/docs/media/BlueSquare.mp4">Download MP4</a> ·
-  <a href="#blue-square-demo">Try it</a>
-</p>
+BlinkDive runs in the macOS menu bar, the Windows system tray or on iPhone. It reads the front window and recognizes missing labels on device. Direct commands work offline. Connect a model only if you want planning, questions and spoken replies.
 
-**BlinkDive** runs in the macOS menu bar or the Windows system tray. It reads the front window and recognizes missing labels on device. Direct commands work offline. Connect a model for planning, questions and spoken replies.
+## Install
 
-The [iPhone beta](iOS/README.md) includes BlinkDive Live, on-device speech, Maps, Shortcuts, Reminders and a built-in browser. Pair with Windows for desktop tasks. Experimental cross-app control uses BlinkDive Runner and a developer-enabled, paired iPhone. See the [device setup guide](iOS/VALIDATION.md).
+**macOS 14+** — one command clones, builds, installs and launches:
 
-On Windows 10 (2004+) and Windows 11 x64, the [Windows preview](Windows/README.md) uses your local Codex CLI login for optional model features. It also accepts questions and desktop requests from a paired iPhone. The instructions below cover macOS 14 and later.
+```sh
+curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh | bash
+```
 
-## Get started
+**iPhone** — sign the IPA with your own certificate: [iOS guide](iOS/README.md)
 
-Download the [Apple silicon preview](https://github.com/byte271/BlinkDive/releases/tag/v0.4.2), unzip it and move BlinkDive to Applications. This preview is ad hoc signed and has no Apple notarization. If macOS blocks it, [build locally](#build-from-source).
+**Windows 10 (2004+) / 11 x64** — preview build and pairing: [Windows guide](Windows/README.md)
 
-1. Launch BlinkDive and bring a window with a **Settings** button to the front. The [Appearance example](Benchmarks/Appearance.html) works in a browser after you download the source.
-2. Choose **Show BlinkDive** from the bird icon in the menu bar. Type `Find Settings` and press <kbd>Return</kbd>. The pointer marks the match for five seconds.
-3. Try `Click Settings`. Review the highlighted button and press **Confirm**, or edit the command to change the target.
+## First run
 
-By default, BlinkDive asks before sending input. In **Settings…**, turn off **Confirm before running** to run direct commands on submission or final dictation. Model plans still need confirmation. Press **Esc** to stop.
-
-When prompted, open **System Settings → Privacy & Security**. Accessibility lets BlinkDive inspect and operate controls. Screen Recording lets it recognize text and track the blue square in the target window. Reopen the app if macOS asks.
+1. Choose **Show BlinkDive** from the menu bar bird icon.
+2. Grant **Accessibility** and **Screen Recording** when macOS asks, then reopen the app.
+3. Type `Find Settings` and press <kbd>Return</kbd>. The pointer marks the match.
+4. Try `Click Settings`. Review the highlight and press **Confirm**.
 
 | Shortcut | Action |
 | --- | --- |
@@ -59,122 +62,67 @@ When prompted, open **System Settings → Privacy & Security**. Accessibility le
 | <kbd>⌘</kbd> <kbd>Return</kbd> | Confirm a preview |
 | <kbd>Esc</kbd> | Stop |
 
-## Blue square demo
-
-From your local copy of the repository, open the [reaction test](Benchmarks/Reaction.html) in visual mode.
-
-```sh
-open "file://$PWD/Benchmarks/Reaction.html#visual"
-```
-
-Keep the grid visible. Choose **Show BlinkDive** from the menu bar and type the command from the recording.
-
-> Follow blue square for 20 seconds
-
-Press <kbd>Return</kbd>, review the highlighted square and select **Confirm**. Each click moves the square. BlinkDive finds its new position and clicks again. Select **Stop** or press <kbd>Esc</kbd> to end tracking early.
+In **Settings…**, turning off **Confirm before running** runs direct commands on final input. Model plans still need confirmation.
 
 ## Commands
 
 | Try saying or typing | What happens |
 | --- | --- |
 | `Find Export` | Highlight a unique match. |
-| `Click the Save button on the right` | Pick the rightmost Save button when its position is unambiguous. |
+| `Click the Save button on the right` | Pick the rightmost Save button when unambiguous. |
 | `Click Save, actually click Print` | Discard Save and preview Print. |
-| `Focus the search field` | Select the search field or leave the cursor there if it already has focus. |
-| `Type Draft 1` | Insert one line into a focused, non-secure text field. |
-| `Scroll down` | Preview a scroll in the current window. |
-| `Turn on notifications` | Check the current state and propose a click only if the checkbox is off. |
-| `Follow Target for 10 seconds` | Click the control each time it settles at a new position. |
+| `Focus the search field` | Select the field or leave the cursor there. |
+| `Type Draft 1` | Insert one line into a focused, non-secure field. |
+| `Type invoice in the search field` | Focus a validated field and type; add `then press Return` to submit after review. |
+| `Scroll down` / `Page down` / `Again` | Viewport-aware scroll at the pointer; repeat within fifteen seconds. |
+| `Press Return` / `Press Command Space` | One whitelisted key or shortcut; blocked in password fields. |
+| `Back` / `Reload page` / `Open new tab` | Browser navigation when a known browser is active. |
+| `Launch Safari` / `Open the Notes app` | Open a matching installed app. |
+| `Open example.com` | Open a validated web address after review. |
+| `Click` / `Double click` / `Right click` | Use the current pointer position after preview. |
+| `Click point 500 250 for Blue square` | Coordinate-normalized visual click. |
+| `Drag point 100 200 to 800 700 for File icon` | Guarded visual drag. |
+| `Save routine X: Click A then click B` / `Run routine X` | Save and replay per-app recipes with revalidation. |
+| `Turn on notifications` | Propose a click only if the checkbox is off. |
+| `Follow Target for 10 seconds` | Click the control each time it settles elsewhere. |
 
-Use the full visible label for text recognized only by OCR, such as `Click Export`. For repeated labels, try `leftmost`, `rightmost`, `topmost` or `bottommost`. A role can also help distinguish a Search button from a Search field.
+Use the full visible label for OCR-only text. For repeated labels add `leftmost`, `rightmost`, `topmost` or `bottommost`.
 
-### Run a sequence
-
-On Mac, to press buttons that are already visible, open Calculator, clear the display and submit one command.
-
-> Press in order: 1, 2, 3, 4, Add, 5, 6, 7, 8, Equals
-
-BlinkDive checks all 2–12 button names locally and shows the order for one confirmation. With **Confirm before running** off, a complete typed command runs immediately. The arrow follows each button. BlinkDive checks its name and position again before pressing it. Press **Esc** to stop. The example adds 1,234 and 5,678 to display 6,912.
-
-### Wait for new controls between clicks
-
-Open or reload the [Appearance example](Benchmarks/Appearance.html) in a browser and enter this command.
+### Sequences
 
 > Click Settings then click Dark then verify Dark mode enabled
 
-Review the sequence and confirm once. BlinkDive clicks **Settings**, waits for **Dark** to appear, clicks it and checks for **Dark mode enabled**. The sample page switches to its dark theme and logs `2 received · Settings → Dark`.
-
-- **Before the first click**, BlinkDive rechecks the window, target and position. Click previews expire after 12 seconds.
-- **Between clicks**, the next label must appear in the same window and hold its position across two readings. An ambiguous, already visible or missing next step stops the sequence.
-- **To take over**, press <kbd>Esc</kbd> or edit the remaining steps and confirm again. Switching or moving the window cancels pending work. Earlier clicks still count.
+One confirmation runs the chain. Between clicks the next label must appear in the same window and hold its position across two readings. <kbd>Esc</kbd> stops. The [Appearance example](Benchmarks/Appearance.html) is a safe playground.
 
 <details>
 <summary><strong>Dictation and spoken corrections</strong></summary>
 
-Use the microphone in the bar or press <kbd>⌘</kbd> <kbd>D</kbd>. On-device US English recognition requires Microphone and Speech Recognition permissions. Pause to finish or select the microphone again.
+Press <kbd>⌘</kbd> <kbd>D</kbd> or use the microphone in the bar. Recognition is predictive and on-device: the bundled Earlybird-29M streaming engine emits each word as you finish it rather than a beat later, with per-word confidence deciding when a transcript must be eyeballed first. Audio never leaves this Mac. In **Settings → General → Live** choose **BlinkDive Live**: it can stop the next action while you speak, and an early settled phrase can start sooner with confirmation off. Delete, Send and model plans always wait for review.
 
-In **Settings → General → Live**, choose **BlinkDive Live** or **Gemini Live**. BlinkDive Live keeps audio on this Mac and can stop the next action while you speak. With confirmation off, a settled phrase can start before the recognizer closes. Delete and Send still wait for confirmation. Moving the pointer away stops the click. Gemini Live asks for an API key that stays in memory until you quit, then sends microphone audio to Google while dictation is open. Screenshots stay on this Mac.
+Say `Click Save, actually… Print` — the first preview is discarded at the correction, and a correction during confirmation cancels the pending click. Words after `Type` are literal. `Stop` halts dictation; spoken replies can be interrupted by speech when echo-cancelling voice processing is available.
 
-Try saying `Click Save, actually… Print`. BlinkDive can highlight a unique Accessibility match while you speak. At “actually” or “I mean”, it clears the first preview. A correction received during confirmation cancels the pending click and requires a new confirmation. Words after `Type` are literal.
-
-Say `Stop` during dictation. Press <kbd>Esc</kbd> or use **Stop** afterward. Choose **Speak Replies** in the menu bar to toggle spoken prompts and results. Speech input and playback take turns.
+Measured end to end with injected speech (`scripts/validate-voice-pipeline.sh`, reproducible without a microphone): a low-regret command with confirmation off starts executing about a quarter second after you stop speaking, and the confirmation path submits in about half a second — against a published 875 ms reference for cloud-planner pipelines. Steady fan noise neither blocks submission nor triggers it early.
 
 </details>
 
 <details>
-<summary><strong>Tracking moving targets</strong></summary>
+<summary><strong>Blue square demo and benchmarks</strong></summary>
 
-Follow runs for 1–60 seconds after confirmation. Named controls use Accessibility. Visual tracking supports a single solid blue, red or green square.
+```sh
+open "file://$PWD/Benchmarks/Reaction.html#visual"
+```
 
-The compact bar shows the click count. Use the pencil to stop and edit, the microphone to start dictation or <kbd>Esc</kbd> to stop.
+Say `Follow blue square for 20 seconds`, review and confirm. Each click moves the square; BlinkDive finds its new position and clicks again. The page downloads per-hit latency JSON for repeatable comparisons. [More benchmark pages →](docs/benchmarks/)
 
 </details>
 
-## Use Codex on Windows or macOS
-
-Install [Codex CLI](https://developers.openai.com/codex/cli/) and open **Settings…** in BlinkDive.
-
-- Under **Models**, choose **Codex → Connect Codex** to use your CLI login for questions, follow-ups and task planning. Sign in through Codex in your browser if prompted. Start with **Codex default** or select a listed model. Disconnect the current model first if needed.
-- **Connections → Add to Codex** registers this copy of BlinkDive as a local MCP server. Start a new Codex session and ask “Use BlinkDive to click Settings.” Switch to the target window and choose **Preview**. Check the action, then choose **Confirm** within 12 seconds. Use **Cancel** or **Esc** to stop.
-
-Codex can request clicks, click sequences, scrolling and short text entry through `desktop_action`. Each request requires local confirmation, even with **Confirm before running** off. The tool returns a status message. Check the window before retrying an interrupted sequence.
-
-Run **Add to Codex** again after moving the app. To remove the tool, run `codex mcp remove blinkdive`. **Disconnect** ends the model connection independently.
-
-### Other MCP clients
-
-For Claude Desktop or Cursor, add this entry to the client’s `mcpServers` configuration. Use the absolute path to your installed copy. On Windows replace the command with a path such as `C:/Apps/BlinkDive/BlinkDive.exe`. In VS Code use the top-level key `servers` and set `"type": "stdio"` on the BlinkDive entry.
-
-```json
-{
-  "mcpServers": {
-    "blinkdive": {
-      "command": "/Applications/BlinkDive.app/Contents/MacOS/BlinkDive",
-      "args": ["--mcp"]
-    }
-  }
-}
-```
-
-Restart the client and check for `desktop_action`. Clients with resource support can read `blinkdive://commands` for examples without opening a window or reading your screen. Allow up to 50 seconds for local review and execution.
-
 ## Connect a model
 
-Choose **Settings… → Models** from the menu bar icon or press **⌘,** in the command bar and open **Models**. Select a provider, fill in the fields shown and choose **Apply**. Use **Test Model** to check the connection with three sample labels.
+Optional. **Settings… → Models** supports Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, Ollama and a custom adapter. Questions send only what you type; desktop plans send window labels — screenshots never leave the device. [Configuration details →](docs/Models.md)
 
-| Example | Sent to the configured provider |
-| --- | --- |
-| `Ask how do I export a PDF?` | The question only. Answers cannot run actions. |
-| `Follow up, how do I do that in Pages?` | The question and one previous exchange. |
-| `Task change the theme to dark` | An unresolved goal and window text labels. Screenshots stay on the Mac. |
-
-Start a new question, hide the panel, change models or submit a desktop command to clear the previous exchange. Press <kbd>⌘</kbd> <kbd>D</kbd> to interrupt a spoken answer and start dictating.
-
-BlinkDive supports Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, Ollama and a custom JSON adapter. TypeSafe Jev can select one visible control for review. [Configure endpoints, automatic planning and custom runtimes →](docs/Models.md)
+Codex CLI users can register BlinkDive as a local MCP server from **Settings → Connections → Add to Codex**; every `desktop_action` still requires local confirmation.
 
 ## Build from source
-
-Use macOS 14 or later with Xcode 15 or later.
 
 ```sh
 git clone https://github.com/byte271/BlinkDive.git
@@ -183,9 +131,7 @@ cd BlinkDive
 open dist/BlinkDive.app
 ```
 
-The build uses ad hoc signing by default. Set `SIGN_IDENTITY` to sign with a local identity. When upgrading, quit the previous app first. BlinkDive imports earlier model preferences once. Re-enter your API key after launch.
-
-Run `swift test` for the core suite and `swift run -c release DiveReplay` for the portable replay. The [verification guide](docs/Verification.md) covers live window tests, corrections, tracking and timing traces.
+`swift test` runs the core suite; `swift run -c release DiveReplay` runs the portable replay. The [verification guide](docs/Verification.md) covers live window tests and timing traces.
 
 ## License
 

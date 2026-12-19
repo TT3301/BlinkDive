@@ -162,7 +162,7 @@ final class AppState: ObservableObject {
 
     func dismissPhoneAction() {
         phoneAction = nil
-        liveActivity.end()
+        liveActivity.end(only: .talk)
     }
 
     // MARK: - Pairing
@@ -229,7 +229,9 @@ final class AppState: ObservableObject {
     @Published var browserGoalText: String = ""
     @Published var isPlanningBrowser: Bool = false
     @Published var isExecutingBrowser: Bool = false
-    @Published var pendingBrowserPlan: BrowserActionPlan?
+    @Published private(set) var pendingBrowserPlan: BrowserActionPlan?
+    @Published private(set) var browserReviewID = UUID()
+    @Published private(set) var browserStep = 0
     @Published var browserStatusMessage: String?
     @Published var browserErrorMessage: String?
     @Published private(set) var browserClarification: PairingExchange?
@@ -304,6 +306,8 @@ final class AppState: ObservableObject {
         switch url.host?.lowercased() {
         case "voice":
             selectedTab = .talk
+        case "phone":
+            selectedTab = .phone
         case "task":
             if phone.running || phone.busy || phone.review != nil { selectedTab = .phone; return }
             selectedTab = isListeningForBrowser || pendingBrowserPlan != nil || isPlanningBrowser ? .browser : .talk
@@ -319,9 +323,16 @@ final class AppState: ObservableObject {
     // MARK: - Pairing Protocol v1
 
     func connect(_ payload: PairingPayload) async throws {
+        guard UIApplication.shared.applicationState == .active, !isSendingDesktopCommand else {
+            throw CancellationError()
+        }
         let candidate = try PinnedDesktopClient(payload: payload)
         try await candidate.verifyConnection()
         try Task.checkCancellation()
+        guard UIApplication.shared.applicationState == .active, !isSendingDesktopCommand else {
+            throw CancellationError()
+        }
+        liveActivity.end(only: .desktop)
         if connectionMode == .pairedPC { resetAssistant() }
         pairedClient?.disconnect()
         desktopHistory.removeAll()
@@ -339,7 +350,7 @@ final class AppState: ObservableObject {
         defer { checking = false }
         do {
             try await client.verifyConnection()
-            guard client === pairedClient else { return }
+            guard !Task.isCancelled, client === pairedClient else { return }
             offline = false
             pairingStatusBanner = nil
         } catch {
@@ -433,9 +444,19 @@ final class AppState: ObservableObject {
     }
 
     func stopFromIsland() {
-        if phone.review != nil && !phone.running { phone.reset() }
-        stopAllVoiceAndActions()
-        liveActivity.end()
+        // The owner is fixed for the life of an activity ID. A saved phone
+        // review must survive Stop on an unrelated voice/browser session.
+        guard let owner = liveActivity.surface else { return }
+        switch owner {
+        case .desktop: break // Dismissal is not remote cancellation.
+        case .phone:
+            if phone.busy || phone.review != nil { phone.stop() }
+        case .browser:
+            if isListeningForBrowser { stopAllVoiceAndActions() }
+            else { cancelPendingBrowserPlan() }
+        case .talk: stopAllVoiceAndActions()
+        }
+        liveActivity.end(only: owner)
     }
 
     func toggleOrInterruptVoice() {
@@ -456,25 +477,27 @@ final class AppState: ObservableObject {
         if phone.running { phone.stop() }
         phoneDictation = false
         phoneAction = nil
-        let actions = voiceEngine.stopAll()
+        let actions = voiceEngine.stopAll(partialAnswer: partialAnswer, interruptedBadge: localized("Stopped"))
         runVoiceActions(actions)
         cancelPendingBrowserPlan()
     }
 
-    func sendTypedMessage(_ text: String) {
-        guard !phone.running else { selectedTab = .phone; return }
+    @discardableResult
+    func sendTypedMessage(_ text: String) -> Bool {
+        guard !phone.running else { selectedTab = .phone; return false }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         phoneDictation = false
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         finishVoiceTask()
         liveActivity.end()
         cancelPendingBrowserPlan()
         if phoneAction != nil { dismissPhoneAction() }
         let actions = voiceEngine.submitTyped(text, modeBadge: localized(connectionBadgeTitle))
         runVoiceActions(actions)
+        return true
     }
 
     func retryFailedQuestion() {
-        guard voiceEngine.failedQuestion != nil, !voiceTaskActive else { return }
+        guard voiceEngine.failedQuestion != nil, !voiceTaskActive, !phone.running else { return }
         cancelPendingBrowserPlan()
         liveActivity.end()
         runVoiceActions(voiceEngine.retryFailedQuestion())
@@ -484,17 +507,18 @@ final class AppState: ObservableObject {
         phoneAction = nil
         let actions = voiceEngine.clearConversation()
         runVoiceActions(actions)
-        liveActivity.end()
+        liveActivity.end(only: .talk)
     }
 
-    private func finishVoiceTask(keepingActivity: Bool = false) {
+    private func finishVoiceTask() {
         guard voiceTaskActive else { return }
+        let surface: ActivitySurface = isListeningForBrowser ? .browser : .talk
         phone.device.closeLive()
         liveStep = ""
         voiceTaskActive = false
         isListeningForBrowser = false
         speechController.stopListening()
-        if !keepingActivity { liveActivity.end() }
+        liveActivity.end(only: surface)
     }
 
     private func preservePendingInput() {
@@ -686,13 +710,10 @@ final class AppState: ObservableObject {
                 if phoneDictation || requested != nil || PersonalRequest.reminder(text) != nil || PhonePlan.local(text) != nil {
                     phoneDictation = false
                     voiceEngine.awaitLocalReview()
-                    finishVoiceTask(keepingActivity: true)
+                    finishVoiceTask()
                     selectedTab = .phone
                     phone.prepare(requested ?? text, requestID: voiceEngine.messages.last?.id)
-                    if phone.review != nil || phone.busy {
-                        syncLiveActivity(phaseOverride: .reviewing, headline: "Ready to review",
-                                         detail: "Open BlinkDive to confirm.", requiresApproval: true)
-                    }
+                    updatePhoneReview()
                     continue
                 }
                 phoneAction = PhoneAction(text)
@@ -740,7 +761,7 @@ final class AppState: ObservableObject {
                         }
                         self.finishVoiceTask()
                         self.voiceEngine.receiveError(self.localized(error.localizedDescription), generation: generation)
-                        self.liveActivity.end()
+                        self.liveActivity.end(only: .talk)
                     }
                 }
             case .speak(let text, let generation):
@@ -756,7 +777,19 @@ final class AppState: ObservableObject {
         }
         if voiceEngine.phase == .idle {
             finishVoiceTask()
-            if phoneAction == nil && pendingBrowserPlan == nil && phone.review == nil && !phone.busy { liveActivity.end() }
+            if phoneAction == nil { liveActivity.end(only: .talk) }
+        }
+    }
+
+    func updatePhoneReview() {
+        if phone.review != nil {
+            syncLiveActivity(surface: .phone, phaseOverride: .reviewing, headline: "Ready to review",
+                             detail: "Open BlinkDive to confirm.", requiresApproval: true)
+        } else if phone.busy {
+            syncLiveActivity(surface: .phone, phaseOverride: .thinking, headline: "iPhone tasks",
+                             detail: "Planning on this iPhone…")
+        } else {
+            liveActivity.end(only: .phone)
         }
     }
 
@@ -871,7 +904,8 @@ final class AppState: ObservableObject {
 
     func planBrowserGoal() {
         let goal = browserGoalText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !voiceTaskActive, !phone.running, !goal.isEmpty, !browserController.pageUnavailable,
+        guard selectedTab == .browser, UIApplication.shared.applicationState == .active,
+              !voiceTaskActive, !phone.running, !goal.isEmpty, !browserController.pageUnavailable,
               !isPlanningBrowser, !isExecutingBrowser, pendingBrowserPlan == nil else { return }
         let clarification = browserClarification
         if phoneAction != nil { dismissPhoneAction() }
@@ -910,7 +944,8 @@ final class AppState: ObservableObject {
                         pageURL: snapshot.pageURL,
                         elements: snapshot.elements
                     )
-                    syncLiveActivity(phaseOverride: .thinking, headline: "Planning browser steps", detail: goal)
+                    syncLiveActivity(surface: .browser, phaseOverride: .thinking,
+                                     headline: "Planning browser steps", detail: "Working on your request")
                     let response = try await askBackend(question: prompt, previous: clarification)
                     try Task.checkCancellation()
                     plan = try BrowserAgentPlanner.parseAndValidate(rawResponse: response, elements: snapshot.elements)
@@ -924,7 +959,7 @@ final class AppState: ObservableObject {
                     }
                     browserClarification = PairingExchange(question: request, answer: question)
                     browserGoalText = ""
-                    liveActivity.end()
+                    liveActivity.end(only: .browser)
                     return
                 }
                 let highlightIDs = plan.steps.compactMap(\.targetElementID)
@@ -938,26 +973,31 @@ final class AppState: ObservableObject {
                 }
                 pendingBrowserDocToken = snapshot.documentToken
                 pendingBrowserPageURL = snapshot.pageURL
+                browserReviewID = UUID()
+                browserStep = 0
                 pendingBrowserPlan = plan
                 syncLiveActivity(
+                    surface: .browser,
                     phaseOverride: .reviewing,
                     headline: plan.requiresExtraApproval ? "Sensitive Action Approval" : "Review Browser Plan",
-                    detail: plan.summary,
+                    detail: "Open BlinkDive to confirm.",
                     stepIndex: 0,
                     totalSteps: plan.steps.count,
                     requiresApproval: true
                 )
             } catch {
                 guard !Task.isCancelled else { return }
-                liveActivity.end()
+                liveActivity.end(only: .browser)
                 browserErrorMessage = localized(error.localizedDescription)
             }
         }
     }
 
-    func confirmPendingBrowserPlan(extraApproval: Bool = false) {
-        guard !phone.running, !browserController.pageUnavailable, !isExecutingBrowser, let plan = pendingBrowserPlan,
-              !plan.requiresExtraApproval || extraApproval else { return }
+    func confirmPendingBrowserPlan(_ reviewID: UUID, extraApproval: UUID?) {
+        guard selectedTab == .browser, UIApplication.shared.applicationState == .active,
+              !phone.running, !voiceTaskActive, !browserController.pageUnavailable, !isExecutingBrowser,
+              reviewID == browserReviewID, let plan = pendingBrowserPlan,
+              !plan.requiresExtraApproval || extraApproval == reviewID else { return }
         let expectedDocToken = pendingBrowserDocToken
         let expectedPageURL = pendingBrowserPageURL
         browserExecutionTask?.cancel()
@@ -968,6 +1008,7 @@ final class AppState: ObservableObject {
             defer {
                 if !Task.isCancelled {
                     isExecutingBrowser = false
+                    browserStep = 0
                     pendingBrowserPlan = nil
                     pendingBrowserDocToken = ""
                     pendingBrowserPageURL = ""
@@ -980,10 +1021,16 @@ final class AppState: ObservableObject {
             var outcomes: [String] = []
             for (index, step) in plan.steps.enumerated() {
                 if Task.isCancelled { return }
+                guard UIApplication.shared.applicationState == .active, selectedTab == .browser else {
+                    cancelPendingBrowserPlan()
+                    return
+                }
+                browserStep = index + 1
                 syncLiveActivity(
+                    surface: .browser,
                     phaseOverride: .running,
                     headline: "Running",
-                    detail: step.humanDescription,
+                    detail: "Running approved steps…",
                     stepIndex: index + 1,
                     totalSteps: plan.steps.count,
                     requiresApproval: false
@@ -1001,30 +1048,34 @@ final class AppState: ObservableObject {
                 } catch {
                     guard !Task.isCancelled else { return }
                     browserErrorMessage = "Stopped at step \(index + 1): \(error.localizedDescription)"
-                    liveActivity.end()
+                    liveActivity.end(only: .browser)
                     return
                 }
             }
             guard !Task.isCancelled else { return }
             browserStatusMessage = outcomes.last ?? "Completed \(plan.steps.count) steps."
             browserGoalText = ""
-            liveActivity.end()
+            liveActivity.end(only: .browser)
         }
     }
 
     func cancelPendingBrowserPlan() {
         guard isPlanningBrowser || isExecutingBrowser || pendingBrowserPlan != nil else { return }
+        if isExecutingBrowser, browserStep > 0 {
+            browserErrorMessage = localized("Stopped. Check the page before retrying.")
+        }
         browserPlanTask?.cancel()
         browserPlanTask = nil
         browserExecutionTask?.cancel()
         browserExecutionTask = nil
         isPlanningBrowser = false
         isExecutingBrowser = false
+        browserStep = 0
         pendingBrowserPlan = nil
         pendingBrowserDocToken = ""
         pendingBrowserPageURL = ""
         Task { await browserController.clearHighlights() }
-        liveActivity.end()
+        liveActivity.end(only: .browser)
     }
 
     // MARK: - Desktop Remote (/v1/desktop)
@@ -1039,6 +1090,8 @@ final class AppState: ObservableObject {
 
         isSendingDesktopCommand = true
         stopAllVoiceAndActions()
+        // A previous receipt polling in the background cannot dismiss the new command.
+        liveActivity.end()
         syncLiveActivity(
             phaseOverride: .waitingPC,
             headline: "Sending to PC",
@@ -1129,12 +1182,15 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled else { return }
             desktopHistory[index].response = localized("Check the result on your computer.")
             if case PairingError.serverError(404, _) = error { desktopHistory[index].receipt = nil }
-            if let activityID = desktopHistory[index].activityID, liveActivity.currentID == activityID { liveActivity.end() }
+            if let activityID = desktopHistory[index].activityID, liveActivity.currentID == activityID {
+                liveActivity.end(only: .desktop)
+            }
             handleBackendError(error)
         }
     }
 
     private func syncLiveActivity(
+        surface requestedSurface: ActivitySurface? = nil,
         phaseOverride: VoicePhase? = nil,
         headline: String,
         detail: String,
@@ -1142,21 +1198,33 @@ final class AppState: ObservableObject {
         totalSteps: Int = 0,
         requiresApproval: Bool = false
     ) {
+        let phase = phaseOverride ?? voiceEngine.phase
+        let surface: ActivitySurface = requestedSurface ?? (phase == .waitingPC ? .desktop :
+            isListeningForBrowser ? .browser : .talk)
+        let voice = voiceTaskActive && surface == .talk
+        let label: String
+        switch surface {
+        case .desktop: label = "Computer"
+        case .phone: label = "BlinkDive"
+        case .browser: label = "Browser"
+        case .talk: label = voice && blinkLive ? "BlinkDive Live" :
+            (connectionMode == .pairedPC ? "Computer" : connectionMode == .directAPI ? "Direct API" : "On iPhone")
+        }
         liveActivity.update(
-            phase: phaseOverride ?? voiceEngine.phase,
+            surface: surface,
+            phase: phase,
             headline: localized(headline),
-            detail: localized(detail),
-            connectionLabel: localized(phaseOverride == .waitingPC ? "Computer" :
-                voiceTaskActive && blinkLive ? "BlinkDive Live" : connectionBadgeTitle),
+            detail: localized(surface.publicDetail(detail, phase: phase)),
+            connectionLabel: localized(label),
             openLabel: localized("Open"),
             stopLabel: localized(phaseOverride == .waitingPC ? "Dismiss" : "Stop"),
             stepIndex: stepIndex,
             totalSteps: totalSteps,
             requiresApproval: requiresApproval,
-            voiceActive: voiceTaskActive && !isListeningForBrowser,
-            interruptLabel: voiceEngine.phase == .listening ?
+            voiceActive: voice,
+            interruptLabel: !voice ? nil : voiceEngine.phase == .listening ?
                 (voiceEngine.liveTranscript.isEmpty ? nil : localized("Finish speaking")) : localized("Interrupt"),
-            turnToken: islandTurn
+            turnToken: voice ? islandTurn : nil
         )
     }
 }

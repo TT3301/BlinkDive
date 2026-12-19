@@ -20,7 +20,7 @@ Settings → General → Live offers two choices.
 
 **BlinkDive Live** listens with the on-device recognizer. Speech can stop the next desktop action. Microphone audio stays on the computer.
 
-**Gemini Live** is optional. Enter a Gemini API key in that section, then start dictation. The key stays in memory until you quit. While Gemini Live is listening, microphone audio is sent to Google. Screenshots stay on the computer. A transcript is only a proposal: BlinkDive still confirms the action, and speaking stops the next press locally. If the session drops, check the window before trying again.
+**Gemini Live** is optional. Enter a Gemini API key in that section, then start dictation. The key stays in memory until you quit. While Gemini Live is listening, microphone audio and text typed into the command bar are sent to Google. Spoken output plays locally with live captions. Screen context is off by default; enabling **Share screen context with Gemini** can send compressed window frames and concise visible text/control metadata to Google. Desktop actions are model tool calls, but BlinkDive still validates the active window, target visibility, secure text fields and confirmation policy locally before sending input. Speaking or interrupting stops pending output locally. If the session drops, BlinkDive tries to resume it before reporting an error.
 
 ## TypeSafe Jev
 

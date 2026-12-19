@@ -5,6 +5,7 @@ namespace BlinkDive;
 
 internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
 {
+    private static readonly NativeObservationLane Reads = new();
     public static FrontWindow? Read(nint handle)
     {
         if (handle == 0 || !Native.IsWindowVisible(handle) || Native.IsIconic(handle) ||
@@ -38,14 +39,20 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         RequireFront();
         if (command.Kind == Operation.Follow && Vision.IsSquare(command.Text))
             return await Vision.SquaresAsync(this, command.Text, token);
-        var controls = await Task.Run(() => Controls(token), token).WaitAsync(TimeSpan.FromSeconds(4), token);
+        LocalTiming.Mark(TimingStage.UiaStart);
+        var controls = await Reads.ReadAsync(Pid, Controls, TimeSpan.FromSeconds(4), token);
+        LocalTiming.Mark(TimingStage.UiaEnd);
+        token.ThrowIfCancellationRequested();
         RequireFront();
         if (command.Kind == Operation.Follow) return controls.Where(t => t.Role != "Text").ToList();
         if (command.Kind == Operation.Task || command.Steps != null ||
             Target.Resolve(command.Text, controls, command.Kind == Operation.Find, false) == null)
         {
+            LocalTiming.Mark(TimingStage.OcrStart);
             AddWords(command, controls, await Vision.WordsAsync(this, command, token));
+            LocalTiming.Mark(TimingStage.OcrEnd);
         }
+        token.ThrowIfCancellationRequested();
         RequireFront();
         return controls;
     }
@@ -65,33 +72,31 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
     }
 
-    // A timed-out UIA call can still be blocked in native code. Skip new speech
-    // reads until it returns, even if a different dictation has started.
-    private static readonly Lock SpeechRead = new();
-
     public async Task<List<Target>> SpeechLabelsAsync(CancellationToken token)
     {
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
-        budget.CancelAfter(100);
         try
         {
-            var readToken = budget.Token;
-            return await Task.Run(() =>
-            {
-                if (!SpeechRead.TryEnter()) return [];
-                try { return Controls(readToken); }
-                finally { SpeechRead.Exit(); }
-            }, readToken).WaitAsync(readToken);
+            var labels = await Reads.ReadAsync(Pid, Controls, TimeSpan.FromMilliseconds(100), token);
+            token.ThrowIfCancellationRequested();
+            return labels;
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {
-            // A slow or unavailable UIA provider must not block dictation.
+            // Dictation doesn't wait for a slow native provider's hints.
             return [];
         }
     }
 
+    // Element proxies captured by the most recent read. They are never reused
+    // across reads for targeting decisions: semantic dispatch re-verifies the
+    // live element before invoking and falls back to physical input otherwise.
+    private List<(AutomationElement Element, Target Target)>? elements;
+
     private List<Target> Controls(CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
+        if (this != Read(Handle)) throw new InvalidOperationException("Window changed. Preview again.");
+        var pairs = new List<(AutomationElement, Target)>();
         var root = AutomationElement.FromHandle(Handle);
         var cache = new CacheRequest();
         foreach (var property in new[] { AutomationElement.NameProperty, AutomationElement.BoundingRectangleProperty,
@@ -104,6 +109,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         var condition = new OrCondition(types.Select(t => new PropertyCondition(AutomationElement.ControlTypeProperty, t)).ToArray());
         AutomationElementCollection all;
         using (cache.Activate()) all = root.FindAll(TreeScope.Descendants, condition);
+        token.ThrowIfCancellationRequested();
         var targets = new List<Target>();
         var rows = new Dictionary<AutomationElement, Target>();
         foreach (AutomationElement item in all)
@@ -140,16 +146,80 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             }
             if (target.Role is "ListItem" or "TreeItem") rows[item] = target;
             targets.Add(target);
+            pairs.Add((item, target));
             if (targets.Count == 700) throw new InvalidOperationException("Too many controls. Narrow the window first.");
         }
+        elements = pairs;
         return targets;
     }
 
-    public Task<Target> FocusedEditorAsync(CancellationToken token) =>
-        Task.Run(FocusedEditor, token).WaitAsync(TimeSpan.FromSeconds(2), token);
-
-    private Target FocusedEditor()
+    /// Dispatch a click through the control's own UI Automation pattern when it
+    /// exposes one. This skips the physical pointer entirely: no hover side
+    /// effects, no pointer race and no motion latency. The target still has to
+    /// pass the same identity, state, front-window and occlusion checks as a
+    /// physical click, and anything unusual falls back to the pointer path.
+    public async Task<bool> TryInvokeAsync(Target target, Action admit, CancellationToken token)
     {
+        if (target.Role is not ("Button" or "Hyperlink" or "MenuItem" or "SplitButton" or "CheckBox")) return false;
+        var captured = elements;
+        if (captured == null) return false;
+        var pair = captured.FirstOrDefault(p => ReferenceEquals(p.Target, target) || p.Target.Matches(target));
+        if (pair.Element == null) return false;
+        try
+        {
+            return await Reads.ReadAsync(Pid, ct =>
+            {
+                ct.ThrowIfCancellationRequested();
+                RequireFront();
+                var current = pair.Element.Current;
+                if (current.IsOffscreen || !current.IsEnabled || current.Name.Trim() != target.Name) return false;
+                var box = Rect.Intersect(current.BoundingRectangle, Bounds);
+                if (box.Width < 2 || box.Height < 2 ||
+                    Math.Abs(box.Left - target.Box.Left) > 3 || Math.Abs(box.Top - target.Box.Top) > 3 ||
+                    Math.Abs(box.Right - target.Box.Right) > 3 || Math.Abs(box.Bottom - target.Box.Bottom) > 3)
+                    return false;
+                var center = new Point(box.X + box.Width / 2, box.Y + box.Height / 2);
+                if (!Visible(center)) return false;
+                if (target.Role == "CheckBox")
+                {
+                    if (!pair.Element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)) return false;
+                    bool? state = ((TogglePattern)toggle).Current.ToggleState switch
+                    {
+                        ToggleState.On => true, ToggleState.Off => false, _ => null
+                    };
+                    if (state != target.Checked)
+                        throw new InvalidOperationException("The checkbox state changed. Preview again.");
+                    ct.ThrowIfCancellationRequested();
+                    admit();
+                    ((TogglePattern)toggle).Toggle();
+                }
+                else
+                {
+                    if (!pair.Element.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) return false;
+                    ct.ThrowIfCancellationRequested();
+                    admit();
+                    ((InvokePattern)invoke).Invoke();
+                }
+                LocalTiming.Mark(TimingStage.InputSent);
+                return true;
+            }, TimeSpan.FromSeconds(2), token);
+        }
+        catch (Exception error) when (error is ElementNotAvailableException or COMException)
+        {
+            // A vanished or misbehaving control leaves the physical path to
+            // re-read the window and report precisely what changed. State
+            // changes, window changes, lane timeouts and cancellation must
+            // stop the run rather than fall back to a stale physical click.
+            return false;
+        }
+    }
+
+    public Task<Target> FocusedEditorAsync(CancellationToken token) =>
+        Reads.ReadAsync(Pid, FocusedEditor, TimeSpan.FromSeconds(2), token);
+
+    private Target FocusedEditor(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         RequireFront();
         var element = AutomationElement.FocusedElement;
         if (element == null || element.Current.IsPassword || element.Current.ControlType != ControlType.Edit ||
@@ -159,7 +229,10 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         var box = element.Current.BoundingRectangle;
         if (box.IsEmpty || !Visible(new Point(box.X + box.Width / 2, box.Y + box.Height / 2)))
             throw new InvalidOperationException("The field is covered.");
-        return new Target("", box, "Edit", Id: string.Join(".", element.GetRuntimeId()));
+        string id = string.Join(".", element.GetRuntimeId());
+        token.ThrowIfCancellationRequested();
+        RequireFront();
+        return new Target("", box, "Edit", Id: id);
     }
 
     public async Task TypeAsync(string text, Target editor, Action checkPreview, CancellationToken token)
@@ -192,17 +265,23 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         RequireReady();
         if (!Visible(point) || !Native.SetCursorPos((int)point.X, (int)point.Y))
             throw new InvalidOperationException("The target is covered.");
+        LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);
         await validateAfterHover();
         token.ThrowIfCancellationRequested();
         RequireReady();
         if (!Visible(point) || !Native.GetCursorPos(out var cursor) || cursor.X != (int)point.X || cursor.Y != (int)point.Y)
             throw new InvalidOperationException("Pointer moved. Stopped.");
-        if (scroll != null) Native.Send(Native.Input.Mouse(0x800, scroll == "up" ? 600 : -600));
+        if (scroll != null)
+        {
+            Native.Send(Native.Input.Mouse(0x800, scroll == "up" ? 600 : -600));
+            LocalTiming.Mark(TimingStage.InputSent);
+        }
         else
         {
             token.ThrowIfCancellationRequested();
             Native.Send(Native.Input.Mouse(2));
+            LocalTiming.Mark(TimingStage.InputSent);
             try { await Task.Delay(6, token); }
             finally { Native.Send(Native.Input.Mouse(4)); }
         }

@@ -61,6 +61,20 @@ final class ControlTests: XCTestCase {
         }
     }
 
+    func testTypeInRevalidationRequiresTheSameEditableField() {
+        let field = Label("Search", save.rect, actionRole: "AXTextField")
+        let moved = Label("Search", close.rect, actionRole: "AXTextField")
+        let button = Label("Search", save.rect, actionRole: "AXButton")
+        var control = Control()
+        control.stage(.typeIn(field, "hello", submit: false), in: window, ticket: control.ticket, now: 0)
+        XCTAssertEqual(control.take(ticket: control.ticket, in: window, labels: [field], now: 1),
+                       .typeIn(field, "hello", submit: false))
+        control.stage(.typeIn(field, "hello", submit: false), in: window, ticket: control.ticket, now: 0)
+        XCTAssertNil(control.take(ticket: control.ticket, in: window, labels: [moved], now: 1))
+        control.stage(.typeIn(field, "hello", submit: false), in: window, ticket: control.ticket, now: 0)
+        XCTAssertNil(control.take(ticket: control.ticket, in: window, labels: [button], now: 1))
+    }
+
     func testAppInformationRequiresAnUnambiguousAboutControl() {
         let about = Label("About", save.rect, actionRole: "AXButton")
         let info = Label("App Info", close.rect, actionRole: "AXButton")
@@ -86,11 +100,61 @@ final class ControlTests: XCTestCase {
     func testIntentAndPartialInput() {
         XCTAssertEqual(Intent.parse("Click Save."), .click("Save."))
         XCTAssertEqual(Intent.parse("CLICK Save"), .click("Save"))
-        XCTAssertEqual(Intent.parse("Scroll down"), .scrollDown)
+        XCTAssertEqual(Intent.parse("Scroll down"), .scroll(up: false, amount: .lines(5)))
+        XCTAssertEqual(Intent.parse("Scroll up a little"), .scroll(up: true, amount: .lines(1)))
+        XCTAssertEqual(Intent.parse("Scroll down 3 times"), .scroll(up: false, amount: .lines(3)))
+        XCTAssertEqual(Intent.parse("Scroll down three times"), .scroll(up: false, amount: .lines(3)))
+        XCTAssertEqual(Intent.parse("Scroll down two pages"), .scroll(up: false, amount: .pages(2)))
+        XCTAssertEqual(Intent.parse("Page down"), .scroll(up: false, amount: .pages(1)))
+        XCTAssertEqual(Intent.parse("Scroll up half a page"), .scroll(up: true, amount: .pages(0.5)))
+        XCTAssertEqual(Intent.parse("Again"), .repeatScroll(scale: 1))
+        XCTAssertEqual(Intent.parse("A little more"), .repeatScroll(scale: 0.5))
+        XCTAssertEqual(Intent.parse("Back"), .browserCommand(.back))
+        XCTAssertEqual(Intent.parse("Reload page"), .browserCommand(.reload))
+        XCTAssertEqual(Intent.parse("Open new tab"), .browserCommand(.newTab))
+        XCTAssertEqual(Intent.parse("Find"), .browserCommand(.find))
+        XCTAssertEqual(Intent.parse("Open the find bar"), .browserCommand(.find))
+        XCTAssertEqual(Intent.parse("Next tab"), .browserCommand(.nextTab))
+        XCTAssertEqual(Intent.parse("Switch to previous tab"), .browserCommand(.previousTab))
+        XCTAssertEqual(Intent.parse("Zoom in"), .browserCommand(.zoomIn))
+        XCTAssertEqual(Intent.parse("Undo"), .shortcut(.commandZ))
+        XCTAssertEqual(Intent.parse("Redo"), .shortcut(.commandShiftZ))
+        XCTAssertTrue(KeyboardShortcut.controlTab.usesControl)
+        XCTAssertFalse(KeyboardShortcut.controlTab.usesCommand)
+        XCTAssertTrue(KeyboardShortcut.controlShiftTab.usesShift)
+        XCTAssertEqual(BrowserCommand.nextTab.shortcut, .controlTab)
+        XCTAssertEqual(Intent.parse("Open example.com"), .openAddress("https://example.com"))
+        XCTAssertEqual(Intent.parse("Open amazon.com."), .openAddress("https://amazon.com"))
+        XCTAssertEqual(Intent.parse("Go to https://example.com/path?q=1"), .openAddress("https://example.com/path?q=1"))
+        XCTAssertEqual(Intent.parse("Open not a domain"), .click("not a domain"))
+        XCTAssertEqual(Intent.parse("Open https://user@example.com"), .click("https://user@example.com"))
+        XCTAssertEqual(Intent.parse("Press Return"), .key(.return))
+        XCTAssertEqual(Intent.parse("Press escape"), .key(.escape))
+        XCTAssertEqual(Intent.parse("Press right arrow"), .key(.right))
+        XCTAssertEqual(Intent.parse("Press command space"), .shortcut(.commandSpace))
+        XCTAssertEqual(Intent.parse("Press command shift z"), .shortcut(.commandShiftZ))
+        XCTAssertEqual(Intent.parse("Launch Safari"), .openApplication("Safari"))
+        XCTAssertEqual(Intent.parse("Open the Visual Studio Code app"), .openApplication("Visual Studio Code"))
+        XCTAssertEqual(Intent.parse("Click point 500 250 for blue square"),
+                       .clickPoint(x: 500, y: 250, target: "blue square", kind: .single))
+        XCTAssertEqual(Intent.parse("Double click point 500 250 for file icon"),
+                       .clickPoint(x: 500, y: 250, target: "file icon", kind: .double))
+        XCTAssertEqual(Intent.parse("Right click point 500 250"),
+                       .clickPoint(x: 500, y: 250, target: nil, kind: .secondary))
+        XCTAssertEqual(Intent.parse("Drag point 100 200 to 800 700 for file icon"),
+                       .drag(fromX: 100, fromY: 200, toX: 800, toY: 700, target: "file icon"))
+        XCTAssertEqual(Intent.parse("Click point 1001 250"), .click("point 1001 250"))
         XCTAssertEqual(Intent.parse("Type hello World"), .type("hello World"))
+        XCTAssertEqual(Intent.parse(#"Type "hello World""#), .type("hello World"))
+        XCTAssertEqual(Intent.parse("Type hello in the search field"), .typeIn("hello", target: "the search field", submit: false))
+        XCTAssertEqual(Intent.parse(#"Type "hello" in the search field"#), .typeIn("hello", target: "the search field", submit: false))
+        XCTAssertEqual(Intent.parse("Type hello in the search field then press return"), .typeIn("hello", target: "the search field", submit: true))
         XCTAssertEqual(Intent.parse("Stop!"), .stop)
+        XCTAssertEqual(Intent.parse("Click"), .clickAtPointer(.single))
+        XCTAssertEqual(Intent.parse("Double click"), .clickAtPointer(.double))
+        XCTAssertEqual(Intent.parse("Right click"), .clickAtPointer(.secondary))
         XCTAssertEqual(Intent.parse("Save"), .point("Save"))
-        XCTAssertEqual(Intent.parse("Click "), .point("Click"))
+        XCTAssertEqual(Intent.parse("Click "), .clickAtPointer(.single))
     }
 
     func testAmbiguityAndSubstring() {
@@ -304,6 +368,23 @@ final class ControlTests: XCTestCase {
         }
     }
 
+    func testScrollAmountUsesViewportHeight() {
+        let window = Window(pid: 1, id: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 400))
+        XCTAssertEqual(ScrollAmount.lines(0).lines(in: window), 1)
+        XCTAssertEqual(ScrollAmount.lines(99).lines(in: window), 10)
+        XCTAssertEqual(ScrollAmount.pages(1).lines(in: window), 9)
+        XCTAssertEqual(ScrollAmount.pages(0.5).lines(in: window), 4)
+    }
+
+    func testBrowserApplicationMatching() {
+        for name in ["Safari", "Google Chrome", "Google Chrome Canary", "Firefox", "Microsoft Edge Beta", "Arc"] {
+            XCTAssertTrue(BrowserMatch.isBrowser(name), name)
+        }
+        for name in ["Notes", "TextEdit", "Safari Installer", nil] {
+            XCTAssertFalse(BrowserMatch.isBrowser(name), name ?? "nil")
+        }
+    }
+
     func testWindowSwitchAndExpiry() {
         for other in [Window(pid: 2, id: 10, bounds: window.bounds),
                       Window(pid: 1, id: 11, bounds: window.bounds),
@@ -313,7 +394,7 @@ final class ControlTests: XCTestCase {
             XCTAssertNil(control.take(ticket: 0, in: other, labels: [], now: 2))
         }
         var control = Control()
-        control.stage(.scroll(up: true), in: window, ticket: 0, now: 1)
+        control.stage(.scroll(up: true, lines: 5), in: window, ticket: 0, now: 1)
         XCTAssertNil(control.take(ticket: 0, in: window, labels: [], now: 14))
     }
 

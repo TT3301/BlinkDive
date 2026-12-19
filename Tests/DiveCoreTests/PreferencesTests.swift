@@ -17,17 +17,20 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(store.menuBarIcon, .bird)
         XCTAssertTrue(store.repliesEnabled)
         XCTAssertEqual(store.liveVoice, .blinkdive)
+        XCTAssertFalse(store.geminiScreenVideo)
 
         store.appearance = .dark
         store.menuBarIcon = .monochrome
         store.repliesEnabled = false
         store.liveVoice = .gemini
+        store.geminiScreenVideo = true
 
         let reloaded = AppPreferencesStore(defaults: defaults)
         XCTAssertEqual(reloaded.appearance, .dark)
         XCTAssertEqual(reloaded.menuBarIcon, .monochrome)
         XCTAssertFalse(reloaded.repliesEnabled)
         XCTAssertEqual(reloaded.liveVoice, .gemini)
+        XCTAssertTrue(reloaded.geminiScreenVideo)
 
         reloaded.appearance = .light
         reloaded.menuBarIcon = .scope
@@ -56,6 +59,19 @@ final class PreferencesTests: XCTestCase {
         XCTAssertTrue(reloaded.canRunDirectly(focus, complete: true, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(focus, complete: true, resolvedLocally: false))
         XCTAssertFalse(reloaded.canRunDirectly(click, complete: true, resolvedLocally: false))
+        XCTAssertTrue(reloaded.canRunDirectly(.key(.escape), complete: true, resolvedLocally: true))
+        XCTAssertTrue(reloaded.canRunDirectly(.key(.up), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.key(.return), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.key(.tab), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.key(.space), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.clickPoint(x: 500, y: 500, target: nil, kind: .single),
+                                               complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.drag(fromX: 100, fromY: 100, toX: 200, toY: 200, target: nil),
+                                               complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.shortcut(.commandSpace), complete: true, resolvedLocally: true))
+        XCTAssertTrue(reloaded.canRunDirectly(.openApplication("Safari"), complete: true, resolvedLocally: true))
+        XCTAssertTrue(reloaded.canRunDirectly(.typeIn("hello", target: "search field", submit: false), complete: true, resolvedLocally: true))
+        XCTAssertFalse(reloaded.canRunDirectly(.typeIn("hello", target: "search field", submit: true), complete: true, resolvedLocally: true))
         reloaded.confirmBeforeRunning = true
         XCTAssertFalse(store.canRunDirectly(click, complete: true, resolvedLocally: true))
     }

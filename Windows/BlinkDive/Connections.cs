@@ -77,6 +77,7 @@ public partial class Bar
 
     private void Connected(ModelClient client)
     {
+        ForgetAnswer();
         model = client;
         settings.ShowProvider(client);
         requestCount = unknownCount = missingCache = 0;
@@ -104,6 +105,7 @@ public partial class Bar
 
     private void OpenSettings()
     {
+        ForgetAnswer();
         Cancel();
         Hide();
         if (settings.WindowState == WindowState.Minimized) settings.WindowState = WindowState.Normal;
@@ -185,7 +187,7 @@ public partial class Bar
 
     private void Disconnect()
     {
-        previous = null;
+        ForgetAnswer();
         model?.Dispose();
         model = null;
         settings.ShowProvider(null);
@@ -199,7 +201,7 @@ public partial class Bar
     private void SelectModel(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (model is not Codex codex || settings.Models.SelectedItem is not string selected) return;
-        previous = null;
+        ForgetAnswer();
         codex.Model = selected;
     }
 
@@ -231,6 +233,7 @@ public partial class Bar
     {
         settings.Code.Source = null;
         if (phone == null) return;
+        if (phoneReceipt != null) Cancel("Phone disconnected. Preview cancelled.");
         _ = phone.DisposeAsync();
         phone = null;
     }
@@ -276,6 +279,7 @@ public partial class Bar
         {
             token.ThrowIfCancellationRequested();
             if (phoneReceipt != null || running != null || review != null || listener != null || settings.IsVisible ||
+                speaker != null || gemini != null || previous != null ||
                 (IsVisible && Input.Text.Length != 0)) return false;
             Present();
             Fill(command, requireReview: true);

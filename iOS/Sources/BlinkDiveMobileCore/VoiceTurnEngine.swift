@@ -122,17 +122,22 @@ public struct VoiceTurnEngine: Sendable {
         return actions
     }
 
-    /// Barge-in triggered while TTS is speaking (e.g., user starts speaking or taps mic).
+    /// An acoustic event is not an explicit microphone tap. A late onset must
+    /// neither restart a stopped microphone nor submit an unfinished transcript.
     public mutating func bargeIn() -> [Action] {
-        guard phase == .speaking || phase == .thinking else {
-            return startOrInterrupt()
-        }
+        guard phase == .speaking || phase == .thinking || phase == .running else { return [] }
         return startOrInterrupt()
     }
 
     /// Stops all voice activity immediately and returns to idle.
-    public mutating func stopAll() -> [Action] {
+    public mutating func stopAll(partialAnswer: String = "", interruptedBadge: String = "") -> [Action] {
         activeGeneration &+= 1
+        // Keep a user-stopped stream readable without ever using a fragment
+        // as the previous successful exchange for the next model call.
+        if phase == .thinking, messages.last?.role == .user,
+           !partialAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messages.append(ChatMessage(role: .assistant, text: partialAnswer, modeBadge: interruptedBadge))
+        }
         var actions: [Action] = []
         switch phase {
         case .listening:
@@ -169,7 +174,7 @@ public struct VoiceTurnEngine: Sendable {
             actions.append(.stopListening)
         } else if phase == .speaking {
             actions.append(.stopSpeaking)
-        } else if phase == .thinking {
+        } else if phase == .thinking || phase == .running {
             actions.append(.cancelInFlightRequest)
         }
         liveTranscript = ""
@@ -211,6 +216,7 @@ public struct VoiceTurnEngine: Sendable {
 
     /// Hand off to an explicit review button without carrying local requests into model history.
     public mutating func awaitLocalReview() {
+        activeGeneration &+= 1
         phase = .idle
         liveTranscript = ""
     }

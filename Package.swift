@@ -7,7 +7,14 @@ var targets: [Target] = [
     .testTarget(name: "DiveCoreTests", dependencies: ["DiveCore"])
 ]
 #if os(macOS)
-targets.append(.executableTarget(name: "BlinkDive", dependencies: ["DiveCore"]))
+targets.append(.executableTarget(name: "BlinkDive", dependencies: ["DiveCore", .product(name: "FluidAudio", package: "FluidAudio")]))
 #endif
 
-let package = Package(name: "BlinkDive", platforms: [.macOS(.v14)], targets: targets)
+let package = Package(
+    name: "BlinkDive",
+    platforms: [.macOS(.v14)],
+    dependencies: [
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.4")
+    ],
+    targets: targets
+)

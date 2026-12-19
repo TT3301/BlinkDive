@@ -16,7 +16,7 @@ internal sealed class GeminiEar : IDisposable
 {
     const int BufferBytes = 3200;
     readonly object gate = new();
-    readonly Queue<byte[]> audio = new();
+    readonly ContinuousPcmQueue audio = new(8);
     ClientWebSocket? socket;
     IntPtr wave = IntPtr.Zero;
     IntPtr firstHeader;
@@ -24,10 +24,12 @@ internal sealed class GeminiEar : IDisposable
     IntPtr firstData;
     IntPtr secondData;
     WaveInProc? callback;
-    CancellationTokenSource? send;
-    bool ready;
+    readonly CancellationTokenSource lifetime = new();
+    readonly TaskCompletionSource setupReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int disposed;
+    int failed;
 
+    internal bool IsFailed => Volatile.Read(ref failed) != 0;
     internal event Action<IReadOnlyList<GeminiMessage>>? Received;
     internal event Action<string>? Failed;
 
@@ -40,40 +42,55 @@ internal sealed class GeminiEar : IDisposable
             FormatTag = 1, Channels = 1, SamplesPerSecond = 16000,
             BitsPerSample = 16, BlockAlign = 2, AverageBytesPerSecond = 32000
         };
-        callback = OnWave;
-        int opened = waveInOpen(out wave, uint.MaxValue, ref format, callback, IntPtr.Zero, 0x00030000);
-        if (opened != 0) throw new InvalidOperationException(
-            "No microphone is available for Gemini Live. Choose BlinkDive Live to continue on this PC.");
-        firstData = Marshal.AllocHGlobal(BufferBytes);
-        secondData = Marshal.AllocHGlobal(BufferBytes);
-        firstHeader = Prepare(wave, firstData);
-        secondHeader = Prepare(wave, secondData);
-        if (waveInStart(wave) != 0) throw new InvalidOperationException(
-            "No microphone is available for Gemini Live. Choose BlinkDive Live to continue on this PC.");
-
-        socket = new ClientWebSocket();
-        socket.Options.SetRequestHeader("x-goog-api-key", apiKey);
-        var address = new Uri("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + apiKey);
         try
         {
+            callback = OnWave;
+            int opened = waveInOpen(out wave, uint.MaxValue, ref format, callback, IntPtr.Zero, 0x00030000);
+            if (opened != 0)
+            {
+                wave = IntPtr.Zero;
+                throw new InvalidOperationException("No microphone is available for Gemini Live.");
+            }
+            firstData = Marshal.AllocHGlobal(BufferBytes);
+            secondData = Marshal.AllocHGlobal(BufferBytes);
+            firstHeader = Prepare(wave, firstData);
+            secondHeader = Prepare(wave, secondData);
+            socket = new ClientWebSocket();
+            socket.Options.SetRequestHeader("x-goog-api-key", apiKey);
+            var address = new Uri("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent");
             await socket.ConnectAsync(address, token);
             var setup = Encoding.UTF8.GetBytes(GeminiLive.Setup());
             await socket.SendAsync(setup, WebSocketMessageType.Text, true, token);
+            _ = Receive(socket, lifetime.Token);
+            await setupReady.Task.WaitAsync(token);
+            token.ThrowIfCancellationRequested();
+            // Start capturing only after setup is accepted. Nothing said during
+            // connection setup can be queued and transmitted afterwards.
+            if (disposed != 0 || failed != 0 || waveInStart(wave) != 0)
+                throw new InvalidOperationException();
+            _ = Pump(socket, lifetime.Token);
         }
         catch (Exception)
         {
             Dispose();
             throw new InvalidOperationException("Gemini Live is unavailable. Choose BlinkDive Live to continue on this PC.");
         }
-        send = new CancellationTokenSource();
-        _ = Pump(socket, send.Token);
-        _ = Receive(socket, token);
+    }
+
+    private void Fail(string? message = null)
+    {
+        if (Volatile.Read(ref disposed) != 0 || Interlocked.Exchange(ref failed, 1) != 0) return;
+        setupReady.TrySetCanceled();
+        Failed?.Invoke(message ?? "Gemini Live disconnected. Check the window before trying again.");
     }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-        send?.Cancel();
+        setupReady.TrySetCanceled();
+        lifetime.Cancel();
+        lifetime.Dispose();
+        lock (gate) audio.Clear();
         try { socket?.Abort(); } catch (Exception) { }
         socket?.Dispose();
         if (wave != IntPtr.Zero)
@@ -91,71 +108,90 @@ internal sealed class GeminiEar : IDisposable
 
     async Task Pump(ClientWebSocket current, CancellationToken token)
     {
-        while (!token.IsCancellationRequested && current.State == WebSocketState.Open)
+        while (!token.IsCancellationRequested && !IsFailed && current.State == WebSocketState.Open)
         {
             byte[]? chunk = null;
-            bool sendNow = false;
             lock (gate)
             {
-                sendNow = ready && audio.Count > 0;
-                if (sendNow) chunk = audio.Dequeue();
+                if (disposed != 0 || audio.Failed) return;
+                audio.TryTake(out chunk);
             }
             if (chunk == null)
             {
-                try { await Task.Delay(20, token); }
+                try { await Task.Delay(20, token).ConfigureAwait(false); }
                 catch (OperationCanceledException) { return; }
                 continue;
             }
             try
             {
                 var payload = Encoding.UTF8.GetBytes(GeminiLive.AudioFrame(chunk));
-                await current.SendAsync(payload, WebSocketMessageType.Text, true, token);
+                if (Volatile.Read(ref disposed) != 0 || IsFailed || token.IsCancellationRequested) return;
+                await current.SendAsync(payload, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
             }
-            catch (Exception) { return; }
+            catch (Exception) { Fail(); return; }
         }
     }
 
     async Task Receive(ClientWebSocket current, CancellationToken token)
     {
         var buffer = new byte[8192];
-        var message = new MemoryStream();
+        using var message = new MemoryStream();
         try
         {
             while (current.State == WebSocketState.Open)
             {
-                var part = await current.ReceiveAsync(buffer, token);
-                if (part.MessageType == WebSocketMessageType.Close) break;
+                var part = await current.ReceiveAsync(buffer, token).ConfigureAwait(false);
+                if (part.MessageType == WebSocketMessageType.Close || message.Length + part.Count > 2 * 1024 * 1024) break;
                 message.Write(buffer, 0, part.Count);
                 if (!part.EndOfMessage) continue;
                 var decoded = GeminiLive.Decode(message.ToArray());
                 message.SetLength(0);
+                if (IsFailed || Volatile.Read(ref disposed) != 0 || token.IsCancellationRequested) return;
                 if (decoded.Exists(item => item.Type == GeminiMessageKind.Setup))
-                    lock (gate) ready = true;
-                Received?.Invoke(decoded);
+                    setupReady.TrySetResult();
+                if (decoded.Exists(item => item.Type is GeminiMessageKind.Input or GeminiMessageKind.Turn
+                    or GeminiMessageKind.GoAway or GeminiMessageKind.Interrupted))
+                    Received?.Invoke(decoded);
             }
         }
-        catch (Exception) when (!token.IsCancellationRequested && disposed == 0)
-        {
-            Failed?.Invoke("Gemini Live disconnected. Check the window before trying again.");
-        }
+        catch (Exception) { Fail(); return; }
+        // A graceful remote close also ends dictation. Do not leave a live mic
+        // attached to a closed socket.
+        Fail();
     }
 
     void OnWave(IntPtr handle, uint message, IntPtr instance, IntPtr header, IntPtr reserved)
     {
-        if (message != 0x3C0 || header == IntPtr.Zero || disposed != 0) return;
-        var info = Marshal.PtrToStructure<WaveHeader>(header);
-        int count = (int)info.BytesRecorded;
-        if (count > 0 && info.Data != IntPtr.Zero)
+        if (message != 0x3C0 || header == IntPtr.Zero) return;
+        bool uploadGap = false;
+        lock (gate)
         {
-            var copy = new byte[count];
-            Marshal.Copy(info.Data, copy, 0, count);
-            lock (gate)
+            if (disposed != 0 || IsFailed || audio.Failed) return;
+            var info = Marshal.PtrToStructure<WaveHeader>(header);
+            int count = (int)info.BytesRecorded;
+            if (count is > 0 and <= BufferBytes && info.Data != IntPtr.Zero)
             {
-                if (audio.Count == 8) audio.Dequeue();
-                audio.Enqueue(copy);
+                var copy = new byte[count];
+                Marshal.Copy(info.Data, copy, 0, count);
+                uploadGap = !audio.Push(copy);
             }
         }
-        waveInAddBuffer(handle, header, Marshal.SizeOf<WaveHeader>());
+        if (uploadGap)
+        {
+            Fail("Gemini Live lost audio while sending. Repeat the full command.");
+            return;
+        }
+        // WinMM does not allow reentering wave APIs from the capture callback.
+        // Serialize requeue against teardown before releasing the header.
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            lock (gate)
+            {
+                if (disposed == 0 && !IsFailed && !audio.Failed &&
+                    waveInAddBuffer(handle, header, Marshal.SizeOf<WaveHeader>()) != 0)
+                    Fail();
+            }
+        });
     }
 
     static IntPtr Prepare(IntPtr handle, IntPtr data)
@@ -163,9 +199,13 @@ internal sealed class GeminiEar : IDisposable
         int size = Marshal.SizeOf<WaveHeader>();
         IntPtr header = Marshal.AllocHGlobal(size);
         Marshal.StructureToPtr(new WaveHeader { Data = data, BufferLength = BufferBytes }, header, false);
-        waveInPrepareHeader(handle, header, size);
-        waveInAddBuffer(handle, header, size);
-        return header;
+        if (waveInPrepareHeader(handle, header, size) == 0)
+        {
+            if (waveInAddBuffer(handle, header, size) == 0) return header;
+            waveInUnprepareHeader(handle, header, size);
+        }
+        Marshal.FreeHGlobal(header);
+        throw new InvalidOperationException("Could not prepare the microphone. Try BlinkDive Live.");
     }
 
     static void Free(IntPtr header, IntPtr data)

@@ -24,7 +24,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(try Workflow.parse(command), try Workflow(clicks: ["Settings","Dark"], evidence: "Enabled"))
         XCTAssertEqual(Intent.parse("Could you click on Save"), .click("Save"))
         XCTAssertEqual(Intent.parse("Open Settings then select Dark actually stop"), .stop)
-        XCTAssertEqual(Intent.parse("Click Save actually scroll down"), .scrollDown)
+        XCTAssertEqual(Intent.parse("Click Save actually scroll down"), .scroll(up: false, amount: .lines(5)))
         XCTAssertEqual(Intent.parse("Type red then blue"), .type("red then blue"))
         XCTAssertThrowsError(try Workflow.parse("Open Settings then type Hello"))
         XCTAssertThrowsError(try Workflow.parse("Open Settings then click Settings"))

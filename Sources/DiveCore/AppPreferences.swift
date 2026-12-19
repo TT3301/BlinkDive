@@ -60,6 +60,7 @@ public struct AppPreferencesStore {
     public static let runDirectCommandsKey = "RunDirectCommands"
     public static let muteRepliesKey = "MuteSpokenReplies"
     public static let liveVoiceKey = "LiveVoice"
+    public static let geminiScreenVideoKey = "GeminiScreenVideo"
 
     private let defaults: UserDefaults
 
@@ -109,7 +110,10 @@ public struct AppPreferencesStore {
     public func canRunDirectly(_ intent: Intent, complete: Bool, resolvedLocally: Bool) -> Bool {
         guard complete, resolvedLocally, !confirmBeforeRunning, !Self.holdsForReview(intent) else { return false }
         switch intent {
-        case .point, .click, .type, .scrollDown, .scrollUp, .follow, .sequence, .pressInOrder: return true
+        case .point, .click, .type, .scroll, .repeatScroll, .follow, .sequence, .pressInOrder, .openApplication: return true
+        case .browserCommand(let command): return command != .reload
+        case .typeIn(_, _, let submit): return !submit
+        case .key(let key): return [.escape, .up, .down, .left, .right].contains(key)
         default: return false
         }
     }
@@ -135,5 +139,12 @@ public struct AppPreferencesStore {
     public var liveVoice: LiveVoice {
         get { LiveVoice(rawValue: defaults.string(forKey: Self.liveVoiceKey) ?? "") ?? .blinkdive }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.liveVoiceKey) }
+    }
+
+    /// Off by default. When enabled, compressed window frames and concise
+    /// visible screen metadata may leave this Mac during Gemini Live sessions.
+    public var geminiScreenVideo: Bool {
+        get { defaults.bool(forKey: Self.geminiScreenVideoKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.geminiScreenVideoKey) }
     }
 }

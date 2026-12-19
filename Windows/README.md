@@ -31,7 +31,7 @@ BlinkDive lives in the Windows system tray. It finds controls with Windows UI Au
 
 **Windows 11 or Windows 10 version 2004 and later, x64.** Extract the Windows preview to a permanent folder or [build it from source](#build-and-test). Run `BlinkDive.exe` as a regular user. Look for the bird in the system tray, including the hidden icons menu.
 
-Try a two-click task in a browser. Download the [source ZIP](https://github.com/byte271/BlinkDive/archive/refs/heads/main.zip), extract it and open [Benchmarks/Appearance.html](../Benchmarks/Appearance.html) from disk.
+Try a two-click task in a browser. Clone the repository and open [Benchmarks/Appearance.html](../Benchmarks/Appearance.html) from disk.
 
 1. Keep the example in front and press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>. Type `Find Settings` and press <kbd>Enter</kbd>. A ring marks the button for five seconds. The page should still say **No clicks**.
 2. Open the bar again and paste the command below. Press <kbd>Enter</kbd> to preview the first target and the sequence.
@@ -40,7 +40,7 @@ Try a two-click task in a browser. Download the [source ZIP](https://github.com/
 
 3. Choose **Confirm** or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> within 12 seconds. BlinkDive clicks Settings, waits for Dark to appear and settle, then clicks it and checks the result. Look for **2 received · Settings → Dark** on the page.
 
-Press <kbd>Esc</kbd> to stop. Editing the command or switching windows cancels the preview. If you stop partway through a sequence, check which clicks the app already received before trying again.
+The preview shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> to stop. Editing the command or switching windows cancels the preview. If you stop partway through a sequence, check which clicks the app already received before trying again.
 
 ## Commands
 
@@ -81,7 +81,9 @@ Right-click the bird and choose **Settings…** to adjust the theme, tray icon, 
 
 Install the **English (United States)** speech pack and allow desktop apps to use the microphone in Windows privacy settings. If several microphones are connected, select the default input under **Settings → System → Sound** before starting dictation.
 
-In **Settings → General → Live**, choose **BlinkDive Live** or **Gemini Live**. BlinkDive Live keeps audio on this PC and can stop the next action while you speak. Delete and Send still wait for confirmation. If you move the pointer, the click stops. Gemini Live asks for an API key that stays in memory until you quit, then sends microphone audio to Google while dictation is open. Screenshots stay on this PC.
+In **Settings → General → Live**, choose **BlinkDive Live** or **Gemini Live**. BlinkDive Live keeps audio on this PC. Only a locally dictated action can reopen the microphone during execution. Speaking can pause the next action. The bar accepts a correction for up to five seconds after a pause; silence does not resume a command. Typed, edited, iPhone and MCP actions do not start listening. Sensitive labels such as Send, Delete, Publish or Subscribe still wait for confirmation even in direct mode. If you move the pointer, the click stops.
+
+Gemini Live uses a key kept in memory and sends microphone audio to Google only after setup succeeds. The first completed transcript closes the microphone. Review the words, press Enter to preview, and confirm any action. No model tool calls are executed from this audio session. Screenshots stay on this PC.
 
 Open the bar, press <kbd>Ctrl</kbd> + <kbd>D</kbd> and say “Click Settings.” A partial transcript can highlight a control as you speak. If BlinkDive asks you to check the words, edit the transcript and press <kbd>Enter</kbd> to preview. You can always type the same command.
 
@@ -108,7 +110,9 @@ For Chat Completions, set the following environment variables before starting Bl
 | `BLINKDIVE_MODEL` | The model ID served by the endpoint |
 | `BLINKDIVE_API_KEY` | Optional bearer token supplied through the process environment |
 
-**What reaches the model?** `Ask` sends your question. `Follow up` includes the last exchange. Hide the bar to clear it. For `Task` commands, BlinkDive checks exact labels and common English requests first. For example, `Task Show my sent mail` can preview a unique **Sent Items** tab locally. If both **Sent** and **Sent Items** are visible, specify the exact label. A goal such as `Task Enable dark mode` may send the goal and up to 150 actionable control names, which can contain private text. Screenshots stay local. Settings shows request counts and the token usage your provider reports. [Model guide](../docs/Models.md)
+**Where is the answer?** `Ask` displays a selectable, scrollable answer below the input without typing it into the target. Choose **Follow up** to start a new question; this only fills the prefix, and nothing is sent until you submit.
+
+**What reaches the model?** `Ask` sends your question. `Follow up` includes the last exchange. Hiding the bar, opening Settings, changing the model or switching target windows clears that exchange. For `Task` commands, BlinkDive checks exact labels and common English requests first. For example, `Task Show my sent mail` can preview a unique **Sent Items** tab locally. If both **Sent** and **Sent Items** are visible, specify the exact label. A goal such as `Task Enable dark mode` may send the goal and up to 150 actionable control names, which can contain private text. Screenshots stay local. Settings shows request counts and the token usage your provider reports. [Model guide](../docs/Models.md)
 
 With **Limit API tasks to one button** enabled, a recognized request stops if its matching control is missing. If the model suggests a label starting with **Send** or **Delete**, the request must explicitly name that action. You can always use the visible label, for example `Task Click Send`, and review the preview.
 
@@ -137,3 +141,20 @@ dotnet publish Windows/BlinkDive -c Release -r win-x64 --self-contained true `
   -p:EnableCompressionInSingleFile=true -o Windows/BlinkDive/bin/preview
 .\Windows\BlinkDive\bin\preview\BlinkDive.exe
 ```
+
+### Windows vs. macOS: one clickable test, no model
+
+Open [the Windows parity fixture](../Benchmarks/WindowsParity.html) in a
+desktop browser. In BlinkDive enter
+`Local task Click Settings then click Dark then verify Dark mode enabled`.
+Review and confirm once. The command works locally with no provider.
+The fixture counts real page clicks and measures pointer arrival to mouse
+down where it can observe both. That number is **not** microphone-to-action
+or confirmation-to-result.
+
+Open each case with a fresh page. Standard should click twice. In Slow, press
+Esc after the first click; the counter must stay at one. Duplicate and
+Premature result should stop after the first click without selecting Dark.
+Hover changes target should stop without a click. Repeat at 100% and 150%
+display scaling; include one monitor transition before approving. Do not
+disable the click review or input validation to make a timing run faster.

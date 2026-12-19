@@ -20,7 +20,7 @@ public struct Follow: Sendable {
     public func run(first: Label, observe: () async throws -> [Label],
                     click: (Label) async throws -> Void,
                     progress: (Int) -> Void,
-                    lookForChange: (() async throws -> [Label])? = nil) async throws -> Int {
+                    lookForChange: (() async throws -> [Label]?)? = nil) async throws -> Int {
         guard normalize(initial.text) == normalize(first.text), initial.sameLocation(as: first)
         else { throw WorkflowError.missing }
         try Task.checkCancellation()
@@ -34,8 +34,15 @@ public struct Follow: Sendable {
             try Task.checkCancellation()
             let started = ContinuousClock.now
             let labels: [Label]
-            if candidate == nil, let lookForChange {
-                labels = try await lookForChange()
+            if let lookForChange {
+                guard let frame = try await lookForChange() else {
+                    // Streamed captures arrive at display rate. Keep the candidate
+                    // while waiting for a distinct confirming frame, without spinning.
+                    let nextPoll = started.advanced(by: .milliseconds(4))
+                    try await Task.sleep(until: min(nextPoll, deadline), clock: .continuous)
+                    continue
+                }
+                labels = frame
             } else {
                 labels = try await observe()
             }
@@ -66,8 +73,10 @@ public struct Follow: Sendable {
                     candidate = fresh
                 }
             }
-            let nextRead = started.advanced(by: .milliseconds(16))
-            try await Task.sleep(until: min(nextRead, deadline), clock: .continuous)
+            if lookForChange == nil {
+                let nextRead = started.advanced(by: .milliseconds(16))
+                try await Task.sleep(until: min(nextRead, deadline), clock: .continuous)
+            }
         }
         try Task.checkCancellation()
         return sent
