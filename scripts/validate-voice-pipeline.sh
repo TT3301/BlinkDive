@@ -51,6 +51,32 @@ APP_PID=$!
 # that was frontmost before that. Give the target a real frontmost window.
 sleep 1.2
 osascript -e 'tell application "TextEdit" to activate' 2>/dev/null || true
+# Physical execution probe: the osascript scroll-bar value is unreliable on
+# overlay scrollbars (it read 0.0 while the document visibly scrolled, which
+# masked a real execution failure for days). AXVisibleCharacterRange moves
+# with the actual view and is the dependable measurement.
+read_vis() {
+    osascript <<'OSEOF' 2>/dev/null
+tell application "System Events"
+    tell process "TextEdit"
+        try
+            set ta to text area 1 of scroll area 1 of window 1
+            set r to value of attribute "AXVisibleCharacterRange" of ta
+            return (item 1 of r) as text
+        end try
+    end tell
+end tell
+OSEOF
+}
+osascript -e 'tell application "System Events" to key code 126 using command down' 2>/dev/null || true
+sleep 0.4
+VIS_BEFORE=$(read_vis)
+# Scroll down then scroll up nets zero displacement, so a before/after probe
+# misses successful execution. Sample the visible range through the run and
+# pass every sample to the assertion: any deviation proves physical scrolling.
+VIS_SAMPLES=$(mktemp /tmp/bd-voice-vis-XXXX.log)
+(while true; do read_vis >> "$VIS_SAMPLES"; sleep 0.4; done) &
+VIS_SAMPLER=$!
 # Wait long enough for the whole injection plus the endpoint tail: autovoice
 # fires 2s after launch, then the wav plays, then up to ~2s of endpointing.
 WAV_SECONDS=$(python3 -c "
@@ -61,7 +87,9 @@ print(struct.unpack('<I', data[idx+4:idx+8])[0] / 2 / 16000)")
 python3 -c "import time; time.sleep(min(max($WAV_SECONDS + 4, 8), 16))"
 pkill -f "BlinkDive.app/Contents/MacOS" 2>/dev/null || true
 
-python3 - "$LOG" "$NOISE_SECONDS" "$WAV_SECONDS" "$MODE" <<'PYEOF'
+kill $VIS_SAMPLER 2>/dev/null || true
+
+python3 - "$LOG" "$NOISE_SECONDS" "$WAV_SECONDS" "$MODE" "$VIS_BEFORE" "$VIS_SAMPLES" <<'PYEOF'
 import sys, re
 
 rows = []
@@ -84,8 +112,17 @@ if rotation_mode:
     subs = [t for name, t in rows if name in ("voice_submit", "manual_submit")]
     leading = len([t for name, t in rows if name == "leading_fire"])
     print(f"submissions: {len(subs)} (need 2, {leading} via leading)")
-    print("ROTATION OK" if len(subs) >= 2 else "ROTATION FAILED")
-    sys.exit(0 if len(subs) >= 2 else 1)
+    vis_before = sys.argv[5]
+    try:
+        samples = [line.strip() for line in open(sys.argv[6], errors="replace") if line.strip()]
+    except OSError:
+        samples = []
+    deviated = [v for v in samples if vis_before and v != vis_before]
+    moved = bool(deviated)
+    print("physical scroll: " + ("view deviated to " + deviated[0] + " from " + vis_before if moved else "UNCHANGED"))
+    ok = len(subs) >= 2 and moved
+    print("ROTATION OK" if ok else "ROTATION FAILED")
+    sys.exit(0 if ok else 1)
 missing = [k for k in ("audio_injected", "endpoint_quiet") if k not in events]
 if missing:
     print(f"PIPELINE INCOMPLETE — missing: {', '.join(missing)}")
