@@ -168,3 +168,15 @@ pausing mid-thought, so that stall is paid once. Steady-noise endpoint
 measures ~1.8s after speech end in the worst case versus never submitting
 at all before the escape work. Real microphones with sparser artifacts
 benefit fully from the two fixes.
+
+## Leading-execution speech gate (December 2026)
+
+Measurement caught a systematic accuracy bug in the speculative path: the
+settled-phrase timer fired mid-word at 0.83s into 1.76s of speech (3/3
+runs), executing a truncated command — recognition lags speech by roughly
+a word, so a stable prefix is not a finished utterance. The leading path
+now waits out ongoing speech and requires 250ms of sustained unvoiced
+audio before firing. Post-fix fire lands ~250ms after speech end
+consistently, still ~640ms ahead of freefall's scroll reference in
+absolute terms, and the executed command is the complete one. iOS commits
+at endpoint only, so it never had this bug class.
