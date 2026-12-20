@@ -24,6 +24,10 @@ final class AppPreferences: ObservableObject {
         didSet { store.confirmBeforeRunning = confirmBeforeRunning }
     }
 
+    @Published var guideMode: Bool {
+        didSet { store.guideMode = guideMode }
+    }
+
     @Published var repliesEnabled: Bool {
         didSet {
             store.repliesEnabled = repliesEnabled
@@ -47,6 +51,7 @@ final class AppPreferences: ObservableObject {
         self.appearance = store.appearance
         self.menuBarIcon = store.menuBarIcon
         self.confirmBeforeRunning = store.confirmBeforeRunning
+        self.guideMode = store.guideMode
         self.repliesEnabled = store.repliesEnabled
         self.liveVoice = store.liveVoice
         self.geminiScreenVideo = store.geminiScreenVideo
@@ -227,6 +232,12 @@ private struct SettingsView: View {
                 Toggle("Confirm before running", isOn: $preferences.confirmBeforeRunning)
                 if !preferences.confirmBeforeRunning {
                     Text("Direct commands run immediately. Model plans still ask for confirmation.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("Guide mode", isOn: $preferences.guideMode)
+                if preferences.guideMode {
+                    Text("BlinkDive highlights the target and waits. Confirming does not click, type or scroll.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

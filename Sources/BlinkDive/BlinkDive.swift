@@ -1,4 +1,6 @@
 import AppKit
+import ApplicationServices
+import CoreGraphics
 import SwiftUI
 import DiveCore
 
@@ -252,6 +254,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         show()
+        session.noteFirstRunIfNeeded(
+            accessibilityTrusted: AXIsProcessTrusted(),
+            screenRecordingAllowed: CGPreflightScreenCaptureAccess()
+        )
     }
 
     private func installMainMenu() {

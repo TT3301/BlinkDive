@@ -45,12 +45,11 @@ owed.
 1. **Multilingual depth.** freefall covers Spanish instant commands and any
    language through the planner. BlinkDive parses English and Chinese locally
    on both macOS and iOS, and relies on a connected model otherwise.
-2. **First-run experience.** freefall offers a zero-permission dry-run demo
-   and a scripted no-key model. BlinkDive asks for permissions before showing
-   anything.
-3. **Guide/dry-run modes.** freefall can explain and point without acting.
-   BlinkDive's preview highlight is close in spirit but there is no explicit
-   non-acting mode.
+2. **First-run experience.** The command bar now opens before any permission
+   prompt, and a first-run hint explains Accessibility, Screen Recording and
+   Guide mode. A fully permission-free sample window is still missing.
+3. **Guide/dry-run modes.** Settings → Guide mode highlights the reviewed
+   target and refuses to click, type or scroll after confirmation.
 4. **Real-world validation.** Every BlinkDive number here is synthetic-speech
    or component-level. freefall's independent review (5/5 everyday tasks in
    5–20 s, Claude Haiku) is real but small.

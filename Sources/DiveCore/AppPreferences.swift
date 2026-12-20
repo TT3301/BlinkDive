@@ -61,6 +61,8 @@ public struct AppPreferencesStore {
     public static let muteRepliesKey = "MuteSpokenReplies"
     public static let liveVoiceKey = "LiveVoice"
     public static let geminiScreenVideoKey = "GeminiScreenVideo"
+    public static let guideModeKey = "GuideMode"
+    public static let sawFirstRunHintKey = "SawFirstRunHint"
 
     private let defaults: UserDefaults
 
@@ -108,7 +110,7 @@ public struct AppPreferencesStore {
     }
 
     public func canRunDirectly(_ intent: Intent, complete: Bool, resolvedLocally: Bool) -> Bool {
-        guard complete, resolvedLocally, !confirmBeforeRunning, !Self.holdsForReview(intent) else { return false }
+        guard !guideMode, complete, resolvedLocally, !confirmBeforeRunning, !Self.holdsForReview(intent) else { return false }
         switch intent {
         case .point, .click, .type, .scroll, .repeatScroll, .follow, .sequence, .pressInOrder, .openApplication: return true
         case .browserCommand(let command): return command != .reload
@@ -146,5 +148,16 @@ public struct AppPreferencesStore {
     public var geminiScreenVideo: Bool {
         get { defaults.bool(forKey: Self.geminiScreenVideoKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.geminiScreenVideoKey) }
+    }
+
+    /// Preview and highlight without sending clicks, typing or scrolling.
+    public var guideMode: Bool {
+        get { defaults.bool(forKey: Self.guideModeKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.guideModeKey) }
+    }
+
+    public var sawFirstRunHint: Bool {
+        get { defaults.bool(forKey: Self.sawFirstRunHintKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.sawFirstRunHintKey) }
     }
 }

@@ -54,12 +54,19 @@ public partial class Bar
             catch (InvalidOperationException error) { Report(error.Message); }
         };
         var environmentKey = Environment.GetEnvironmentVariable("TYPESAFE_API_KEY");
-        settings.JevStatus.Text = JevModel.ValidKey(environmentKey)
-            ? "Leave blank to use TYPESAFE_API_KEY, or enter a key for this connection."
-            : "The key stays in memory until you disconnect or quit.";
+        string savedJevKey = SecretStore.Load("JevApiKey");
+        settings.JevStatus.Text = JevModel.ValidKey(environmentKey) || JevModel.ValidKey(savedJevKey)
+            ? "Leave blank to use the saved key or TYPESAFE_API_KEY, or enter a key for this connection."
+            : "The key is stored with Windows DPAPI for this user account.";
+        if (JevModel.ValidKey(savedJevKey) && model == null)
+        {
+            try { Connected(new JevModel(savedJevKey)); }
+            catch (InvalidOperationException) { SecretStore.Delete("JevApiKey"); }
+        }
         settings.UseJev.Click += (_, _) =>
         {
             string? key = settings.JevKey.Password;
+            if (key.Length == 0) key = SecretStore.Load("JevApiKey");
             if (key.Length == 0) key = environmentKey;
             if (!JevModel.ValidKey(key))
             {
@@ -69,9 +76,13 @@ public partial class Bar
             }
             Cancel();
             Connected(new JevModel(key!));
+            SecretStore.Save("JevApiKey", key!);
             settings.JevKey.Clear();
             Report("Jev ready for single-control tasks.");
         };
+        string savedGeminiKey = SecretStore.Load("GeminiApiKey");
+        if (savedGeminiKey.Length > 0) settings.GeminiKey.Password = savedGeminiKey;
+        settings.GeminiKey.PasswordChanged += (_, _) => SecretStore.Save("GeminiApiKey", settings.GeminiKey.Password);
         UpdateTrayIcon();
     }
 
@@ -188,6 +199,7 @@ public partial class Bar
     private void Disconnect()
     {
         ForgetAnswer();
+        if (model is JevModel) SecretStore.Delete("JevApiKey");
         model?.Dispose();
         model = null;
         settings.ShowProvider(null);

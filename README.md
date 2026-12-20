@@ -50,10 +50,11 @@ curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh |
 
 ## First run
 
-1. Choose **Show BlinkDive** from the menu bar bird icon.
-2. Grant **Accessibility** and **Screen Recording** when macOS asks, then reopen the app.
+1. Choose **Show BlinkDive** from the menu bar bird icon. The bar opens before any permission prompt.
+2. Grant **Accessibility** and **Screen Recording** when you are ready to control another app, then reopen BlinkDive.
 3. Type `Find Settings` and press <kbd>Return</kbd>. The pointer marks the match.
 4. Try `Click Settings`. Review the highlight and press **Confirm**.
+5. Turn on **Guide mode** in **Settings…** to highlight and review without clicking, typing or scrolling.
 
 | Shortcut | Action |
 | --- | --- |
@@ -62,7 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh |
 | <kbd>⌘</kbd> <kbd>Return</kbd> | Confirm a preview |
 | <kbd>Esc</kbd> | Stop |
 
-In **Settings…**, turning off **Confirm before running** runs direct commands on final input. Model plans still need confirmation.
+In **Settings…**, turning off **Confirm before running** runs direct commands on final input. Model plans still need confirmation. **Guide mode** keeps every confirmed action as a preview.
 
 ## Commands
 

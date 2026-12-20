@@ -187,6 +187,18 @@ final class Session: ObservableObject {
         observe(Intent.parse(command), in: window, complete: false)
     }
 
+    func noteFirstRunIfNeeded(accessibilityTrusted: Bool, screenRecordingAllowed: Bool) {
+        var store = AppPreferencesStore()
+        guard !store.sawFirstRunHint else { return }
+        store.sawFirstRunHint = true
+        guard status.isEmpty else { return }
+        if accessibilityTrusted && screenRecordingAllowed {
+            status = "Try Find Settings. Guide mode in Settings highlights without clicking."
+        } else {
+            status = "Grant Accessibility and Screen Recording when you are ready. Guide mode can preview without clicking."
+        }
+    }
+
     private func finish(_ message: String, reply: String? = nil, succeeded: Bool = false) {
         Timings.event("finish_\(succeeded ? "ok" : "fail")")
         if AudioInjection.path != nil {
@@ -1019,7 +1031,7 @@ final class Session: ObservableObject {
         if let id = pendingGeminiTools.keys.first { pendingGeminiConfirmation = id }
         completeGeminiTools(status: "confirmation_required",
                             detail: "The target passed local validation and is staged. Ask the user to confirm; do not say it ran.")
-        status = "Review the action"
+        status = AppPreferencesStore().guideMode ? "Guide mode · review only" : "Review the action"
         expire(ticket, after: 12)
         if voiceCommand {
             speak(workflow == nil ? "Ready. Confirm to proceed." : "Review the steps, then confirm.")
@@ -1686,6 +1698,9 @@ final class Session: ObservableObject {
     private func send(_ action: Action, in window: DiveCore.Window) async throws {
         guard live.allowsDispatch else { throw CancellationError() }
         try Task.checkCancellation()
+        if AppPreferencesStore().guideMode {
+            throw WorkflowError.unsupportedTarget
+        }
         if case .click(let label) = action {
             highlight(label, in: window)
             avoid(screenRect(for: label, in: window))
@@ -1775,6 +1790,11 @@ final class Session: ObservableObject {
                 activeTicket = control.ticket
                 if listening, !liveAudio { finishVoice() }
                 validation.record("revalidation")
+                if AppPreferencesStore().guideMode {
+                    if case .click(let label) = action { highlight(label, in: window) }
+                    finish("Guide mode: preview only. Nothing was clicked or typed.", succeeded: true)
+                    return
+                }
                 let outcome: String
                 if let follow, case .click(let first) = action {
                     tracking = true

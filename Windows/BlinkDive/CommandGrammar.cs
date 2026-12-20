@@ -20,6 +20,7 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
     public static Command Parse(string input)
     {
         string text = Regex.Replace(input.TrimStart(), @"^(?:please[,\s]+)", "", Options);
+        if (ChineseCommand.Rewrite(text) is { } chinese) text = chinese;
         if (text.Length == 0 || text.Length > 2000 || text.Any(char.IsControl))
             throw new InvalidOperationException("Enter one line of up to 2,000 characters.");
         if (text.StartsWith("type ", StringComparison.OrdinalIgnoreCase))

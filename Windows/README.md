@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Control the window in front of you with a sentence.</strong><br>
-  Speak or type in English. Check the highlighted target. Confirm with a keystroke.
+  Speak or type in English or Chinese. Check the highlighted target. Confirm with a keystroke.
 </p>
 
 <p align="center">
@@ -118,7 +118,7 @@ With **Limit API tasks to one button** enabled, a recognized request stops if it
 
 ### TypeSafe Jev
 
-Open **Settings… → Models** and select **TypeSafe Jev**. Disconnect the current provider first if one is active. Enter your TypeSafe API key and choose **Use TypeSafe Jev**. BlinkDive keeps the entered key in memory for this connection. If you set `TYPESAFE_API_KEY` before launching BlinkDive, leave the field empty to use it.
+Open **Settings… → Models** and select **TypeSafe Jev**. Disconnect the current provider first if one is active. Enter your TypeSafe API key and choose **Use TypeSafe Jev**. BlinkDive stores the entered key with Windows DPAPI for this user account and restores it the next time the app opens. If you set `TYPESAFE_API_KEY` before launching BlinkDive, leave the field empty to use it. Disconnect clears the saved key.
 
 Jev selects one visible control for a `Task`. Local matching runs first. The request to TypeSafe uses `jev-1.14.0`, the goal and up to 150 control names. Check the highlighted control before confirming. Choose a chat model for questions and multi-step planning. [How Jev selection works](../docs/Models.md#typesafe-jev)
 
