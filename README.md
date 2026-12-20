@@ -15,7 +15,8 @@
   <a href="iOS/README.md">iPhone</a> &thinsp;
   <a href="Windows/README.md">Windows</a> &thinsp;
   <a href="docs/benchmarks/">Benchmarks</a> &thinsp;
-  <a href="docs/Models.md">Models</a>
+  <a href="docs/Models.md">Models</a> &thinsp;
+  <a href="docs/InstaBox-Windows-Handoff.md">InstaBox handoff</a>
 </p>
 
 <p align="center">
