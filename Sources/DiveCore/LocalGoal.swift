@@ -260,9 +260,15 @@ public enum LocalGoal {
 
     private static func searchControl(field: Bool, in labels: [Label]) -> Decision {
         let names = field ? ["search", "searchbox", "searchfield", "searchbar"] : ["search", "searchbutton"]
-        let matches = labels.filter {
+        let accessible = labels.filter {
             $0.actionRole == (field ? "AXTextField" : "AXButton") && names.contains(key($0.text))
         }
+        // Chrome and Safari often expose no page AX nodes. A unique OCR
+        // "Search" label is enough to stage typeIn; Desktop then verifies
+        // that the click focused an editable control.
+        let matches = accessible.isEmpty && field
+            ? labels.filter { $0.actionRole == nil && names.contains(key($0.text)) }
+            : accessible
         guard matches.count <= 1 else { return .ambiguous }
         guard let match = matches.first else { return .missing }
         if field && match.isFocused == true { return .alreadySet }

@@ -331,13 +331,30 @@ enum Desktop {
         }
     }
 
+    /// Vision OCR defaults to the request language list. English-only
+    /// recognition drops Chinese labels on web, Electron and custom-drawn UI.
+    nonisolated static func ocrRecognitionLanguages(preferred: [String] = Locale.preferredLanguages) -> [String] {
+        var languages = ["en-US"]
+        let wantsTraditional = preferred.contains {
+            $0.hasPrefix("zh-Hant") || $0.hasPrefix("zh-TW") || $0.hasPrefix("zh-HK") || $0.hasPrefix("zh-MO")
+        }
+        if wantsTraditional {
+            languages.insert("zh-Hant", at: 0)
+            languages.append("zh-Hans")
+        } else {
+            languages.insert("zh-Hans", at: 0)
+            languages.append("zh-Hant")
+        }
+        return languages
+    }
+
     private static func recognize(_ image: CGImage, windowSize: CGSize,
                                   mode: RecognitionMode) async throws -> [DiveCore.Label] {
         do {
             return try await Task.detached(priority: .userInitiated) {
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = mode == .fast ? .fast : .accurate
-                request.recognitionLanguages = ["en-US"]
+                request.recognitionLanguages = Self.ocrRecognitionLanguages()
                 request.usesLanguageCorrection = true
                 request.minimumTextHeight = 0.008
                 let handler = VNImageRequestHandler(cgImage: image, options: [:])

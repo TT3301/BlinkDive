@@ -2,9 +2,9 @@ name: iPhone
 on:
   push:
     branches: [main, "ios/**"]
-    paths: ["iOS/**", "scripts/ios-*"]
+    paths: ["iOS/**", "scripts/ios-*", "Resources/Earlybird/**", "Sources/BlinkDive/EarlybirdEngine.swift"]
   pull_request:
-    paths: ["iOS/**", "scripts/ios-*", ".github/workflows/ios.yml"]
+    paths: ["iOS/**", "scripts/ios-*", ".github/workflows/ios.yml", "Resources/Earlybird/**", "Sources/BlinkDive/EarlybirdEngine.swift"]
   workflow_dispatch:
 
 permissions:

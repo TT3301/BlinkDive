@@ -15,7 +15,7 @@ final class Session: ObservableObject {
     }
     private(set) var proposalRevision = 0
     @Published private(set) var busy = false
-    @Published var geminiKey = ""
+    @Published var geminiKey = KeychainStore.loadGeminiKey()
     @Published private(set) var speaking = false
     var active: Bool { busy || listening || proposal != nil || speaking }
 
@@ -1135,11 +1135,11 @@ final class Session: ObservableObject {
                     let request = "Click \(targetName)"
                     let labels = try await readForPreview(window, ticket: ticket, submitted: submitted) { accessible in
                         if case .click(let label, _) = TargetPreview.resolve(request, in: accessible),
-                           label.isEditableTarget { return label }
+                           label.canAcceptTypedInput { return label }
                         return nil
                     }
                     switch TargetPreview.resolve(request, in: labels) {
-                    case .click(let label, let goal) where label.isEditableTarget:
+                    case .click(let label, let goal) where label.canAcceptTypedInput:
                         localGoal = goal
                         action = .typeIn(label, value, submit: submit)
                     case .click, .highlight:

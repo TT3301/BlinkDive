@@ -222,20 +222,11 @@ validation script now asserts on.
 
 ## Known gaps (honest)
 
-- Web-content editable-target resolution is shallow: "type hello in the
-  search field" on a plain HTML page failed label resolution. The typing
-  mechanism itself is sound (key synthesis physically verified). Measured
-  probe findings: Chrome exposes only 17 AX nodes for the whole window (the
-  page content is absent entirely; setting AXEnhancedUserInterface on the
-  application element fails with error -25208), and Safari exposes 35 nodes
-  with the address bar but not the page input. Both browsers gate web
-  content behind activation signals. Note clicks already work in browsers
-  through the OCR fallback path (Click Settings verified physically in an
-  earlier pass) — the typeIn gap is specifically editable-target detection,
-  which is AX-only today. The promising local design: OCR-locate the field
-  label in browsers, click to focus, verify the focused element is editable
-  via the focused-UI-element AX read, then type. freefall covers this with
-  cloud vision instead. Root cause in one line: OCR produces labels with
-  rects but no roles, so `isEditableTarget` is never true for OCR-sourced
-  labels — the web input may already be visible to the pipeline yet can
-  never qualify as a typeIn target.
+- Web-content editable-target resolution used to be AX-only: "type hello in
+  the search field" on a plain HTML page failed label resolution. Chrome
+  exposes only 17 AX nodes for the whole window and Safari exposes 35 nodes
+  with the address bar but not the page input. Clicks already worked through
+  OCR; typeIn now accepts a unique roleless OCR field label, clicks it, and
+  still requires the focused UI element to be an editable control overlapping
+  that rect before any text is typed. Physical browser verification of this
+  path is still needed.

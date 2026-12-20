@@ -82,7 +82,7 @@
 		B0A17EE12AF46BF41B8D1831 /* OceanFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/OceanFlow.swift; sourceTree = "<group>"; };
 		05FCA54F8CFB54DEE70CAF4B /* BlinkDiveUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BlinkDiveUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0D153F1033653D461F01C26B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		082635A6F58E4D3DAB8D4470 /* Earlybird */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Earlybird; sourceTree = "<group>"; };
+		082635A6F58E4D3DAB8D4470 /* Earlybird */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Earlybird; path = ../Resources/Earlybird; sourceTree = SOURCE_ROOT; };
 		178EA88DBCFB40E212F65369 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		2B359F79A6FB37CA6725BB44 /* DesktopRemoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopRemoteView.swift; sourceTree = "<group>"; };
 		38977F5F16AF3E69F3AF2774 /* BlinkDiveWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BlinkDiveWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };

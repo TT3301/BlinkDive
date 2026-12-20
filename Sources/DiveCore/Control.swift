@@ -261,7 +261,7 @@ public struct Control {
             let match = LabelIndex(labels).match(old.text, allowSubstring: false)
             guard case .found(let fresh) = match, normalize(old.text) == normalize(fresh.text),
                   old.sameLocation(as: fresh), old.isChecked == fresh.isChecked,
-                  !fresh.hasCompetingControl(in: labels), fresh.isEditableTarget
+                  !fresh.hasCompetingControl(in: labels), fresh.canAcceptTypedInput
             else { return nil }
             return .typeIn(fresh, text, submit: submit)
         }

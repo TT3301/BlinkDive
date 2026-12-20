@@ -32,11 +32,14 @@ enum ModelSettings {
     static func restored() -> Planner? {
         let defaults = UserDefaults.standard
         importPreviousSettings(into: defaults)
-        guard !defaults.bool(forKey: "PlannerRequiresKey"),
-              let name = defaults.string(forKey: "PlannerModel"),
+        guard let name = defaults.string(forKey: "PlannerModel"),
               let api = ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? ModelAPI.chat.rawValue)
         else { return nil }
-        return try? Planner(model: name, api: api, endpoint: savedEndpoint(defaults),
+        let endpoint = savedEndpoint(defaults)
+        let requiresKey = defaults.bool(forKey: "PlannerRequiresKey")
+        let apiKey = requiresKey ? KeychainStore.loadPlannerKey(endpoint: endpoint) : ""
+        if requiresKey && apiKey.isEmpty { return nil }
+        return try? Planner(model: name, api: api, endpoint: endpoint, apiKey: apiKey,
                             onTiming: Timings.network)
     }
 }

@@ -237,15 +237,20 @@ private struct SettingsView: View {
                     }
                 }
                 .onChange(of: preferences.liveVoice) { _, voice in
-                    if voice == .blinkdive { session.geminiKey = "" }
+                    if voice == .gemini, session.geminiKey.isEmpty {
+                        session.geminiKey = KeychainStore.loadGeminiKey()
+                    }
                 }
                 if preferences.liveVoice == .gemini {
                     SecureField("Gemini API key", text: $session.geminiKey)
                         .textFieldStyle(.roundedBorder)
+                        .onChange(of: session.geminiKey) { _, key in
+                            KeychainStore.saveGeminiKey(key)
+                        }
                     Toggle("Share screen context with Gemini", isOn: $preferences.geminiScreenVideo)
                     Text(preferences.geminiScreenVideo
                          ? "While listening, compressed window frames and concise visible text/control metadata can be sent to Google. Turn this off to keep screen content on this Mac."
-                         : "The key stays in memory until you quit. Gemini Live sends microphone audio to Google while it is listening. Screen context stays off unless enabled.")
+                         : "The key is stored in the macOS Keychain. Gemini Live sends microphone audio to Google while it is listening. Screen context stays off unless enabled.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {
@@ -359,7 +364,7 @@ private struct SettingsView: View {
             text: $apiKey
         )
         .textFieldStyle(.roundedBorder)
-        Text("Keys stay in memory until you disconnect or quit.")
+            Text("Keys are stored in the macOS Keychain and restored the next time you open BlinkDive.")
             .font(.footnote)
             .foregroundStyle(.secondary)
     }
@@ -433,31 +438,36 @@ private struct SettingsView: View {
         guard let selectedAPI else { return }
         let name = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedKey = KeychainStore.loadPlannerKey(endpoint: address)
         let reuseKey = requiresKey && apiKey.isEmpty && address == ModelSettings.savedEndpoint(defaults)
-        if selectedAPI == .jev && apiKey.isEmpty && !reuseKey {
+        let resolvedKey = apiKey.isEmpty ? savedKey : apiKey
+        if selectedAPI == .jev && resolvedKey.isEmpty {
             feedbackIsError = true
             feedbackMessage = "Enter your TypeSafe API key."
             return
         }
         do {
             let planner: Planner
-            if reuseKey {
-                guard let current = session.planner, current.api == selectedAPI else {
-                    feedbackIsError = true
-                    feedbackMessage = "Re-enter your API key to apply changes."
-                    return
-                }
+            if reuseKey, apiKey.isEmpty, let current = session.planner, current.api == selectedAPI {
                 planner = try current.updatingModel(name, api: selectedAPI, endpoint: address, onTiming: Timings.network)
+            } else if reuseKey, apiKey.isEmpty, !savedKey.isEmpty {
+                planner = try Planner(model: name, api: selectedAPI, endpoint: address,
+                                      apiKey: savedKey, onTiming: Timings.network)
             } else {
                 planner = try Planner(model: name, api: selectedAPI, endpoint: address,
-                                      apiKey: apiKey, onTiming: Timings.network)
+                                      apiKey: resolvedKey, onTiming: Timings.network)
             }
             defaults.set(name, forKey: "PlannerModel")
             defaults.set(selectedAPI.rawValue, forKey: "PlannerAPI")
             defaults.set(address, forKey: "PlannerEndpoint")
-            requiresKey = reuseKey || !apiKey.isEmpty
+            requiresKey = reuseKey || !resolvedKey.isEmpty
             defaults.set(requiresKey, forKey: "PlannerRequiresKey")
             defaults.set(planUnmatched, forKey: "PlanUnmatchedRequests")
+            if !apiKey.isEmpty {
+                KeychainStore.savePlannerKey(apiKey, endpoint: address)
+            } else if requiresKey, !savedKey.isEmpty {
+                KeychainStore.savePlannerKey(savedKey, endpoint: address)
+            }
             apiKey = ""
             session.planner = planner
             session.stop("Ready to use \(name).")
@@ -473,6 +483,7 @@ private struct SettingsView: View {
         if session.planner?.usesCodex == true {
             defaults.set(false, forKey: "PlanUnmatchedRequests")
         } else {
+            KeychainStore.deletePlannerKey(endpoint: ModelSettings.savedEndpoint(defaults))
             for key in ModelSettings.preferenceKeys {
                 defaults.removeObject(forKey: key)
             }
