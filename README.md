@@ -133,6 +133,10 @@ open dist/BlinkDive.app
 
 `swift test` runs the core suite; `swift run -c release DiveReplay` runs the portable replay. The [verification guide](docs/Verification.md) covers live window tests and timing traces.
 
+## Acknowledgements
+
+Compute sponsored by InstaBox (https://instabox.sh)
+
 ## License
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the original MIT terms covering code from earlier previews.
