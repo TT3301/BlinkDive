@@ -17,7 +17,7 @@ All of the fixes and verification above are merged into `main`, and `scripts/pub
 
 ## How to try it on Windows first
 
-Quit any running BlinkDive tray app, then extract `BlinkDive-0.2.0-Windows-x64.zip` (or run the local build `dist\windows-0.2.0\release\BlinkDive\BlinkDive.exe`). It is self-contained x64 and does not require installing the .NET runtime. The program is unsigned; don't change security policies on school or work computers — if policy blocks it, use your own isolated test machine or build from source.
+Quit any running BlinkDive tray app, then extract `BlinkDive-0.2.1-Windows-x64.zip` (or run the local build `dist\windows-0.2.1\release\BlinkDive\BlinkDive.exe`). It is self-contained x64 and does not require installing the .NET runtime. The program is unsigned; don't change security policies on school or work computers — if policy blocks it, use your own isolated test machine or build from source.
 
 Open `WindowsParity.html` in a browser, keep it in front, then summon BlinkDive. Type first — no model, no API key:
 

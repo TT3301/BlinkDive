@@ -219,15 +219,7 @@ public partial class LiveStatus : UserControl
     {
         bool firstActing = !acting;
         acting = true;
-        bool useRotatingVerbs = string.IsNullOrWhiteSpace(message) ||
-            message.StartsWith("Step ", StringComparison.OrdinalIgnoreCase) ||
-            message.StartsWith("Thinking", StringComparison.OrdinalIgnoreCase) ||
-            message.StartsWith("Looking at screen", StringComparison.OrdinalIgnoreCase) ||
-            message.StartsWith("Controlling computer", StringComparison.OrdinalIgnoreCase) ||
-            message.StartsWith("Working", StringComparison.OrdinalIgnoreCase) ||
-            message.StartsWith("Cooking", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("Planning", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("Observing", StringComparison.OrdinalIgnoreCase);
+        bool useRotatingVerbs = string.IsNullOrWhiteSpace(message);
         if (useRotatingVerbs)
         {
             if (!verbTimer.IsEnabled)

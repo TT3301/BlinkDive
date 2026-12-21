@@ -29,7 +29,7 @@ dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 ./scripts/publish-windows.ps1
 
 # 3. Visually audit all 5 Settings tabs and dark / light switching
-dist\windows-0.2.0\release\BlinkDive\BlinkDive.exe --settings-audit .\audit-out
+dist\windows-0.2.1\release\BlinkDive\BlinkDive.exe --settings-audit .\audit-out
 ```
 
 ## Common InstaBox CLI checks

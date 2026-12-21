@@ -83,5 +83,5 @@ Build the self-contained single-file release and run the automated 8-check `--sm
 Capture rendered PNG screenshots across all Settings tabs (Dark, Light, search focus, InstaBox drawer, provider detail, and System Status) to inspect layout and contrast regressions visually:
 
 ```powershell
-dist\windows-0.2.0\release\BlinkDive\BlinkDive.exe --settings-audit ./audit-out
+dist\windows-0.2.1\release\BlinkDive\BlinkDive.exe --settings-audit ./audit-out
 ```

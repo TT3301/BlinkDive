@@ -110,7 +110,7 @@ public partial class Preferences : Window
         ApplyAppLanguage();
         Motion.IsChecked = Read("Motion", 1) == 1;
         Speak.IsChecked = Read("Speak", 0) == 1;
-        ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 0) != 1;
+        ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 1) != 1;
         GuideMode.IsChecked = Read("GuideMode", 0) == 1;
         ContinuousVoice.IsChecked = Read("ContinuousVoice", 1) == 1;
         SingleButton.IsChecked = Read("SingleButton", 0) == 1;

@@ -4,7 +4,11 @@ import DiveCore
 @MainActor
 final class Session: ObservableObject {
     @Published private(set) var text = ""
-    @Published private(set) var status = ""
+    @Published private(set) var status = "" {
+        didSet { statusDidChange() }
+    }
+    var statusDidChange: () -> Void = {}
+    private var statusBeforePause = ""
     @Published private(set) var heard = ""
     @Published private(set) var replyCaption = ""
     @Published private(set) var showConnectModelAction = false
@@ -321,7 +325,26 @@ final class Session: ObservableObject {
         speechTiming = nil
     }
 
+    func noteUserTakeover() {
+        guard busy || autonomousRunning || tracking else { return }
+        UserTakeover.paused = true
+        if status != "Paused" {
+            statusBeforePause = status
+            status = "Paused"
+        }
+    }
+
+    func resumeAfterUserPause() {
+        guard UserTakeover.paused else { return }
+        if UserTakeover.buttonHeld { return }
+        UserTakeover.paused = false
+        if status == "Paused" {
+            status = statusBeforePause.isEmpty && (liveAudio || listening) ? "Listening…" : statusBeforePause
+        }
+    }
+
     func stop(_ message: String = "Stopped", tearDownAudio: Bool = true) {
+        UserTakeover.paused = false
         if liveAudio || listening { Timings.event("stop_now") }
         if tearDownAudio {
             completeGeminiTools(status: "cancelled", detail: message.isEmpty ? "Cancelled." : message)
@@ -1240,6 +1263,7 @@ final class Session: ObservableObject {
             do {
                 for (index, step) in steps.enumerated() {
                     try Task.checkCancellation()
+                    try await UserTakeover.waitWhilePaused()
                     switch step {
                     case .launchApp(let name, let url):
                         self.status = "Opening \(name)…"
@@ -1441,7 +1465,11 @@ final class Session: ObservableObject {
         if voiceCommand, case .click(let label) = action, case .click(let query) = Intent.parse(text) {
             needsNumberCheck = SpeechTurn.numbers(in: query) != SpeechTurn.numbers(in: label.text)
         }
-        if runDirectly && !needsNumberCheck {
+        var allowDirect = runDirectly
+        if case .click(let label) = action, AppPreferencesStore.holdsForReview(label.text) {
+            allowDirect = false
+        }
+        if allowDirect && !needsNumberCheck {
             confirm(revision: proposalRevision)
             return
         }
@@ -1451,7 +1479,7 @@ final class Session: ObservableObject {
         status = AppPreferencesStore().guideMode ? "Guide mode · review only" : "Review the action"
         expire(ticket, after: 12)
         if voiceCommand {
-            speak(workflow == nil ? "Ready. Confirm to proceed." : "Review the steps, then confirm.")
+            replyCaption = workflow == nil ? "Ready. Confirm to proceed." : "Review the steps, then confirm."
         }
     }
 

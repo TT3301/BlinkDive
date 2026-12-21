@@ -30,9 +30,9 @@
 
 > [!WARNING]
 > **BlinkDive is beta software.** It moves your pointer, types and clicks on
-> your own machines after an on-screen review. Read the preview before every
-> confirmation, keep **Confirm before running** on while you evaluate it, and
-> test with non-sensitive work only. macOS builds are locally signed and not
+> your own machines. Ordinary commands run as soon as they are understood.
+> Send, Delete, and Pay still wait for review. Turn on **Confirm before running**
+> while you evaluate it, and test with non-sensitive work only. macOS builds are locally signed and not
 > notarized by Apple; Windows preview binaries are unsigned.
 
 <picture>
@@ -84,9 +84,9 @@ curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh |
 | Start or stop voice | <kbd>⌘</kbd> <kbd>D</kbd> | <kbd>Ctrl</kbd> + <kbd>D</kbd> |
 | Confirm a preview | <kbd>⌘</kbd> <kbd>Return</kbd> | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> |
 | Open Settings | <kbd>⌘</kbd> <kbd>,</kbd> | <kbd>Ctrl</kbd> + <kbd>,</kbd> |
-| Stop immediately | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
+| Stop immediately | <kbd>Esc</kbd> twice | <kbd>Esc</kbd> twice |
 
-In **Settings…**, turning off **Confirm before running** runs direct commands on final input. Sensitive actions (Send, Delete, Pay) and model plans still require confirmation. **Guide mode** keeps every confirmed action as a preview.
+Ordinary commands run as soon as they are understood. Send, Delete, and Pay still wait for review, including when those words appear in a longer click request. Opening an app or address runs directly. Turn on **Confirm before running** in **Settings…** to review clicks, typing, and scrolling. **Guide mode** keeps every action as a preview. **Slow pointer** walks the cursor to each click.
 
 ## Commands
 

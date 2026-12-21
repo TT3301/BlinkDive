@@ -115,6 +115,10 @@ final class AppPreferences: ObservableObject {
         didSet { store.actWhileSpeaking = actWhileSpeaking }
     }
 
+    @Published var slowPointer: Bool {
+        didSet { store.slowPointer = slowPointer }
+    }
+
     @Published var codexVoiceAssist: Bool {
         didSet { store.codexVoiceAssist = codexVoiceAssist }
     }
@@ -136,6 +140,7 @@ final class AppPreferences: ObservableObject {
         self.liveVoice = store.liveVoice
         self.geminiScreenVideo = store.geminiScreenVideo
         self.actWhileSpeaking = store.actWhileSpeaking
+        self.slowPointer = store.slowPointer
         self.codexVoiceAssist = store.codexVoiceAssist
     }
 
@@ -1204,6 +1209,12 @@ private struct SettingsView: View {
                     title: s.t("Act while speaking", "邊說邊做", "边说边做"),
                     desc: s.t("Start a finished command while you are still talking, for example opening Chrome as soon as “Open Chrome” is clear, or before you finish “then open apple.com”. Speaking again steers the current action.", "指令一清楚就開始做，例如聽到「打開 Chrome」就先打開，不必等整句結束。中途再說一句會立刻改做新指令。", "指令一清楚就开始做，例如听到“打开 Chrome”就先打开，不必等整句结束。中途再说一句会立刻改做新指令。"),
                     isOn: $preferences.actWhileSpeaking
+                )
+                rowDivider
+                rowToggle(
+                    title: s.t("Slow pointer", "放慢游標", "放慢光标"),
+                    desc: s.t("Move the pointer gradually so each click is easier to follow.", "讓游標逐步移動，方便看清每一次點擊。", "让光标逐步移动，方便看清每一次点击。"),
+                    isOn: $preferences.slowPointer
                 )
             }
 

@@ -46,6 +46,7 @@ private struct TargetMarker: View {
     static let margin: CGFloat = 52
     let left: Bool
     let above: Bool
+    var caption: String = ""
 
     static func placement(for target: CGRect, on screens: [CGRect]) -> (target: CGRect, screen: CGRect)? {
         let center = CGPoint(x: target.midX, y: target.midY)
@@ -80,9 +81,57 @@ private struct TargetMarker: View {
                 .shadow(color: Color.black.opacity(0.35), radius: 6, y: 2)
                 .position(x: size.width / 2 + xDirection * min(9, size.width * 0.4),
                           y: size.height / 2 + yDirection * min(9, size.height * 0.4))
+            if !caption.isEmpty {
+                Text(caption)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.black.opacity(0.78), in: Capsule())
+                    .position(x: size.width / 2, y: above ? size.height - 16 : 16)
+            }
         }
         .padding(Self.margin)
         .accessibilityHidden(true)
+    }
+}
+
+private struct ActivityHud: View {
+    @ObservedObject var session: Session
+    let stop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(Color(red: 62 / 255, green: 207 / 255, blue: 142 / 255))
+                .frame(width: 7, height: 7)
+            Text(label)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Button(action: stop) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 8, height: 8)
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Stop")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 7)
+        .padding(.vertical, 7)
+        .background(Color(red: 5 / 255, green: 5 / 255, blue: 7 / 255).opacity(0.95), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+    }
+
+    private var label: String {
+        if session.status == "Paused" { return "Paused" }
+        if !session.status.isEmpty, session.status != "Listening…" { return session.status }
+        let live = !session.text.isEmpty ? session.text : session.heard
+        if !live.isEmpty { return live }
+        return session.listening ? "Listening…" : "Working…"
     }
 }
 
@@ -102,7 +151,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let markerPanel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                       backing: .buffered, defer: false)
     private let marker = NSHostingView(rootView: TargetMarker(left: false, above: false))
+    private let activityPanel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 38),
+                                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var lastMark: CGRect?
+    private var lastEscapeAt: TimeInterval = 0
+    private var resumeWork: DispatchWorkItem?
     private var startSetup: StartSetupController?
     var item: NSStatusItem!
     var monitors = [Any]()
@@ -164,7 +217,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             onTestModel: { [weak self] in self?.testModel() }
         )
 
-        for overlay in [panel, markerPanel] {
+        for overlay in [panel, markerPanel, activityPanel] {
             overlay.backgroundColor = .clear
             overlay.isOpaque = false
             overlay.hidesOnDeactivate = false
@@ -185,7 +238,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         markerPanel.hasShadow = false
         marker.sizingOptions = []
         markerPanel.contentView = marker
+        activityPanel.level = .statusBar
+        activityPanel.hasShadow = false
+        activityPanel.contentView = NSHostingView(rootView: ActivityHud(session: session, stop: { [weak self] in self?.stop() }))
         session.mark = { [weak self] in self?.mark($0) }
+        session.statusDidChange = { [weak self] in
+            guard let self, let mark = self.lastMark else { return }
+            self.mark(mark)
+        }
         session.avoid = { [weak self] box in
             guard let primary = NSScreen.screens.first else { return }
             self?.moveAway(from: CGRect(x: box.minX, y: primary.frame.maxY - box.maxY,
@@ -194,9 +254,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         session.showPanel = { [weak self] visible in
             guard let self else { return }
             if visible {
+                self.hideActivityHud()
                 if !self.panel.isVisible { self.presentPanel() }
             } else {
                 self.withdrawPanel()
+                if self.session.active { self.showActivityHud() }
             }
         }
         session.openModelsSettings = { [weak self] in
@@ -227,7 +289,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return event
         }) { monitors.append(monitor) }
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel],
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel, .mouseMoved],
                                                             handler: { [weak self] event in
             guard let self else { return }
             let cg = event.cgEvent
@@ -237,8 +299,27 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if self.isShortcut(event) {
                 if self.panel.isVisible { self.hide() } else { self.show() }
+            } else if event.type == .keyDown, event.keyCode == 53 {
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - self.lastEscapeAt <= 1 {
+                    self.stop()
+                }
+                self.lastEscapeAt = now
             } else if self.session.active {
-                self.stop()
+                if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+                    UserTakeover.buttonHeld = true
+                }
+                if event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp {
+                    UserTakeover.buttonHeld = false
+                }
+                self.session.noteUserTakeover()
+                self.resumeWork?.cancel()
+                guard !UserTakeover.buttonHeld else { return }
+                let work = DispatchWorkItem { [weak self] in
+                    self?.session.resumeAfterUserPause()
+                }
+                self.resumeWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
             }
         }) { monitors.append(monitor) }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -481,8 +562,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let frame = target.insetBy(dx: -TargetMarker.margin, dy: -TargetMarker.margin)
+        let caption = session.status == "Listening…" ? "" : session.status
         marker.rootView = TargetMarker(left: frame.maxX > screen.maxX,
-                                       above: frame.minY < screen.minY)
+                                       above: frame.minY < screen.minY,
+                                       caption: caption)
         let wasVisible = markerPanel.isVisible
         if wasVisible && !reduceMotion {
             NSAnimationContext.runAnimationGroup { context in
@@ -510,6 +593,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshTaskCloud() {
         if lastMark == nil { markerPanel.orderOut(nil) }
+    }
+
+    private func showActivityHud() {
+        guard let area = activeScreen()?.visibleFrame else { return }
+        let width: CGFloat = 320
+        let height: CGFloat = 38
+        activityPanel.setFrame(NSRect(x: area.maxX - width - 16, y: area.maxY - 18 - height, width: width, height: height), display: true)
+        activityPanel.orderFrontRegardless()
+    }
+
+    private func hideActivityHud() {
+        activityPanel.orderOut(nil)
     }
 }
 
