@@ -18,7 +18,7 @@
 
 ## Windows 先怎么试
 
-先退出当前 BlinkDive 托盘程序，再解压 `BlinkDive-0.1.0-Windows-x64.zip`（或运行本地构建 `dist\windows-0.1.0\release\BlinkDive\BlinkDive.exe`），x64 自包含，不需要安装 .NET 运行时。程序未签名；不要改变学校或工作电脑的安全策略，策略拦截时用自有隔离测试机或自行从源码构建。
+先退出当前 BlinkDive 托盘程序，再解压 `BlinkDive-0.2.0-Windows-x64.zip`（或运行本地构建 `dist\windows-0.2.0\release\BlinkDive\BlinkDive.exe`），x64 自包含，不需要安装 .NET 运行时。程序未签名；不要改变学校或工作电脑的安全策略，策略拦截时用自有隔离测试机或自行从源码构建。
 
 用浏览器打开 `WindowsParity.html`，让它在前台，再叫出 BlinkDive。先打字，不开模型、不填 Key：
 

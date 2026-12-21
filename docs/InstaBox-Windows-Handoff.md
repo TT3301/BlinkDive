@@ -29,7 +29,7 @@ dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 ./scripts/publish-windows.ps1
 
 # 3. 視覺自檢設定頁全部 5 個分頁與深／亮切換
-dist\windows-0.1.0\release\BlinkDive\BlinkDive.exe --settings-audit .\audit-out
+dist\windows-0.2.0\release\BlinkDive\BlinkDive.exe --settings-audit .\audit-out
 ```
 
 ## InstaBox CLI 常用驗證指令

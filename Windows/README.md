@@ -38,7 +38,7 @@ BlinkDive lives in the Windows system tray. It locates controls with Windows UI 
 
 ## Get started
 
-**Windows 11 or Windows 10 version 2004 and later, x64.** Extract the self-contained release ZIP (`BlinkDive-0.1.0-Windows-x64.zip`) to a permanent folder or [build it from source](#build-and-test). Run `BlinkDive.exe` as a regular user (no `.NET` runtime installation required). Look for the bird in the system tray, including the hidden icons menu.
+**Windows 11 or Windows 10 version 2004 and later, x64.** Extract the self-contained release ZIP (`BlinkDive-0.2.0-Windows-x64.zip`) to a permanent folder or [build it from source](#build-and-test). Run `BlinkDive.exe` as a regular user (no `.NET` runtime installation required). Look for the bird in the system tray, including the hidden icons menu.
 
 On first launch, BlinkDive walks through a quick onboarding guide (microphone check, speech engine selection, and permission check). You can replay it anytime from **Settings → General → Onboarding guide**.
 
@@ -194,7 +194,7 @@ dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 ./scripts/publish-windows.ps1
 ```
 
-`scripts/publish-windows.ps1` builds a compressed self-contained single-file `win-x64` release (`dist/windows-0.1.0/BlinkDive-0.1.0-Windows-x64.zip`), runs an 8-check `--smoke-test` (including all Settings tabs and Dark ↔ Light theme switching) plus a clean-environment black-box launch check with no `dotnet` on `PATH`, and verifies `wpfgfx_cor3.dll` and `PresentationNative_cor3.dll` load cleanly. You can also capture full Settings screenshots across both themes via:
+`scripts/publish-windows.ps1` builds a compressed self-contained single-file `win-x64` release (`dist/windows-0.2.0/BlinkDive-0.2.0-Windows-x64.zip`), runs an 8-check `--smoke-test` (including all Settings tabs and Dark ↔ Light theme switching) plus a clean-environment black-box launch check with no `dotnet` on `PATH`, and verifies `wpfgfx_cor3.dll` and `PresentationNative_cor3.dll` load cleanly. You can also capture full Settings screenshots across both themes via:
 
 ```powershell
 BlinkDive.exe --settings-audit ./audit-out
