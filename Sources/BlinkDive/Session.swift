@@ -109,6 +109,13 @@ final class Session: ObservableObject {
     /// True while launching an app, running a multi-app pipeline, or executing the autonomous
     /// DesktopAgent loop. Window switches are expected and must never trigger "Window changed".
     private var autonomousRunning = false
+    /// Dual-path execution: completed clauses run while the microphone stays open.
+    private var streamingActive = false
+    private var dispatchedClauseCores: [String] = []
+    private var streamingQueue: [String] = []
+    private var streamingWork: Task<Void, Never>?
+    private var journal = ActionJournal()
+    private var rollbackWork: Task<Void, Never>?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func noteKeyboardWindow(_ window: DiveCore.Window?) {
@@ -338,6 +345,11 @@ final class Session: ObservableObject {
         if tearDownAudio {
             liveAudio = false
             live.reset()
+            streamingWork?.cancel()
+            streamingWork = nil
+            streamingQueue.removeAll()
+            dispatchedClauseCores.removeAll()
+            streamingActive = false
             finishVoice()
         } else {
             speech.finishUtterance()
@@ -429,6 +441,10 @@ final class Session: ObservableObject {
         text = ""
         heard = ""
         replyCaption = ""
+        dispatchedClauseCores.removeAll()
+        streamingQueue.removeAll()
+        streamingActive = false
+        speech.resetCapturedAudio()
         let ticket = control.ticket
         voiceTicket = ticket
         if !useGemini, Dictation.authorizationIsSettled {
@@ -529,6 +545,10 @@ final class Session: ObservableObject {
 
     private func receiveSpeech(_ words: String, final: Bool, needsReview: Bool) {
         speechUncertain = needsReview
+        if RollbackPhrase.matches(words) {
+            rollbackLastStep(spoken: true)
+            return
+        }
         if replyEcho.isEcho(words) {
             if final { reopenEar() }
             return
@@ -566,8 +586,9 @@ final class Session: ObservableObject {
             voiceLabels = nil
         }
         // Speech during a run invalidates the action that was already authorized.
-        // The new words stay in the field. Return starts a fresh preview.
-        if liveAudio, busy || tracking || live.held {
+        // Dual-path streaming keeps the microphone live so the next clause can
+        // queue while the first clause is still opening.
+        if liveAudio, (busy && !streamingActive) || tracking || live.held {
             holdSpoken(update)
             return
         }
@@ -616,7 +637,24 @@ final class Session: ObservableObject {
             if !equivalent || spokenClick == nil {
                 previewSpeech()
             }
+            if AppPreferencesStore().actWhileSpeaking, !speechUncertain {
+                considerStreamingClauses(command, final: final)
+            }
+            if streamingActive || !dispatchedClauseCores.isEmpty {
+                if final {
+                    considerStreamingClauses(command, final: true)
+                    drainStreamingQueue()
+                    if streamingQueue.isEmpty, !streamingActive {
+                        dispatchedClauseCores.removeAll()
+                        speech.rotatePredictiveUtterance()
+                        speech.resetCapturedAudio()
+                        status = "Listening…"
+                    }
+                }
+                return
+            }
             if final {
+                maybeRefineWithCodexVoice()
                 // Review friction should scale with action regret. A misheard
                 // scroll or keystroke costs the user one reverse command and
                 // is visible immediately; a misheard click or typed text can
@@ -892,6 +930,10 @@ final class Session: ObservableObject {
         // Pressing Return on the reviewed transcript is the confirmation —
         // the user had the text in front of them and chose to run it.
         if !final, transcriptNeedsReview, voiceCommand { transcriptNeedsReview = false }
+        if RollbackPhrase.matches(text) {
+            rollbackLastStep(spoken: listening || transcriptNeedsReview)
+            return
+        }
         let routine = LocalRoutineCommand.parse(text)
         let intent = Intent.parse(text)
         let keepEar = liveAudio && intent != .stop &&
@@ -1221,6 +1263,7 @@ final class Session: ObservableObject {
                 guard ticket == self.control.ticket, !Task.isCancelled else { return }
                 self.autonomousRunning = false
                 self.target = openedWindow
+                self.journal.record(.open(appName))
                 self.text = ""
                 self.finish(message, succeeded: true)
             } catch {
@@ -1977,6 +2020,10 @@ final class Session: ObservableObject {
 
     private func noteLevel(_ rms: Float, at time: TimeInterval) {
         guard liveAudio, live.armed, busy || tracking else { return }
+        // Autonomous multi-step work must keep going without another spoken
+        // instruction. Raw microphone energy (breath, fan, click) used to pause
+        // the agent and never resume until the user talked again.
+        guard !autonomousRunning else { return }
         guard live.sample(rms: rms, at: time) == .onset else { return }
         Timings.metric("voice_interrupt_dispatch", max(0, now - time) * 1000)
         pauseWork(status: "Paused.")
@@ -2018,6 +2065,144 @@ final class Session: ObservableObject {
         showPanel(true)
     }
 
+    private func considerStreamingClauses(_ transcript: String, final: Bool) {
+        let extracted = StreamingClauses.extractReady(
+            transcript, isFinal: final, dispatchedCores: dispatchedClauseCores)
+        for clause in extracted.ready {
+            enqueueStreamingClause(clause)
+        }
+        if !final, let tail = extracted.pendingTail, StreamingClauses.isActionable(tail),
+           StreamingClauses.split(transcript).count == 1 {
+            // Single-clause tails still wait for the existing leading/endpoint path.
+        }
+    }
+
+    private func enqueueStreamingClause(_ clause: String) {
+        let core = StreamingClauses.coreKey(clause)
+        guard !core.isEmpty, !StreamingClauses.alreadyDispatched(clause, in: dispatchedClauseCores) else { return }
+        dispatchedClauseCores.append(core)
+        streamingQueue.append(clause)
+        Timings.event("stream_clause")
+        drainStreamingQueue()
+    }
+
+    private func drainStreamingQueue() {
+        guard streamingWork == nil else { return }
+        streamingWork = Task { [weak self] in
+            guard let self else { return }
+            self.streamingActive = true
+            self.autonomousRunning = true
+            while !Task.isCancelled, !self.streamingQueue.isEmpty {
+                let clause = self.streamingQueue.removeFirst()
+                self.status = clause
+                await self.executeStreamingClause(clause)
+            }
+            self.streamingActive = false
+            self.autonomousRunning = false
+            self.streamingWork = nil
+            if self.liveAudio { self.status = "Listening…" }
+        }
+    }
+
+    private func executeStreamingClause(_ clause: String) async {
+        let trimmed = clause.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let plan = DesktopAgent.parseCompositionalPlan(trimmed) {
+            for step in plan {
+                guard !Task.isCancelled else { return }
+                switch step {
+                case .launchApp(let name, let url):
+                    status = "Opening \(name)…"
+                    if let url {
+                        _ = try? await Desktop.launchApplication(named: name, url: url)
+                    } else {
+                        let opened = try? await Desktop.launchAndWaitForWindow(named: name)
+                        target = opened?.window ?? target
+                    }
+                case .openURL(let url):
+                    status = "Opening \(url)…"
+                    _ = try? Desktop.openAddressDirect(url)
+                case .intent(let raw):
+                    await executeStreamingClause(raw)
+                }
+            }
+            return
+        }
+        if Session.looksLikeOpenAppRequest(trimmed) {
+            let query = trimmed.replacingOccurrences(
+                of: #"(?i)^(?:please[,\s]+)?(?:(?:open|launch|start|run|switch to|go to|focus)\s+|(?:打开|打開|启动|啟動|切换到|切換到|开启|開啟)\s*)"#,
+                with: "", options: .regularExpression)
+            if Session.isUnambiguousAppLaunch(query), let resolved = Desktop.resolveApplication(named: query) {
+                status = "Opening \(resolved.name)…"
+                let opened = try? await Desktop.launchAndWaitForWindow(named: resolved.name)
+                target = opened?.window ?? target
+                journal.record(.open(resolved.name))
+                return
+            }
+        }
+        if case .openAddress(let address) = Intent.parse(trimmed) {
+            _ = try? Desktop.openAddressDirect(address)
+            return
+        }
+        if let url = DesktopAgent.normalizeURL(
+            trimmed.replacingOccurrences(
+                of: #"(?i)^(?:please[,\s]+)?(?:(?:open|go to|visit)\s+|(?:打开|打開|访问|訪問)\s*)"#,
+                with: "", options: .regularExpression)
+        ) {
+            _ = try? Desktop.openAddressDirect(url)
+            return
+        }
+        switch Intent.parse(trimmed) {
+        case .scroll(let up, let amount):
+            if let window = target ?? (try? Desktop.current()) {
+                try? await Desktop.perform(.scroll(up: up, lines: amount.lines(in: window)), in: window, streamBadge: streamBadge)
+            }
+        case .key(let key) where [.escape, .up, .down, .left, .right].contains(key):
+            if let window = target ?? (try? Desktop.current()) {
+                try? await Desktop.perform(.key(key), in: window, streamBadge: streamBadge)
+            }
+        default:
+            // Higher-regret clauses wait for the normal confirmation path.
+            if !AppPreferencesStore().confirmBeforeRunning {
+                text = trimmed
+                submit(final: true)
+            } else {
+                text = trimmed
+                status = "Listening…"
+                previewSpeech()
+            }
+        }
+    }
+
+    private func maybeRefineWithCodexVoice() {
+        let prefs = AppPreferencesStore()
+        guard prefs.codexVoiceAssist, CodexPrivacy.hasVoiceConsent(),
+              let data = KeychainStore.loadChatGPTSession(),
+              let session = try? JSONDecoder().decode(ChatGPTSession.self, from: data),
+              let wav = speech.snapshotWav() else { return }
+        let local = text
+        Task { [weak self] in
+            let client = ChatGPTClient(session: session) { updated in
+                if let encoded = try? JSONEncoder().encode(updated) {
+                    KeychainStore.saveChatGPTSession(encoded)
+                }
+            }
+            guard let refined = try? await client.transcribeWav(wav), !refined.isEmpty else { return }
+            await MainActor.run {
+                guard let self, self.liveAudio else { return }
+                if SpeechTurn.isEquivalentCommand(refined, local) { return }
+                // Prefer the Codex transcript only when local parsing could not
+                // already name a concrete desktop action.
+                let localIntent = Intent.parse(local)
+                let refinedIntent = Intent.parse(refined)
+                if case .point = localIntent, refinedIntent != localIntent {
+                    self.text = refined
+                    self.status = "Listening…"
+                }
+            }
+        }
+    }
+
     private func reopenEar() {
         guard liveAudio, AppPreferencesStore().liveVoice == .blinkdive else { return }
         do {
@@ -2044,6 +2229,7 @@ final class Session: ObservableObject {
             avoid(screenRect(for: label, in: window))
             let timing = Timings()
             try await Desktop.perform(action, in: window, streamBadge: streamBadge)
+            journal.record(.click(label.text))
             timing.record("click_dispatch")
             try Task.checkCancellation()
             return
@@ -2052,8 +2238,66 @@ final class Session: ObservableObject {
         defer { showPanel(true) }
         try await Desktop.perform(action, in: window, editor: reviewedEditor)
         try Task.checkCancellation()
-        if case .scroll(let up, let lines) = action {
+        switch action {
+        case .scroll(let up, let lines):
             lastScroll = (up: up, lines: lines, window: window, at: now)
+            journal.record(.scroll(up: up, lines: lines))
+        case .type(let value), .typeIn(_, let value, _):
+            journal.record(.type(value))
+        case .shortcut(let shortcut):
+            journal.record(.shortcut(shortcut.title))
+        case .click(let label):
+            journal.record(.click(label.text))
+        default:
+            journal.record(.other(action.description))
+        }
+    }
+
+    func rollbackLastStep(spoken: Bool) {
+        Timings.event("rollback")
+        streamingWork?.cancel()
+        streamingWork = nil
+        streamingQueue.removeAll()
+        streamingActive = false
+        work?.cancel()
+        work = nil
+        proposal = nil
+        setHighlight(nil, force: true)
+        busy = true
+        autonomousRunning = true
+        status = spoken ? "Rolling back…" : "Undoing last step…"
+        let pendingPreview = proposal
+        _ = pendingPreview
+        let last = journal.pop()
+        let window = target ?? (try? Desktop.current())
+        rollbackWork?.cancel()
+        rollbackWork = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.busy = false
+                self.autonomousRunning = false
+            }
+            guard let last else {
+                self.status = "Stopped. Nothing to undo."
+                if self.liveAudio { self.status = "Listening…" }
+                return
+            }
+            do {
+                if let window {
+                    switch last {
+                    case .scroll(let up, let lines):
+                        try await Desktop.perform(.scroll(up: !up, lines: lines), in: window, streamBadge: self.streamBadge)
+                    default:
+                        try await Desktop.perform(.shortcut(.commandZ), in: window, streamBadge: self.streamBadge)
+                    }
+                    self.status = "Undid the last step."
+                } else {
+                    self.status = "Stopped. Open a window to undo the last step."
+                }
+            } catch {
+                self.status = error.localizedDescription
+            }
+            if self.liveAudio { self.status = "Listening…" }
         }
     }
 

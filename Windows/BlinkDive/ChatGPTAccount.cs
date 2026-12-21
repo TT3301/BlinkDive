@@ -81,7 +81,9 @@ internal sealed class ChatGPTAccount : TextModel
         }
         catch (Exception) { }
 
-        // Optional fallback: reuse existing local ~/.codex/auth.json if the user already signed in there.
+        // Read ~/.codex/auth.json only after the user accepted the privacy statement.
+        // Tokens stay in DPAPI storage and are never uploaded to BlinkDive.
+        if (!HasCodexCredentialConsent()) return null;
         try
         {
             string codexAuth = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "auth.json");
@@ -126,6 +128,18 @@ internal sealed class ChatGPTAccount : TextModel
             return File.Exists(codexAuth);
         }
         catch (Exception) { return false; }
+    }
+
+    internal static bool HasCodexCredentialConsent()
+    {
+        try { return Preferences.ReadString("CodexCredentialConsent") == "1"; }
+        catch (Exception) { return false; }
+    }
+
+    internal static void GrantCodexCredentialConsent()
+    {
+        try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", "CodexCredentialConsent", "1"); }
+        catch (Exception) { }
     }
 
     internal async Task<string> TranscribeWavAsync(byte[] wavBytes, CancellationToken token)

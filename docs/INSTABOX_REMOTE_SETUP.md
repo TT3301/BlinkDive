@@ -6,6 +6,8 @@ This guide installs the BlinkDive vision and speech model server on an InstaBox 
 
 ---
 
+BlinkDive can do this whole flow inside the app. Authorize the InstaBox CLI or paste an `ibk_` API key in **Settings → Models → InstaBox**. After that, **Create, deploy & connect** creates the machine, installs the model, opens the encrypted tunnel, and connects BlinkDive. You do not need the InstaBox console.
+
 ## Step 0: Sign in to your InstaBox account (required)
 
 Before creating any tunnel or pairing, BlinkDive confirms that you are signed in to your own InstaBox account:

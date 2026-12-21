@@ -1,0 +1,37 @@
+import XCTest
+@testable import DiveCore
+
+final class StreamingClausesTests: XCTestCase {
+    func testEnglishThenSplitsAndCommitsFirstClauseWhileSpeaking() {
+        let spoken = "Open Chrome then open apple.com"
+        let split = StreamingClauses.split(spoken)
+        XCTAssertEqual(split, ["Open Chrome", "open apple.com"])
+        let partial = StreamingClauses.extractReady("Open Chrome then", isFinal: false, dispatchedCores: [])
+        XCTAssertEqual(partial.ready, ["Open Chrome"])
+        XCTAssertEqual(partial.pendingTail, "")
+        let mid = StreamingClauses.extractReady("Open Chrome then open", isFinal: false, dispatchedCores: ["openchrome"])
+        XCTAssertTrue(mid.ready.isEmpty)
+        XCTAssertEqual(mid.pendingTail, "open")
+    }
+
+    func testChineseThenStartsChromeBeforeTheURLIsFinished() {
+        let first = StreamingClauses.extractReady("打开chrome然后", isFinal: false, dispatchedCores: [])
+        XCTAssertEqual(first.ready, ["打开chrome"])
+        let later = StreamingClauses.extractReady(
+            "打开chrome然后打开apple.com",
+            isFinal: true,
+            dispatchedCores: [StreamingClauses.coreKey("打开chrome")]
+        )
+        XCTAssertEqual(later.ready, ["打开apple.com"])
+    }
+
+    func testDoesNotSplitLiteralTyping() {
+        XCTAssertEqual(StreamingClauses.split("Type hello then goodbye"), ["Type hello then goodbye"])
+    }
+
+    func testOpenEndingWaits() {
+        XCTAssertTrue(StreamingClauses.endsOpen("Open Chrome then"))
+        XCTAssertFalse(StreamingClauses.isActionable("打开"))
+        XCTAssertTrue(StreamingClauses.isActionable("打开chrome"))
+    }
+}

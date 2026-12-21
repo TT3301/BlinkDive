@@ -271,17 +271,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.refreshTaskCloud()
             }
         }
-        if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
-            show()
-        }
         session.noteFirstRunIfNeeded(
             accessibilityTrusted: Desktop.isAccessibilityTrusted(),
             screenRecordingAllowed: Desktop.isScreenRecordingTrusted()
         )
         if !AppPreferencesStore().sawStartSetup {
-            let setup = StartSetupController { [weak self] in self?.startSetup = nil }
+            let setup = StartSetupController { [weak self] in
+                self?.startSetup = nil
+                if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
+                    self?.show()
+                }
+            }
             startSetup = setup
             setup.show()
+        } else if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
+            show()
         }
     }
 

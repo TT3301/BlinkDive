@@ -389,11 +389,13 @@ public struct Planner: Sendable {
         public let id: Int
         public let text: String
         public let role: String?
+        public let selected: Bool?
 
-        public init(id: Int, text: String, role: String?) {
+        public init(id: Int, text: String, role: String?, selected: Bool? = nil) {
             self.id = id
             self.text = text
             self.role = role
+            self.selected = selected
         }
     }
 
@@ -422,8 +424,10 @@ public struct Planner: Sendable {
         public let action: String
         public let app: String?
         public let url: String?
-        public let id: Int?
-        public let text: String?
+    public let id: Int?
+    public let x: Int?
+    public let y: Int?
+    public let text: String?
         public let submit: Bool
         public let keys: String?
         public let direction: String?
@@ -450,10 +454,12 @@ public struct Planner: Sendable {
         - {"action":"open_url","url":"https://...","reason":"..."}
         - {"action":"focus_window","app":"<app name from openWindows>","reason":"..."}
         - {"action":"click","id":<integer id from controls>,"reason":"..."}
+        - {"action":"click_point","x":<0-1000>,"y":<0-1000>,"reason":"..."}
         - {"action":"type","text":"<text>","submit":true|false,"reason":"..."}
         - {"action":"shortcut","keys":"Cmd+L|Cmd+T|Cmd+W|Cmd+N|Cmd+A|Cmd+C|Cmd+V|Enter|Tab|Esc|Up|Down|Left|Right","reason":"..."}
         - {"action":"scroll","direction":"down|up","amount":5,"reason":"..."}
         - {"action":"wait","ms":800,"reason":"..."}
+        - {"action":"undo","reason":"<user said the last step was wrong, do not click, or never mind>"}
         - {"action":"done","summary":"<brief confirmation of what was completed>"}
         - {"action":"ask","question":"<short question only if genuinely ambiguous or needs password/login>"}
 
@@ -463,6 +469,10 @@ public struct Planner: Sendable {
         2. Never stop just because the window changed; window changes after launch_app or focus_window are expected.
         3. Never enter passwords or bypass login/CAPTCHA — return "ask" or "done" once the login page is open.
         4. When a computer-control goal is accomplished according to history and current openWindows/frontmostApp/controls, return {"action":"done","summary":"..."}.
+        5. Never click a control whose selected flag is true, and never repeat a click already recorded in history. If the page did not change, choose a different next step or ask.
+        6. Configurators unlock in order (model, color, storage, trade-in, payment). Keep going through every requested option without waiting for another spoken instruction.
+        7. Use click_point only for unlabeled swatches. Prefer click with an integer id.
+        8. If the user says the last step was wrong, 错了, 不要点, 算了, undo, or never mind, return {"action":"undo"} immediately.
         """
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -486,7 +496,7 @@ public struct Planner: Sendable {
         } else if !text.isEmpty {
             // Gracefully accept plain-text conversational answers from smaller/chat models as a reply.
             return DesktopAgentAction(
-                action: "reply", app: nil, url: nil, id: nil, text: text,
+                action: "reply", app: nil, url: nil, id: nil, x: nil, y: nil, text: text,
                 submit: false, keys: nil, direction: nil, amount: nil, ms: nil,
                 summary: nil, question: nil, reason: nil
             )
@@ -498,7 +508,7 @@ public struct Planner: Sendable {
             throw WorkflowError.invalid
         }
         let validActions: Set<String> = [
-            "reply", "launch_app", "open_url", "focus_window", "click", "type", "shortcut", "scroll", "wait", "done", "ask"
+            "reply", "launch_app", "open_url", "focus_window", "click", "click_point", "type", "shortcut", "scroll", "wait", "undo", "done", "ask"
         ]
         guard validActions.contains(action) else { throw WorkflowError.invalid }
         return DesktopAgentAction(
@@ -506,6 +516,8 @@ public struct Planner: Sendable {
             app: (obj["app"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
             url: (obj["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
             id: (obj["id"] as? NSNumber)?.intValue,
+            x: (obj["x"] as? NSNumber)?.intValue,
+            y: (obj["y"] as? NSNumber)?.intValue,
             text: obj["text"] as? String,
             submit: (obj["submit"] as? Bool) ?? false,
             keys: (obj["keys"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
