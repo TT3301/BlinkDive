@@ -19,6 +19,7 @@ final class RollbackPhraseTests: XCTestCase {
 
     func testCorrectionWithANewTargetIsNotRollback() {
         XCTAssertFalse(RollbackPhrase.matches("不对，点打印"))
+        XCTAssertFalse(RollbackPhrase.matches("不要点红色，点蓝色"))
         XCTAssertFalse(RollbackPhrase.matches("click save"))
         XCTAssertFalse(RollbackPhrase.matches("打开chrome"))
     }

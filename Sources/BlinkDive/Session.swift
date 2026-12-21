@@ -116,6 +116,8 @@ final class Session: ObservableObject {
     private var streamingWork: Task<Void, Never>?
     private var tailLead: Task<Void, Never>?
     private var journal = ActionJournal()
+    private var journalWindows: [DiveCore.Window?] = []
+    private var utteranceGeneration = 0
     private var rollbackWork: Task<Void, Never>?
     private var rollbackConsumed = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -346,6 +348,7 @@ final class Session: ObservableObject {
         tailLead = nil
         awaitingFinal?.cancel()
         awaitingFinal = nil
+        utteranceGeneration += 1
         if tearDownAudio {
             liveAudio = false
             live.reset()
@@ -668,6 +671,7 @@ final class Session: ObservableObject {
                     drainStreamingQueue()
                     if streamingQueue.isEmpty, !streamingActive {
                         dispatchedClauseCores.removeAll()
+                        utteranceGeneration += 1
                         speech.rotatePredictiveUtterance()
                         speech.resetCapturedAudio()
                         status = "Listening…"
@@ -920,8 +924,8 @@ final class Session: ObservableObject {
         submit(final: false)
     }
 
-    private func submit(final: Bool) {
-        if liveAudio, AppPreferencesStore().actWhileSpeaking,
+    private func submit(final: Bool, fromStreaming: Bool = false) {
+        if !fromStreaming, liveAudio, AppPreferencesStore().actWhileSpeaking,
            streamingActive || !dispatchedClauseCores.isEmpty {
             return
         }
@@ -1194,7 +1198,18 @@ final class Session: ObservableObject {
                     guard let self, ticket == self.control.ticket else { return }
                     self.status = msg
                 },
-                previousExchange: priorContext
+                previousExchange: priorContext,
+                record: { [weak self] kind, window in
+                    guard let self else { return }
+                    switch kind {
+                    case "click": self.recordJournal(.click(kind), in: window)
+                    case "type": self.recordJournal(.type(kind), in: window)
+                    case "scroll-up": self.recordJournal(.scroll(up: true, lines: 5), in: window)
+                    case "scroll-down": self.recordJournal(.scroll(up: false, lines: 5), in: window)
+                    case "open": self.recordJournal(.open(kind), in: window)
+                    default: self.recordJournal(.other(kind), in: window)
+                    }
+                }
             )
             guard ticket == self.control.ticket, !Task.isCancelled else { return }
             self.autonomousRunning = false
@@ -1303,7 +1318,7 @@ final class Session: ObservableObject {
                 guard ticket == self.control.ticket, !Task.isCancelled else { return }
                 self.autonomousRunning = false
                 self.target = openedWindow
-                self.journal.record(.open(appName))
+                self.recordJournal(.open(appName), in: openedWindow)
                 self.text = ""
                 self.finish(message, succeeded: true)
             } catch {
@@ -2200,9 +2215,24 @@ final class Session: ObservableObject {
         }
     }
 
+    private func recordJournal(_ entry: ActionJournal.Entry, in window: DiveCore.Window?) {
+        journal.record(entry)
+        journalWindows.append(window)
+    }
+
+    private func waitForStreamingSubmission() async {
+        for _ in 0..<80 {
+            if Task.isCancelled { return }
+            if !busy { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     private func enqueueStreamingClause(_ clause: String) {
         let core = StreamingClauses.coreKey(clause)
-        guard !core.isEmpty, !StreamingClauses.alreadyDispatched(clause, in: dispatchedClauseCores) else { return }
+        guard !core.isEmpty else { return }
+        let clauseCount = max(1, StreamingClauses.split(text).count)
+        if dispatchedClauseCores.count >= clauseCount, dispatchedClauseCores.last == core { return }
         dispatchedClauseCores.append(core)
         streamingQueue.append(clause)
         leading?.cancel()
@@ -2241,14 +2271,18 @@ final class Session: ObservableObject {
                 case .launchApp(let name, let url):
                     status = "Opening \(name)…"
                     if let url {
-                        _ = try? await Desktop.launchApplication(named: name, url: url)
-                    } else {
-                        let opened = try? await Desktop.launchAndWaitForWindow(named: name)
-                        target = opened?.window ?? target
+                        if (try? await Desktop.launchApplication(named: name, url: url)) != nil {
+                            recordJournal(.open(name), in: target)
+                        }
+                    } else if let opened = try? await Desktop.launchAndWaitForWindow(named: name) {
+                        target = opened.window ?? target
+                        recordJournal(.open(name), in: opened.window)
                     }
                 case .openURL(let url):
                     status = "Opening \(url)…"
-                    _ = try? Desktop.openAddressDirect(url)
+                    if (try? Desktop.openAddressDirect(url)) != nil {
+                        recordJournal(.other(url), in: target)
+                    }
                 case .intent(let raw):
                     await executeStreamingClause(raw)
                 }
@@ -2261,9 +2295,13 @@ final class Session: ObservableObject {
                 with: "", options: .regularExpression)
             if Session.isUnambiguousAppLaunch(query), let resolved = Desktop.resolveApplication(named: query) {
                 status = "Opening \(resolved.name)…"
-                let opened = try? await Desktop.launchAndWaitForWindow(named: resolved.name)
-                target = opened?.window ?? target
-                journal.record(.open(resolved.name))
+                do {
+                    let opened = try await Desktop.launchAndWaitForWindow(named: resolved.name)
+                    target = opened.window ?? target
+                    recordJournal(.open(resolved.name), in: opened.window)
+                } catch {
+                    status = error.localizedDescription
+                }
                 return
             }
         }
@@ -2283,23 +2321,18 @@ final class Session: ObservableObject {
         case .scroll(let up, let amount):
             if let window = target ?? (try? Desktop.current()) {
                 try? await Desktop.perform(.scroll(up: up, lines: amount.lines(in: window)), in: window, streamBadge: streamBadge)
-                journal.record(.scroll(up: up, lines: amount.lines(in: window)))
+                recordJournal(.scroll(up: up, lines: amount.lines(in: window)), in: window)
             }
         case .key(let key) where [.escape, .up, .down, .left, .right].contains(key):
             if let window = target ?? (try? Desktop.current()) {
                 try? await Desktop.perform(.key(key), in: window, streamBadge: streamBadge)
-                journal.record(.other(key.rawValue))
+                recordJournal(.other(key.rawValue), in: window)
             }
         default:
             // Higher-regret clauses wait for the normal confirmation path.
-            if !AppPreferencesStore().confirmBeforeRunning {
-                text = trimmed
-                submit(final: true)
-            } else {
-                text = trimmed
-                status = "Listening…"
-                previewSpeech()
-            }
+            text = trimmed
+            submit(final: true, fromStreaming: true)
+            await waitForStreamingSubmission()
         }
     }
 
@@ -2310,6 +2343,8 @@ final class Session: ObservableObject {
               let session = try? JSONDecoder().decode(ChatGPTSession.self, from: data),
               let wav = speech.snapshotWav() else { return }
         let local = text
+        let generation = utteranceGeneration
+        speech.resetCapturedAudio()
         Task { [weak self] in
             let client = ChatGPTClient(session: session) { updated in
                 if let encoded = try? JSONEncoder().encode(updated) {
@@ -2318,7 +2353,7 @@ final class Session: ObservableObject {
             }
             guard let refined = try? await client.transcribeWav(wav), !refined.isEmpty else { return }
             await MainActor.run {
-                guard let self, self.liveAudio else { return }
+                guard let self, self.liveAudio, self.utteranceGeneration == generation else { return }
                 if SpeechTurn.isEquivalentCommand(refined, local) { return }
                 // Prefer the Codex transcript only when local parsing could not
                 // already name a concrete desktop action.
@@ -2358,7 +2393,7 @@ final class Session: ObservableObject {
             avoid(screenRect(for: label, in: window))
             let timing = Timings()
             try await Desktop.perform(action, in: window, streamBadge: streamBadge)
-            journal.record(.click(label.text))
+            recordJournal(.click(label.text), in: window)
             timing.record("click_dispatch")
             try Task.checkCancellation()
             return
@@ -2370,15 +2405,15 @@ final class Session: ObservableObject {
         switch action {
         case .scroll(let up, let lines):
             lastScroll = (up: up, lines: lines, window: window, at: now)
-            journal.record(.scroll(up: up, lines: lines))
+            recordJournal(.scroll(up: up, lines: lines), in: window)
         case .type(let value), .typeIn(_, let value, _):
-            journal.record(.type(value))
+            recordJournal(.type(value), in: window)
         case .shortcut(let shortcut):
-            journal.record(.shortcut(shortcut.title))
+            recordJournal(.shortcut(shortcut.title), in: window)
         case .click(let label):
-            journal.record(.click(label.text))
+            recordJournal(.click(label.text), in: window)
         default:
-            journal.record(.other(action.description))
+            recordJournal(.other(action.description), in: window)
         }
     }
 
@@ -2406,8 +2441,8 @@ final class Session: ObservableObject {
         status = spoken ? "Rolling back…" : "Undoing last step…"
         let pendingPreview = proposal
         _ = pendingPreview
-        let last = journal.pop()
-        let window = target ?? (try? Desktop.current())
+        let last = journal.last
+        let recorded = journalWindows.last ?? nil
         rollbackWork?.cancel()
         rollbackWork = Task { [weak self] in
             guard let self else { return }
@@ -2420,18 +2455,33 @@ final class Session: ObservableObject {
                 if self.liveAudio { self.status = "Listening…" }
                 return
             }
+            if case .open = last {
+                _ = self.journal.pop()
+                if !self.journalWindows.isEmpty { self.journalWindows.removeLast() }
+                self.status = "Opening an app cannot be undone automatically."
+                if self.liveAudio { self.status = "Listening…" }
+                return
+            }
+            let window = recorded ?? self.target
+            guard let window else {
+                self.status = "Stopped. The original window is no longer available."
+                if self.liveAudio { self.status = "Listening…" }
+                return
+            }
             do {
-                if let window {
-                    switch last {
-                    case .scroll(let up, let lines):
-                        try await Desktop.perform(.scroll(up: !up, lines: lines), in: window, streamBadge: self.streamBadge)
-                    default:
-                        try await Desktop.perform(.shortcut(.commandZ), in: window, streamBadge: self.streamBadge)
-                    }
-                    self.status = "Undid the last step."
-                } else {
-                    self.status = "Stopped. Open a window to undo the last step."
+                switch last {
+                case .scroll(let up, let lines):
+                    try await Desktop.perform(.scroll(up: !up, lines: lines), in: window, streamBadge: self.streamBadge)
+                case .click, .type, .shortcut:
+                    try await Desktop.perform(.shortcut(.commandZ), in: window, streamBadge: self.streamBadge)
+                case .open, .other:
+                    self.status = "That step cannot be undone automatically."
+                    if self.liveAudio { self.status = "Listening…" }
+                    return
                 }
+                _ = self.journal.pop()
+                if !self.journalWindows.isEmpty { self.journalWindows.removeLast() }
+                self.status = "Undid the last step."
             } catch {
                 self.status = error.localizedDescription
             }

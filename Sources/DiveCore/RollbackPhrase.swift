@@ -8,8 +8,9 @@ public enum RollbackPhrase {
         let compact = compactForm(raw)
         guard !compact.isEmpty else { return false }
         if exact.contains(compact) { return true }
-        if compact.hasPrefix("不要点") || compact.hasPrefix("不要點") || compact.hasPrefix("别点") || compact.hasPrefix("別點") {
-            return compact.count <= 8
+        for prefix in ["不要点", "不要點", "别点", "別點"] where compact.hasPrefix(prefix) {
+            let rest = String(compact.dropFirst(prefix.count))
+            return rest.isEmpty || ["了", "啦", "啊", "呀"].contains(rest)
         }
         return false
     }

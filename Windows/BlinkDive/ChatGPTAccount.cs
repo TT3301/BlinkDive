@@ -114,6 +114,16 @@ internal sealed class ChatGPTAccount : TextModel
 
     internal const string TranscribeEndpoint = "https://chatgpt.com/backend-api/transcribe";
 
+    internal static bool HasCodexAuthFile()
+    {
+        try
+        {
+            string codexAuth = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "auth.json");
+            return File.Exists(codexAuth);
+        }
+        catch (Exception) { return false; }
+    }
+
     internal static bool HasCodexOrSavedSession()
     {
         try
@@ -124,6 +134,7 @@ internal sealed class ChatGPTAccount : TextModel
         catch (Exception) { }
         try
         {
+            if (!HasCodexCredentialConsent()) return false;
             string codexAuth = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "auth.json");
             return File.Exists(codexAuth);
         }

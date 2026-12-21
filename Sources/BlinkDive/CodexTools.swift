@@ -24,6 +24,9 @@ final class CodexTools {
     private let grantPanel = SessionGrantPanel()
     private var review: CodexReview?
     private var pendingID: AnyHashable?
+    private var actionTask: Task<Void, Never>?
+    private var lastActionCommand = ""
+    private var lastActionWindow: UInt32?
 
     func start() {
         signal(SIGPIPE, SIG_IGN)
@@ -271,10 +274,18 @@ final class CodexTools {
                 textResult(id, "Requested window is outside the authorized session.", failed: true)
                 return
             }
-            Task { @MainActor in
+            actionTask?.cancel()
+            let pending = actionTask
+            actionTask = Task { @MainActor in
+                _ = await pending?.value
                 do {
                     let live = try await Desktop.activateWindow(windowId: target.windowId)
-                    try await Desktop.perform(.shortcut(.commandZ), in: live.window)
+                    if lastActionWindow == target.windowId,
+                       case .scroll(let up, _) = Intent.parse(lastActionCommand) {
+                        try await Desktop.perform(.scroll(up: !up, lines: 5), in: live.window)
+                    } else {
+                        try await Desktop.perform(.shortcut(.commandZ), in: live.window)
+                    }
                     jsonResult(id, ["undone": true, "windowId": Int(target.windowId)])
                 } catch {
                     textResult(id, error.localizedDescription, failed: true)
@@ -437,8 +448,11 @@ final class CodexTools {
                     textResult(id, "Requested window is outside the authorized session.", failed: true)
                     return
                 }
-                Task { @MainActor in
+                actionTask?.cancel()
+                actionTask = Task { @MainActor in
                     await executeAuthorizedAction(id: id, command: command, target: target)
+                    lastActionCommand = command
+                    lastActionWindow = target.windowId
                 }
                 return
             }

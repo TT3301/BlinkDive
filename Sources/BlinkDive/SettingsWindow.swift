@@ -1953,16 +1953,18 @@ private struct SettingsView: View {
         Task {
             do {
                 let bearer = try await InstaBoxRuntime.deployModel(machine: machine, tier: tier, port: port, apiKey: key)
-                await MainActor.run {
-                    let plannerEndpoint = (tier == "laya" || tier == "laya-only")
-                        ? "http://127.0.0.1:\(port)/v1/systemone"
-                        : "http://127.0.0.1:\(port)/v1/chat/completions"
-                    if !bearer.isEmpty { KeychainStore.savePlannerKey(bearer, endpoint: plannerEndpoint) }
-                    connectInstaBox(machine)
-                    applyInstaBoxPlanner(port: port, bearer: bearer, tier: tier)
+                let plannerEndpoint = (tier == "laya" || tier == "laya-only")
+                    ? "http://127.0.0.1:\(port)/v1/systemone"
+                    : "http://127.0.0.1:\(port)/v1/chat/completions"
+                if !bearer.isEmpty { KeychainStore.savePlannerKey(bearer, endpoint: plannerEndpoint) }
+                let connected = await connectInstaBox(machine, port: port)
+                guard connected else {
                     instaBoxBusy = false
-                    instaBoxStatus = s.t("Model installed and connected.", "模型已安裝並連接。", "模型已安装并连接。")
+                    return
                 }
+                applyInstaBoxPlanner(port: port, bearer: bearer, tier: tier)
+                instaBoxBusy = false
+                instaBoxStatus = s.t("Model installed and connected.", "模型已安裝並連接。", "模型已安装并连接。")
             } catch {
                 await MainActor.run {
                     instaBoxBusy = false
@@ -2048,6 +2050,10 @@ private struct SettingsView: View {
             defaults.set(resolvedEndpoint, forKey: "PlannerEndpoint")
             defaults.set(!bearer.isEmpty, forKey: "PlannerRequiresKey")
             session.planner = planner
+            selectedAPI = api
+            self.endpoint = resolvedEndpoint
+            modelName = model
+            requiresKey = !bearer.isEmpty
         } catch {
             instaBoxStatus = error.localizedDescription
         }
@@ -2079,18 +2085,38 @@ private struct SettingsView: View {
     }
 
     private func connectInstaBox(_ machine: InstaBoxMachine) {
-        disconnectInstaBox()
         let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
+        Task { _ = await connectInstaBox(machine, port: port) }
+    }
+
+    @discardableResult
+    private func connectInstaBox(_ machine: InstaBoxMachine, port: Int) async -> Bool {
+        disconnectInstaBox()
         do {
-            instaBoxTunnel = try InstaBoxRuntime.connect(
+            let process = try InstaBoxRuntime.connect(
                 machine: machine, port: port, apiKey: InstaBoxRuntime.resolvedKey(instaBoxKey))
+            instaBoxTunnel = process
+            var ready = false
+            for _ in 0..<20 {
+                if !process.isRunning { break }
+                if await InstaBoxRuntime.health(port: port) { ready = true; break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard ready else {
+                process.terminate()
+                instaBoxTunnel = nil
+                instaBoxStatus = s.t("The InstaBox tunnel did not become ready.", "InstaBox 隧道沒有就緒。", "InstaBox 隧道没有就绪。")
+                return false
+            }
             connectedInstaBoxID = machine.id
             defaults.set(machine.displayName, forKey: "InstaBoxSandbox")
             defaults.set(machine.id, forKey: "InstaBoxConnectedID")
             instaBoxSandbox = machine.displayName
             instaBoxStatus = s.t("Connected to \(machine.displayName) on 127.0.0.1:\(port).", "已連接到 \(machine.displayName)，本機 127.0.0.1:\(port)。", "已连接到 \(machine.displayName)，本机 127.0.0.1:\(port)。")
+            return true
         } catch {
             instaBoxStatus = error.localizedDescription
+            return false
         }
     }
 

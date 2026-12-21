@@ -27,6 +27,7 @@ final class StreamingClausesTests: XCTestCase {
 
     func testDoesNotSplitLiteralTyping() {
         XCTAssertEqual(StreamingClauses.split("Type hello then goodbye"), ["Type hello then goodbye"])
+        XCTAssertEqual(StreamingClauses.split("输入你好，世界"), ["输入你好，世界"])
     }
 
     func testAskPayloadIsNotSplitIntoActions() {
@@ -47,10 +48,18 @@ final class StreamingClausesTests: XCTestCase {
     func testLongerRevisionOfTheSameClauseIsAlreadyDispatched() {
         XCTAssertTrue(StreamingClauses.alreadyDispatched(
             "scroll down three times",
+            at: 0,
             in: [StreamingClauses.coreKey("scroll down")]
         ))
+        let repeated = StreamingClauses.extractReady(
+            "scroll down then scroll down",
+            isFinal: true,
+            dispatchedCores: [StreamingClauses.coreKey("scroll down")]
+        )
+        XCTAssertEqual(repeated.ready, ["scroll down"])
         XCTAssertFalse(StreamingClauses.alreadyDispatched(
             "open apple.com",
+            at: 1,
             in: [StreamingClauses.coreKey("open chrome")]
         ))
     }

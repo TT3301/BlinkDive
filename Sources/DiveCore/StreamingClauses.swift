@@ -27,6 +27,9 @@ public enum StreamingClauses {
                          options: .regularExpression) != nil {
             return [trimmed]
         }
+        if case .type = Intent.parse(trimmed) {
+            return [trimmed]
+        }
         switch Intent.parse(trimmed) {
         case .ask, .follow:
             return [trimmed]
@@ -100,16 +103,22 @@ public enum StreamingClauses {
     }
 
     public static func alreadyDispatched(_ clause: String, in dispatched: [String]) -> Bool {
+        alreadyDispatched(clause, at: max(0, dispatched.count - 1), in: dispatched)
+            && !dispatched.isEmpty
+            && dispatched.last == coreKey(clause)
+    }
+
+    /// Match by clause position so “scroll down then scroll down” can run twice,
+    /// while a growing revision of the same clause is not dispatched again.
+    public static func alreadyDispatched(_ clause: String, at index: Int, in dispatched: [String]) -> Bool {
         let key = coreKey(clause)
         if key.isEmpty { return true }
-        for existing in dispatched {
-            if existing == key { return true }
-            if existing.count >= 4, key.count >= 4,
-               (key.hasPrefix(existing) || existing.hasPrefix(key)
-                || ((key.contains(existing) || existing.contains(key))
-                    && abs(key.count - existing.count) <= 4)) {
-                return true
-            }
+        guard index >= 0, index < dispatched.count else { return false }
+        let existing = dispatched[index]
+        if existing == key { return true }
+        if existing.count >= 4, key.count >= 4,
+           key.hasPrefix(existing) || existing.hasPrefix(key) {
+            return true
         }
         return false
     }
@@ -128,7 +137,7 @@ public enum StreamingClauses {
         if committed > 0 {
             for index in 0..<committed {
                 let clause = clauses[index]
-                if isActionable(clause), !alreadyDispatched(clause, in: dispatchedCores) {
+                if isActionable(clause), !alreadyDispatched(clause, at: index, in: dispatchedCores) {
                     ready.append(clause)
                 }
             }

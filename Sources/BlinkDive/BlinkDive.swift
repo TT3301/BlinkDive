@@ -276,6 +276,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             screenRecordingAllowed: Desktop.isScreenRecordingTrusted()
         )
         if !AppPreferencesStore().sawStartSetup {
+            let own = Int32(ProcessInfo.processInfo.processIdentifier)
+            if let frontmost = NSWorkspace.shared.frontmostApplication,
+               frontmost.processIdentifier != own {
+                lastExternalKeyboardOwner = frontmost
+                if let window = try? Desktop.current() { lastExternalWindow = window }
+            }
             let setup = StartSetupController { [weak self] in
                 self?.startSetup = nil
                 if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {

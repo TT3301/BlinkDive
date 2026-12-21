@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -786,6 +787,20 @@ public partial class Preferences : Window
         BlinkDiveLiveHint.Visibility = gemini ? Visibility.Collapsed : Visibility.Visible;
         if (codex)
         {
+            if (!ChatGPTAccount.HasCodexCredentialConsent() && ChatGPTAccount.HasCodexAuthFile())
+            {
+                var consent = MessageBox.Show(
+                    this,
+                    "BlinkDive can read the Codex login already stored on this PC (~/.codex/auth.json). Tokens stay in Windows DPAPI and are never uploaded to BlinkDive. Allow this local read?",
+                    "BlinkDive · Codex privacy",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+                if (consent == MessageBoxResult.Yes)
+                {
+                    ChatGPTAccount.GrantCodexCredentialConsent();
+                    _ = ChatGPTAccount.TryRestoreSaved();
+                }
+            }
             bool hasSession = ChatGPTAccount.HasCodexOrSavedSession();
             bool hasCli = IsCodexCliInstalled();
             CodexInstallPanel.Visibility = hasCli ? Visibility.Collapsed : Visibility.Visible;

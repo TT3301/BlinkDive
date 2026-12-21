@@ -31,7 +31,8 @@ enum DesktopAgent {
         highlight: (CGRect?) -> Void,
         progress: (String) -> Void,
         maxSteps: Int? = nil,
-        previousExchange: String? = nil
+        previousExchange: String? = nil,
+        record: ((String, DiveCore.Window?) -> Void)? = nil
     ) async -> RunResult {
         let stepBudget = maxSteps ?? ModelRuntimeProfile.resolve(model: planner.model, api: planner.api).maxAutonomousSteps
         var history = [String]()
@@ -133,9 +134,11 @@ enum DesktopAgent {
                         try? await Task.sleep(for: .milliseconds(550))
                         activeWindow = (try? Desktop.current()) ?? activeWindow
                         history.append("step \(step): \(msg)")
+                        record?("open", activeWindow)
                     } else {
                         let (msg, win) = try await Desktop.launchAndWaitForWindow(named: appName)
                         activeWindow = win ?? activeWindow
+                        record?("open", activeWindow)
                         history.append("step \(step): \(msg)")
                     }
                 } catch {
@@ -191,7 +194,8 @@ enum DesktopAgent {
                 }
                 let targetLabel = indexedLabels[idx - 1]
                 let actionKey = "click:\(normalize(targetLabel.text))"
-                if loopGuard.shouldSkipRepeat(actionKey: actionKey, alreadySelected: targetLabel.isChecked == true) {
+                let wantsClear = goal.range(of: #"(?i)uncheck|turn off|disable|关闭|關閉|取消勾选|取消勾選|关掉|關掉"#, options: .regularExpression) != nil
+                if loopGuard.shouldSkipRepeat(actionKey: actionKey, alreadySelected: targetLabel.isChecked == true && !wantsClear) {
                     history.append("step \(step): skipped already-selected or repeated \(targetLabel.text)")
                     if loopGuard.record(actionKey: actionKey, changed: false) {
                         highlight(nil)
@@ -224,6 +228,7 @@ enum DesktopAgent {
                     let changed = after != before
                     previousFingerprint = after
                     history.append("step \(step): clicked #\(idx) (\(targetLabel.text))\(changed ? "" : " [no visual change]")")
+                    record?("click", activeWindow)
                     if loopGuard.record(actionKey: actionKey, changed: changed) {
                         return RunResult(succeeded: false,
                                          message: "Stopped repeating “\(targetLabel.text)” because the page did not move on. Say the next choice if you want me to continue.",
@@ -281,6 +286,7 @@ enum DesktopAgent {
                     }
                     try? await Task.sleep(for: .milliseconds(350))
                     history.append("step \(step): typed text\(action.submit ? " + Enter" : "")")
+                    record?("type", activeWindow)
                 } catch {
                     history.append("step \(step): type failed: \(error.localizedDescription)")
                 }
@@ -320,6 +326,7 @@ enum DesktopAgent {
                     try await Desktop.perform(.scroll(up: up, lines: lines), in: live)
                     try? await Task.sleep(for: .milliseconds(300))
                     history.append("step \(step): scrolled \(up ? "up" : "down")")
+                    record?(up ? "scroll-up" : "scroll-down", activeWindow)
                 } catch {
                     history.append("step \(step): scroll failed: \(error.localizedDescription)")
                 }
