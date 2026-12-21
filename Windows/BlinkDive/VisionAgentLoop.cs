@@ -41,7 +41,12 @@ internal static class VisionAgentLoop
             for (int step = 1; step <= maxSteps; step++)
             {
                 token.ThrowIfCancellationRequested();
-                await CheckPointerTakeover(lastAgentCursor, progress, token);
+                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
+                {
+                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
+                    step--;
+                    continue;
+                }
                 progress("Working…");
 
                 // Keep synced to the real foreground external window when user switches tabs/apps
@@ -111,7 +116,12 @@ internal static class VisionAgentLoop
                 progress("Thinking…");
                 var action = await planner.NextActionAsync(goal, procName, title, snapshot.Elements, pngBase64, trace, token, captureRect, imgWidth, imgHeight);
                 token.ThrowIfCancellationRequested();
-                await CheckPointerTakeover(lastAgentCursor, progress, token);
+                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
+                {
+                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
+                    step--;
+                    continue;
+                }
 
                 if (action.Action == "reply")
                 {
@@ -360,7 +370,7 @@ internal static class VisionAgentLoop
         }
     }
 
-    private static Task CheckPointerTakeover(Native.Pixel? lastAgentCursor, Action<string> progress, CancellationToken token) =>
+    private static Task<bool> CheckPointerTakeover(Native.Pixel? lastAgentCursor, Action<string> progress, CancellationToken token) =>
         UserTakeover.PauseIfUserMovedAsync(lastAgentCursor, token, progress);
 
     private static async Task<FrameDiff> WaitForSettleAsync(FrontWindow window, FrameSnapshot? before, TimeSpan maxWait, CancellationToken token)

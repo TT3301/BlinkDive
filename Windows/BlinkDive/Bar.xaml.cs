@@ -360,6 +360,12 @@ public partial class Bar : Window
 
     // The focused bar and the global Esc hotkey can both see one key press.
     // Count that press once, then treat a second press within a second as stop.
+    private void ResetEscapePairing()
+    {
+        lastEscapeTimestamp = 0;
+        lastEscapeEvent = 0;
+    }
+
     private bool ConsumeEscape(out bool doubleTap)
     {
         long now = Stopwatch.GetTimestamp();
@@ -2030,6 +2036,7 @@ public partial class Bar : Window
                 return;
             }
             executing = true;
+            ResetEscapePairing();
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
                 throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
             window = await RestoreTargetAsync(window, token);
@@ -2127,6 +2134,7 @@ public partial class Bar : Window
         var planner = new VisionPlanner(visionUrl, visionModel, ResolveVisionApiKey());
         executing = true;
         autonomousRunning = true;
+        ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
         ShowActivity("Working…");
         try
@@ -2188,6 +2196,7 @@ public partial class Bar : Window
         desktopHud.ClearSubtitle();
         executing = true;
         autonomousRunning = true;
+        ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
         ShowActivity("Working…");
         try
@@ -2247,6 +2256,7 @@ public partial class Bar : Window
         ForgetAnswer();
         executing = true;
         autonomousRunning = true;
+        ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
         string lastMessage = "Done.";
         try
@@ -2387,6 +2397,7 @@ public partial class Bar : Window
         ForgetAnswer();
         executing = true;
         autonomousRunning = true;
+        ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
         ShowActivity($"Opening {appQuery}");
         try
@@ -2521,6 +2532,7 @@ public partial class Bar : Window
         try
         {
             if (!Native.IsWindow(proposal.Window.Handle)) throw new InvalidOperationException("Target window was closed.");
+            ResetEscapePairing();
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B)) throw new InvalidOperationException("Escape is unavailable.");
             await RestoreTargetAsync(proposal.Window, work.Token);
             await RunProposalAsync(proposal, work);

@@ -523,7 +523,10 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (!Visible(point) || !Native.GetCursorPos(out var cursor) ||
             Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
         {
-            await UserTakeover.PauseIfUserMovedAsync(new Native.Pixel(px, py), token);
+            UserTakeover.BeginPause();
+            await UserTakeover.WaitWhilePausedAsync(token);
+            token.ThrowIfCancellationRequested();
+            RequireReady();
             if (!Visible(point) || !await PlacePointerAsync(px, py, token))
                 throw new InvalidOperationException("The target point is covered or outside the window.");
             if (!Native.GetCursorPos(out cursor) || Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
@@ -561,6 +564,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         foreach (var rune in text.EnumerateRunes())
         {
             token.ThrowIfCancellationRequested();
+            await UserTakeover.WaitWhilePausedAsync(token);
             RequireReady();
             if (await FocusedIsPasswordAsync(token))
                 throw new InvalidOperationException("Typing into password fields is blocked.");
@@ -581,14 +585,22 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (Preferences.Read("SlowPointer", 0) != 1)
             return Native.SetCursorPos(px, py);
         if (!Native.GetCursorPos(out var start)) return Native.SetCursorPos(px, py);
+        var written = start;
         const int steps = 10;
         for (int step = 1; step <= steps; step++)
         {
             token.ThrowIfCancellationRequested();
+            if (Native.GetCursorPos(out var current) &&
+                (Math.Abs(current.X - written.X) > 2 || Math.Abs(current.Y - written.Y) > 2))
+            {
+                UserTakeover.BeginPause();
+            }
             await UserTakeover.WaitWhilePausedAsync(token);
+            if (Native.GetCursorPos(out var resumed)) start = resumed;
             int x = start.X + (px - start.X) * step / steps;
             int y = start.Y + (py - start.Y) * step / steps;
             if (!Native.SetCursorPos(x, y)) return false;
+            written = new Native.Pixel(x, y);
             await Task.Delay(12, token);
         }
         return true;
@@ -617,7 +629,17 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         token.ThrowIfCancellationRequested();
         RequireReady();
         if (!Visible(point) || !Native.GetCursorPos(out var cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
-            throw new InvalidOperationException("Pointer moved. Stopped.");
+        {
+            UserTakeover.BeginPause();
+            await UserTakeover.WaitWhilePausedAsync(token);
+            token.ThrowIfCancellationRequested();
+            RequireReady();
+            if (!Visible(point) || !await PlacePointerAsync(px, py, token))
+                throw new InvalidOperationException("The target is covered.");
+            await validateAfterHover();
+            if (!Visible(point) || !Native.GetCursorPos(out cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
+                throw new InvalidOperationException("Pointer moved. Stopped.");
+        }
         if (scroll != null)
         {
             int magnitude = Math.Clamp(Math.Abs(wheelDelta), 120, 1800);

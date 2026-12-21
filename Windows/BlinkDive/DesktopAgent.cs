@@ -122,7 +122,12 @@ internal static class DesktopAgent
             for (int step = 1; step <= maxSteps; step++)
             {
                 token.ThrowIfCancellationRequested();
-                await CheckPointerTakeover(lastAgentCursor, progress, token);
+                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
+                {
+                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
+                    step--;
+                    continue;
+                }
                 progress("Working…");
 
                 var openWindows = FrontWindow.ListWindows();
@@ -185,7 +190,12 @@ internal static class DesktopAgent
                 progress("Thinking…");
                 string rawReply = await model.CompleteAgentAsync(SystemPrompt, JsonSerializer.Serialize(payload), token);
                 token.ThrowIfCancellationRequested();
-                await CheckPointerTakeover(lastAgentCursor, progress, token);
+                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
+                {
+                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
+                    step--;
+                    continue;
+                }
 
                 var action = ParseAction(rawReply);
 
@@ -647,6 +657,6 @@ internal static class DesktopAgent
             : "No AI model is connected yet. Click “Connect AI model” to sign in with ChatGPT or connect any provider so BlinkDive can chat naturally, see your screen, and control apps autonomously.";
     }
 
-    private static Task CheckPointerTakeover(Native.Pixel? lastAgentCursor, Action<string> progress, CancellationToken token) =>
+    private static Task<bool> CheckPointerTakeover(Native.Pixel? lastAgentCursor, Action<string> progress, CancellationToken token) =>
         UserTakeover.PauseIfUserMovedAsync(lastAgentCursor, token, progress);
 }

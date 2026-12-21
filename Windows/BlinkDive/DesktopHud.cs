@@ -30,6 +30,10 @@ internal sealed class DesktopHud : Window
         {
             handle = new WindowInteropHelper(this).Handle;
         };
+        SizeChanged += (_, _) =>
+        {
+            if (IsVisible) PlaceTopRight();
+        };
     }
 
     internal void ShowListening(string text, bool animate, string? subtitle = null, bool streamSubtitle = false)
