@@ -214,6 +214,58 @@ public enum DesktopCommandStatus: String, Sendable {
     public var isFinal: Bool { self != .pending && self != .running }
 }
 
+/// Live Windows desktop frame returned by `POST /v1/screen` over the pinned LAN bridge.
+public struct DesktopScreenFrame: Codable, Equatable, Sendable {
+    public let imageBase64: String
+    public let width: Int
+    public let height: Int
+    public let windowTitle: String
+    public let machineName: String
+
+    public init(
+        imageBase64: String,
+        width: Int,
+        height: Int,
+        windowTitle: String,
+        machineName: String
+    ) {
+        self.imageBase64 = imageBase64
+        self.width = width
+        self.height = height
+        self.windowTitle = windowTitle
+        self.machineName = machineName
+    }
+
+    public var imageData: Data? {
+        Data(base64Encoded: imageBase64)
+    }
+}
+
+public enum DesktopTouchAction: String, Codable, Equatable, Sendable {
+    case click
+    case doubleClick
+    case rightClick
+    case scroll
+}
+
+/// Normalized pointer/scroll command sent to `POST /v1/touch` (`nx`, `ny` in `0...1`).
+public struct DesktopTouchRequest: Codable, Equatable, Sendable {
+    public let action: DesktopTouchAction
+    public let nx: Double
+    public let ny: Double
+    public let deltaY: Int
+
+    public init(action: DesktopTouchAction, nx: Double, ny: Double, deltaY: Int = 0) throws {
+        guard nx.isFinite, ny.isFinite, (0.0...1.0).contains(nx), (0.0...1.0).contains(ny) else {
+            throw PairingError.invalidCoordinates
+        }
+        self.action = action
+        self.nx = nx
+        self.ny = ny
+        self.deltaY = min(max(deltaY, -1800), 1800)
+    }
+}
+
 public struct PairingSuccessResponse: Codable, Equatable, Sendable {
     public let answer: String
     public let receiptId: UUID?
@@ -236,6 +288,7 @@ public enum PairingError: LocalizedError, Equatable, Sendable {
     case invalidFingerprint
     case invalidToken
     case emptyInput
+    case invalidCoordinates
     case questionTooLong(length: Int, limit: Int)
     case commandTooLong(length: Int, limit: Int)
     case notPaired
@@ -273,6 +326,8 @@ public enum PairingError: LocalizedError, Equatable, Sendable {
             return "Invalid pairing token format."
         case .emptyInput:
             return "Input cannot be empty."
+        case .invalidCoordinates:
+            return "Touch coordinates must be between 0 and 1."
         case .questionTooLong(let length, let limit):
             return "Question is \(length) UTF-16 units (limit \(limit))."
         case .commandTooLong(let length, let limit):

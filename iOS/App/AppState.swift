@@ -31,11 +31,49 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     private enum DefaultsKey {
+        static let appMode = "blinkdive.app.mode"
         static let mode = "blinkdive.connection.mode"
         static let endpoint = "blinkdive.direct.endpoint"
         static let model = "blinkdive.direct.model"
         static let continuousVoice = "blinkdive.voice.continuous"
         static let speakReplies = "blinkdive.voice.speakReplies"
+        static let preferAppleSpeech = "blinkdive.voice.preferAppleSpeech"
+        static let iconColor = "blinkdive.ui.iconColor"
+        static let christmasSnow = "blinkdive.ui.christmasSnow"
+        static let orbTopper = "blinkdive.ui.orbTopper"
+    }
+
+    @Published var iconColorIndex: Int = UserDefaults.standard.integer(forKey: DefaultsKey.iconColor) {
+        didSet { UserDefaults.standard.set(iconColorIndex, forKey: DefaultsKey.iconColor) }
+    }
+
+    @Published var christmasSnow: Bool = UserDefaults.standard.bool(forKey: DefaultsKey.christmasSnow) {
+        didSet { UserDefaults.standard.set(christmasSnow, forKey: DefaultsKey.christmasSnow) }
+    }
+
+    @Published var orbTopperIndex: Int = UserDefaults.standard.integer(forKey: DefaultsKey.orbTopper) {
+        didSet { UserDefaults.standard.set(orbTopperIndex, forKey: DefaultsKey.orbTopper) }
+    }
+
+    /// Top-level dual mode switchable in Settings like switching accounts:
+    /// `.standalonePhone` (no PC required; Apple AI + optional InstaBox GPU)
+    /// vs `.remoteComputer` (Yosei-style live Windows screen + voice + touch control).
+    @Published var appMode: BlinkDiveAppMode = {
+        BlinkDiveAppMode(rawValue: UserDefaults.standard.string(forKey: DefaultsKey.appMode) ?? "") ?? .standalonePhone
+    }() {
+        didSet {
+            guard oldValue != appMode else { return }
+            UserDefaults.standard.set(appMode.rawValue, forKey: DefaultsKey.appMode)
+        }
+    }
+
+    @Published var preferAppleSpeech: Bool = {
+        UserDefaults.standard.object(forKey: DefaultsKey.preferAppleSpeech) as? Bool ?? true
+    }() {
+        didSet {
+            UserDefaults.standard.set(preferAppleSpeech, forKey: DefaultsKey.preferAppleSpeech)
+            speechController.preferAppleSpeech = preferAppleSpeech
+        }
     }
 
     @Published var selectedTab: AppTab = .talk {
@@ -216,6 +254,7 @@ final class AppState: ObservableObject {
     @Published private(set) var voiceEngine: VoiceTurnEngine
     private(set) lazy var speechController: SpeechController = {
         let controller = SpeechController()
+        controller.preferAppleSpeech = preferAppleSpeech
         wireSpeechCallbacks(controller)
         return controller
     }()
@@ -240,10 +279,20 @@ final class AppState: ObservableObject {
     private var browserPlanTask: Task<Void, Never>?
     private var browserExecutionTask: Task<Void, Never>?
 
-    // MARK: - Desktop Remote
+    // MARK: - Desktop Remote (Yosei-Style Live Windows Screen & Voice)
     @Published var desktopCommandText: String = ""
     @Published var isSendingDesktopCommand: Bool = false
     @Published private(set) var desktopHistory: [DesktopCommandEntry] = []
+    @Published private(set) var remoteScreenImageData: Data?
+    @Published private(set) var remoteScreenSize: CGSize = CGSize(width: 1280, height: 720)
+    @Published private(set) var remoteWindowTitle: String = ""
+    @Published private(set) var remoteMachineName: String = ""
+    @Published private(set) var remoteLatencyMs: Int?
+    @Published private(set) var isStreamingRemoteScreen: Bool = false
+    @Published private(set) var remoteTouchFeedback: String?
+    @Published private(set) var isListeningForPC: Bool = false
+    private var remoteStreamTask: Task<Void, Never>?
+    private var remoteFeedbackTask: Task<Void, Never>?
 
     init() {
         let savedMode = UserDefaults.standard.string(forKey: DefaultsKey.mode)
@@ -261,6 +310,38 @@ final class AppState: ObservableObject {
         self.speakReplies = savedSpeak
         self.voiceEngine = VoiceTurnEngine(continuousListening: savedContinuous)
         browserController.onPageChange = { [weak self] in self?.browserPageChanged() }
+    }
+
+    /// Switch seamlessly between Standalone iPhone mode and Remote Computer (Windows) mode.
+    func switchAppMode(_ next: BlinkDiveAppMode) {
+        guard appMode != next else { return }
+        stopAllVoiceAndActions()
+        stopRemoteScreenStream()
+        appMode = next
+        switch next {
+        case .standalonePhone:
+            if connectionMode == .pairedPC {
+                connectionMode = .onDevice
+            }
+            if selectedTab == .desktop {
+                selectedTab = .talk
+            }
+        case .remoteComputer:
+            selectedTab = .desktop
+            if isPaired {
+                connectionMode = .pairedPC
+                startRemoteScreenStream()
+            }
+        }
+    }
+
+    /// Configure Direct API mode for a curated InstaBox GPU preset (e.g. RTX 5090 Qwen3-VL).
+    func applyInstaBoxPreset(_ preset: InstaBoxModelPreset, endpoint: String? = nil) {
+        connectionMode = .directAPI
+        if let endpoint, !endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            directConfig.endpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        directConfig.model = preset.modelID
     }
 
     var isPaired: Bool {
@@ -305,15 +386,23 @@ final class AppState: ObservableObject {
         guard url.scheme?.lowercased() == "blinkdive" else { return }
         switch url.host?.lowercased() {
         case "voice":
+            switchAppMode(.standalonePhone)
             selectedTab = .talk
         case "phone":
+            switchAppMode(.standalonePhone)
             selectedTab = .phone
         case "task":
+            if appMode == .remoteComputer && isPaired {
+                selectedTab = .desktop
+                return
+            }
             if phone.running || phone.busy || phone.review != nil { selectedTab = .phone; return }
             selectedTab = isListeningForBrowser || pendingBrowserPlan != nil || isPlanningBrowser ? .browser : .talk
         case "browser":
+            switchAppMode(.standalonePhone)
             selectedTab = .browser
         case "desktop":
+            switchAppMode(.remoteComputer)
             selectedTab = .desktop
         default:
             break
@@ -341,7 +430,14 @@ final class AppState: ObservableObject {
         pairedPayload = payload
         offline = false
         pairingStatusBanner = nil
+        remoteScreenImageData = nil
+        remoteWindowTitle = ""
+        remoteMachineName = ""
+        remoteLatencyMs = nil
         connectionMode = .pairedPC
+        appMode = .remoteComputer
+        selectedTab = .desktop
+        startRemoteScreenStream()
     }
 
     func refreshConnection() async {
@@ -364,14 +460,21 @@ final class AppState: ObservableObject {
     }
 
     func disconnectPC(reason: String? = nil) {
+        stopRemoteScreenStream()
+        isListeningForPC = false
         pairedClient?.disconnect()
         pairedClient = nil
         pairedPayload = nil
         offline = false
         pairingStatusBanner = reason
+        remoteScreenImageData = nil
+        remoteWindowTitle = ""
+        remoteMachineName = ""
+        remoteLatencyMs = nil
+        remoteTouchFeedback = nil
         if connectionMode == .pairedPC { connectionMode = .onDevice }
         if liveActivity.isDesktop { liveActivity.end() }
-        if selectedTab == .desktop { selectedTab = .talk }
+        if appMode == .standalonePhone && selectedTab == .desktop { selectedTab = .talk }
         desktopCommandText = ""
         desktopHistory.removeAll()
     }
@@ -389,6 +492,7 @@ final class AppState: ObservableObject {
     // MARK: - Voice & Chat
 
     func enterBackground() {
+        stopRemoteScreenStream()
         #if targetEnvironment(simulator)
         if liveTest && voiceTaskActive { return }
         #endif
@@ -512,11 +616,12 @@ final class AppState: ObservableObject {
 
     private func finishVoiceTask() {
         guard voiceTaskActive else { return }
-        let surface: ActivitySurface = isListeningForBrowser ? .browser : .talk
+        let surface: ActivitySurface = isListeningForPC ? .desktop : (isListeningForBrowser ? .browser : .talk)
         phone.device.closeLive()
         liveStep = ""
         voiceTaskActive = false
         isListeningForBrowser = false
+        isListeningForPC = false
         speechController.stopListening()
         liveActivity.end(only: surface)
     }
@@ -590,6 +695,10 @@ final class AppState: ObservableObject {
         }
         speechController.onFinalUtterance = { [weak self] text in
             guard let self, self.voiceTaskActive, self.voiceEngine.phase == .listening else { return }
+            if self.isListeningForPC {
+                self.finishRemotePCDictation(text)
+                return
+            }
             if self.isListeningForBrowser {
                 self.finishBrowserDictation(text)
                 return
@@ -1078,7 +1187,138 @@ final class AppState: ObservableObject {
         liveActivity.end(only: .browser)
     }
 
-    // MARK: - Desktop Remote (/v1/desktop)
+    // MARK: - Desktop Remote (/v1/desktop, /v1/screen, /v1/touch)
+
+    func startRemoteScreenStream() {
+        guard isPaired, appMode == .remoteComputer else { return }
+        if remoteStreamTask != nil { return }
+        isStreamingRemoteScreen = true
+        remoteStreamTask = Task { [weak self] in
+            defer {
+                Task { @MainActor [weak self] in
+                    self?.isStreamingRemoteScreen = false
+                    self?.remoteStreamTask = nil
+                }
+            }
+            var consecutiveFailures = 0
+            while !Task.isCancelled {
+                guard let self, self.isPaired, self.appMode == .remoteComputer else { return }
+                if UIApplication.shared.applicationState != .active {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    continue
+                }
+                let ok = await self.refreshRemoteScreenOnce()
+                if ok {
+                    consecutiveFailures = 0
+                    try? await Task.sleep(for: .milliseconds(380))
+                } else {
+                    consecutiveFailures += 1
+                    let backoffMs = min(2400, 500 * consecutiveFailures)
+                    try? await Task.sleep(for: .milliseconds(backoffMs))
+                }
+            }
+        }
+    }
+
+    func stopRemoteScreenStream() {
+        remoteStreamTask?.cancel()
+        remoteStreamTask = nil
+        isStreamingRemoteScreen = false
+    }
+
+    @discardableResult
+    func refreshRemoteScreenOnce() async -> Bool {
+        guard let client = pairedClient, isPaired else { return false }
+        let start = ContinuousClock.now
+        do {
+            let frame = try await client.fetchScreenFrame(timeout: 5)
+            guard !Task.isCancelled, pairedClient === client else { return false }
+            let elapsed = ContinuousClock.now - start
+            let ms = Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
+            if let data = frame.imageData {
+                remoteScreenImageData = data
+                remoteScreenSize = CGSize(width: frame.width, height: frame.height)
+            }
+            remoteWindowTitle = frame.windowTitle
+            remoteMachineName = frame.machineName
+            remoteLatencyMs = max(1, ms)
+            offline = false
+            return true
+        } catch {
+            guard !Task.isCancelled, pairedClient === client else { return false }
+            if let pairingError = error as? PairingError, pairingError.shouldDisconnectSession {
+                handleBackendError(error)
+            }
+            return false
+        }
+    }
+
+    func sendRemoteTouch(action: DesktopTouchAction, nx: Double, ny: Double, deltaY: Int = 0) async {
+        guard let client = pairedClient, isPaired else { return }
+        do {
+            let request = try DesktopTouchRequest(action: action, nx: nx, ny: ny, deltaY: deltaY)
+            let reply = try await client.sendTouch(request, timeout: 6)
+            guard pairedClient === client else { return }
+            showRemoteTouchFeedback(reply)
+            try? await Task.sleep(for: .milliseconds(150))
+            _ = await refreshRemoteScreenOnce()
+        } catch {
+            guard pairedClient === client else { return }
+            handleBackendError(error)
+            showRemoteTouchFeedback(error.localizedDescription)
+        }
+    }
+
+    private func showRemoteTouchFeedback(_ text: String) {
+        remoteTouchFeedback = text
+        remoteFeedbackTask?.cancel()
+        remoteFeedbackTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.remoteTouchFeedback = nil
+        }
+    }
+
+    /// Speak directly on iPhone over the live Windows screen; uses on-device Apple Speech
+    /// and forwards the final utterance straight to the paired Windows PC.
+    func toggleRemoteVoiceForPC() {
+        guard isPaired else {
+            showQRScanner = true
+            return
+        }
+        if isListeningForPC {
+            let spoken = voiceEngine.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !spoken.isEmpty {
+                finishRemotePCDictation(spoken)
+            } else {
+                stopAllVoiceAndActions()
+            }
+            return
+        }
+        guard UIApplication.shared.applicationState == .active, !isSendingDesktopCommand else { return }
+        stopAllVoiceAndActions()
+        liveActivity.end()
+        speechController.liveEnabled = false
+        speechController.preferAppleSpeech = preferAppleSpeech
+        isListeningForBrowser = false
+        isListeningForPC = true
+        voiceTaskActive = true
+        syncLiveActivity(surface: .desktop, phaseOverride: .listening, headline: "Speak to PC", detail: "Listening on iPhone…")
+        runVoiceActions(voiceEngine.startOrInterrupt())
+    }
+
+    private func finishRemotePCDictation(_ text: String) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        isListeningForPC = false
+        runVoiceActions(voiceEngine.stopAll())
+        guard !cleaned.isEmpty else { return }
+        showRemoteTouchFeedback("“\(cleaned)”")
+        Task {
+            _ = await self.sendDesktopCommand(cleaned)
+            try? await Task.sleep(for: .milliseconds(350))
+            _ = await self.refreshRemoteScreenOnce()
+        }
+    }
 
     func sendDesktopCommand(_ rawCommand: String? = nil) async -> String {
         let command = PairingDesktopRequest.normalizeCommand(rawCommand ?? desktopCommandText)

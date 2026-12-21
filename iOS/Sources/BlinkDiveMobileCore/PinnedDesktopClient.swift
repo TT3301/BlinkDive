@@ -89,6 +89,24 @@ public final class PinnedDesktopClient: @unchecked Sendable {
         return status
     }
 
+    /// `POST /v1/screen` — fetches the latest JPEG desktop snapshot from the paired Windows PC.
+    public func fetchScreenFrame(timeout: TimeInterval = 6) async throws -> DesktopScreenFrame {
+        guard !isDisconnected else { throw PairingError.sessionExpired }
+        let data = try await sendRaw(path: "/v1/screen", body: Data("{}".utf8), timeout: timeout)
+        guard let frame = try? JSONDecoder().decode(DesktopScreenFrame.self, from: data),
+              frame.width > 0, frame.height > 0, !frame.imageBase64.isEmpty else {
+            throw PairingError.invalidResponse
+        }
+        return frame
+    }
+
+    /// `POST /v1/touch` — sends a direct normalized click, double-click, right-click, or scroll to Windows.
+    public func sendTouch(_ touch: DesktopTouchRequest, timeout: TimeInterval = 8) async throws -> String {
+        guard !isDisconnected else { throw PairingError.sessionExpired }
+        let body = try JSONEncoder().encode(touch)
+        return try await send(path: "/v1/touch", body: body, timeout: timeout).answer
+    }
+
     /// Check the paired bridge without proposing an action or spending a model request.
     public func verifyConnection() async throws {
         do {
@@ -101,6 +119,18 @@ public final class PinnedDesktopClient: @unchecked Sendable {
     }
 
     private func send(path: String, body: Data, timeout: TimeInterval? = nil) async throws -> PairingSuccessResponse {
+        let data = try await sendRaw(path: path, body: body, timeout: timeout)
+        guard let decoded = try? JSONDecoder().decode(PairingSuccessResponse.self, from: data) else {
+            throw PairingError.invalidResponse
+        }
+        let trimmed = decoded.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw PairingError.invalidResponse
+        }
+        return PairingSuccessResponse(answer: trimmed, receiptId: decoded.receiptId)
+    }
+
+    private func sendRaw(path: String, body: Data, timeout: TimeInterval? = nil) async throws -> Data {
         guard !isDisconnected else { throw PairingError.sessionExpired }
         try Task.checkCancellation()
 
@@ -169,14 +199,7 @@ public final class PinnedDesktopClient: @unchecked Sendable {
         }
 
         if http.statusCode == 200 {
-            guard let decoded = try? JSONDecoder().decode(PairingSuccessResponse.self, from: data) else {
-                throw PairingError.invalidResponse
-            }
-            let trimmed = decoded.answer.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
-                throw PairingError.invalidResponse
-            }
-            return PairingSuccessResponse(answer: trimmed, receiptId: decoded.receiptId)
+            return data
         }
 
         let errorMessage: String

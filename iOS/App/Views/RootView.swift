@@ -35,7 +35,12 @@ struct RootView: View {
         .environment(\.locale, appState.language.locale())
         .environmentObject(appState.phone)
         .onChange(of: scene) { _, phase in
-            if phase == .active { Task { await appState.refreshConnection() } }
+            if phase == .active {
+                Task { await appState.refreshConnection() }
+                if appState.appMode == .remoteComputer && appState.isPaired {
+                    appState.startRemoteScreenStream()
+                }
+            }
             if phase == .background {
                 appState.releasePreparedSession()
                 appState.enterBackground()
@@ -44,18 +49,16 @@ struct RootView: View {
     }
 
     private var workspace: some View {
-        TabView(selection: $appState.selectedTab) {
-            TalkView().toolbar(.hidden, for: .tabBar).tag(AppTab.talk)
-            BrowserControlView(browserController: appState.browserController)
-                .toolbar(.hidden, for: .tabBar).tag(AppTab.browser)
-            SavedRequests().toolbar(.hidden, for: .tabBar).tag(AppTab.skills)
-            PhoneDesk().toolbar(.hidden, for: .tabBar).tag(AppTab.phone)
-            DesktopRemoteView().toolbar(.hidden, for: .tabBar).tag(AppTab.desktop)
+        Group {
+            switch appState.appMode {
+            case .remoteComputer:
+                DesktopRemoteView()
+            case .standalonePhone:
+                standaloneWorkspace
+            }
         }
-        // A hidden system tab bar can swallow an inset outside TabView. Reserve
-        // space inside each tab and keep one animated overlay across selections.
-        .overlay(alignment: .bottom) { TideDock(tab: $appState.selectedTab) }
         .tint(Color.accentColor)
+        .overlay { IOSSnowOverlay(enabled: appState.christmasSnow) }
         .sheet(isPresented: $appState.showTaskSetup) { TaskSetup() }
         .sheet(isPresented: $appState.showSettings) {
             SettingsView()
@@ -64,6 +67,18 @@ struct RootView: View {
         .sheet(isPresented: $appState.showQRScanner) {
             QRScannerSheet()
         }
+    }
+
+    private var standaloneWorkspace: some View {
+        TabView(selection: $appState.selectedTab) {
+            TalkView().toolbar(.hidden, for: .tabBar).tag(AppTab.talk)
+            BrowserControlView(browserController: appState.browserController)
+                .toolbar(.hidden, for: .tabBar).tag(AppTab.browser)
+            SavedRequests().toolbar(.hidden, for: .tabBar).tag(AppTab.skills)
+            PhoneDesk().toolbar(.hidden, for: .tabBar).tag(AppTab.phone)
+        }
+        // Keep one animated Liquid Glass dock overlay across tabs in Standalone iPhone mode.
+        .overlay(alignment: .bottom) { TideDock(tab: $appState.selectedTab) }
     }
 }
 

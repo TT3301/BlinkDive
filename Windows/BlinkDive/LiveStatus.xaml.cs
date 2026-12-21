@@ -167,6 +167,18 @@ public partial class LiveStatus : UserControl
 
     public void ResetSubtitle() => ShowSubtitle(null);
 
+    public void ApplyCustomization(int iconColorIndex, int topperStyle)
+    {
+        if (iconColorIndex == 0)
+            MarkRing.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "GlassPanel");
+        else
+            MarkRing.Fill = IconColorPalette.GetBrush(iconColorIndex);
+
+        var topper = BarTopperFactory.Build(topperStyle, scale: 0.88);
+        HudTopperHost.Content = topper;
+        HudTopperHost.Visibility = topper != null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     public void Start(string message, bool microphone, bool animate)
     {
         if (microphone) ShowListening(message, animate);

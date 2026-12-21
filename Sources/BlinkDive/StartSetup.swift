@@ -60,8 +60,8 @@ final class StartSetupController: NSObject, NSWindowDelegate {
 
 private struct StartSetupView: View {
     let finish: () -> Void
-    @State private var accessibility = AXIsProcessTrusted()
-    @State private var screen = CGPreflightScreenCaptureAccess()
+    @State private var accessibility = Desktop.isAccessibilityTrusted()
+    @State private var screen = Desktop.isScreenRecordingTrusted()
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     @Environment(\.colorScheme) private var colorScheme
 
@@ -145,9 +145,12 @@ private struct StartSetupView: View {
         .padding(.bottom, 24)
         .frame(width: 520, height: 608, alignment: .topLeading)
         .background(colorScheme == .dark
-                    ? Color(red: 17 / 255, green: 17 / 255, blue: 17 / 255)
-                    : Color(red: 243 / 255, green: 243 / 255, blue: 243 / 255))
+                    ? Color.black
+                    : Color.white)
         .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh()
+        }
         .onReceive(Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()) { _ in
             refresh()
         }
@@ -181,12 +184,12 @@ private struct StartSetupView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(colorScheme == .dark ? Color(red: 30 / 255, green: 30 / 255, blue: 30 / 255) : Color.white)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(colorScheme == .dark ? Color(red: 10 / 255, green: 10 / 255, blue: 13 / 255) : Color(red: 247 / 255, green: 247 / 255, blue: 248 / 255))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.09) : Color(red: 229 / 255, green: 229 / 255, blue: 229 / 255),
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(colorScheme == .dark ? Color(red: 31 / 255, green: 31 / 255, blue: 36 / 255) : Color(red: 228 / 255, green: 228 / 255, blue: 231 / 255),
                               lineWidth: 1)
         )
         .padding(.bottom, 10)
@@ -212,8 +215,8 @@ private struct StartSetupView: View {
     }
 
     private func refresh() {
-        accessibility = AXIsProcessTrusted()
-        screen = CGPreflightScreenCaptureAccess()
+        accessibility = Desktop.isAccessibilityTrusted()
+        screen = Desktop.isScreenRecordingTrusted()
         microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     }
 

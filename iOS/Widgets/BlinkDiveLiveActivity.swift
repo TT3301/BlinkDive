@@ -9,8 +9,8 @@ struct BlinkDiveLiveActivity: Widget {
         ActivityConfiguration(for: BlinkDiveActivityAttributes.self) { context in
             lockScreenView(context: context)
                 .widgetURL(destination(for: context.state))
-                .activityBackgroundTint(Color(.systemBackground).opacity(0.92))
-                .activitySystemActionForegroundColor(.primary)
+                .activityBackgroundTint(Color(red: 0.04, green: 0.045, blue: 0.06).opacity(0.92))
+                .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -116,29 +116,48 @@ struct BlinkDiveLiveActivity: Widget {
 
     @ViewBuilder
     private func lockScreenView(context: ActivityViewContext<BlinkDiveActivityAttributes>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: iconName(for: context.state.phase))
-                    .foregroundStyle(tintColor(for: context.state.phase))
-                Text(context.state.headline)
-                    .font(.subheadline.weight(.semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(tintColor(for: context.state.phase).opacity(0.22))
+                        .frame(width: 28, height: 28)
+                    Image(systemName: iconName(for: context.state.phase))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(tintColor(for: context.state.phase))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(context.state.headline)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Text(context.state.connectionLabel)
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.62))
+                }
                 Spacer()
-                Text(context.state.connectionLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                if let start = context.state.startedAt {
+                    Text(start, style: .timer)
+                        .monospacedDigit()
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(tintColor(for: context.state.phase))
+                }
             }
-            HStack {
+            HStack(spacing: 10) {
                 Text(context.state.detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.84))
                     .lineLimit(2)
                     .privacySensitive()
                 Spacer()
                 Button(intent: StopTaskIntent(activityID: context.activityID)) {
-                    Label(context.state.stopLabel ?? "Stop", systemImage: stopIcon(context.state))
-                        .frame(minWidth: 44, minHeight: 44)
+                    Image(systemName: stopIcon(context.state))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.red.opacity(0.32), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.red.opacity(0.55), lineWidth: 0.8))
                 }
-                .tint(.red)
+                .buttonStyle(.plain)
             }
 
             if context.state.totalSteps > 0 {
@@ -150,7 +169,7 @@ struct BlinkDiveLiveActivity: Widget {
                     .tint(tintColor(for: context.state.phase))
                     Text("\(context.state.stepIndex)/\(context.state.totalSteps)")
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.68))
                 }
             }
         }

@@ -122,9 +122,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         // with BLINKDIVE_AUDIO_INJECT to exercise the voice pipeline on
         // machines without a microphone.
         if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                self?.show()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
                 self?.session.toggleVoice()
+                self?.show()
             }
         }
 
@@ -271,10 +271,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.refreshTaskCloud()
             }
         }
-        show()
+        if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
+            show()
+        }
         session.noteFirstRunIfNeeded(
-            accessibilityTrusted: AXIsProcessTrusted(),
-            screenRecordingAllowed: CGPreflightScreenCaptureAccess()
+            accessibilityTrusted: Desktop.isAccessibilityTrusted(),
+            screenRecordingAllowed: Desktop.isScreenRecordingTrusted()
         )
         if !AppPreferencesStore().sawStartSetup {
             let setup = StartSetupController { [weak self] in self?.startSetup = nil }
@@ -432,7 +434,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func testModel() {
-        show()
+        if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
+            show()
+        }
         session.testModel()
     }
 

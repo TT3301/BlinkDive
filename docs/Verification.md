@@ -56,7 +56,7 @@ Each planner request also emits `BlinkDive,planner_usage,prompt_tokens,completio
 
 Visual tracking uses a ScreenCaptureKit stream for the selected window during the confirmed run. Only the latest detection is retained. A fresh window capture must confirm a new position before a repeat click. To compare against polling alone on the same build, add `--snapshots` to the launch arguments.
 
-## Live interruption replay
+## Live interruption replay & Windows test suites
 
 This replay does not open a microphone or call a model. It compares the previous policy, which closes dictation before a run, with the live policy, which keeps one audio session and holds the next action when speech starts. A counter moves only when a press is released.
 
@@ -66,4 +66,22 @@ swift run -c release DiveReplay
 dotnet test Windows/LiveReplay.Tests -c Release
 ```
 
-The Windows app tests still run with `dotnet test Windows/BlinkDive.Tests -c Release -r win-x64`.
+### Windows full verification & visual audit
+
+Run the 279-test Windows suite (covering grammar, Chinese commands, pure-English grounding prompts, anti-loop guards, DPAPI secret storage, InstaBox hardware evaluation, and MCP tools):
+
+```powershell
+dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
+```
+
+Build the self-contained single-file release and run the automated 8-check `--smoke-test` (all 5 Settings tabs, Dark ↔ Light theme switching, WPF native modules, DPAPI round-trip, ChatGPT OAuth & Whisper runtime, MCP window enumeration & frame diff) plus a clean-environment normal launch verification:
+
+```powershell
+./scripts/publish-windows.ps1
+```
+
+Capture rendered PNG screenshots across all Settings tabs (Dark, Light, search focus, InstaBox drawer, provider detail, and System Status) to inspect layout and contrast regressions visually:
+
+```powershell
+dist\windows-0.1.0\release\BlinkDive\BlinkDive.exe --settings-audit ./audit-out
+```

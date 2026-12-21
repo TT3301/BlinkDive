@@ -554,46 +554,59 @@
 
             <TabControl x:Name="Sections" AutomationProperties.Name="Settings categories">
                 <!-- ==================== 0: GENERAL ==================== -->
-                <TabItem Header="General" Tag="&#xE713;">
+                <TabItem x:Name="TabGeneral" Header="General" Tag="&#xE713;">
                     <ScrollViewer Style="{StaticResource PageScroll}">
                         <StackPanel x:Name="GeneralPage" MaxWidth="620" HorizontalAlignment="Stretch">
-                            <TextBlock Text="General" Style="{StaticResource PageTitle}"/>
-                            <TextBlock Text="Appearance, animations, and keyboard shortcuts." Style="{StaticResource PageSubtitle}"/>
+                            <TextBlock x:Name="GeneralTitle" Text="General" Style="{StaticResource PageTitle}"/>
+                            <TextBlock x:Name="GeneralSubtitle" Text="Appearance, app language, icon colors, and Christmas DIY." Style="{StaticResource PageSubtitle}"/>
 
-                            <TextBlock Text="Appearance" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
+                            <TextBlock x:Name="AppearanceHeading" Text="Appearance &amp; Language" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
                             <Border Style="{StaticResource SettingsGroup}">
                                 <StackPanel>
                                     <DockPanel Margin="16,12">
-                                        <ComboBox x:Name="Theme" DockPanel.Dock="Right" Width="132" Margin="14,0,0,0" AutomationProperties.Name="Theme">
+                                        <ComboBox x:Name="Theme" DockPanel.Dock="Right" Width="140" Margin="14,0,0,0" AutomationProperties.Name="Theme">
                                             <ComboBoxItem>System</ComboBoxItem>
                                             <ComboBoxItem>Light</ComboBoxItem>
                                             <ComboBoxItem>Dark</ComboBoxItem>
                                         </ComboBox>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Theme" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Pure black dark mode, crisp light mode, or follow Windows." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="ThemeRowTitle" Text="Theme" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="ThemeRowDesc" Text="Pure black dark mode, crisp light mode, or follow Windows." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
 
                                     <DockPanel Margin="16,12">
-                                        <CheckBox x:Name="ChristmasSnow" DockPanel.Dock="Right" Margin="14,0,0,0"
-                                                  VerticalAlignment="Center" AutomationProperties.Name="Merry Christmas snow"/>
+                                        <ComboBox x:Name="AppLanguage" DockPanel.Dock="Right" Width="140" Margin="14,0,0,0" AutomationProperties.Name="App language">
+                                            <ComboBoxItem>Auto (System)</ComboBoxItem>
+                                            <ComboBoxItem>English</ComboBoxItem>
+                                            <ComboBoxItem>繁體中文</ComboBoxItem>
+                                            <ComboBoxItem>简体中文</ComboBoxItem>
+                                        </ComboBox>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Merry Christmas · Snowfall" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Gentle snowfall and winter snowdrift along the bottom edge." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="AppLanguageTitle" Text="App language" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="AppLanguageDesc" Text="Switch the interface language immediately without restarting." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
 
                                     <DockPanel Margin="16,12">
-                                        <ComboBox x:Name="TrayIcon" DockPanel.Dock="Right" Width="132" Margin="14,0,0,0" AutomationProperties.Name="Tray icon">
+                                        <StackPanel x:Name="IconColorSwatches" Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="IconColorTitle" Text="Icon color" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="IconColorDesc" Text="Tint the bird medallion, command bar badge, and tray icon." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <DockPanel Margin="16,12">
+                                        <ComboBox x:Name="TrayIcon" DockPanel.Dock="Right" Width="140" Margin="14,0,0,0" AutomationProperties.Name="Tray icon">
                                             <ComboBoxItem>Bird</ComboBoxItem>
                                             <ComboBoxItem>Focus ring</ComboBoxItem>
                                         </ComboBox>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Tray icon" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Icon shown in the Windows notification area." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="TrayIconTitle" Text="Tray icon" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="TrayIconDesc" Text="Icon shown in the Windows notification area." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
@@ -601,8 +614,8 @@
                                     <DockPanel Margin="16,12">
                                         <CheckBox x:Name="Motion" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Show animations"/>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Animations" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Smooth transitions and pointer glide." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="MotionTitle" Text="Animations" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="MotionDesc" Text="Smooth transitions and pointer glide." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
@@ -612,14 +625,76 @@
                                                 Click="OpenSetupGuideClicked" Margin="14,0,0,0"
                                                 AutomationProperties.Name="Open setup guide"/>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Onboarding guide" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Replay mic test, permission guide, and voice picker." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="GuideRowTitle" Text="Onboarding guide" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="GuideRowDesc" Text="Replay mic test, permission guide, and voice picker." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="Shortcuts" Style="{StaticResource SectionHeading}"/>
+                            <TextBlock x:Name="ChristmasHeading" Text="Merry Christmas · DIY Studio" Style="{StaticResource SectionHeading}"/>
+                            <Border Style="{StaticResource SettingsGroup}">
+                                <StackPanel>
+                                    <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="ChristmasSnow" DockPanel.Dock="Right" Margin="14,0,0,0"
+                                                  VerticalAlignment="Center" AutomationProperties.Name="Merry Christmas snow"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="SnowRowTitle" Text="Merry Christmas · Snowfall" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="SnowRowDesc" Text="Gentle snowfall and winter snowdrift along the bottom edge." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <StackPanel Margin="16,12">
+                                        <DockPanel>
+                                            <ComboBox x:Name="BarTopper" DockPanel.Dock="Right" Width="154" Margin="14,0,0,0" AutomationProperties.Name="Command bar topper">
+                                                <ComboBoxItem>None</ComboBoxItem>
+                                                <ComboBoxItem>Snowman ⛄</ComboBoxItem>
+                                                <ComboBoxItem>Santa Hat 🎅</ComboBoxItem>
+                                                <ComboBoxItem>Pine Tree 🎄</ComboBoxItem>
+                                                <ComboBoxItem>Custom DIY 🎨</ComboBoxItem>
+                                            </ComboBox>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="TopperRowTitle" Text="Command bar topper" Style="{StaticResource RowTitle}"/>
+                                                <TextBlock x:Name="TopperRowDesc" Text="Place a snowman, Santa hat, tree, or your own drawing above the input box." Style="{StaticResource RowDesc}"/>
+                                            </StackPanel>
+                                        </DockPanel>
+
+                                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0" VerticalAlignment="Center">
+                                            <Button x:Name="ToggleDiyPad" Content="Open DIY drawing pad 🎨" MinHeight="28" Padding="11,3" FontSize="12"/>
+                                            <ContentControl x:Name="TopperMiniPreview" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+
+                                        <!-- Interactive Christmas DIY Drawing Canvas -->
+                                        <StackPanel x:Name="DiyPadPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                                            <Border Height="1" Background="{DynamicResource Outline}" Margin="0,0,0,12"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Border Background="#111216" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+                                                    <Canvas x:Name="DiyCanvas" Width="240" Height="96" Background="Transparent" Cursor="Cross"/>
+                                                </Border>
+                                                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="Current DIY sticker" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+                                                    <Border Width="112" Height="64" Background="{DynamicResource WinBg}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="8">
+                                                        <Image x:Name="DiySavedPreview" Stretch="Uniform" Margin="6"/>
+                                                    </Border>
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <DockPanel Margin="0,10,0,0">
+                                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                                    <Button x:Name="DiyUndo" Content="Undo" MinHeight="26" Padding="9,2" FontSize="11.5" Margin="0,0,6,0"/>
+                                                    <Button x:Name="DiyClear" Content="Clear" MinHeight="26" Padding="9,2" FontSize="11.5" Margin="0,0,6,0"/>
+                                                    <Button x:Name="DiyImport" Content="Import…" MinHeight="26" Padding="9,2" FontSize="11.5" Margin="0,0,6,0"/>
+                                                    <Button x:Name="DiySave" Content="Save to bar" Style="{StaticResource PrimaryButton}" MinHeight="26" Padding="11,2" FontSize="11.5"/>
+                                                </StackPanel>
+                                                <StackPanel x:Name="DiyBrushPalette" Orientation="Horizontal" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <TextBlock x:Name="DiyStatus" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="0,6,0,0"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="ShortcutsHeading" Text="Shortcuts" Style="{StaticResource SectionHeading}"/>
                             <Border Style="{StaticResource SettingsGroup}">
                                 <StackPanel>
                                     <DockPanel Margin="16,10">
@@ -1221,7 +1296,7 @@
                                         <Button x:Name="Pair" Content="Pair iPhone" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center"/>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="iPhone companion" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Send voice commands over local Wi-Fi." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock Text="Live screen control and voice commands over local Wi-Fi (1 iPhone at a time)." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <StackPanel x:Name="Pairing" Visibility="Collapsed" Margin="0,12,0,0">
@@ -1231,7 +1306,7 @@
                                             <Image x:Name="Code" Width="184" Height="184" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
                                         </Border>
                                         <TextBlock Style="{StaticResource RowDesc}" HorizontalAlignment="Center"
-                                                   Text="Scan in BlinkDive on your iPhone. Revoked when you disconnect or quit."/>
+                                                   Text="Scan in BlinkDive on iPhone (Remote Computer mode). Re-pairing replaces the prior device."/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>

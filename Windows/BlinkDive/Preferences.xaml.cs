@@ -34,14 +34,23 @@ public partial class Preferences : Window
     private bool applyingTheme;
     private string selectedCategory = "Popular";
     private string? activeProviderId;
+    private int selectedIconColor;
+    private Color diyBrushColor = Colors.White;
+    private double diyBrushWidth = 4.0;
+    private System.Windows.Shapes.Polyline? activeDiyStroke;
+    private readonly List<System.Windows.Shapes.Polyline> diyStrokes = [];
     internal ProviderInfo? SelectedProvider { get; private set; }
     internal bool SuppressKeyPersistence { get; private set; }
+    internal int SelectedIconColor => selectedIconColor;
+    internal int SelectedBarTopper => Math.Clamp(BarTopper.SelectedIndex, 0, 4);
+    internal int SelectedAppLanguage => Math.Clamp(AppLanguage.SelectedIndex, 0, 3);
 
     internal event Action<ProviderInfo>? ProviderSelected;
     internal event Action? SponsorClicked;
     internal event Action? DiagnosticsRequested;
     internal event Action<string>? DiagnosticActionClicked;
     internal event Action<string>? InstaBoxModelUseRequested;
+    internal event Action? CustomizationChanged;
 
     internal void LoadSavedGeminiKey(string key)
     {
@@ -89,9 +98,15 @@ public partial class Preferences : Window
     {
         InitializeComponent();
         Theme.SelectedIndex = Math.Clamp(Read("Theme", 0), 0, 2);
+        AppLanguage.SelectedIndex = Math.Clamp(Read("AppLanguage", 0), 0, 3);
+        selectedIconColor = Math.Clamp(Read("IconColor", 0), 0, IconColorPalette.Swatches.Length - 1);
+        BarTopper.SelectedIndex = Math.Clamp(Read("BarTopper", 0), 0, 4);
         ChristmasSnow.IsChecked = Read("ChristmasSnow", 0) == 1;
         Snow.IsEnabledSnow = ChristmasSnow.IsChecked == true;
         TrayIcon.SelectedIndex = Math.Clamp(Read("TrayIcon", 0), 0, 1);
+        SetupIconColorSwatches();
+        SetupDiyStudio();
+        ApplyAppLanguage();
         Motion.IsChecked = Read("Motion", 1) == 1;
         Speak.IsChecked = Read("Speak", 0) == 1;
         ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 0) != 1;
@@ -131,6 +146,19 @@ public partial class Preferences : Window
             Save("Theme", Theme.SelectedIndex);
             // Defer theme brush swap until after ComboBox popup closes to eliminate any UI stall.
             Dispatcher.BeginInvoke(ApplyTheme, System.Windows.Threading.DispatcherPriority.Background);
+        };
+        AppLanguage.SelectionChanged += (_, _) =>
+        {
+            Save("AppLanguage", AppLanguage.SelectedIndex);
+            ApplyAppLanguage();
+            CustomizationChanged?.Invoke();
+        };
+        BarTopper.SelectionChanged += (_, _) =>
+        {
+            Save("BarTopper", BarTopper.SelectedIndex);
+            RefreshTopperMiniPreview();
+            if (BarTopper.SelectedIndex == 4) DiyPadPanel.Visibility = Visibility.Visible;
+            CustomizationChanged?.Invoke();
         };
         ChristmasSnow.Click += (_, _) =>
         {
@@ -205,6 +233,267 @@ public partial class Preferences : Window
     }
 
     private void OpenSponsor(object sender, RoutedEventArgs e) => SponsorClicked?.Invoke();
+
+    private void SetupIconColorSwatches()
+    {
+        IconColorSwatches.Children.Clear();
+        for (int i = 0; i < IconColorPalette.Swatches.Length; i++)
+        {
+            int idx = i;
+            var sw = IconColorPalette.Swatches[i];
+            bool selected = idx == selectedIconColor;
+            var btn = new Button
+            {
+                Width = 24,
+                Height = 24,
+                MinWidth = 24,
+                MinHeight = 24,
+                Padding = new Thickness(0),
+                Margin = new Thickness(4, 0, 0, 0),
+                ToolTip = sw.Name,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                Content = new Border
+                {
+                    Width = 20,
+                    Height = 20,
+                    CornerRadius = new CornerRadius(10),
+                    Background = new SolidColorBrush(sw.Color),
+                    BorderBrush = selected ? new SolidColorBrush(Color.FromRgb(62, 207, 142)) : new SolidColorBrush(Color.FromArgb(120, 140, 140, 150)),
+                    BorderThickness = new Thickness(selected ? 2.2 : 1),
+                    Child = selected
+                        ? new TextBlock
+                        {
+                            Text = "✓",
+                            FontSize = 10,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = sw.UsesDarkGlyph ? Brushes.Black : Brushes.White,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                        : null
+                }
+            };
+            btn.Click += (_, _) =>
+            {
+                selectedIconColor = idx;
+                Save("IconColor", idx);
+                SetupIconColorSwatches();
+                CustomizationChanged?.Invoke();
+            };
+            IconColorSwatches.Children.Add(btn);
+        }
+    }
+
+    private void SetupDiyStudio()
+    {
+        RefreshTopperMiniPreview();
+        DiySavedPreview.Source = BarTopperFactory.LoadCustomStickerBitmap();
+        ToggleDiyPad.Click += (_, _) =>
+        {
+            bool show = DiyPadPanel.Visibility != Visibility.Visible;
+            DiyPadPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            int lang = SelectedAppLanguage;
+            ToggleDiyPad.Content = show
+                ? AppUiLocale.T(lang, "Hide drawing pad", "收起畫板", "收起画板")
+                : AppUiLocale.T(lang, "Open DIY drawing pad 🎨", "打開手繪 / 圖片貼紙畫板 🎨", "打开手绘 / 图片贴纸画板 🎨");
+        };
+
+        Color[] brushColors =
+        [
+            Colors.White,
+            Color.FromRgb(239, 68, 68),
+            Color.FromRgb(34, 197, 94),
+            Color.FromRgb(250, 204, 21),
+            Color.FromRgb(56, 189, 248),
+            Colors.Black
+        ];
+        void RebuildPalette()
+        {
+            DiyBrushPalette.Children.Clear();
+            foreach (var col in brushColors)
+            {
+                var c = col;
+                bool active = diyBrushColor == c;
+                var b = new Button
+                {
+                    Width = 22,
+                    Height = 22,
+                    MinWidth = 22,
+                    MinHeight = 22,
+                    Padding = new Thickness(0),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Cursor = Cursors.Hand,
+                    Content = new Border
+                    {
+                        Width = 17,
+                        Height = 17,
+                        CornerRadius = new CornerRadius(9),
+                        Background = new SolidColorBrush(c),
+                        BorderBrush = active ? new SolidColorBrush(Color.FromRgb(62, 207, 142)) : new SolidColorBrush(Color.FromArgb(130, 150, 150, 160)),
+                        BorderThickness = new Thickness(active ? 2 : 1)
+                    }
+                };
+                b.Click += (_, _) => { diyBrushColor = c; RebuildPalette(); };
+                DiyBrushPalette.Children.Add(b);
+            }
+            foreach (double sz in new[] { 2.5, 4.5, 7.5 })
+            {
+                double s = sz;
+                bool active = Math.Abs(diyBrushWidth - s) < 0.1;
+                var b = new Button
+                {
+                    Width = 22,
+                    Height = 22,
+                    MinWidth = 22,
+                    MinHeight = 22,
+                    Padding = new Thickness(0),
+                    Margin = new Thickness(3, 0, 0, 0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Cursor = Cursors.Hand,
+                    Content = new System.Windows.Shapes.Ellipse
+                    {
+                        Width = s + 3.5,
+                        Height = s + 3.5,
+                        Fill = active ? new SolidColorBrush(Color.FromRgb(62, 207, 142)) : new SolidColorBrush(Color.FromRgb(140, 140, 150))
+                    }
+                };
+                b.Click += (_, _) => { diyBrushWidth = s; RebuildPalette(); };
+                DiyBrushPalette.Children.Add(b);
+            }
+        }
+        RebuildPalette();
+
+        DiyCanvas.MouseLeftButtonDown += (_, e) =>
+        {
+            DiyCanvas.CaptureMouse();
+            var pt = e.GetPosition(DiyCanvas);
+            activeDiyStroke = new System.Windows.Shapes.Polyline
+            {
+                Stroke = new SolidColorBrush(diyBrushColor),
+                StrokeThickness = diyBrushWidth,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            activeDiyStroke.Points.Add(pt);
+            activeDiyStroke.Points.Add(new Point(pt.X + 0.2, pt.Y + 0.2));
+            DiyCanvas.Children.Add(activeDiyStroke);
+            diyStrokes.Add(activeDiyStroke);
+        };
+        DiyCanvas.MouseMove += (_, e) =>
+        {
+            if (activeDiyStroke == null || e.LeftButton != MouseButtonState.Pressed) return;
+            var pt = e.GetPosition(DiyCanvas);
+            if (pt.X >= 0 && pt.X <= DiyCanvas.Width && pt.Y >= 0 && pt.Y <= DiyCanvas.Height)
+                activeDiyStroke.Points.Add(pt);
+        };
+        DiyCanvas.MouseLeftButtonUp += (_, _) =>
+        {
+            activeDiyStroke = null;
+            DiyCanvas.ReleaseMouseCapture();
+        };
+
+        DiyUndo.Click += (_, _) =>
+        {
+            if (diyStrokes.Count == 0) return;
+            var last = diyStrokes[^1];
+            diyStrokes.RemoveAt(diyStrokes.Count - 1);
+            DiyCanvas.Children.Remove(last);
+        };
+        DiyClear.Click += (_, _) =>
+        {
+            diyStrokes.Clear();
+            DiyCanvas.Children.Clear();
+        };
+        DiyImport.Click += (_, _) =>
+        {
+            var dlg = new OpenFileDialog
+            {
+                Filter = "Images (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif",
+                Title = "Select sticker image"
+            };
+            if (dlg.ShowDialog() == true)
+            {
+                try
+                {
+                    BarTopperFactory.ImportImageAsSticker(dlg.FileName, BarTopperFactory.CustomStickerPath);
+                    DiySavedPreview.Source = BarTopperFactory.LoadCustomStickerBitmap();
+                    BarTopper.SelectedIndex = 4;
+                    DiyStatus.Text = AppUiLocale.T(SelectedAppLanguage, "Imported image applied above your bar!", "已匯入圖片並掛在輸入框上方！", "已导入图片并挂在输入框上方！");
+                    CustomizationChanged?.Invoke();
+                }
+                catch (Exception err)
+                {
+                    DiyStatus.Text = err.Message;
+                }
+            }
+        };
+        DiySave.Click += (_, _) =>
+        {
+            if (diyStrokes.Count == 0) return;
+            try
+            {
+                BarTopperFactory.SaveCanvasToPng(DiyCanvas, BarTopperFactory.CustomStickerPath);
+                DiySavedPreview.Source = BarTopperFactory.LoadCustomStickerBitmap();
+                BarTopper.SelectedIndex = 4;
+                RefreshTopperMiniPreview();
+                DiyStatus.Text = AppUiLocale.T(SelectedAppLanguage, "Saved! Perched above your command bar.", "已儲存並掛在輸入框上方！", "已保存并挂在输入框上方！");
+                CustomizationChanged?.Invoke();
+            }
+            catch (Exception err)
+            {
+                DiyStatus.Text = err.Message;
+            }
+        };
+    }
+
+    private void RefreshTopperMiniPreview()
+    {
+        TopperMiniPreview.Content = BarTopperFactory.Build(SelectedBarTopper, scale: 0.68);
+    }
+
+    private void ApplyAppLanguage()
+    {
+        int lang = SelectedAppLanguage;
+        if (Sections.Items.Count >= 5)
+        {
+            ((TabItem)Sections.Items[0]).Header = AppUiLocale.T(lang, "General", "一般", "通用");
+            ((TabItem)Sections.Items[1]).Header = AppUiLocale.T(lang, "Voice", "語音", "语音");
+            ((TabItem)Sections.Items[2]).Header = AppUiLocale.T(lang, "Models", "模型", "模型");
+            ((TabItem)Sections.Items[3]).Header = AppUiLocale.T(lang, "Connections", "連線", "连接");
+            ((TabItem)Sections.Items[4]).Header = AppUiLocale.T(lang, "Status", "狀態", "状态");
+        }
+        GeneralTitle.Text = AppUiLocale.T(lang, "General", "一般", "通用");
+        GeneralSubtitle.Text = AppUiLocale.T(lang, "Appearance, app language, icon colors, and Christmas DIY.", "外觀、應用語言、圖示顏色與聖誕節 DIY 裝扮。", "外观、应用语言、图标颜色与圣诞节 DIY 装扮。");
+        AppearanceHeading.Text = AppUiLocale.T(lang, "Appearance & Language", "外觀與語言", "外观与语言");
+        ThemeRowTitle.Text = AppUiLocale.T(lang, "Theme", "主題外觀", "主题外观");
+        ThemeRowDesc.Text = AppUiLocale.T(lang, "Pure black dark mode, crisp light mode, or follow Windows.", "純黑深色模式、純白淺色模式或跟隨 Windows。", "纯黑深色模式、纯白浅色模式或跟随 Windows。");
+        AppLanguageTitle.Text = AppUiLocale.T(lang, "App language", "應用程式語言", "应用语言");
+        AppLanguageDesc.Text = AppUiLocale.T(lang, "Switch the interface language immediately without restarting.", "立即切換介面語言，無需重新啟動。", "立即切换界面语言，无需重启。");
+        IconColorTitle.Text = AppUiLocale.T(lang, "Icon color", "圖示顏色", "图标颜色");
+        IconColorDesc.Text = AppUiLocale.T(lang, "Tint the bird medallion, command bar badge, and tray icon.", "自訂浮動小鳥徽章、輸入框與工作列圖示顏色。", "自定义浮动小鸟徽章、输入框与托盘图标颜色。");
+        TrayIconTitle.Text = AppUiLocale.T(lang, "Tray icon", "系統匣圖示", "托盘图标");
+        TrayIconDesc.Text = AppUiLocale.T(lang, "Icon shown in the Windows notification area.", "顯示在 Windows 右下角通知區域的圖示。", "显示在 Windows 右下角通知区域的图标。");
+        MotionTitle.Text = AppUiLocale.T(lang, "Animations", "流暢動畫", "流畅动画");
+        MotionDesc.Text = AppUiLocale.T(lang, "Smooth transitions and pointer glide.", "流暢轉場與游標滑動效果。", "流畅转场与光标滑动效果。");
+        GuideRowTitle.Text = AppUiLocale.T(lang, "Onboarding guide", "開始引導", "开始引导");
+        GuideRowDesc.Text = AppUiLocale.T(lang, "Replay mic test, permission guide, and voice picker.", "重新開啟麥克風測試、權限檢查與語音選擇。", "重新打开麦克风测试、权限检查与语音选择。");
+        ChristmasHeading.Text = AppUiLocale.T(lang, "Merry Christmas · DIY Studio", "聖誕節 DIY 裝扮", "圣诞节 DIY 装扮");
+        SnowRowTitle.Text = AppUiLocale.T(lang, "Merry Christmas · Snowfall", "聖誕快樂 · 下雪特效", "圣诞快乐 · 下雪特效");
+        SnowRowDesc.Text = AppUiLocale.T(lang, "Gentle snowfall and winter snowdrift along the bottom edge.", "視窗中飄落柔和雪花並在底部堆起雪堆。", "窗口中飘落柔和雪花并在底部堆起雪堆。");
+        TopperRowTitle.Text = AppUiLocale.T(lang, "Command bar topper", "輸入框上方掛件", "输入框上方挂件");
+        TopperRowDesc.Text = AppUiLocale.T(lang, "Place a snowman, Santa hat, tree, or your own drawing above the input box.", "在輸入框與語音浮窗上方放置小雪人、聖誕帽、小聖誕樹或自己畫的貼紙。", "在输入框与语音浮窗上方放置小雪人、圣诞帽、小圣诞树或自己画的贴纸。");
+        ShortcutsHeading.Text = AppUiLocale.T(lang, "Shortcuts", "快捷鍵", "快捷键");
+        bool padVisible = DiyPadPanel.Visibility == Visibility.Visible;
+        ToggleDiyPad.Content = padVisible
+            ? AppUiLocale.T(lang, "Hide drawing pad", "收起畫板", "收起画板")
+            : AppUiLocale.T(lang, "Open DIY drawing pad 🎨", "打開手繪 / 圖片貼紙畫板 🎨", "打开手绘 / 图片贴纸画板 🎨");
+    }
 
     private void OnInstaBoxUseModelClick(object sender, RoutedEventArgs e)
     {

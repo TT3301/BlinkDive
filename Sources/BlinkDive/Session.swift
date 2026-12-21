@@ -42,7 +42,8 @@ final class Session: ObservableObject {
         didSet { previousExchange = nil }
     }
     private var previousExchange: Planner.Exchange?
-    private var voiceCommand = false
+    @Published private(set) var voiceCommand = false
+    var showVoiceHud: Bool { voiceCommand || listening || tracking || speaking }
     private var transcriptNeedsReview = false
     /// Confidence state of the latest recognition update, partials included.
     /// Predictive recognition emits low-confidence guesses while it is still
@@ -123,6 +124,7 @@ final class Session: ObservableObject {
     }
 
     func edit(_ value: String) {
+        if !listening { voiceCommand = false }
         if busy { Timings.event("edit_during_work") }
         var preview = editedPreview
         if let target, readingPreview || (proposal != nil && !busy), !listening, follow == nil {

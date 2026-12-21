@@ -16,6 +16,95 @@ public enum AppearanceMode: String, CaseIterable, Codable, Sendable, Identifiabl
     }
 }
 
+public enum AppUILanguage: String, CaseIterable, Codable, Sendable, Identifiable {
+    case system = "auto"
+    case english = "en"
+    case zhHant = "zh-Hant"
+    case zhHans = "zh-Hans"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .system: return "Auto (System)"
+        case .english: return "English"
+        case .zhHant: return "繁體中文"
+        case .zhHans: return "简体中文"
+        }
+    }
+
+    public var resolved: AppUILanguage {
+        if self != .system { return self }
+        let preferred = Locale.preferredLanguages.first?.lowercased() ?? "en"
+        if preferred.hasPrefix("zh") {
+            if preferred.contains("hant") || preferred.contains("tw") || preferred.contains("hk") || preferred.contains("mo") {
+                return .zhHant
+            }
+            return .zhHans
+        }
+        return .english
+    }
+}
+
+public enum IconColorTheme: String, CaseIterable, Codable, Sendable, Identifiable {
+    case obsidian
+    case polarWhite
+    case holidayRed
+    case pineGreen
+    case arcticBlue
+    case champagneGold
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .obsidian: return "Obsidian"
+        case .polarWhite: return "Polar White"
+        case .holidayRed: return "Holiday Red"
+        case .pineGreen: return "Pine Green"
+        case .arcticBlue: return "Arctic Blue"
+        case .champagneGold: return "Champagne Gold"
+        }
+    }
+
+    /// Background RGB tuple (0...1) for medallion & icon badge.
+    public var rgb: (Double, Double, Double) {
+        switch self {
+        case .obsidian: return (11 / 255, 12 / 255, 16 / 255)
+        case .polarWhite: return (244 / 255, 244 / 255, 247 / 255)
+        case .holidayRed: return (220 / 255, 38 / 255, 38 / 255)
+        case .pineGreen: return (21 / 255, 128 / 255, 61 / 255)
+        case .arcticBlue: return (2 / 255, 132 / 255, 199 / 255)
+        case .champagneGold: return (217 / 255, 119 / 255, 6 / 255)
+        }
+    }
+
+    /// Whether the bird glyph drawn over this badge should be dark ink (vs crisp white).
+    public var usesDarkGlyph: Bool {
+        self == .polarWhite
+    }
+}
+
+public enum BarTopperStyle: String, CaseIterable, Codable, Sendable, Identifiable {
+    case none
+    case snowman
+    case santaHat
+    case pineTree
+    case customDrawing
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .none: return "None"
+        case .snowman: return "Snowman"
+        case .santaHat: return "Santa Hat"
+        case .pineTree: return "Pine Tree"
+        case .customDrawing: return "Custom DIY"
+        }
+    }
+}
+
 public enum LiveVoice: String, CaseIterable, Codable, Sendable, Identifiable {
     case blinkdive
     case gemini
@@ -56,6 +145,10 @@ public enum MenuBarIconStyle: String, CaseIterable, Codable, Sendable, Identifia
 
 public struct AppPreferencesStore {
     public static let appearanceKey = "AppearanceMode"
+    public static let appLanguageKey = "AppUILanguage"
+    public static let iconColorKey = "IconColorTheme"
+    public static let christmasSnowKey = "ChristmasSnow"
+    public static let barTopperKey = "BarTopperStyle"
     public static let menuBarIconKey = "MenuBarIconStyle"
     public static let runDirectCommandsKey = "RunDirectCommands"
     public static let muteRepliesKey = "MuteSpokenReplies"
@@ -64,6 +157,14 @@ public struct AppPreferencesStore {
     public static let guideModeKey = "GuideMode"
     public static let sawFirstRunHintKey = "SawFirstRunHint"
     public static let sawStartSetupKey = "SawStartSetup"
+
+    public static var customStickerURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let dir = base.appendingPathComponent("BlinkDive", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("custom_bar_sticker.png")
+    }
 
     private let defaults: UserDefaults
 
@@ -81,6 +182,50 @@ public struct AppPreferencesStore {
         }
         nonmutating set {
             defaults.set(newValue.rawValue, forKey: Self.appearanceKey)
+        }
+    }
+
+    public var appLanguage: AppUILanguage {
+        get {
+            guard let raw = defaults.string(forKey: Self.appLanguageKey),
+                  let lang = AppUILanguage(rawValue: raw) else {
+                return .system
+            }
+            return lang
+        }
+        nonmutating set {
+            defaults.set(newValue.rawValue, forKey: Self.appLanguageKey)
+        }
+    }
+
+    public var iconColor: IconColorTheme {
+        get {
+            guard let raw = defaults.string(forKey: Self.iconColorKey),
+                  let color = IconColorTheme(rawValue: raw) else {
+                return .obsidian
+            }
+            return color
+        }
+        nonmutating set {
+            defaults.set(newValue.rawValue, forKey: Self.iconColorKey)
+        }
+    }
+
+    public var christmasSnow: Bool {
+        get { defaults.bool(forKey: Self.christmasSnowKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.christmasSnowKey) }
+    }
+
+    public var barTopper: BarTopperStyle {
+        get {
+            guard let raw = defaults.string(forKey: Self.barTopperKey),
+                  let style = BarTopperStyle(rawValue: raw) else {
+                return .none
+            }
+            return style
+        }
+        nonmutating set {
+            defaults.set(newValue.rawValue, forKey: Self.barTopperKey)
         }
     }
 

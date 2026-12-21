@@ -106,6 +106,7 @@ public partial class Bar
         };
         settings.Interfaces.SelectionChanged += ChangeAddress;
         settings.TrayIcon.SelectionChanged += (_, _) => UpdateTrayIcon();
+        settings.CustomizationChanged += ApplyCustomizationToBarAndHud;
         settings.IsVisibleChanged += (_, _) =>
         {
             if (!settings.IsVisible)
@@ -162,6 +163,26 @@ public partial class Bar
         RestoreLastModel();
         LocalWhisperAsr.WarmLoadInBackground(settings.WhisperModelTier.SelectedIndex);
         RefreshDiagnostics();
+        ApplyCustomizationToBarAndHud();
+    }
+
+    private void ApplyCustomizationToBarAndHud()
+    {
+        int iconColor = settings.SelectedIconColor;
+        int topperStyle = settings.SelectedBarTopper;
+        int lang = settings.SelectedAppLanguage;
+
+        BarIconBadge.Background = IconColorPalette.GetBrush(iconColor);
+        var topper = BarTopperFactory.Build(topperStyle, scale: 1.0);
+        BarTopperHost.Content = topper;
+        BarTopperRow.Visibility = topper != null ? Visibility.Visible : Visibility.Collapsed;
+
+        Live.ApplyCustomization(iconColor, topperStyle);
+        desktopHud.Live.ApplyCustomization(iconColor, topperStyle);
+
+        Hint.Text = AppUiLocale.T(lang, "Ask BlinkDive or type a command…", "向 BlinkDive 提問或輸入指令…", "向 BlinkDive 提问或输入指令…");
+        Confirm.Content = AppUiLocale.T(lang, "Confirm", "確認", "确认");
+        InlineConfirm.Content = Confirm.Content;
         UpdateTrayIcon();
     }
 
@@ -1762,13 +1783,17 @@ public partial class Bar
         }
         else
         {
-            try
+            next = IconColorPalette.TryCreateTintedTrayIcon(settings.SelectedIconColor);
+            if (next == null)
             {
-                string? exe = Environment.ProcessPath;
-                if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
-                    next = System.Drawing.Icon.ExtractAssociatedIcon(exe);
+                try
+                {
+                    string? exe = Environment.ProcessPath;
+                    if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+                        next = System.Drawing.Icon.ExtractAssociatedIcon(exe);
+                }
+                catch (Exception) { }
             }
-            catch (Exception) { }
             if (next == null)
             {
                 using var resource = Application.GetResourceStream(new Uri("/BlinkDive;component/BlinkDive.ico", UriKind.Relative)).Stream;
@@ -2080,7 +2105,7 @@ public partial class Bar
         PhoneBridge? server = null;
         try
         {
-            server = new PhoneBridge(address, AskFromPhone, OfferCommand);
+            server = new PhoneBridge(address, AskFromPhone, OfferCommand, CaptureScreenForPhoneAsync, HandleTouchFromPhoneAsync);
             phone = server;
             await server.StartAsync();
             if (server != phone) return;
@@ -2091,7 +2116,7 @@ public partial class Bar
             image.StreamSource = stream;
             image.EndInit();
             settings.Code.Source = image;
-            Report("Pairing available for 24 hours on this network.");
+            Report("Pairing available for 24 hours on this network (1 iPhone at a time).");
         }
         catch (Exception)
         {
@@ -2113,13 +2138,127 @@ public partial class Bar
         await Dispatcher.InvokeAsync(() =>
         {
             token.ThrowIfCancellationRequested();
-            if (phoneReceipt != null || running != null || review != null || listener != null || settings.IsVisible ||
+            if (phoneReceipt != null || running != null || review != null || listener != null ||
                 speaker != null || gemini != null || previous != null ||
                 (IsVisible && Input.Text.Length != 0)) return false;
+            bool confirmRequired = settings.ConfirmBeforeRunning.IsChecked != false;
+            if (settings.IsVisible && confirmRequired) return false;
+            if (settings.IsVisible && !confirmRequired) CloseSettings();
             Present();
-            Fill(command, requireReview: true);
+            Fill(command, requireReview: confirmRequired);
             phoneReceipt = receipt;
+            if (!confirmRequired)
+            {
+                receipt.Status = CommandStatus.Running;
+                StartPreview(this, new RoutedEventArgs(), null, fromRemoteVoice: true);
+                return true;
+            }
             Report("From iPhone   ·   Review the command, then press Enter to preview.");
             return true;
         });
+
+    private static Task<ScreenFramePayload?> CaptureScreenForPhoneAsync(CancellationToken token) =>
+        Task.Run<ScreenFramePayload?>(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            var screen = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
+                ?? System.Windows.Forms.SystemInformation.VirtualScreen;
+            if (screen.Width <= 0 || screen.Height <= 0) return null;
+
+            using var raw = new System.Drawing.Bitmap(screen.Width, screen.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = System.Drawing.Graphics.FromImage(raw))
+                g.CopyFromScreen(screen.X, screen.Y, 0, 0, raw.Size);
+            token.ThrowIfCancellationRequested();
+
+            const int maxWidth = 1280;
+            int outWidth = raw.Width;
+            int outHeight = raw.Height;
+            System.Drawing.Bitmap? scaled = null;
+            try
+            {
+                System.Drawing.Bitmap source = raw;
+                if (raw.Width > maxWidth)
+                {
+                    double scale = (double)maxWidth / raw.Width;
+                    outWidth = maxWidth;
+                    outHeight = Math.Max(1, (int)Math.Round(raw.Height * scale));
+                    scaled = new System.Drawing.Bitmap(outWidth, outHeight, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                    using var sg = System.Drawing.Graphics.FromImage(scaled);
+                    sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                    sg.DrawImage(raw, 0, 0, outWidth, outHeight);
+                    source = scaled;
+                }
+
+                var jpegCodec = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders()
+                    .FirstOrDefault(c => c.MimeType == "image/jpeg");
+                using var ms = new MemoryStream();
+                if (jpegCodec != null)
+                {
+                    using var ep = new System.Drawing.Imaging.EncoderParameters(1);
+                    ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 68L);
+                    source.Save(ms, jpegCodec, ep);
+                }
+                else
+                {
+                    source.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                }
+
+                string title = FrontWindow.TopExternal()?.Title ?? "Desktop";
+                if (string.IsNullOrWhiteSpace(title)) title = "Desktop";
+                return new ScreenFramePayload(
+                    Convert.ToBase64String(ms.ToArray()),
+                    outWidth,
+                    outHeight,
+                    title,
+                    Environment.MachineName);
+            }
+            finally
+            {
+                scaled?.Dispose();
+            }
+        }, token);
+
+    private static async Task<string> HandleTouchFromPhoneAsync(RemoteTouchCommand touch, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var screen = System.Windows.Forms.Screen.PrimaryScreen?.Bounds
+            ?? System.Windows.Forms.SystemInformation.VirtualScreen;
+        if (screen.Width <= 0 || screen.Height <= 0)
+            throw new InvalidOperationException("No active desktop display.");
+
+        int px = screen.X + (int)Math.Round(Math.Clamp(touch.Nx, 0.0, 1.0) * Math.Max(1, screen.Width - 1));
+        int py = screen.Y + (int)Math.Round(Math.Clamp(touch.Ny, 0.0, 1.0) * Math.Max(1, screen.Height - 1));
+        if (!Native.SetCursorPos(px, py))
+            throw new InvalidOperationException("Could not position pointer.");
+        await Task.Delay(14, token);
+
+        switch (touch.Action)
+        {
+            case "click":
+                Native.Send(Native.Input.Mouse(0x0002));
+                try { await Task.Delay(14, token); }
+                finally { Native.Send(Native.Input.Mouse(0x0004)); }
+                return "Clicked";
+            case "doubleClick":
+                for (int i = 0; i < 2; i++)
+                {
+                    Native.Send(Native.Input.Mouse(0x0002));
+                    try { await Task.Delay(12, token); }
+                    finally { Native.Send(Native.Input.Mouse(0x0004)); }
+                    if (i == 0) await Task.Delay(55, token);
+                }
+                return "Double-clicked";
+            case "rightClick":
+                Native.Send(Native.Input.Mouse(0x0008));
+                try { await Task.Delay(14, token); }
+                finally { Native.Send(Native.Input.Mouse(0x0010)); }
+                return "Right-clicked";
+            case "scroll":
+                int delta = touch.DeltaY != 0 ? touch.DeltaY : -360;
+                Native.Send(Native.Input.Mouse(0x0800, delta));
+                return delta > 0 ? "Scrolled up" : "Scrolled down";
+            default:
+                throw new InvalidOperationException("Unsupported touch action.");
+        }
+    }
 }

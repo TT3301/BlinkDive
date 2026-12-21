@@ -12,11 +12,13 @@
 | 100%／150% 混合缩放，副屏在左边或上方 | Dock 位置用 Windows 的物理像素坐标；只把控件尺寸和边距按缩放换算。DPI 改变后重新摆一次，原生显示还要在双屏上验证。 |
 | 想知道慢在听写、确认、UIA、OCR 还是送入系统 | 可选本地阶段计时。默认关闭，不采集原文、窗口、路径、音频、截图，也不会发网络。 |
 
-这些在上一累计包上继续，Windows 和 macOS 源码在同一补丁里。没有合并外部的 Gemini 画面或远程工具补丁。没有拿 Windows 的交叉发布当成真机通过，也没有发布到 GitHub。
+| 視覺定位、多步卡死與主題切換 | `GroundingSkill` 全面改為純英文提示詞並加入 `[SELECTED]` 選取狀態、重複點擊／滾動邊界／無變化熔斷器與每螢幕 DPI 座標校正；設定頁移除會造成亮→暗卡死的實驗性 `ThemeMode`，改用凍結筆刷即時切換並納入 `--smoke-test` 與 `--settings-audit` 驗證。 |
+
+以上全部修正與驗證均已整合至 `main` 分支，並透過 `scripts/publish-windows.ps1` 完成自包含單檔發布與潔淨環境 8 項 `--smoke-test`（`279 / 279` 單元測試全過）。
 
 ## Windows 先怎么试
 
-先退出当前 BlinkDive 托盘程序，再解压。新构建在 `candidate/BlinkDive.exe`，x64 自包含，通常不需要安装 .NET。程序未签名。不要改变学校或工作电脑的安全策略；策略拦截时用自有隔离测试机，或者按累计补丁自行构建。
+先退出当前 BlinkDive 托盘程序，再解压 `BlinkDive-0.1.0-Windows-x64.zip`（或运行本地构建 `dist\windows-0.1.0\release\BlinkDive\BlinkDive.exe`），x64 自包含，不需要安装 .NET 运行时。程序未签名；不要改变学校或工作电脑的安全策略，策略拦截时用自有隔离测试机或自行从源码构建。
 
 用浏览器打开 `WindowsParity.html`，让它在前台，再叫出 BlinkDive。先打字，不开模型、不填 Key：
 

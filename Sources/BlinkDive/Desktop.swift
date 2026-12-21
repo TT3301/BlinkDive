@@ -292,8 +292,43 @@ enum Desktop {
         _ = CGRequestScreenCaptureAccess()
     }
 
+    /// Authoritative Accessibility trust check that avoids stale process-level false negatives:
+    /// checks the unprompted TCC flag first, then falls back to a live read-only AX probe.
+    nonisolated static func isAccessibilityTrusted() -> Bool {
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
+        if AXIsProcessTrustedWithOptions([promptKey: false] as CFDictionary) {
+            return true
+        }
+        var focusedApp: CFTypeRef?
+        let systemWide = AXUIElementCreateSystemWide()
+        let err = AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &focusedApp)
+        if err == .success, focusedApp != nil {
+            return true
+        }
+        return false
+    }
+
+    nonisolated static func isScreenRecordingTrusted() -> Bool {
+        CGPreflightScreenCaptureAccess()
+    }
+
+    static func revealAppInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+    }
+
+    static func relaunchApp() {
+        let appURL = Bundle.main.bundleURL
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = ["-n", appURL.path]
+        try? proc.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            NSApp.terminate(nil)
+        }
+    }
+
     private static func ensureAccessibility() throws {
-        guard !AXIsProcessTrusted() else { return }
+        guard !isAccessibilityTrusted() else { return }
         if !requestedAccessibilityPermission {
             requestedAccessibilityPermission = true
             let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
@@ -464,7 +499,7 @@ enum Desktop {
 
     nonisolated private static func axLabels(in window: DiveCore.Window,
                                              controlsOnly: Bool = false) -> [DiveCore.Label] {
-        guard AXIsProcessTrusted(), let target = axWindow(for: window) else { return [] }
+        guard isAccessibilityTrusted(), let target = axWindow(for: window) else { return [] }
         var labels = [DiveCore.Label]()
         var budget = 1600
         collectAXLabels(target, window: window, controlsOnly: controlsOnly,
@@ -1200,7 +1235,7 @@ enum Desktop {
             return "Searched Maps for \(query)."
         }
 
-        guard AXIsProcessTrusted() else { throw Failure.accessibilityPermission }
+        guard isAccessibilityTrusted() else { throw Failure.accessibilityPermission }
         guard let target = window ?? (try? current()) else { throw Failure.noWindow }
         if let app = NSRunningApplication(processIdentifier: target.pid) {
             app.activate(options: [.activateAllWindows])
