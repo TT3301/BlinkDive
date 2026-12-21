@@ -256,7 +256,7 @@ public partial class Bar : Window
             {
                 if (!ConsumeEscape(out bool doubleTap)) return 0;
                 if (doubleTap) Cancel("Stopped.");
-                else if (executing) PromptEscapeAgain();
+                else if (EscapeNeedsSecondPress()) PromptEscapeAgain();
             }
             else Cancel("Stopped.");
         }
@@ -374,6 +374,33 @@ public partial class Bar : Window
         lastEscapeEvent = 0;
     }
 
+    // Open-mic agent work sets streamingWorkerRunning without always going
+    // through the typed-command path, so Esc still needs the second press.
+    private bool EscapeNeedsSecondPress() =>
+        executing || streamingWorkerRunning || running != null || review != null || listener != null
+        || speaker != null || gemini != null || remoteRecorder != null || winRtSpeech != null
+        || voiceWork != null;
+
+    private void ArmStreamingControls()
+    {
+        ResetEscapePairing();
+        Native.UnregisterHotKey(handle, 2);
+        if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
+            throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
+        executing = true;
+        autonomousRunning = true;
+        UserTakeover.Begin();
+    }
+
+    private void DisarmStreamingControls()
+    {
+        if (!executing) return;
+        executing = false;
+        autonomousRunning = false;
+        UserTakeover.End();
+        Native.UnregisterHotKey(handle, 2);
+    }
+
     private bool ConsumeEscape(out bool doubleTap)
     {
         long now = Stopwatch.GetTimestamp();
@@ -417,8 +444,7 @@ public partial class Bar : Window
                 Cancel("Stopped.");
                 Hide();
             }
-            else if (running != null || review != null || listener != null || speaker != null || gemini != null
-                || remoteRecorder != null || winRtSpeech != null || voiceWork != null)
+            else if (EscapeNeedsSecondPress())
             {
                 PromptEscapeAgain();
             }
@@ -1226,6 +1252,7 @@ public partial class Bar : Window
         desktopHud.ShowActing("Working…", settings.Animate);
         try
         {
+            ArmStreamingControls();
             var planner = new VisionPlanner(visionUrl, visionModel, ResolveVisionApiKey());
             var prior = conversationMemory.Snapshot().TakeLast(10).Select(t => $"{t.Role}: {t.Text}").ToArray();
             var result = await VisionAgentLoop.RunAsync(
@@ -1277,6 +1304,7 @@ public partial class Bar : Window
             {
                 streamingWorkerCts = null;
                 streamingWorkerRunning = false;
+                DisarmStreamingControls();
             }
             cts.Dispose();
         }
@@ -1291,6 +1319,7 @@ public partial class Bar : Window
         desktopHud.ShowActing("Working…", settings.Animate);
         try
         {
+            ArmStreamingControls();
             var result = await DesktopAgent.RunAutonomousAsync(
                 goal, agentModel, agentOverlay,
                 guideMode: settings.GuideMode.IsChecked == true,
@@ -1343,6 +1372,7 @@ public partial class Bar : Window
             {
                 streamingWorkerCts = null;
                 streamingWorkerRunning = false;
+                DisarmStreamingControls();
             }
             cts.Dispose();
         }
@@ -2899,6 +2929,7 @@ public partial class Bar : Window
         string lastLabel = "Done.";
         try
         {
+            ArmStreamingControls();
             while (streamingClauseQueue.Count > 0 && !token.IsCancellationRequested)
             {
                 string stepCmd = streamingClauseQueue.Dequeue();
@@ -2923,6 +2954,7 @@ public partial class Bar : Window
             {
                 streamingWorkerCts = null;
                 streamingWorkerRunning = false;
+                DisarmStreamingControls();
             }
             cts.Dispose();
             // Once all spoken clauses finish, keep listening seamlessly!

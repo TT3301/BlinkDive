@@ -94,7 +94,7 @@
                                 ToolTip="Submit (Enter)" AutomationProperties.Name="Submit" FontFamily="Segoe MDL2 Assets" Content="&#xE74A;"/>
                         <Button x:Name="InlineConfirm" Click="Execute" Style="{StaticResource Primary}" Margin="0,0,6,0"
                                 ToolTip="Confirm (Ctrl+Enter)" Visibility="Collapsed" Content="Confirm" AutomationProperties.Name="Confirm (Ctrl+Enter)"/>
-                        <Button x:Name="Halt" Click="Stop" Visibility="Collapsed" ToolTip="Stop (Esc)"
+                        <Button x:Name="Halt" Click="Stop" Visibility="Collapsed" ToolTip="Stop (Esc twice)"
                                 MinWidth="32" MinHeight="32" Width="32" Height="32" Padding="0"
                                 AutomationProperties.Name="Stop" Background="{DynamicResource PrimaryBg}">
                             <Rectangle Width="9" Height="9" RadiusX="2" RadiusY="2" Fill="{DynamicResource PrimaryFg}"/>

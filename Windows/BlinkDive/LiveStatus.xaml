@@ -46,7 +46,7 @@
                 <TextBlock x:Name="Label" Foreground="{DynamicResource Ink}" MaxWidth="360" TextTrimming="CharacterEllipsis"
                            FontWeight="Medium" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0"
                            AutomationProperties.LiveSetting="Polite"/>
-                <Button x:Name="StopButton" ToolTip="Stop (Esc)" AutomationProperties.Name="Stop"
+                <Button x:Name="StopButton" ToolTip="Stop (Esc twice)" AutomationProperties.Name="Stop"
                         Width="24" Height="24" Cursor="Hand" Style="{x:Null}">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
