@@ -119,6 +119,9 @@ internal static class LocalWhisperAsr
         }
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool SetDllDirectory(string lpPathName);
+
     internal static string EnsureNativeRuntimeConfigured()
     {
         if (resolvedNativeDir != null && File.Exists(Path.Combine(resolvedNativeDir, "whisper.dll")))
@@ -140,12 +143,33 @@ internal static class LocalWhisperAsr
         }
         AddBase(AppContext.BaseDirectory);
 
-        foreach (string dir in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (string candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            string dir = candidate;
             string dll = Path.Combine(dir, "whisper.dll");
             if (File.Exists(dll))
             {
+                // Single-file publish extracts natives under TEMP. Whisper.net still
+                // probes the app directory, so mirror the DLLs where that loader looks.
+                string local = Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64");
+                if (!string.Equals(Path.GetFullPath(dir), Path.GetFullPath(local), StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(local);
+                        foreach (string name in new[] { "whisper.dll", "ggml-whisper.dll", "ggml-base-whisper.dll", "ggml-cpu-whisper.dll" })
+                        {
+                            string from = Path.Combine(dir, name);
+                            string to = Path.Combine(local, name);
+                            if (File.Exists(from) && (!File.Exists(to) || new FileInfo(to).Length != new FileInfo(from).Length))
+                                File.Copy(from, to, overwrite: true);
+                        }
+                        if (File.Exists(Path.Combine(local, "whisper.dll"))) dir = local;
+                    }
+                    catch (Exception) { }
+                }
                 RuntimeOptions.LibraryPath = dir;
+                SetDllDirectory(dir);
                 resolvedNativeDir = dir;
                 return dir;
             }

@@ -244,8 +244,15 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     public bool Visible(Point center)
     {
         var point = new Native.Pixel((int)Math.Round(center.X), (int)Math.Round(center.Y));
-        DesktopHud.Active?.Uncover(point);
         return Bounds.Contains(center) && Native.GetAncestor(Native.WindowFromPoint(point), 2) == Handle;
+    }
+
+    public bool VisibleOrUncover(Point center)
+    {
+        if (Visible(center)) return true;
+        var point = new Native.Pixel((int)Math.Round(center.X), (int)Math.Round(center.Y));
+        DesktopHud.Active?.Uncover(point);
+        return Visible(center);
     }
 
     public async Task<List<Target>> ObserveAsync(Command command, CancellationToken token)
@@ -254,7 +261,10 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (command.Kind == Operation.Follow && Vision.IsSquare(command.Text))
             return await Vision.SquaresAsync(this, command.Text, token);
         LocalTiming.Mark(TimingStage.UiaStart);
-        var controls = await Reads.ReadAsync(Pid, Controls, TimeSpan.FromSeconds(4), token);
+        observeName = command.Text;
+        List<Target> controls;
+        try { controls = await Reads.ReadAsync(Pid, Controls, TimeSpan.FromSeconds(4), token); }
+        finally { observeName = null; }
         LocalTiming.Mark(TimingStage.UiaEnd);
         token.ThrowIfCancellationRequested();
         RequireFront();
@@ -305,6 +315,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     // across reads for targeting decisions: semantic dispatch re-verifies the
     // live element before invoking and falls back to physical input otherwise.
     private List<(AutomationElement Element, Target Target)>? elements;
+    private string? observeName;
 
     private List<Target> Controls(CancellationToken token)
     {
@@ -346,7 +357,10 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             if (check == null && item.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true) is bool selected)
                 check = selected;
             var target = new Target(cleanName, box, role, check, info.AutomationId);
-            if (!Visible(target.Center)) continue;
+            bool wanted = observeName != null &&
+                (Target.Key(cleanName) == Target.Key(observeName) ||
+                 cleanName.Contains(observeName, StringComparison.OrdinalIgnoreCase));
+            if (!(wanted ? VisibleOrUncover(target.Center) : Visible(target.Center))) continue;
             if (target.Role == "Text" && targets.Any(t => t.Box.Contains(target.Center) && Target.Key(t.Name) == Target.Key(target.Name)))
                 continue;
             // UIA enumerates parents before children. Only exempt a row from
@@ -400,7 +414,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
                     Math.Abs(box.Right - target.Box.Right) > 3 || Math.Abs(box.Bottom - target.Box.Bottom) > 3)
                     return false;
                 var center = new Point(box.X + box.Width / 2, box.Y + box.Height / 2);
-                if (!Visible(center)) return false;
+                if (!VisibleOrUncover(center)) return false;
                 if (target.Role == "CheckBox")
                 {
                     if (!pair.Element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)) return false;
@@ -517,19 +531,19 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         RequireReady();
         int px = (int)Math.Round(point.X);
         int py = (int)Math.Round(point.Y);
-        if (!Visible(point) || !await PlacePointerAsync(px, py, token))
+        if (!VisibleOrUncover(point) || !await PlacePointerAsync(px, py, token))
             throw new InvalidOperationException("The target point is covered or outside the window.");
         LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);
         token.ThrowIfCancellationRequested();
         RequireReady();
-        if (!Visible(point) || !Native.GetCursorPos(out var cursor) ||
+        if (!VisibleOrUncover(point) || !Native.GetCursorPos(out var cursor) ||
             Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
         {
             await UserTakeover.WaitWhilePausedAsync(token);
             token.ThrowIfCancellationRequested();
             RequireReady();
-            if (!Visible(point) || !await PlacePointerAsync(px, py, token))
+            if (!VisibleOrUncover(point) || !await PlacePointerAsync(px, py, token))
                 throw new InvalidOperationException("The target point is covered or outside the window.");
             if (!Native.GetCursorPos(out cursor) || Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
                 throw new InvalidOperationException("Pointer moved. Stopped.");
@@ -636,7 +650,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         RequireReady();
         int px = (int)Math.Round(point.X);
         int py = (int)Math.Round(point.Y);
-        if (!Visible(point) || !await PlacePointerAsync(px, py, token))
+        if (!VisibleOrUncover(point) || !await PlacePointerAsync(px, py, token))
             throw new InvalidOperationException("The target is covered.");
         LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);
@@ -647,7 +661,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (UserTakeover.ConsumeResume())
             await validateAfterHover();
         RequireReady();
-        if (!Visible(point) || !Native.GetCursorPos(out var cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
+        if (!VisibleOrUncover(point) || !Native.GetCursorPos(out var cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
         {
             await UserTakeover.WaitWhilePausedAsync(token);
             throw new InvalidOperationException("Paused. Re-check the target.");

@@ -15,6 +15,7 @@ internal sealed class DesktopHud : Window
     internal LiveStatus Live { get; } = new();
     private nint handle;
     private Native.Pixel? avoid;
+    private bool parkedLeft;
 
     public DesktopHud()
     {
@@ -40,6 +41,8 @@ internal sealed class DesktopHud : Window
 
     internal void ShowListening(string text, bool animate, string? subtitle = null, bool streamSubtitle = false)
     {
+        parkedLeft = false;
+        avoid = null;
         Live.ShowListening(text, animate);
         if (subtitle != null) Live.ShowSubtitle(subtitle, stream: streamSubtitle);
         Present(animate);
@@ -82,6 +85,7 @@ internal sealed class DesktopHud : Window
         Live.Reset();
         Hide();
         avoid = null;
+        parkedLeft = false;
     }
 
     internal void Uncover(Native.Pixel point)
@@ -96,6 +100,7 @@ internal sealed class DesktopHud : Window
         if (!Native.GetWindowRect(handle, out var rect)) return;
         if (point.X < rect.Left || point.X >= rect.Right || point.Y < rect.Top || point.Y >= rect.Bottom) return;
         avoid = point;
+        parkedLeft = true;
         PlaceTopRight();
     }
 
@@ -135,8 +140,10 @@ internal sealed class DesktopHud : Window
         int margin = (int)Math.Round(16 * dpi.DpiScaleX);
         int x = screen.Right - width - margin;
         int y = screen.Top + (int)Math.Round(12 * dpi.DpiScaleY);
-        if (avoid is { } point &&
-            point.X >= x && point.X < x + width && point.Y >= y && point.Y < y + height)
+        // Stay on the left for the rest of this action. A later status update
+        // must not slide the HUD back over the target before the click lands.
+        if (parkedLeft || (avoid is { } point &&
+            point.X >= x && point.X < x + width && point.Y >= y && point.Y < y + height))
             x = screen.Left + margin;
         if (handle == 0) handle = new WindowInteropHelper(this).EnsureHandle();
         Native.SetWindowPos(handle, -1, x, y, 0, 0, 0x0051);

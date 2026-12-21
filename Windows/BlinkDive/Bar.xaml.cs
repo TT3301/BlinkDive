@@ -117,6 +117,7 @@ public partial class Bar : Window
     private bool dpiRepositionQueued;
     private bool executing;
     private bool autonomousRunning;
+    private bool barPinnedDuringRun;
     private bool filling;
     private bool requireInputReview;
     private bool handsFreeLoop;
@@ -254,7 +255,12 @@ public partial class Bar : Window
         if (msg == 0x312)
         {
             handled = true;
-            if (id == 1 && !executing) Toggle();
+            if (id == 1)
+            {
+                if (executing || running != null || streamingWorkerRunning || liveMic != null)
+                    ShowBarDuringRun();
+                else Toggle();
+            }
             else if (id == 2)
             {
                 if (!ConsumeEscape(out bool doubleTap)) return 0;
@@ -336,7 +342,23 @@ public partial class Bar : Window
     private void Toggle()
     {
         if (IsVisible && IsActive) Dismiss();
+        else if (executing || running != null || streamingWorkerRunning || liveMic != null)
+            ShowBarDuringRun();
         else Present();
+    }
+
+    // Showing the command bar during an open-mic run must not cancel the action.
+    private void ShowBarDuringRun()
+    {
+        CloseSettings();
+        barPinnedDuringRun = true;
+        Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Visible;
+        UpdateActions();
+        Show();
+        settings.Reveal(Surface);
+        Position();
+        Activate();
+        Input.Focus();
     }
 
     private void ResetForTargetChange(string message = "")
@@ -605,12 +627,12 @@ public partial class Bar : Window
         {
             // During hands-free continuous voice or an always-open live mic, NEVER flash the white
             // CommandBar open between steps or when switching back to Listening!
-            bool stayInPill = (handsFreeLoop || liveMic != null) && message != "Stopped." && review == null && previous == null && !showConnectModelAction;
+            bool stayInPill = !barPinnedDuringRun && (handsFreeLoop || liveMic != null) && message != "Stopped." && review == null && previous == null && !showConnectModelAction;
             if (stayInPill)
             {
                 Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Collapsed;
                 if (message.Length > 0)
-                    desktopHud.ShowActing(message.Length > 34 ? message[..34] + "…" : message, settings.Animate);
+                    ShowHudActing(message.Length > 34 ? message[..34] + "…" : message, settings.Animate);
                 UpdateActions();
                 return;
             }
@@ -674,7 +696,7 @@ public partial class Bar : Window
         Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Collapsed;
         Live.Visibility = Visibility.Collapsed;
         if (microphone) desktopHud.ShowListening(text, settings.Animate);
-        else desktopHud.ShowActing(text, settings.Animate);
+        else ShowHudActing(text, settings.Animate);
         Announce(desktopHud.Live.Label);
         if (desktopHud.IsVisible && desktopHud.Live.StopButton.IsVisible)
             desktopHud.Live.StopButton.Focus();
@@ -746,6 +768,7 @@ public partial class Bar : Window
         bool reposition = executing || highlighted != null;
         holdEscapePrompt = false;
         autonomousRunning = false;
+        barPinnedDuringRun = false;
         var work = running;
         running = null;
         work?.Cancel();
@@ -1158,7 +1181,7 @@ public partial class Bar : Window
         await Dispatcher.InvokeAsync(() =>
         {
             if (liveMic == mic && !streamingWorkerRunning)
-                desktopHud.ShowActing("Transcribing…", settings.Animate);
+                ShowHudActing("Transcribing…", settings.Animate);
         });
         try
         {
@@ -1278,7 +1301,7 @@ public partial class Bar : Window
         streamingWorkerCts = cts;
         streamingWorkerRunning = true;
         desktopHud.ClearSubtitle();
-        desktopHud.ShowActing("Working…", settings.Animate);
+        ShowHudActing("Working…", settings.Animate);
         try
         {
             ArmStreamingControls();
@@ -1345,7 +1368,7 @@ public partial class Bar : Window
         streamingWorkerCts = cts;
         streamingWorkerRunning = true;
         desktopHud.ClearSubtitle();
-        desktopHud.ShowActing("Working…", settings.Animate);
+        ShowHudActing("Working…", settings.Animate);
         try
         {
             ArmStreamingControls();
@@ -2682,7 +2705,7 @@ public partial class Bar : Window
                 Operation.Follow => "Following",
                 _ => "Clicking"
             };
-            desktopHud.ShowActing(activity, settings.Animate);
+            ShowHudActing(activity, settings.Animate);
             string result = await proposal.RunAsync(message =>
             {
                 string text = "BlinkDive   ·   " + message;
@@ -2966,7 +2989,7 @@ public partial class Bar : Window
                 if (remoteRecorder != null)
                     desktopHud.ShowListening(lastLabel.Length > 28 ? lastLabel[..28] + "…" : lastLabel, settings.Animate);
                 else
-                    desktopHud.ShowActing(lastLabel.Length > 28 ? lastLabel[..28] + "…" : lastLabel, settings.Animate);
+                    ShowHudActing(lastLabel.Length > 28 ? lastLabel[..28] + "…" : lastLabel, settings.Animate);
             }
         }
         catch (OperationCanceledException) { }
@@ -2975,7 +2998,7 @@ public partial class Bar : Window
             if (remoteRecorder == null && !handsFreeLoop)
                 Report(Describe(err));
             else
-                desktopHud.ShowActing(Describe(err), settings.Animate);
+                ShowHudActing(Describe(err), settings.Animate);
         }
         finally
         {
@@ -3005,7 +3028,7 @@ public partial class Bar : Window
             var win = target?.Refresh() ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
             if (win != null && sc.Shortcut != null)
             {
-                desktopHud.ShowActing($"{scLabel}…", settings.Animate);
+                ShowHudActing($"{scLabel}…", settings.Animate);
                 for (int attempt = 0; attempt < 2; attempt++)
                 {
                     try
@@ -3034,7 +3057,7 @@ public partial class Bar : Window
         {
             if (model is TextModel tm)
             {
-                desktopHud.ShowActing("Thinking…", settings.Animate);
+                ShowHudActing("Thinking…", settings.Animate);
                 var res = await DesktopAgent.RunAutonomousAsync(
                     stepCmd, tm, agentOverlay,
                     guideMode: settings.GuideMode.IsChecked == true,
@@ -3060,7 +3083,7 @@ public partial class Bar : Window
         // 2. App Launch / Open URL
         if (parsed.Kind == Operation.Open)
         {
-            desktopHud.ShowActing($"Opening {parsed.Text}…", settings.Animate);
+            ShowHudActing($"Opening {parsed.Text}…", settings.Animate);
             AppLauncher.OpenUrlDefault(parsed.Text);
             await Task.Delay(450, token);
             if (FrontWindow.Current() is { } win) target = win;
@@ -3070,7 +3093,7 @@ public partial class Bar : Window
             (parsed.Kind == Operation.Click && LooksLikeOpenAppRequest(stepCmd) && IsUnambiguousAppLaunch(parsed.Text)))
         {
             string appName = parsed.Text;
-            desktopHud.ShowActing($"Opening {appName}…", settings.Animate);
+            ShowHudActing($"Opening {appName}…", settings.Animate);
             var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
                 appName, url: null, newWindow: false, TimeSpan.FromSeconds(18), token);
             target = opened;
@@ -3081,7 +3104,7 @@ public partial class Bar : Window
         // 3. Direct search query in current app
         if (DesktopAgent.TrySearchQuery(stepCmd) is { } searchQ)
         {
-            desktopHud.ShowActing($"Searching {searchQ}…", settings.Animate);
+            ShowHudActing($"Searching {searchQ}…", settings.Animate);
             return await SearchInFrontAppAsync(searchQ, token);
         }
 
@@ -3093,19 +3116,19 @@ public partial class Bar : Window
             target = activeWin;
             if (parsed.Kind == Operation.Press && parsed.Shortcut != null)
             {
-                desktopHud.ShowActing($"Pressing {parsed.Shortcut.Label}…", settings.Animate);
+                ShowHudActing($"Pressing {parsed.Shortcut.Label}…", settings.Animate);
                 await activeWin.SendShortcutAsync(parsed.Shortcut, () => token.ThrowIfCancellationRequested(), token);
                 await Task.Delay(180, token);
                 return $"Pressed {parsed.Shortcut.Label}";
             }
             if (parsed.Kind == Operation.Type && !string.IsNullOrWhiteSpace(parsed.Text))
             {
-                desktopHud.ShowActing($"Typing…", settings.Animate);
+                ShowHudActing("Typing…", settings.Animate);
                 await activeWin.TypeDirectAsync(parsed.Text, () => token.ThrowIfCancellationRequested(), token);
                 return "Typed text";
             }
             var proposal = await Review.PrepareAsync(parsed, activeWin, model, token);
-            desktopHud.ShowActing(parsed.Summary, settings.Animate);
+            ShowHudActing(parsed.Summary, settings.Animate);
             return await proposal.RunAsync(_ => { }, token);
         }
 
