@@ -11,8 +11,10 @@ namespace BlinkDive;
 /// </summary>
 internal sealed class DesktopHud : Window
 {
+    internal static DesktopHud? Active { get; set; }
     internal LiveStatus Live { get; } = new();
     private nint handle;
+    private Native.Pixel? avoid;
 
     public DesktopHud()
     {
@@ -79,6 +81,22 @@ internal sealed class DesktopHud : Window
         Opacity = 1;
         Live.Reset();
         Hide();
+        avoid = null;
+    }
+
+    internal void Uncover(Native.Pixel point)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Invoke(() => Uncover(point));
+            return;
+        }
+        if (!IsVisible) return;
+        if (handle == 0) handle = new WindowInteropHelper(this).Handle;
+        if (!Native.GetWindowRect(handle, out var rect)) return;
+        if (point.X < rect.Left || point.X >= rect.Right || point.Y < rect.Top || point.Y >= rect.Bottom) return;
+        avoid = point;
+        PlaceTopRight();
     }
 
     internal void Sample(int level) => Live.Sample(level);
@@ -113,8 +131,13 @@ internal sealed class DesktopHud : Window
             ?? new System.Drawing.Rectangle(0, 0, 1280, 720);
         var dpi = VisualTreeHelper.GetDpi(this);
         int width = Math.Max(1, (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX));
-        int x = screen.Right - width - (int)Math.Round(16 * dpi.DpiScaleX);
+        int height = Math.Max(1, (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY));
+        int margin = (int)Math.Round(16 * dpi.DpiScaleX);
+        int x = screen.Right - width - margin;
         int y = screen.Top + (int)Math.Round(12 * dpi.DpiScaleY);
+        if (avoid is { } point &&
+            point.X >= x && point.X < x + width && point.Y >= y && point.Y < y + height)
+            x = screen.Left + margin;
         if (handle == 0) handle = new WindowInteropHelper(this).EnsureHandle();
         Native.SetWindowPos(handle, -1, x, y, 0, 0, 0x0051);
     }

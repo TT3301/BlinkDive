@@ -148,11 +148,16 @@ internal static class UserTakeover
                 // pause stays latched after the user lets go.
                 if (msg is WmLButtonUp or WmRButtonUp or WmMButtonUp)
                 {
-                    if (buttonsDown > 0) buttonsDown--;
+                    if (buttonsDown > 0)
+                    {
+                        buttonsDown--;
+                        quietSince = Environment.TickCount64;
+                    }
                     if (!ownWindow) NotePhysical(info.Point);
                 }
                 else if (!ownWindow)
                 {
+
                     if (msg is WmLButtonDown or WmRButtonDown or WmMButtonDown)
                     {
                         buttonsDown++;

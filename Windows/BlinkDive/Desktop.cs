@@ -244,6 +244,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     public bool Visible(Point center)
     {
         var point = new Native.Pixel((int)Math.Round(center.X), (int)Math.Round(center.Y));
+        DesktopHud.Active?.Uncover(point);
         return Bounds.Contains(center) && Native.GetAncestor(Native.WindowFromPoint(point), 2) == Handle;
     }
 
@@ -483,6 +484,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (await FocusedIsPasswordAsync(token))
             throw new InvalidOperationException("Keyboard shortcuts are blocked in password fields.");
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
         admit();
         var downModifiers = new List<ushort>();
@@ -650,6 +652,11 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             await UserTakeover.WaitWhilePausedAsync(token);
             throw new InvalidOperationException("Paused. Re-check the target.");
         }
+        // A hold can start during the hover read and end with the pointer still
+        // on the target. Recheck identity and deadlines before the click.
+        await validateAfterHover();
+        token.ThrowIfCancellationRequested();
+        RequireReady();
         if (scroll != null)
         {
             int magnitude = Math.Clamp(Math.Abs(wheelDelta), 120, 1800);

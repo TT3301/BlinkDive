@@ -197,6 +197,9 @@ public class ReviewTests
         Assert.False(Settings.Matches(Settings with { Box = new(20, 20, 60, 24) }));
         Assert.False(Settings.Matches(Settings with { Id = "replaced" }));
         Assert.False(Settings.Matches(Settings with { Checked = true }));
+        Assert.True(Settings.SameControl(Settings with { Box = new(80, 40, 60, 24) }));
+        Assert.False(Settings.SameControl(Settings with { Checked = true }));
+        Assert.False(Settings.SameControl(Settings with { Id = "replaced" }));
     }
 
     [Fact]

@@ -85,7 +85,9 @@ public partial class Bar : Window
     private readonly AgentOverlay agentOverlay = new();
     private readonly DesktopHud desktopHud = new();
     private long lastEscapeTimestamp;
-    private long lastEscapeEvent;
+    private int escapePress;
+    private int escapeWatch;
+    private bool holdEscapePrompt;
     private FrontWindow? target;
     private CancellationTokenSource? running;
     private Review? review;
@@ -141,6 +143,7 @@ public partial class Bar : Window
             Text = "BlinkDive   ·   Ctrl+Alt+Space", Visible = true,
             ContextMenuStrip = new Forms.ContextMenuStrip()
         };
+        DesktopHud.Active = desktopHud;
         SetupPreferences();
         Loaded += (_, _) =>
         {
@@ -217,7 +220,7 @@ public partial class Bar : Window
         UserTakeover.Progress = text => Dispatcher.InvokeAsync(() =>
         {
             if (executing || desktopHud.IsVisible)
-                desktopHud.ShowActing(text, settings.Animate);
+                ShowHudActing(text, settings.Animate);
         });
         Position();
         Report("");
@@ -371,7 +374,8 @@ public partial class Bar : Window
     private void ResetEscapePairing()
     {
         lastEscapeTimestamp = 0;
-        lastEscapeEvent = 0;
+        Interlocked.Increment(ref escapeWatch);
+        Volatile.Write(ref escapePress, 0);
     }
 
     // Open-mic agent work sets streamingWorkerRunning without always going
@@ -405,23 +409,47 @@ public partial class Bar : Window
     {
         long now = Stopwatch.GetTimestamp();
         doubleTap = false;
-        if (lastEscapeEvent != 0 &&
-            Stopwatch.GetElapsedTime(lastEscapeEvent, now) < TimeSpan.FromMilliseconds(80))
+        // The bar and the global hotkey can both deliver the same physical press.
+        // Ignore that duplicate while this press is still held. A later press counts
+        // even when it arrives within 80 ms, once the key has been released.
+        if (Volatile.Read(ref escapePress) != 0 &&
+            (Native.GetAsyncKeyState(0x1B) < 0 ||
+             Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromMilliseconds(25)))
             return false;
+        Volatile.Write(ref escapePress, 1);
+        WatchEscapeRelease();
         doubleTap = lastEscapeTimestamp != 0 &&
             Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromSeconds(1);
         lastEscapeTimestamp = now;
-        lastEscapeEvent = now;
         return true;
+    }
+
+    private void WatchEscapeRelease()
+    {
+        int generation = Interlocked.Increment(ref escapeWatch);
+        _ = Task.Run(async () =>
+        {
+            while (generation == Volatile.Read(ref escapeWatch) && Native.GetAsyncKeyState(0x1B) < 0)
+                await Task.Delay(5);
+            if (generation == Volatile.Read(ref escapeWatch))
+                Volatile.Write(ref escapePress, 0);
+        });
     }
 
     private void PromptEscapeAgain()
     {
         const string prompt = "Press Esc again to stop.";
+        holdEscapePrompt = true;
         if (desktopHud.IsVisible || executing)
             desktopHud.ShowActing(prompt, settings.Animate);
         else
             Report(prompt);
+    }
+
+    private void ShowHudActing(string text, bool animate)
+    {
+        if (holdEscapePrompt && text != "Press Esc again to stop." && text != "Stopped.") return;
+        desktopHud.ShowActing(text, animate);
     }
 
     private void OnKey(object sender, KeyEventArgs e)
@@ -716,6 +744,7 @@ public partial class Bar : Window
             Fill("");
         }
         bool reposition = executing || highlighted != null;
+        holdEscapePrompt = false;
         autonomousRunning = false;
         var work = running;
         running = null;
@@ -1262,7 +1291,7 @@ public partial class Bar : Window
                 setTargetWindow: w => target = w,
                 progress: msg => Dispatcher.InvokeAsync(() =>
                 {
-                    if (streamingWorkerCts == cts) desktopHud.ShowActing(msg, settings.Animate);
+                    if (streamingWorkerCts == cts) ShowHudActing(msg, settings.Animate);
                 }),
                 token: cts.Token,
                 priorHistory: prior);
@@ -1327,7 +1356,7 @@ public partial class Bar : Window
                 setTargetWindow: w => target = w,
                 progress: msg => Dispatcher.InvokeAsync(() =>
                 {
-                    if (streamingWorkerCts == cts) desktopHud.ShowActing(msg, settings.Animate);
+                    if (streamingWorkerCts == cts) ShowHudActing(msg, settings.Animate);
                 }),
                 token: cts.Token,
                 previousExchange: conversationMemory.LastExchange() ?? previous,
@@ -2658,7 +2687,7 @@ public partial class Bar : Window
             {
                 string text = "BlinkDive   ·   " + message;
                 if (running != work) return;
-                desktopHud.ShowActing(message, settings.Animate);
+                ShowHudActing(message, settings.Animate);
                 tray.Text = text[..Math.Min(60, text.Length)];
             }, work.Token);
             work.Token.ThrowIfCancellationRequested();
@@ -3011,7 +3040,7 @@ public partial class Bar : Window
                     guideMode: settings.GuideMode.IsChecked == true,
                     getTargetWindow: () => target,
                     setTargetWindow: w => target = w,
-                    progress: msg => Dispatcher.InvokeAsync(() => desktopHud.ShowActing(msg, settings.Animate)),
+                    progress: msg => Dispatcher.InvokeAsync(() => ShowHudActing(msg, settings.Animate)),
                     token: token, previousExchange: conversationMemory.LastExchange() ?? previous,
                     conversationHistory: conversationMemory.Snapshot());
                 if (res.IsQuestion)

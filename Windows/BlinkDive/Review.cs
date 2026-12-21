@@ -134,10 +134,9 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     }
 
     // A pause may move the control. Keep the original name, role, id, and checked state.
-    private static Target SameControl(Target expected, Target observed)
+    private static Target SameControl(Target expected, Target? observed)
     {
-        if (expected.Name != observed.Name || expected.Role != observed.Role ||
-            expected.Checked != observed.Checked || expected.Id != observed.Id)
+        if (observed == null || !expected.SameControl(observed))
             throw new InvalidOperationException("Target changed. Preview again.");
         return observed;
     }
@@ -205,9 +204,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             if (UserTakeover.ConsumeResume() || UserTakeover.Paused)
             {
                 labels = await window.ObserveAsync(command, token);
-                var resumed = i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels)
-                    ?? throw new InvalidOperationException("Target changed. Preview again.");
-                current = SameControl(current, resumed);
+                current = SameControl(current, i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels));
             }
             progress($"Step {i + 1} of {steps.Length}   ·   {current.Name}");
             Admit();
@@ -223,7 +220,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
                     {
                         var hovered = await window.ObserveAsync(command, token);
                         var live = i == 0 ? First(command, hovered) : Target.Resolve(steps[i], hovered);
-                        if (live == null || live.Name != current.Name)
+                        if (live == null || !current.SameControl(live))
                             throw new InvalidOperationException("Target changed. Preview again.");
                         if (Math.Abs(live.Center.X - current.Center.X) > 3 || Math.Abs(live.Center.Y - current.Center.Y) > 3)
                             throw new InvalidOperationException("Paused. Re-check the target.");
@@ -240,9 +237,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
                 catch (InvalidOperationException error) when (error.Message == "Paused. Re-check the target." && attempt < 2)
                 {
                     labels = await window.ObserveAsync(command, token);
-                    var resumed = i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels)
-                        ?? throw new InvalidOperationException("Target changed. Preview again.");
-                    current = SameControl(current, resumed);
+                    current = SameControl(current, i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels));
                 }
             }
             if (!clicked) throw new InvalidOperationException("Target changed. Preview again.");
@@ -302,16 +297,16 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             {
                 await UserTakeover.WaitWhilePausedAsync(token, progress);
                 var refreshed = await window.ObserveAsync(command, token);
-                var observed = Target.Resolve(command.Text, refreshed)
-                    ?? throw new InvalidOperationException("Target changed. Preview again.");
-                target = SameControl(target, observed);
+                target = SameControl(target, Target.Resolve(command.Text, refreshed));
                 try
                 {
                     await window.PointAsync(target.Center, null, token, async () =>
                     {
                         var hovered = await window.ObserveAsync(command, token);
                         var live = Target.Resolve(command.Text, hovered);
-                        if (live == null || Math.Abs(live.Center.X - target.Center.X) > 3 || Math.Abs(live.Center.Y - target.Center.Y) > 3)
+                        if (live == null || !target.SameControl(live))
+                            throw new InvalidOperationException("Target changed. Preview again.");
+                        if (Math.Abs(live.Center.X - target.Center.X) > 3 || Math.Abs(live.Center.Y - target.Center.Y) > 3)
                             throw new InvalidOperationException("Paused. Re-check the target.");
                         CheckHover(target, live);
                         if (first) CheckPreview();
