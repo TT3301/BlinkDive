@@ -713,7 +713,7 @@
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,10">
-                                        <TextBlock DockPanel.Dock="Right" Text="Esc Esc" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="Esc twice" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                                         <TextBlock Text="Stop agent" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                 </StackPanel>

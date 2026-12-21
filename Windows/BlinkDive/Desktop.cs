@@ -523,7 +523,6 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (!Visible(point) || !Native.GetCursorPos(out var cursor) ||
             Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
         {
-            UserTakeover.BeginPause();
             await UserTakeover.WaitWhilePausedAsync(token);
             token.ThrowIfCancellationRequested();
             RequireReady();
@@ -533,10 +532,15 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
                 throw new InvalidOperationException("Pointer moved. Stopped.");
         }
         admit();
+        UserTakeover.AgentClicking = true;
         Native.Send(Native.Input.Mouse(2));
         LocalTiming.Mark(TimingStage.InputSent);
         try { await Task.Delay(10, token); }
-        finally { Native.Send(Native.Input.Mouse(4)); }
+        finally
+        {
+            Native.Send(Native.Input.Mouse(4));
+            UserTakeover.AgentClicking = false;
+        }
     }
 
     public async Task TypeAsync(string text, Target editor, Action checkPreview, CancellationToken token)
@@ -583,33 +587,38 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     static async Task<bool> PlacePointerAsync(int px, int py, CancellationToken token)
     {
         if (Preferences.Read("SlowPointer", 0) != 1)
-            return Native.SetCursorPos(px, py);
-        if (!Native.GetCursorPos(out var start)) return Native.SetCursorPos(px, py);
-        var written = start;
-        const int steps = 10;
-        for (int step = 1; step <= steps; step++)
+        {
+            bool jumped = Native.SetCursorPos(px, py);
+            UserTakeover.NoteAgentCursor();
+            return jumped;
+        }
+        for (int step = 0; step < 24; step++)
         {
             token.ThrowIfCancellationRequested();
-            if (Native.GetCursorPos(out var current) &&
-                (Math.Abs(current.X - written.X) > 2 || Math.Abs(current.Y - written.Y) > 2))
-            {
-                UserTakeover.BeginPause();
-            }
             await UserTakeover.WaitWhilePausedAsync(token);
-            if (Native.GetCursorPos(out var resumed)) start = resumed;
-            int x = start.X + (px - start.X) * step / steps;
-            int y = start.Y + (py - start.Y) * step / steps;
+            if (!Native.GetCursorPos(out var now)) return Native.SetCursorPos(px, py);
+            if (Math.Abs(now.X - px) <= 1 && Math.Abs(now.Y - py) <= 1)
+            {
+                UserTakeover.NoteAgentCursor();
+                return true;
+            }
+            int x = now.X + (int)Math.Round((px - now.X) * 0.35);
+            int y = now.Y + (int)Math.Round((py - now.Y) * 0.35);
+            if (x == now.X) x = px;
+            if (y == now.Y) y = py;
             if (!Native.SetCursorPos(x, y)) return false;
-            written = new Native.Pixel(x, y);
+            UserTakeover.NoteAgentCursor();
             await Task.Delay(12, token);
         }
-        return true;
+        bool placed = Native.SetCursorPos(px, py);
+        UserTakeover.NoteAgentCursor();
+        return placed;
     }
 
     internal void RequireReady()
     {
         RequireFront();
-        if (new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 1, 2 }.Any(key => Native.GetAsyncKeyState(key) < 0))
+        if (new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(key => Native.GetAsyncKeyState(key) < 0))
             throw new InvalidOperationException("Release the mouse and modifier keys, then try again.");
     }
 
@@ -627,18 +636,12 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         await Task.Delay(16, token);
         await validateAfterHover();
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
         if (!Visible(point) || !Native.GetCursorPos(out var cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
         {
-            UserTakeover.BeginPause();
             await UserTakeover.WaitWhilePausedAsync(token);
-            token.ThrowIfCancellationRequested();
-            RequireReady();
-            if (!Visible(point) || !await PlacePointerAsync(px, py, token))
-                throw new InvalidOperationException("The target is covered.");
-            await validateAfterHover();
-            if (!Visible(point) || !Native.GetCursorPos(out cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
-                throw new InvalidOperationException("Pointer moved. Stopped.");
+            throw new InvalidOperationException("Paused. Re-check the target.");
         }
         if (scroll != null)
         {
@@ -649,10 +652,15 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         else
         {
             token.ThrowIfCancellationRequested();
+            UserTakeover.AgentClicking = true;
             Native.Send(Native.Input.Mouse(2));
             LocalTiming.Mark(TimingStage.InputSent);
             try { await Task.Delay(6, token); }
-            finally { Native.Send(Native.Input.Mouse(4)); }
+            finally
+            {
+                Native.Send(Native.Input.Mouse(4));
+                UserTakeover.AgentClicking = false;
+            }
         }
     }
 }

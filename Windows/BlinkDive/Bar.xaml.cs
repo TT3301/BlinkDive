@@ -213,6 +213,12 @@ public partial class Bar : Window
         var overlay = new WindowInteropHelper(ring).EnsureHandle();
         Native.SetWindowLongPtrW(overlay, -20, Native.GetWindowLongPtrW(overlay, -20) | 0x08000020);
         watch.Start();
+        UserTakeover.Install();
+        UserTakeover.Progress = text => Dispatcher.InvokeAsync(() =>
+        {
+            if (executing || desktopHud.IsVisible)
+                desktopHud.ShowActing(text, settings.Animate);
+        });
         Position();
         Report("");
     }
@@ -222,6 +228,8 @@ public partial class Bar : Window
         watch.Stop();
         // Quit can come from the tray while the panel is hidden during a review.
         executing = false;
+        UserTakeover.End();
+        UserTakeover.Uninstall();
         Native.UnregisterHotKey(handle, 2);
         Cancel();
         StopInstaBoxTunnel();
@@ -248,7 +256,7 @@ public partial class Bar : Window
             {
                 if (!ConsumeEscape(out bool doubleTap)) return 0;
                 if (doubleTap) Cancel("Stopped.");
-                else if (executing) Report("Press Esc again to stop.");
+                else if (executing) PromptEscapeAgain();
             }
             else Cancel("Stopped.");
         }
@@ -380,6 +388,15 @@ public partial class Bar : Window
         return true;
     }
 
+    private void PromptEscapeAgain()
+    {
+        const string prompt = "Press Esc again to stop.";
+        if (desktopHud.IsVisible || executing)
+            desktopHud.ShowActing(prompt, settings.Animate);
+        else
+            Report(prompt);
+    }
+
     private void OnKey(object sender, KeyEventArgs e)
     {
         if (e.IsRepeat && (e.Key is Key.Return or Key.Escape ||
@@ -403,7 +420,7 @@ public partial class Bar : Window
             else if (running != null || review != null || listener != null || speaker != null || gemini != null
                 || remoteRecorder != null || winRtSpeech != null || voiceWork != null)
             {
-                Report("Press Esc again to stop.");
+                PromptEscapeAgain();
             }
             else Dismiss();
         }
@@ -698,6 +715,7 @@ public partial class Bar : Window
         if (executing)
         {
             executing = false;
+            UserTakeover.End();
             Native.UnregisterHotKey(handle, 2);
             if (!IsVisible && target?.CurrentOrPanel(handle) == true)
             {
@@ -779,6 +797,7 @@ public partial class Bar : Window
         if (executing)
         {
             executing = false;
+            UserTakeover.End();
             Native.UnregisterHotKey(handle, 2);
         }
     }
@@ -2039,6 +2058,7 @@ public partial class Bar : Window
             ResetEscapePairing();
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
                 throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
+            UserTakeover.Begin();
             window = await RestoreTargetAsync(window, token);
             ShowBeside(window, command.Kind == Operation.Task ? "Preparing preview" : "Checking window");
 
@@ -2054,7 +2074,8 @@ public partial class Bar : Window
                 AppLauncher.CanResolveOrRunning(command.Text))
             {
                 executing = false;
-                Native.UnregisterHotKey(handle, 2);
+                UserTakeover.End();
+            Native.UnregisterHotKey(handle, 2);
                 await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
                 return;
             }
@@ -2062,7 +2083,8 @@ public partial class Bar : Window
             {
                 // Unmatched in current window -> seamlessly hand off to the Autonomous OS-wide Agent!
                 executing = false;
-                Native.UnregisterHotKey(handle, 2);
+                UserTakeover.End();
+            Native.UnregisterHotKey(handle, 2);
                 if (hasVision)
                     await RunVisionAgentAsync(rawInput, visionUrl!, visionModel!, sender, e, work, token, fromRemoteVoice);
                 else if (model is TextModel fallbackModel)
@@ -2089,7 +2111,8 @@ public partial class Bar : Window
             {
                 running = null;
                 executing = false;
-                Native.UnregisterHotKey(handle, 2);
+                UserTakeover.End();
+            Native.UnregisterHotKey(handle, 2);
             }
             string statusMessage = review == null
                 ? $"Found “{proposal.Initial!.Name}”"
@@ -2136,6 +2159,7 @@ public partial class Bar : Window
         autonomousRunning = true;
         ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
+        UserTakeover.Begin();
         ShowActivity("Working…");
         try
         {
@@ -2153,6 +2177,7 @@ public partial class Bar : Window
             running = null;
             executing = false;
             autonomousRunning = false;
+            UserTakeover.End();
             Native.UnregisterHotKey(handle, 2);
             LocalTiming.Mark(loopResult.Succeeded ? TimingStage.Completed : TimingStage.Failed);
             activeTiming = null;
@@ -2176,7 +2201,8 @@ public partial class Bar : Window
                 if (executing)
                 {
                     executing = false;
-                    Native.UnregisterHotKey(handle, 2);
+                    UserTakeover.End();
+            Native.UnregisterHotKey(handle, 2);
                 }
             }
         }
@@ -2198,6 +2224,7 @@ public partial class Bar : Window
         autonomousRunning = true;
         ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
+        UserTakeover.Begin();
         ShowActivity("Working…");
         try
         {
@@ -2216,6 +2243,7 @@ public partial class Bar : Window
             running = null;
             executing = false;
             autonomousRunning = false;
+            UserTakeover.End();
             Native.UnregisterHotKey(handle, 2);
             LocalTiming.Mark(loopResult.Succeeded ? TimingStage.Completed : TimingStage.Failed);
             activeTiming = null;
@@ -2239,7 +2267,8 @@ public partial class Bar : Window
                 if (executing)
                 {
                     executing = false;
-                    Native.UnregisterHotKey(handle, 2);
+                    UserTakeover.End();
+            Native.UnregisterHotKey(handle, 2);
                 }
             }
         }
@@ -2258,6 +2287,7 @@ public partial class Bar : Window
         autonomousRunning = true;
         ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
+        UserTakeover.Begin();
         string lastMessage = "Done.";
         try
         {
@@ -2327,6 +2357,7 @@ public partial class Bar : Window
             token.ThrowIfCancellationRequested();
             autonomousRunning = false;
             executing = false;
+            UserTakeover.End();
             Native.UnregisterHotKey(handle, 2);
             running = null;
             LocalTiming.Mark(TimingStage.Completed);
@@ -2345,7 +2376,8 @@ public partial class Bar : Window
                 if (executing)
                 {
                     executing = false;
-                    Native.UnregisterHotKey(handle, 2);
+                    UserTakeover.End();
+            Native.UnregisterHotKey(handle, 2);
                 }
             }
         }
@@ -2399,6 +2431,7 @@ public partial class Bar : Window
         autonomousRunning = true;
         ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
+        UserTakeover.Begin();
         ShowActivity($"Opening {appQuery}");
         try
         {
@@ -2408,6 +2441,7 @@ public partial class Bar : Window
             target = opened;
             autonomousRunning = false;
             executing = false;
+            UserTakeover.End();
             Native.UnregisterHotKey(handle, 2);
             running = null;
             LocalTiming.Mark(TimingStage.Completed);
@@ -2427,7 +2461,8 @@ public partial class Bar : Window
                 if (executing)
                 {
                     executing = false;
-                    Native.UnregisterHotKey(handle, 2);
+                    UserTakeover.End();
+            Native.UnregisterHotKey(handle, 2);
                 }
             }
         }
@@ -2534,6 +2569,7 @@ public partial class Bar : Window
             if (!Native.IsWindow(proposal.Window.Handle)) throw new InvalidOperationException("Target window was closed.");
             ResetEscapePairing();
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B)) throw new InvalidOperationException("Escape is unavailable.");
+            UserTakeover.Begin();
             await RestoreTargetAsync(proposal.Window, work.Token);
             await RunProposalAsync(proposal, work);
         }
@@ -2548,6 +2584,7 @@ public partial class Bar : Window
         {
             running = null;
             executing = false;
+            UserTakeover.End();
             Native.UnregisterHotKey(handle, 2);
             review = null;
             Highlight(null);
