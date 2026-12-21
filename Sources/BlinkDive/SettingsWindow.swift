@@ -1425,7 +1425,7 @@ private struct SettingsView: View {
                                 modelName = savedModel
                             } else {
                                 endpoint = newValue?.defaultEndpoint ?? ""
-                                modelName = newValue == .jev ? "jev-1.14.0" : ""
+                                modelName = newValue == .jev ? "jev-1.14.0" : (newValue == .laya ? "convaiinnovations/laya" : "")
                             }
                             apiKey = ""
                             planUnmatched = false
@@ -1870,6 +1870,8 @@ private struct SettingsView: View {
             Divider().overlay(lineColor)
             HStack(spacing: 12) {
                 Picker(s.t("Model", "模型", "模型"), selection: $instaBoxModelTier) {
+                    Text("Laya + ASR").tag("laya")
+                    Text("Laya only").tag("laya-only")
                     Text("Qwen3-VL 8B FP8").tag("qwen3-vl-8b-fp8")
                     Text("Qwen3-VL 4B").tag("qwen3-vl-4b")
                     Text("Qwen3-VL 32B AWQ").tag("qwen3-vl-32b-awq")
@@ -1890,6 +1892,8 @@ private struct SettingsView: View {
                     createDeployConnectInstaBox()
                 }
                 .disabled(instaBoxBusy)
+                Button(s.t("Test speed", "測試速度", "测试速度")) { testInstaBoxSpeed() }
+                    .disabled(instaBoxBusy)
             }
 
             if !instaBoxStatus.isEmpty {
@@ -1950,7 +1954,10 @@ private struct SettingsView: View {
             do {
                 let bearer = try await InstaBoxRuntime.deployModel(machine: machine, tier: tier, port: port, apiKey: key)
                 await MainActor.run {
-                    if !bearer.isEmpty { KeychainStore.savePlannerKey(bearer, endpoint: "http://127.0.0.1:\(port)/v1/chat/completions") }
+                    let plannerEndpoint = (tier == "laya" || tier == "laya-only")
+                        ? "http://127.0.0.1:\(port)/v1/systemone"
+                        : "http://127.0.0.1:\(port)/v1/chat/completions"
+                    if !bearer.isEmpty { KeychainStore.savePlannerKey(bearer, endpoint: plannerEndpoint) }
                     connectInstaBox(machine)
                     applyInstaBoxPlanner(port: port, bearer: bearer, tier: tier)
                     instaBoxBusy = false
@@ -1986,20 +1993,59 @@ private struct SettingsView: View {
         }
     }
 
+    private func testInstaBoxSpeed() {
+        instaBoxBusy = true
+        instaBoxStatus = s.t("Testing remote throughput…", "正在測試遠端吞吐速度…", "正在测试远端吞吐速度…")
+        let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
+        let bearer = [
+            KeychainStore.loadPlannerKey(endpoint: "http://127.0.0.1:\(port)/v1/systemone"),
+            KeychainStore.loadPlannerKey(endpoint: "http://127.0.0.1:\(port)/v1/chat/completions")
+        ].first { !$0.isEmpty } ?? ""
+        Task {
+            do {
+                let report = try await InstaBoxRuntime.benchmarkThroughput(port: port, bearer: bearer)
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = report
+                }
+            } catch {
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
     private func applyInstaBoxPlanner(port: Int, bearer: String, tier: String) {
         let endpoint = "http://127.0.0.1:\(port)/v1/chat/completions"
         let model: String
+        let api: ModelAPI
         switch tier {
-        case "qwen3-vl-4b": model = "Qwen/Qwen3-VL-4B-Instruct"
-        case "qwen3-vl-32b-awq": model = "Qwen/Qwen3-VL-32B-Instruct-AWQ"
-        case "asr-only": model = "Qwen/Qwen3-ASR-1.7B"
-        default: model = "Qwen/Qwen3-VL-8B-Instruct-FP8"
+        case "laya", "laya-only":
+            model = "convaiinnovations/laya"
+            api = .laya
+        case "qwen3-vl-4b":
+            model = "Qwen/Qwen3-VL-4B-Instruct"
+            api = .chat
+        case "qwen3-vl-32b-awq":
+            model = "Qwen/Qwen3-VL-32B-Instruct-AWQ"
+            api = .chat
+        case "asr-only":
+            model = "Qwen/Qwen3-ASR-1.7B"
+            api = .chat
+        default:
+            model = "Qwen/Qwen3-VL-8B-Instruct-FP8"
+            api = .chat
         }
+        let resolvedEndpoint = api == .laya
+            ? "http://127.0.0.1:\(port)/v1/systemone"
+            : endpoint
         do {
-            let planner = try Planner(model: model, api: .chat, endpoint: endpoint, apiKey: bearer, onTiming: Timings.network)
+            let planner = try Planner(model: model, api: api, endpoint: resolvedEndpoint, apiKey: bearer, onTiming: Timings.network)
             defaults.set(model, forKey: "PlannerModel")
-            defaults.set(ModelAPI.chat.rawValue, forKey: "PlannerAPI")
-            defaults.set(endpoint, forKey: "PlannerEndpoint")
+            defaults.set(api.rawValue, forKey: "PlannerAPI")
+            defaults.set(resolvedEndpoint, forKey: "PlannerEndpoint")
             defaults.set(!bearer.isEmpty, forKey: "PlannerRequiresKey")
             session.planner = planner
         } catch {

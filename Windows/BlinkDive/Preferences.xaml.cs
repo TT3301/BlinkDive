@@ -122,8 +122,8 @@ public partial class Preferences : Window
         LiveVoice.SelectedIndex = Math.Clamp(Read("LiveVoice", 0), 0, 2);
         SpeechLanguage.SelectedIndex = Math.Clamp(Read("SpeechLanguage", 0), 0, 2);
         WhisperModelTier.SelectedIndex = Math.Clamp(Read("WhisperModelTier", 0), 0, LocalWhisperAsr.Models.Length - 1);
-        InstaBoxModelPreset.SelectedIndex = 0;
-        InstaBoxAddModelBox.SelectedIndex = 0;
+        InstaBoxModelPreset.SelectedIndex = 2;
+        InstaBoxAddModelBox.SelectedIndex = 2;
         RefreshWhisperStatus();
         ShowLiveChoice();
         UpdateDirectHint();

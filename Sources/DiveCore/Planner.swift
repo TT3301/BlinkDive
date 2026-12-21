@@ -126,7 +126,7 @@ public struct Planner: Sendable {
                 prompt = total(counts?.prompt_tokens)
                 completion = total(counts?.completion_tokens)
                 cache = counts?.prompt_tokens_details?.cached_tokens
-            case .responses, .jev:
+            case .responses, .jev, .laya:
                 prompt = total(counts?.input_tokens)
                 completion = total(counts?.output_tokens)
                 cache = counts?.input_tokens_details?.cached_tokens
@@ -197,7 +197,7 @@ public struct Planner: Sendable {
         guard !TargetEvidence.requiresPrivateInput(goal) else { throw WorkflowError.privateInput }
         let instruction: String
         let candidates: [Label]
-        switch api == .jev ? .target : mode {
+        switch api == .jev || api == .laya ? .target : mode {
         case .target:
             candidates = labels.filter(Self.selectable)
             guard !candidates.isEmpty else { throw WorkflowError.missing }
@@ -260,7 +260,7 @@ public struct Planner: Sendable {
             switch self {
             case .question: return "Ask a question in 500 characters or fewer."
             case .response: return "I couldn't read the model's answer. Please try again."
-            case .selectionOnly: return "Jev selects one visible control. Use Task or switch models to ask questions."
+            case .selectionOnly: return "This decision model selects one visible control. Use Task or switch models to ask questions."
             }
         }
     }
@@ -270,7 +270,7 @@ public struct Planner: Sendable {
     }
 
     private func questionPrompt(_ question: String, previous: Exchange?) throws -> Prompt {
-        guard api != .jev else { throw AnswerError.selectionOnly }
+        guard api != .jev && api != .laya else { throw AnswerError.selectionOnly }
         struct Input: Encodable {
             let question: String
             let previous: Exchange?
@@ -335,8 +335,8 @@ public struct Planner: Sendable {
 
     static func decode(_ data: Data, labels: [Label], api: ModelAPI = .chat,
                        mode: Mode = .workflow, goal: String = "") throws -> Decision {
-        let mode: Mode = api == .jev ? .target : mode
-        let candidates = api == .jev ? labels.filter(selectable).map(\.text) : []
+        let mode: Mode = api == .jev || api == .laya ? .target : mode
+        let candidates = api == .jev || api == .laya ? labels.filter(selectable).map(\.text) : []
         let content = try api.reply(data, candidates: candidates, goal: goal)
         guard let value = try? JSONSerialization.jsonObject(with: content, options: .fragmentsAllowed)
         else { throw WorkflowError.invalid }
@@ -444,6 +444,20 @@ public struct Planner: Sendable {
         guard !model.isEmpty, usesManagedAccount || port != 0 else { throw WorkflowError.noPlanner }
         guard api != .jev else { throw AnswerError.selectionOnly }
         guard !TargetEvidence.requiresPrivateInput(context.goal) else { throw WorkflowError.privateInput }
+        if api == .laya {
+            let url = try api.url(endpoint: endpoint, model: model)
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = ModelRuntimeProfile.resolve(model: model, api: api).requestTimeout
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if !apiKey.isEmpty { request.setValue("Bearer " + apiKey, forHTTPHeaderField: "Authorization") }
+            request.httpBody = try JSONSerialization.data(withJSONObject: LayaChoice.desktopBody(model: model, context: context))
+            let (data, response) = try await transport.session.data(for: request)
+            onUsage?(Usage(response: data, api: api))
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else { throw WorkflowError.server(status) }
+            return try LayaChoice.desktopAction(data)
+        }
 
         let instruction = """
         You are BlinkDive, a real-time conversational AI assistant AND autonomous macOS desktop agent.

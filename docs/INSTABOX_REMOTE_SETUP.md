@@ -48,11 +48,13 @@ instabox exec <your-sandbox-name> -- 'mkdir -p /data/blinkdive-ai && curl -fsSL 
 
 ## Step 2: Model presets, VRAM, and speed estimates
 
-Replace `qwen3-vl-8b-fp8` in the command above with any preset below (speeds are estimates for a single RTX 5090):
+Replace `qwen3-vl-8b-fp8` in the command above with any preset below (speeds are estimates for a single RTX 5090). BlinkDive installs only these catalog presets. Price notes are in [Model install pricing](Model-Install-Pricing.md).
 
 | Preset | Vision model (VLM) | Speech model (ASR) | Est. VRAM | Download | Est. speed (5090) | Best for |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `qwen3-vl-8b-fp8` *(recommended)* | `Qwen/Qwen3-VL-8B-Instruct-FP8` | `Qwen/Qwen3-ASR-1.7B` | **~14 GB** | ~12 GB | ~120–320 ms/step | Best balance of accuracy and speed; reliably recognizes color swatches, selection state, and buttons |
+| `laya` | Laya decision model | `Qwen/Qwen3-ASR-1.7B` | **~6 GB** | ~5 GB | ~20–60 ms/decision | Fastest control choice; one forward pass, no generated tokens |
+| `laya-only` | Laya decision model | *(disabled)* | **~2 GB** | ~2 GB | ~20–45 ms/decision | Cheapest decision-only install |
+| `qwen3-vl-8b-fp8` *(recommended for vision)* | `Qwen/Qwen3-VL-8B-Instruct-FP8` | `Qwen/Qwen3-ASR-1.7B` | **~14 GB** | ~12 GB | ~120–320 ms/step | Best balance of accuracy and speed; reliably recognizes color swatches, selection state, and buttons |
 | `qwen3-vl-4b` | `Qwen/Qwen3-VL-4B-Instruct` | `Qwen/Qwen3-ASR-1.7B` | **~8–10 GB** | ~10 GB | ~80–200 ms/step | Fastest responses; suits lower-VRAM GPUs or rapid back-to-back actions |
 | `qwen3-vl-32b-awq` | `Qwen/Qwen3-VL-32B-Instruct-AWQ` | `Qwen/Qwen3-ASR-1.7B` | **~24–27 GB** | ~22 GB | ~380–820 ms/step | Strongest understanding; suits complex multi-step web configuration |
 | `asr-only` | *(disabled)* | `Qwen/Qwen3-ASR-1.7B` | **~4 GB** | ~3.5 GB | ~40–110 ms/utterance | Cloud transcription only; vision handled locally or by another provider |

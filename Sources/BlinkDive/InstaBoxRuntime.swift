@@ -162,6 +162,32 @@ enum InstaBoxRuntime {
         return bearer
     }
 
+    static func benchmarkThroughput(port: Int, bearer: String) async throws -> String {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/benchmark/throughput") else {
+            throw RuntimeError.message("The local InstaBox tunnel port is invalid.")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 90
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !bearer.isEmpty { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
+        request.httpBody = Data(#"{"rounds":8}"#.utf8)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status),
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw RuntimeError.message("The remote speed test did not return a result. Connect the tunnel first.")
+        }
+        let family = object["family"] as? String ?? "model"
+        let p50 = object["p50_ms"] as? Double ?? 0
+        let p95 = object["p95_ms"] as? Double ?? 0
+        if let decisions = object["decisions_per_sec"] as? Double {
+            return String(format: "%@ · %.1f decisions/s · p50 %.0f ms · p95 %.0f ms", family, decisions, p50, p95)
+        }
+        let tokens = object["tokens_per_sec"] as? Double ?? 0
+        return String(format: "%@ · %.1f tok/s · p50 %.0f ms · p95 %.0f ms", family, tokens, p50, p95)
+    }
+
     static func health(port: Int) async -> Bool {
         guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return false }
         do {

@@ -30,16 +30,17 @@ enum DesktopAgent {
         guideMode: Bool,
         highlight: (CGRect?) -> Void,
         progress: (String) -> Void,
-        maxSteps: Int = 16,
+        maxSteps: Int? = nil,
         previousExchange: String? = nil
     ) async -> RunResult {
+        let stepBudget = maxSteps ?? ModelRuntimeProfile.resolve(model: planner.model, api: planner.api).maxAutonomousSteps
         var history = [String]()
         var activeWindow: DiveCore.Window? = try? Desktop.current()
         let installedApps = Array(Desktop.installedAppNames().prefix(120))
         var loopGuard = ActionLoopGuard()
         var previousFingerprint = ""
 
-        for step in 1...maxSteps {
+        for step in 1...stepBudget {
             if Task.isCancelled {
                 return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow)
             }
@@ -348,7 +349,7 @@ enum DesktopAgent {
         }
 
         highlight(nil)
-        return RunResult(succeeded: false, message: "Stopped after \(maxSteps) steps.", activeWindow: activeWindow)
+        return RunResult(succeeded: false, message: "Stopped after \(stepBudget) steps.", activeWindow: activeWindow)
     }
 
     // MARK: - General Compositional Offline Multi-Step Pipeline (No Hardcoded Phrases)
