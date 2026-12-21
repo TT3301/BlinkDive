@@ -144,7 +144,6 @@ final class AudioCapture {
         injecting = true
         let id = session
         let chunkFrames = 512
-        let pace = Double(chunkFrames) / rate
         Timings.event("audio_injected")
         Thread.detachNewThread { [weak self] in
             var offset = 0
@@ -195,7 +194,7 @@ final class AudioCapture {
         }
     }
 
-    private static func level(of buffer: AVAudioPCMBuffer) -> Float? {
+    private nonisolated static func level(of buffer: AVAudioPCMBuffer) -> Float? {
         guard buffer.frameLength > 0 else { return nil }
         if let samples = buffer.floatChannelData {
             var level: Float = 0

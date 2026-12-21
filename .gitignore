@@ -5,3 +5,7 @@ dist/
 Windows/**/bin/
 Windows/**/obj/
 Windows/.vs/
+__pycache__/
+*.pyc
+media-preview-before/
+media-ui-preview/

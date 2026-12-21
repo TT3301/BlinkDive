@@ -15,6 +15,20 @@ enum BlinkDive {
             withExtendedLifetime(tools) { app.run() }
             return
         }
+        if CommandLine.arguments.contains("--setup-preview") {
+            app.setActivationPolicy(.regular)
+            let preview = SetupPreviewDelegate()
+            app.delegate = preview
+            withExtendedLifetime(preview) { app.run() }
+            return
+        }
+        if CommandLine.arguments.contains("--cloud-preview") {
+            app.setActivationPolicy(.accessory)
+            let preview = CloudPreviewDelegate()
+            app.delegate = preview
+            withExtendedLifetime(preview) { app.run() }
+            return
+        }
         let delegate = AppDelegate()
         app.setActivationPolicy(.accessory)
         app.delegate = delegate
@@ -29,7 +43,7 @@ private final class CommandPanel: NSPanel {
 // Anchor the glow to the native cursor's hot spot. Keep the tip just off
 // center so the arrow points inside a key without covering its digit.
 private struct TargetMarker: View {
-    static let margin: CGFloat = 28
+    static let margin: CGFloat = 52
     let left: Bool
     let above: Bool
 
@@ -55,23 +69,17 @@ private struct TargetMarker: View {
     }
 
     var body: some View {
-        let cursor = NSCursor.arrow
         let xDirection: CGFloat = left ? -1 : 1
         let yDirection: CGFloat = above ? -1 : 1
         GeometryReader { bounds in
             let size = bounds.size
-            ZStack {
-                Circle()
-                    .fill(RadialGradient(colors: [.mint.opacity(0.46), .mint.opacity(0.18), .mint.opacity(0)],
-                                         center: .center, startRadius: 0, endRadius: 20))
-                    .frame(width: 40, height: 40)
-                Image(nsImage: cursor.image)
-                    .offset(x: cursor.image.size.width / 2 - cursor.hotSpot.x,
-                            y: cursor.image.size.height / 2 - cursor.hotSpot.y)
-            }
-            .scaleEffect(x: xDirection, y: yDirection)
-            .position(x: size.width / 2 + xDirection * min(9, size.width * 0.4),
-                      y: size.height / 2 + yDirection * min(9, size.height * 0.4))
+            Circle()
+                .strokeBorder(Color.white.opacity(0.92), lineWidth: 2)
+                .background(Circle().fill(Color.black.opacity(0.18)))
+                .frame(width: 24, height: 24)
+                .shadow(color: Color.black.opacity(0.35), radius: 6, y: 2)
+                .position(x: size.width / 2 + xDirection * min(9, size.width * 0.4),
+                          y: size.height / 2 + yDirection * min(9, size.height * 0.4))
         }
         .padding(Self.margin)
         .accessibilityHidden(true)
@@ -89,11 +97,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let replies = SpokenReplies()
     private var settingsWindow: SettingsWindowController?
     private weak var repliesMenuItem: NSMenuItem?
-    let panel = CommandPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 48),
+    let panel = CommandPanel(contentRect: NSRect(x: 0, y: 0, width: 528, height: 96),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let markerPanel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                       backing: .buffered, defer: false)
     private let marker = NSHostingView(rootView: TargetMarker(left: false, above: false))
+    private var lastMark: CGRect?
+    private var startSetup: StartSetupController?
     var item: NSStatusItem!
     var monitors = [Any]()
     var timer: Timer?
@@ -162,6 +172,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             overlay.isReleasedWhenClosed = false
         }
         panel.level = .floating
+        panel.hasShadow = false
         panel.isMovableByWindowBackground = true
         let host = NSHostingView(rootView: CommandBar(session: session,
                                                       layout: layout,
@@ -186,6 +197,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !self.panel.isVisible { self.presentPanel() }
             } else {
                 self.withdrawPanel()
+            }
+        }
+        session.openModelsSettings = { [weak self] in
+            self?.openSettings()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                NotificationCenter.default.post(name: Notification.Name("BlinkDiveOpenModelsTab"), object: nil)
             }
         }
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
@@ -251,6 +268,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                     if let window = try? Desktop.current() { self.lastExternalWindow = window }
                 }
                 self.session.trackWindow()
+                self.refreshTaskCloud()
             }
         }
         show()
@@ -258,6 +276,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             accessibilityTrusted: AXIsProcessTrusted(),
             screenRecordingAllowed: CGPreflightScreenCaptureAccess()
         )
+        if !AppPreferencesStore().sawStartSetup {
+            let setup = StartSetupController { [weak self] in self?.startSetup = nil }
+            startSetup = setup
+            setup.show()
+        }
     }
 
     private func installMainMenu() {
@@ -427,9 +450,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func mark(_ box: CGRect?) {
+        lastMark = box
         let screens = NSScreen.screens.map(\.frame)
         guard let box, let primary = screens.first else {
-            markerPanel.orderOut(nil)
+            if session.busy {
+                refreshTaskCloud()
+            } else {
+                markerPanel.orderOut(nil)
+            }
             return
         }
         let label = CGRect(x: box.minX, y: primary.maxY - box.maxY,
@@ -444,8 +472,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let wasVisible = markerPanel.isVisible
         if wasVisible && !reduceMotion {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.14
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                context.duration = 0.22
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                 markerPanel.animator().setFrame(frame, display: true)
             }
         } else {
@@ -464,5 +492,54 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         moveAway(from: frame)
+    }
+
+    private func refreshTaskCloud() {
+        if lastMark == nil { markerPanel.orderOut(nil) }
+    }
+}
+
+@MainActor
+private final class SetupPreviewDelegate: NSObject, NSApplicationDelegate {
+    private var setup: StartSetupController?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let controller = StartSetupController { NSApp.terminate(nil) }
+        setup = controller
+        controller.show()
+    }
+}
+
+@MainActor
+private final class CloudPreviewDelegate: NSObject, NSApplicationDelegate {
+    private let markerPanel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 88, height: 72),
+                                      styleMask: [.borderless, .nonactivatingPanel],
+                                      backing: .buffered, defer: false)
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let shot = CommandLine.arguments.drop(while: { $0 != "--cloud-preview" }).dropFirst().first
+        markerPanel.backgroundColor = .clear
+        markerPanel.isOpaque = false
+        markerPanel.level = .statusBar
+        markerPanel.ignoresMouseEvents = true
+        markerPanel.hasShadow = false
+        markerPanel.contentView = NSHostingView(rootView: TargetMarker(left: false, above: false))
+        if let screen = NSScreen.main {
+                markerPanel.setFrame(NSRect(x: screen.frame.midX - 105, y: screen.frame.midY - 88, width: 210, height: 176), display: true)
+        }
+        markerPanel.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            Self.capture(shot, name: "mac-cloud-acting.png")
+            NSApp.terminate(nil)
+        }
+    }
+
+    private static func capture(_ directory: String?, name: String) {
+        guard let directory else { return }
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let path = (directory as NSString).appendingPathComponent(name)
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        task.arguments = ["-x", path]
+        try? task.run()
+        task.waitUntilExit()
     }
 }

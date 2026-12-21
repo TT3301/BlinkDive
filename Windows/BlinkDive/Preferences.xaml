@@ -1,175 +1,1293 @@
 <Window x:Class="BlinkDive.Preferences"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BlinkDive Settings" Width="560" Height="540" MinWidth="420" MinHeight="350"
-        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="14"
-        Background="{DynamicResource Panel}" Foreground="{DynamicResource Ink}"
-        UseLayoutRounding="True" PreviewKeyDown="OnKey">
+        xmlns:local="clr-namespace:BlinkDive"
+        Title="BlinkDive Settings" Width="880" Height="648" MinWidth="740" MinHeight="520"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft JhengHei UI" FontSize="13"
+        Background="{DynamicResource WinBg}" Foreground="{DynamicResource Ink}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" PreviewKeyDown="OnKey">
+
     <Window.Resources>
-        <Style x:Key="Page" TargetType="StackPanel">
-            <Setter Property="Margin" Value="0,16,0,8"/>
-            <Setter Property="MaxWidth" Value="640"/>
+        <!-- Slim, quiet ScrollBar (Linear / macOS style, zero chunky Win32 chrome) -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="7"/>
+            <Setter Property="MinWidth" Value="7"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent" Margin="1,4">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/>
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="Bar" CornerRadius="3" Background="{DynamicResource ScrollThumb}"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bar" Property="Background" Value="{DynamicResource BorderStrong}"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/>
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
-        <Style x:Key="Group" TargetType="Border">
+
+        <Style x:Key="PageScroll" TargetType="ScrollViewer">
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="Padding" Value="32,26,32,32"/>
+            <EventSetter Event="PreviewMouseWheel" Handler="OnCalmScrollWheel"/>
+        </Style>
+
+        <!-- Clean Typography (Linear / Cursor / Raycast scale) -->
+        <Style x:Key="PageTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+
+        <Style x:Key="PageSubtitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+            <Setter Property="Margin" Value="0,0,0,20"/>
+        </Style>
+
+        <Style x:Key="SectionHeading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+            <Setter Property="Margin" Value="2,20,0,8"/>
+        </Style>
+
+        <!-- Grouped macOS / Linear settings container -->
+        <Style x:Key="SettingsGroup" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource GroupFill}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Outline}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="16,13"/>
-            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
         </Style>
-        <Style x:Key="Heading" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="16"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="0,0,0,10"/>
+
+        <Style x:Key="RowTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         </Style>
-        <Style x:Key="Description" TargetType="TextBlock">
-            <Setter Property="TextWrapping" Value="Wrap"/>
+
+        <Style x:Key="RowDesc" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-            <Setter Property="LineHeight" Value="20"/>
-            <Setter Property="Margin" Value="0,6,0,6"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
+
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+            <Setter Property="Margin" Value="0,0,0,5"/>
+        </Style>
+
+        <!-- Subtle 1px hairline divider inside a SettingsGroup -->
+        <Style x:Key="RowDivider" TargetType="Border">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Background" Value="{DynamicResource Outline}"/>
+            <Setter Property="Margin" Value="16,0"/>
+        </Style>
+
+        <!-- Clean Input Fields -->
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="{DynamicResource FieldFill}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
+            <Setter Property="SelectionBrush" Value="{DynamicResource FocusStroke}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Box" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="0"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource FocusStroke}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="PasswordBox">
+            <Setter Property="Background" Value="{DynamicResource FieldFill}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="PasswordBox">
+                        <Border x:Name="Box" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="0"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource FocusStroke}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Custom Theme-Native ComboBox (eliminates .NET 10 ThemeMode freeze & muddy system chrome) -->
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6"
+                                Padding="{TemplateBinding Padding}" Margin="3,1">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelected}"/>
+                                <Setter Property="FontWeight" Value="Medium"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="ComboBox">
+            <Setter Property="Background" Value="{DynamicResource FieldFill}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,0,26,0"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="ToggleButton" Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Bd" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                CornerRadius="8">
+                                            <TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="9.5"
+                                                       Foreground="{DynamicResource Muted}" HorizontalAlignment="Right"
+                                                       VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+
+                            <!-- Non-editable display -->
+                            <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              Margin="{TemplateBinding Padding}"
+                                              VerticalAlignment="Center" HorizontalAlignment="Left"/>
+
+                            <!-- Editable text box (for ProviderModelBox) -->
+                            <TextBox x:Name="PART_EditableTextBox" Visibility="Hidden" Background="Transparent"
+                                     BorderThickness="0" Padding="0" Margin="9,0,24,0" MinHeight="26"
+                                     IsReadOnly="{TemplateBinding IsReadOnly}"
+                                     VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
+
+                            <Popup x:Name="Popup" Placement="Bottom" VerticalOffset="4"
+                                   IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True"
+                                   Focusable="False" PopupAnimation="Fade">
+                                <Border Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource BorderStrong}"
+                                        BorderThickness="1" CornerRadius="9" Padding="1,3"
+                                        MinWidth="{TemplateBinding ActualWidth}" MaxHeight="260">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEditable" Value="True">
+                                <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="ContentSite" Property="Visibility" Value="Hidden"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Secondary Button (calm, minimal) -->
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource SecondaryBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,5"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Btn" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Btn" Property="Background" Value="{DynamicResource CardHover}"/>
+                                <Setter TargetName="Btn" Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Btn" Property="Opacity" Value="0.82"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.40"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Primary Button (pure high-contrast monochrome) -->
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource PrimaryBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryFg}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="14,5"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Btn" Background="{TemplateBinding Background}"
+                                CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Btn" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Btn" Property="Opacity" Value="0.76"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.38"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Quiet Text Link Button (zero chrome, reduces button noise) -->
+        <Style x:Key="LinkButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <TextBlock x:Name="Txt" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"/>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+                                <Setter TargetName="Txt" Property="TextDecorations" Value="Underline"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Flat Category Tab (replaces loud pill chips) -->
+        <Style x:Key="CategoryTab" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Padding" Value="9,4"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="TabBg" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="TabBg" Property="Background" Value="{DynamicResource NavSelected}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Compact Linear/macOS Toggle Switch -->
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid Width="36" Height="20" Background="Transparent" VerticalAlignment="Center">
+                            <Border x:Name="Track" CornerRadius="10" Background="{DynamicResource ToggleTrackOff}"
+                                    BorderBrush="{DynamicResource Outline}" BorderThickness="1"/>
+                            <Ellipse x:Name="Thumb" Width="14" Height="14" Fill="{DynamicResource ToggleThumbOff}"
+                                     HorizontalAlignment="Left" Margin="3,0,0,0">
+                                <Ellipse.RenderTransform><TranslateTransform x:Name="ThumbSlide" X="0"/></Ellipse.RenderTransform>
+                            </Ellipse>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource PrimaryBg}"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource PrimaryBg}"/>
+                                <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource PrimaryFg}"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="ThumbSlide" Storyboard.TargetProperty="X" To="16" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="ThumbSlide" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Master-Detail Left Sidebar TabControl (Raycast / Linear / Cursor layout) -->
+        <Style TargetType="TabControl">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid Background="{DynamicResource WinBg}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="204"/>
+                                <ColumnDefinition Width="1"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left Sidebar -->
+                            <DockPanel Grid.Column="0" Background="{DynamicResource WinBg}" Margin="10,16,10,14">
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="10,0,8,20" VerticalAlignment="Center">
+                                    <Image Source="Bird.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,9,0"/>
+                                    <TextBlock Text="BlinkDive" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
+                                </StackPanel>
+
+                                <StackPanel DockPanel.Dock="Bottom" Margin="10,12,8,0">
+                                    <Button x:Name="PART_SponsorLink" Content="InstaBox ↗" Style="{StaticResource LinkButton}"
+                                            HorizontalAlignment="Left" Click="OpenSponsor"/>
+                                </StackPanel>
+
+                                <StackPanel IsItemsHost="True"/>
+                            </DockPanel>
+
+                            <!-- Clean 1px vertical hairline -->
+                            <Border Grid.Column="1" Background="{DynamicResource Outline}"/>
+
+                            <!-- Main Content Canvas (pure black in dark, pure white in light) -->
+                            <Grid Grid.Column="2" Background="{DynamicResource Panel}">
+                                <ContentPresenter ContentSource="SelectedContent"/>
+                            </Grid>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Clean Sidebar Navigation Item -->
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="NavBg" CornerRadius="7" Background="Transparent" Height="34">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="11,0,10,0">
+                                <TextBlock x:Name="Glyph" Text="{TemplateBinding Tag}" FontFamily="Segoe MDL2 Assets"
+                                           FontSize="13.5" Width="18" TextAlignment="Center" Margin="0,0,10,0"
+                                           VerticalAlignment="Center" Foreground="{DynamicResource TextTertiary}"/>
+                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="NavBg" Property="Background" Value="{DynamicResource NavHover}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+                                <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource Muted}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="NavBg" Property="Background" Value="{DynamicResource NavSelected}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+                                <Setter Property="FontWeight" Value="Medium"/>
+                                <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource Ink}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
-    <DockPanel Background="{DynamicResource Panel}">
-        <TextBlock DockPanel.Dock="Bottom" x:Name="Feedback" Style="{StaticResource Description}"
-                   Margin="22,6,22,12" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
-        <Border DockPanel.Dock="Bottom" Padding="22,12" BorderBrush="{DynamicResource Outline}" BorderThickness="0,1,0,0">
-            <DockPanel>
-                <Button MinHeight="34" x:Name="Done" Content="Done" MinWidth="84" DockPanel.Dock="Right"/>
-                <TextBlock x:Name="ShortcutHint" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"
-                           Foreground="{DynamicResource Muted}" Margin="0,0,10,0"/>
-            </DockPanel>
-        </Border>
-        <DockPanel DockPanel.Dock="Top" Margin="22,16,22,14">
-            <Image Source="Bird.png" RenderOptions.BitmapScalingMode="HighQuality" Width="32" Height="32" Margin="0,0,10,0"/>
-            <TextBlock Text="BlinkDive" VerticalAlignment="Center" FontSize="22" FontWeight="SemiBold"/>
-        </DockPanel>
-        <TabControl x:Name="Sections" Background="{DynamicResource Panel}" BorderThickness="0" Padding="0" Margin="22,0"
-                    AutomationProperties.Name="Settings categories">
-            <TabItem Header="General" Padding="14,7">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="GeneralPage" Style="{StaticResource Page}">
-                        <Border Style="{StaticResource Group}">
-                            <StackPanel>
-                                <TextBlock Text="Appearance" Style="{StaticResource Heading}"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+
+    <Grid Background="{DynamicResource WinBg}">
+        <DockPanel Background="Transparent">
+            <!-- Quiet feedback strip (hidden unless active) -->
+            <Border DockPanel.Dock="Bottom" x:Name="FeedbackBar" Visibility="Collapsed"
+                    Background="{DynamicResource GroupFill}" BorderBrush="{DynamicResource Outline}"
+                    BorderThickness="0,1,0,0" Padding="20,8">
+                <DockPanel>
+                    <Button x:Name="Done" Content="Close" DockPanel.Dock="Right" MinWidth="68" MinHeight="26" Padding="10,2" FontSize="12"/>
+                    <TextBlock x:Name="Feedback" Foreground="{DynamicResource Muted}" FontSize="12"
+                               VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"
+                               AutomationProperties.LiveSetting="Polite"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Compatibility hidden elements -->
+            <TextBlock x:Name="ShortcutHint" Visibility="Collapsed"/>
+            <Button x:Name="OpenInstaBoxSite" Visibility="Collapsed"/>
+
+            <TabControl x:Name="Sections" AutomationProperties.Name="Settings categories">
+                <!-- ==================== 0: GENERAL ==================== -->
+                <TabItem Header="General" Tag="&#xE713;">
+                    <ScrollViewer Style="{StaticResource PageScroll}">
+                        <StackPanel x:Name="GeneralPage" MaxWidth="620" HorizontalAlignment="Stretch">
+                            <TextBlock Text="General" Style="{StaticResource PageTitle}"/>
+                            <TextBlock Text="Appearance, animations, and keyboard shortcuts." Style="{StaticResource PageSubtitle}"/>
+
+                            <TextBlock Text="Appearance" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
+                            <Border Style="{StaticResource SettingsGroup}">
+                                <StackPanel>
+                                    <DockPanel Margin="16,12">
+                                        <ComboBox x:Name="Theme" DockPanel.Dock="Right" Width="132" Margin="14,0,0,0" AutomationProperties.Name="Theme">
+                                            <ComboBoxItem>System</ComboBoxItem>
+                                            <ComboBoxItem>Light</ComboBoxItem>
+                                            <ComboBoxItem>Dark</ComboBoxItem>
+                                        </ComboBox>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Theme" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Pure black dark mode, crisp light mode, or follow Windows." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="ChristmasSnow" DockPanel.Dock="Right" Margin="14,0,0,0"
+                                                  VerticalAlignment="Center" AutomationProperties.Name="Merry Christmas snow"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Merry Christmas · Snowfall" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Gentle snowfall and winter snowdrift along the bottom edge." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <DockPanel Margin="16,12">
+                                        <ComboBox x:Name="TrayIcon" DockPanel.Dock="Right" Width="132" Margin="14,0,0,0" AutomationProperties.Name="Tray icon">
+                                            <ComboBoxItem>Bird</ComboBoxItem>
+                                            <ComboBoxItem>Focus ring</ComboBoxItem>
+                                        </ComboBox>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Tray icon" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Icon shown in the Windows notification area." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="Motion" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Show animations"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Animations" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Smooth transitions and pointer glide." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <DockPanel Margin="16,12">
+                                        <Button x:Name="OpenSetupGuide" DockPanel.Dock="Right" Content="Open guide"
+                                                Click="OpenSetupGuideClicked" Margin="14,0,0,0"
+                                                AutomationProperties.Name="Open setup guide"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Onboarding guide" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Replay mic test, permission guide, and voice picker." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="Shortcuts" Style="{StaticResource SectionHeading}"/>
+                            <Border Style="{StaticResource SettingsGroup}">
+                                <StackPanel>
+                                    <DockPanel Margin="16,10">
+                                        <TextBlock DockPanel.Dock="Right" Text="Ctrl + Alt + Space" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Toggle command bar" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,10">
+                                        <TextBlock DockPanel.Dock="Right" Text="Ctrl + D" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Start or stop voice" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,10">
+                                        <TextBlock DockPanel.Dock="Right" Text="Ctrl + Enter" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Confirm previewed action" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,10">
+                                        <TextBlock DockPanel.Dock="Right" Text="Esc" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Stop agent immediately" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- ==================== 1: VOICE ==================== -->
+                <TabItem Header="Voice" Tag="&#xE720;">
+                    <ScrollViewer Style="{StaticResource PageScroll}">
+                        <StackPanel x:Name="VoicePage" MaxWidth="620" HorizontalAlignment="Stretch">
+                            <TextBlock Text="Voice &amp; control" Style="{StaticResource PageTitle}"/>
+                            <TextBlock Text="Execution safety and hands-free speech recognition." Style="{StaticResource PageSubtitle}"/>
+
+                            <TextBlock Text="Safety" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
+                            <Border Style="{StaticResource SettingsGroup}">
+                                <StackPanel>
+                                    <StackPanel Margin="16,12">
+                                        <DockPanel>
+                                            <CheckBox x:Name="ConfirmBeforeRunning" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Confirm before running"/>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Confirm before running" Style="{StaticResource RowTitle}"/>
+                                                <TextBlock Text="Preview and approve actions before clicking or typing." Style="{StaticResource RowDesc}"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <TextBlock x:Name="DirectHint" Visibility="Collapsed" Style="{StaticResource RowDesc}" Margin="0,6,0,0"
+                                                   Text="Direct commands run immediately; sensitive actions still ask for confirmation."/>
+                                    </StackPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="GuideMode" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Guide mode"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Guide mode" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Highlight targets on screen without clicking or typing." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="Speech" Style="{StaticResource SectionHeading}"/>
+                            <Border Style="{StaticResource SettingsGroup}">
+                                <StackPanel>
+                                    <StackPanel Margin="16,12">
+                                        <DockPanel>
+                                            <ComboBox x:Name="LiveVoice" DockPanel.Dock="Right" Width="196" Margin="14,0,0,0" AutomationProperties.Name="Live voice">
+                                                <ComboBoxItem>BlinkDive Live (Local)</ComboBoxItem>
+                                                <ComboBoxItem>Gemini Live</ComboBoxItem>
+                                                <ComboBoxItem>Codex Live (ChatGPT Voice)</ComboBoxItem>
+                                            </ComboBox>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Voice engine" Style="{StaticResource RowTitle}"/>
+                                                <TextBlock x:Name="BlinkDiveLiveHint" Style="{StaticResource RowDesc}"
+                                                           Text="Local dictation stays on this PC. Press Esc to stop."/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <StackPanel x:Name="GeminiKeyPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                                            <TextBlock Text="Gemini API key (Windows DPAPI)" Style="{StaticResource FieldLabel}"/>
+                                            <PasswordBox x:Name="GeminiKey" AutomationProperties.Name="Gemini API key"/>
+                                        </StackPanel>
+                                        <DockPanel x:Name="CodexInstallPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                                            <Button x:Name="InstallCodexButton" DockPanel.Dock="Right" Content="Install Codex"
+                                                    Style="{StaticResource PrimaryButton}" Click="InstallCodexClicked" Margin="12,0,0,0"
+                                                    AutomationProperties.Name="Install Codex"/>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="CodexLiveStatusTitle" Text="Codex CLI not installed" Style="{StaticResource RowTitle}" FontSize="12.5"/>
+                                                <TextBlock x:Name="CodexLiveStatusDesc" Style="{StaticResource RowDesc}"
+                                                           Text="Install @openai/codex to sign in once and unlock Codex Live."/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </StackPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="ContinuousVoice" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Hands-free continuous voice loop"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Continuous conversation" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Keep the mic open across replies and actions until you say stop." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="Speak" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Speak answers aloud"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Speak answers aloud" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Read responses using Windows text-to-speech." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <DockPanel Margin="16,12">
+                                        <ComboBox x:Name="SpeechLanguage" DockPanel.Dock="Right" Width="154" Margin="14,0,0,0" AutomationProperties.Name="Speech language">
+                                            <ComboBoxItem>Auto (System)</ComboBoxItem>
+                                            <ComboBoxItem>English (US)</ComboBoxItem>
+                                            <ComboBoxItem>中文 (Chinese)</ComboBoxItem>
+                                        </ComboBox>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Language" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="ActiveSpeechEngineHint" Style="{StaticResource RowDesc}"
+                                                       Text="Neural Whisper or connected ASR endpoint."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
+                                    <DockPanel Margin="16,12">
+                                        <Button x:Name="DownloadWhisperButton" Content="Download" DockPanel.Dock="Right"
+                                                Margin="8,0,0,0" VerticalAlignment="Center"
+                                                AutomationProperties.Name="Download local Whisper model"/>
+                                        <ComboBox x:Name="WhisperModelTier" DockPanel.Dock="Right" Width="186" Margin="14,0,0,0"
+                                                  VerticalAlignment="Center" AutomationProperties.Name="Local Whisper model">
+                                            <ComboBoxItem>Small (466 MB · Best)</ComboBoxItem>
+                                            <ComboBoxItem>Large-v3-Turbo (574 MB)</ComboBoxItem>
+                                            <ComboBoxItem>Base (142 MB · Fast)</ComboBoxItem>
+                                            <ComboBoxItem>Tiny (75 MB · Light)</ComboBoxItem>
+                                        </ComboBox>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Offline Whisper" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="WhisperModelStatus" Style="{StaticResource RowDesc}"
+                                                       Text="Offline speech model stored locally."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- ==================== 2: MODELS (UNIFIED: CHATGPT + INSTABOX GPU + PROVIDERS) ==================== -->
+                <TabItem Header="Models" Tag="&#xE99A;">
+                    <ScrollViewer Style="{StaticResource PageScroll}">
+                        <StackPanel x:Name="ModelsPage" MaxWidth="620" HorizontalAlignment="Stretch">
+                            <TextBlock Text="Models" Style="{StaticResource PageTitle}"/>
+                            <TextBlock Text="One active model drives voice and screen control. Switch anytime." Style="{StaticResource PageSubtitle}"/>
+
+                            <!-- Active Model (Single Source of Truth) -->
+                            <Border Style="{StaticResource SettingsGroup}" Padding="16,13" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                            <ComboBox x:Name="Models" Visibility="Collapsed" Width="182" Margin="0,0,8,0"
+                                                      AutomationProperties.Name="Active model"/>
+                                            <Button x:Name="DisconnectActive" Content="Disconnect" Visibility="Collapsed"/>
+                                        </StackPanel>
+                                        <DockPanel VerticalAlignment="Center">
+                                            <Ellipse DockPanel.Dock="Left" x:Name="ActiveStatusDot" Width="7" Height="7"
+                                                     Fill="{DynamicResource TextTertiary}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="ActiveModelTitle" Text="No model connected" Style="{StaticResource RowTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock x:Name="ActiveModelSub" Text="Choose ChatGPT, InstaBox GPU, or a provider below." Style="{StaticResource RowDesc}"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </DockPanel>
+                                    <TextBlock x:Name="Usage" Visibility="Collapsed" Style="{StaticResource RowDesc}" Margin="17,8,0,0"
+                                               FontFamily="Consolas" FontSize="11" AutomationProperties.LiveSetting="Polite"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- ===== VIEW A: UNIFIED DIRECTORY ===== -->
+                            <StackPanel x:Name="ProviderDirectoryView">
+                                <TextBlock Text="Direct connections" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
+                                <Border Style="{StaticResource SettingsGroup}">
                                     <StackPanel>
-                                        <TextBlock Text="Theme" Margin="0,0,0,5"/>
-                                        <ComboBox MinHeight="34" HorizontalAlignment="Stretch" x:Name="Theme" AutomationProperties.Name="Theme">
-                                            <ComboBoxItem>System</ComboBoxItem><ComboBoxItem>Light</ComboBoxItem><ComboBoxItem>Dark</ComboBoxItem>
-                                        </ComboBox>
+                                        <!-- Row 1: ChatGPT -->
+                                        <StackPanel Margin="16,12">
+                                            <DockPanel>
+                                                <Button x:Name="Connect" Content="Sign in" Style="{StaticResource PrimaryButton}"
+                                                        DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" MinWidth="88"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="ChatGPT" Style="{StaticResource RowTitle}"/>
+                                                    <TextBlock x:Name="Provider" Text="Direct OAuth sign-in with your ChatGPT account." Style="{StaticResource RowDesc}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <DockPanel x:Name="CodexInstallHint" Visibility="Collapsed" Margin="0,10,0,0">
+                                                <Button x:Name="CopyCodexInstall" Content="Copy cmd" DockPanel.Dock="Right" Margin="10,0,0,0" MinHeight="26" FontSize="11.5"/>
+                                                <TextBlock Text="npm install -g @openai/codex" FontFamily="Consolas" FontSize="12"
+                                                           Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                        </StackPanel>
+
+                                        <Border Style="{StaticResource RowDivider}"/>
+
+                                        <!-- Row 2: InstaBox GPU (First-Class Model Provider!) -->
+                                        <StackPanel Margin="16,12">
+                                            <DockPanel>
+                                                <Button x:Name="ToggleInstaBox" Content="Connect" DockPanel.Dock="Right"
+                                                        Margin="12,0,0,0" MinWidth="88" VerticalAlignment="Center"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="InstaBox GPU" Style="{StaticResource RowTitle}"/>
+                                                    <TextBlock x:Name="InstaBoxQuickSummary"
+                                                               Text="Encrypted SSH tunnel to your cloud GPU (RTX 5090 · Vision + ASR)."
+                                                               Style="{StaticResource RowDesc}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+
+                                            <!-- Minimal InstaBox Drawer (Zero Button Vomit) -->
+                                            <StackPanel x:Name="InstaBoxDetails" Visibility="Collapsed" Margin="0,12,0,2">
+                                                <Border Height="1" Background="{DynamicResource Outline}" Margin="0,0,0,12"/>
+
+                                                <!-- Auth line -->
+                                                <DockPanel Margin="0,0,0,10">
+                                                    <Button x:Name="LoginInstaBox" DockPanel.Dock="Right" Content="Sign in" Style="{StaticResource LinkButton}"
+                                                            Margin="10,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Sign in to InstaBox"/>
+                                                    <TextBlock x:Name="InstaBoxAuthBadge" Text="Checking InstaBox account…"
+                                                               FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                                </DockPanel>
+
+                                                <!-- Sandbox + Port + 2 Primary Actions ONLY -->
+                                                <Grid Margin="0,0,0,10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="8"/>
+                                                        <ColumnDefinition Width="76"/>
+                                                        <ColumnDefinition Width="10"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="6"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="Sandbox" Style="{StaticResource FieldLabel}" FontSize="11" Margin="1,0,0,4"/>
+                                                        <TextBox x:Name="InstaBoxSandbox" ToolTip="Sandbox name" AutomationProperties.Name="InstaBox sandbox name"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="Port" Style="{StaticResource FieldLabel}" FontSize="11" Margin="1,0,0,4"/>
+                                                        <TextBox x:Name="InstaBoxPort" ToolTip="Port" AutomationProperties.Name="InstaBox server port"/>
+                                                    </StackPanel>
+                                                    <Button Grid.Column="4" x:Name="ToggleInstaBoxTunnel" Content="Pair &amp; connect"
+                                                            Style="{StaticResource PrimaryButton}" MinHeight="32" VerticalAlignment="Bottom"/>
+                                                    <Button Grid.Column="6" x:Name="EvaluateInstaBox" Content="Evaluate"
+                                                            MinHeight="32" VerticalAlignment="Bottom"/>
+                                                </Grid>
+
+                                                <!-- Hardware Evaluation Box -->
+                                                <Border x:Name="InstaBoxEvalBox" Background="{DynamicResource FieldFill}" BorderBrush="{DynamicResource Outline}"
+                                                        BorderThickness="1" CornerRadius="8" Padding="11,8" Margin="0,0,0,8">
+                                                    <StackPanel>
+                                                        <TextBlock x:Name="InstaBoxEvalTitle" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource Ink}"
+                                                                   Text="Click Evaluate to inspect GPU VRAM and speed fit."/>
+                                                        <TextBlock x:Name="InstaBoxModelEstimate" FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                                   Text="Default preset: qwen3-vl-8b-fp8 (~14 GB VRAM · ~120–320 ms/step on RTX 5090)"/>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <TextBlock x:Name="InstaBoxStatus" FontSize="11.5" Foreground="{DynamicResource Muted}"
+                                                           TextWrapping="Wrap" Margin="1,0,0,4" AutomationProperties.LiveSetting="Polite"/>
+
+                                                <!-- Reverse Pairing Command Banner -->
+                                                <Border x:Name="InstaBoxPairBanner" Visibility="Collapsed" Margin="0,8,0,4"
+                                                        Background="{DynamicResource FieldFill}" BorderBrush="#66F59E0B" BorderThickness="1"
+                                                        CornerRadius="9" Padding="12,10">
+                                                    <StackPanel>
+                                                        <TextBlock Text="Run on your InstaBox terminal to authorize:" FontSize="12" FontWeight="SemiBold" Foreground="#D97706"/>
+                                                        <DockPanel Margin="0,7,0,6">
+                                                            <Button x:Name="CopyInstaBoxPairCmd" DockPanel.Dock="Right" Content="Copy" Margin="8,0,0,0" MinHeight="28"/>
+                                                            <Border Background="{DynamicResource WinBg}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="6" Padding="10,5">
+                                                                <TextBlock x:Name="InstaBoxPairCommandText" Text="blinkdive pair - ----"
+                                                                           FontFamily="Consolas" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                                                            </Border>
+                                                        </DockPanel>
+                                                        <TextBlock Text="Never enter someone else's code. Confirm with uppercase Y twice on InstaBox."
+                                                                   FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Inline Security Audit Card (Gate 5/5) -->
+                                                <Border x:Name="InstaBoxAuditCard" Visibility="Collapsed" Margin="0,8,0,4"
+                                                        Background="{DynamicResource FieldFill}" BorderBrush="#663ECF8E" BorderThickness="1"
+                                                        CornerRadius="9" Padding="12,10">
+                                                    <StackPanel>
+                                                        <TextBlock Text="Verify fingerprint &amp; approve pairing (5/5)" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource Mint}"/>
+                                                        <TextBlock x:Name="InstaBoxAuditDetails" FontSize="11.5" Foreground="{DynamicResource Ink}" Margin="0,6,0,10"
+                                                                   TextWrapping="Wrap" LineHeight="18"/>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Button x:Name="ApproveInstaBoxAudit" Content="Approve &amp; use" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0"/>
+                                                            <Button x:Name="CancelInstaBoxAudit" Content="Cancel"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Installed Models List (Unlocked ONLY after verification) -->
+                                                <Border x:Name="InstaBoxModelsCard" Margin="0,8,0,8"
+                                                        Background="{DynamicResource FieldFill}" BorderBrush="{DynamicResource Outline}"
+                                                        BorderThickness="1" CornerRadius="9" Padding="12,10">
+                                                    <StackPanel>
+                                                        <DockPanel Margin="0,0,0,6">
+                                                            <Button x:Name="RefreshInstaBoxModels" DockPanel.Dock="Right" Content="Refresh"
+                                                                    Style="{StaticResource LinkButton}" IsEnabled="False" VerticalAlignment="Center"/>
+                                                            <StackPanel>
+                                                                <TextBlock Text="Installed models on InstaBox" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                                                                <TextBlock x:Name="InstaBoxModelsHint" Text="Locked — pair and verify first to inspect or add models."
+                                                                           FontSize="11" Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap"/>
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                        <ItemsControl x:Name="InstaBoxModelList" Margin="0,2,0,8">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Border BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1" Padding="2,6">
+                                                                        <DockPanel>
+                                                                            <Button DockPanel.Dock="Right" Content="Use" Tag="{Binding Name}" Click="OnInstaBoxUseModelClick"
+                                                                                    Style="{StaticResource LinkButton}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding StatusLabel}" FontSize="11"
+                                                                                       Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                                            <StackPanel VerticalAlignment="Center">
+                                                                                <TextBlock Text="{Binding Name}" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/>
+                                                                                <TextBlock Text="{Binding RoleLabel}" FontSize="10.5" Foreground="{DynamicResource TextTertiary}"/>
+                                                                            </StackPanel>
+                                                                        </DockPanel>
+                                                                    </Border>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <DockPanel>
+                                                            <Button x:Name="AddInstaBoxModelBtn" DockPanel.Dock="Right" Content="Add model"
+                                                                    Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="8,0,0,0"/>
+                                                            <ComboBox x:Name="InstaBoxAddModelBox" IsEnabled="False" AutomationProperties.Name="Model to add to InstaBox">
+                                                                <ComboBoxItem>qwen3-vl-8b-fp8 · Qwen3-VL-8B-FP8 (14 GB)</ComboBoxItem>
+                                                                <ComboBoxItem>qwen3-vl-4b · Qwen3-VL-4B (9 GB)</ComboBoxItem>
+                                                                <ComboBoxItem>qwen3-vl-32b-awq · Qwen3-VL-32B-AWQ (26 GB)</ComboBoxItem>
+                                                                <ComboBoxItem>asr-only · Qwen3-ASR-1.7B (4 GB)</ComboBoxItem>
+                                                            </ComboBox>
+                                                        </DockPanel>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Collapsible Advanced InstaBox Controls (keeps main view spotless) -->
+                                                <Button x:Name="ToggleInstaBoxAdvanced" Content="Advanced options" Style="{StaticResource LinkButton}"
+                                                        HorizontalAlignment="Left" Margin="2,2,0,0"/>
+                                                <StackPanel x:Name="InstaBoxAdvancedPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                                                    <TextBlock Text="InstaBox API key (optional; DPAPI)" Style="{StaticResource FieldLabel}"/>
+                                                    <PasswordBox x:Name="InstaBoxKey" AutomationProperties.Name="InstaBox API key" Margin="0,0,0,8"/>
+                                                    <TextBlock Text="Server bearer token (optional; matches BLINKDIVE_API_KEY)" Style="{StaticResource FieldLabel}"/>
+                                                    <PasswordBox x:Name="InstaBoxServerToken" AutomationProperties.Name="InstaBox server bearer token" Margin="0,0,0,8"/>
+                                                    <Grid Margin="0,0,0,8">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
+                                                        <StackPanel>
+                                                            <TextBlock Text="Installer preset" Style="{StaticResource FieldLabel}"/>
+                                                            <ComboBox x:Name="InstaBoxModelPreset" AutomationProperties.Name="InstaBox model preset">
+                                                                <ComboBoxItem>qwen3-vl-8b-fp8 (14 GB)</ComboBoxItem>
+                                                                <ComboBoxItem>qwen3-vl-4b (9 GB)</ComboBoxItem>
+                                                                <ComboBoxItem>qwen3-vl-32b-awq (26 GB)</ComboBoxItem>
+                                                                <ComboBoxItem>asr-only (4 GB)</ComboBoxItem>
+                                                            </ComboBox>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="2">
+                                                            <TextBlock Text="Legacy 6-digit" Style="{StaticResource FieldLabel}"/>
+                                                            <TextBox x:Name="InstaBoxPairCode" MaxLength="6" AutomationProperties.Name="InstaBox pairing code"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <WrapPanel>
+                                                        <Button x:Name="CopyInstaBoxInstall" Content="Copy install cmd" Margin="0,0,6,4"/>
+                                                        <Button x:Name="VerifyInstaBox" Content="Check CLI" Margin="0,0,6,4"/>
+                                                        <Button x:Name="ApplyInstaBoxLoopback" Content="Fill loopback URLs" Margin="0,0,6,4"/>
+                                                        <Button x:Name="ClearInstaBoxKey" Content="Clear saved keys" Margin="0,0,0,4"/>
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </StackPanel>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="Tray icon" Margin="0,0,0,5"/>
-                                        <ComboBox MinHeight="34" HorizontalAlignment="Stretch" x:Name="TrayIcon" AutomationProperties.Name="Tray icon">
-                                            <ComboBoxItem>Bird</ComboBoxItem><ComboBoxItem>Focus ring</ComboBoxItem>
-                                        </ComboBox>
+                                </Border>
+
+                                <!-- All Providers: Clean Flat Virtualized Table (Zero Long Strips, Zero Letter Avatars) -->
+                                <DockPanel Margin="2,20,2,8">
+                                    <Button x:Name="SyncCatalog" Content="Sync catalog" Style="{StaticResource LinkButton}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Providers" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
+                                        <TextBlock x:Name="ProviderCountBadge" Text="316" FontSize="11.5"
+                                                   Foreground="{DynamicResource TextTertiary}" Margin="7,0,0,0" VerticalAlignment="Center"/>
                                     </StackPanel>
-                                </Grid>
-                                <CheckBox Margin="0,8,0,0" x:Name="Motion" Content="Show animations"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Group}">
-                            <StackPanel>
-                                <TextBlock Text="Voice and commands" Style="{StaticResource Heading}"/>
-                                <DockPanel>
-                                    <CheckBox x:Name="Speak" Content="Speak answers aloud"/>
-                                    <TextBlock Text="Ctrl+D to dictate" HorizontalAlignment="Right" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                                 </DockPanel>
 
-                                <CheckBox x:Name="ConfirmBeforeRunning" Content="Confirm before running"/>
-                                <TextBlock x:Name="DirectHint" Style="{StaticResource Description}" Visibility="Collapsed"
-                                           Text="Direct commands may run immediately. Sensitive actions, model plans and phone requests still require confirmation."/>
-                                <TextBlock Text="Live" Margin="0,10,0,5"/>
-                                <ComboBox x:Name="LiveVoice" MinHeight="34" AutomationProperties.Name="Live voice">
-                                    <ComboBoxItem>BlinkDive Live</ComboBoxItem>
-                                    <ComboBoxItem>Gemini Live</ComboBoxItem>
-                                </ComboBox>
-                                <TextBlock x:Name="BlinkDiveLiveHint" Style="{StaticResource Description}"
-                                           Text="Local dictation can keep listening during its action. Speak to pause or press Esc to stop. Audio stays on this PC."/>
-                                <StackPanel x:Name="GeminiKeyPanel" Visibility="Collapsed">
-                                    <TextBlock Text="Gemini API key" Margin="0,4,0,5"/>
-                                    <PasswordBox x:Name="GeminiKey" MinHeight="34" AutomationProperties.Name="Gemini API key"/>
-                                    <TextBlock Style="{StaticResource Description}"
-                                               Text="The key stays in memory until you quit. Gemini Live sends microphone audio to Google while it is listening. Screenshots stay on this PC."/>
+                                <!-- Clean Search Box (placeholder hides immediately on focus OR text) -->
+                                <Grid Margin="0,0,0,8">
+                                    <TextBox x:Name="ProviderSearch" Padding="30,0,28,0" MinHeight="34"
+                                             AutomationProperties.Name="Search model providers"/>
+                                    <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12.5"
+                                               Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Left"
+                                               VerticalAlignment="Center" Margin="11,0,0,0" IsHitTestVisible="False"/>
+                                    <TextBlock x:Name="ProviderSearchHint"
+                                               Text="Search providers or models…"
+                                               FontSize="12.5" Foreground="{DynamicResource TextTertiary}"
+                                               VerticalAlignment="Center" Margin="32,0,28,0" IsHitTestVisible="False"/>
+                                    <Button x:Name="ClearProviderSearch" Visibility="Collapsed" HorizontalAlignment="Right"
+                                            VerticalAlignment="Center" Margin="0,0,6,0" Width="22" Height="22" MinHeight="22"
+                                            Padding="0" Background="Transparent" BorderThickness="0" Content="×" FontSize="14"
+                                            Foreground="{DynamicResource Muted}"/>
+                                </Grid>
+
+                                <!-- Flat Category Tabs -->
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <RadioButton x:Name="CatPopular" Content="Popular" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" IsChecked="True" Tag="Popular"/>
+                                    <RadioButton x:Name="CatAll" Content="All" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="All"/>
+                                    <RadioButton x:Name="CatChina" Content="China" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="China"/>
+                                    <RadioButton x:Name="CatLocal" Content="Local" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="Local"/>
+                                    <RadioButton x:Name="CatAgg" Content="Aggregators" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="Aggregators"/>
+                                    <RadioButton x:Name="CatCloud" Content="Cloud" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="Cloud"/>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-            <TabItem Header="Models" Padding="14,7">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="ModelsPage" Style="{StaticResource Page}">
-                        <Border Style="{StaticResource Group}">
-                            <StackPanel>
-                                <TextBlock Text="Model provider" Style="{StaticResource Heading}"/>
-                                <StackPanel x:Name="ModelSetup">
-                                    <ComboBox x:Name="ModelSource" MinHeight="34" HorizontalAlignment="Stretch"
-                                              AutomationProperties.Name="Model provider" SelectedIndex="0">
-                                        <ComboBoxItem x:Name="JevOption">TypeSafe Jev</ComboBoxItem>
-                                        <ComboBoxItem x:Name="CodexOption">Codex</ComboBoxItem>
-                                        <ComboBoxItem x:Name="ChatOption">Compatible API</ComboBoxItem>
-                                    </ComboBox>
-                                    <StackPanel x:Name="JevOptions">
-                                        <TextBlock Style="{StaticResource Description}"
-                                                   Text="Jev selects one control for a Task. It receives your goal and visible control names."/>
-                                        <TextBlock Text="TypeSafe API key" Margin="0,8,0,5"/>
-                                        <PasswordBox x:Name="JevKey" MinHeight="34" AutomationProperties.Name="TypeSafe API key"/>
-                                        <TextBlock x:Name="JevStatus" Style="{StaticResource Description}"/>
-                                        <Button MinHeight="34" x:Name="UseJev" Content="Use TypeSafe Jev" HorizontalAlignment="Left" Margin="0,8,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel x:Name="ChatOptions" Visibility="Collapsed">
-                                        <TextBlock x:Name="Endpoint" Style="{StaticResource Description}"/>
-                                        <CheckBox x:Name="SingleButton" Content="Limit API tasks to one button"/>
-                                        <Button MinHeight="34" x:Name="UseApi" Content="Use compatible API" HorizontalAlignment="Left" Margin="0,10,0,0"/>
-                                    </StackPanel>
-                                </StackPanel>
-                                <DockPanel x:Name="ModelConnection" Visibility="Collapsed" Margin="0,8,0,0">
-                                    <Button MinHeight="34" x:Name="Connect" DockPanel.Dock="Right" Content="Connect Codex" Margin="12,0,0,0"/>
-                                    <TextBlock x:Name="Provider" Text="Use your Codex login." TextWrapping="Wrap" VerticalAlignment="Center"/>
+
+                                <!-- ONE Unified Flat Table Container (Virtualized ListBox — smooth & fast) -->
+                                <Border Style="{StaticResource SettingsGroup}" Padding="0" ClipToBounds="True">
+                                    <ListBox x:Name="ProviderList" MaxHeight="300" Background="Transparent" BorderThickness="0"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                             VirtualizingPanel.IsVirtualizing="True"
+                                             VirtualizingPanel.VirtualizationMode="Recycling"
+                                             VirtualizingPanel.ScrollUnit="Pixel"
+                                             PreviewMouseWheel="OnProviderListWheel"
+                                             AutomationProperties.Name="Model providers">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                                <Setter Property="Padding" Value="0"/>
+                                                <Setter Property="Margin" Value="0"/>
+                                                <Setter Property="Background" Value="Transparent"/>
+                                                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="ListBoxItem">
+                                                            <Border x:Name="RowBg" Background="Transparent"
+                                                                    BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1">
+                                                                <ContentPresenter/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="RowBg" Property="Background" Value="{DynamicResource CardHover}"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Background="Transparent" Cursor="Hand" Margin="14,9"
+                                                      Tag="{Binding Id}" MouseLeftButtonUp="OnProviderRowMouseUp">
+                                                    <DockPanel>
+                                                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                            <Ellipse Width="6" Height="6" Fill="#3ECF8E" Visibility="{Binding ConnectedDotVisibility}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{Binding StatusBadge}" FontSize="11.5" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                                            <TextBlock Text="›" FontSize="14" Foreground="{DynamicResource TextTertiary}" Margin="10,0,0,1" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{Binding Subtitle}" FontSize="11.5" Foreground="{DynamicResource TextTertiary}"
+                                                                       Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="250"/>
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </Border>
+
+                                <!-- Optional Custom Vision / ASR Endpoint -->
+                                <DockPanel Margin="2,18,2,8">
+                                    <Button x:Name="ToggleVisionServer" Content="Configure" Style="{StaticResource LinkButton}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Custom Vision / ASR endpoint (optional)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <ComboBox MinHeight="34" x:Name="Models" Visibility="Collapsed" AutomationProperties.Name="Codex model" Margin="0,10,0,0"/>
-                                <TextBlock x:Name="ModelHint" Style="{StaticResource Description}" Visibility="Collapsed"
-                                           Text="Ask sends your question. Tasks may share visible control names."/>
-                                <TextBlock x:Name="Usage" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-            <TabItem Header="Connections" Padding="14,7">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="ConnectionsPage" Style="{StaticResource Page}">
-                        <Border Style="{StaticResource Group}">
-                            <StackPanel>
-                                <TextBlock Text="Codex tools" Style="{StaticResource Heading}"/>
-                                <TextBlock Text="Let Codex request desktop actions through BlinkDive. You review each request."
-                                           Style="{StaticResource Description}"/>
-                                <Button MinHeight="34" x:Name="AddCodex" Content="Add to Codex" HorizontalAlignment="Left" Margin="0,6,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Group}">
-                            <StackPanel>
-                                <DockPanel>
-                                    <Button MinHeight="34" DockPanel.Dock="Right" x:Name="Pair" Content="Pair iPhone"/>
+                                <Border x:Name="VisionServerDetails" Visibility="Collapsed" Style="{StaticResource SettingsGroup}" Padding="16,14">
                                     <StackPanel>
-                                        <TextBlock Text="iPhone" FontSize="16" FontWeight="SemiBold"/>
-                                        <TextBlock TextWrapping="Wrap" Text="Connect over Wi-Fi." Foreground="{DynamicResource Muted}"/>
+                                        <TextBlock Text="Vision chat completions URL" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox x:Name="VisionUrl" AutomationProperties.Name="Vision URL" Margin="0,0,0,10"/>
+                                        <TextBlock Text="Vision model ID" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox x:Name="VisionModel" AutomationProperties.Name="Vision model" Margin="0,0,0,10"/>
+                                        <TextBlock Text="ASR transcriptions URL" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox x:Name="AsrUrl" AutomationProperties.Name="ASR URL"/>
+                                        <DockPanel Margin="0,12,0,0">
+                                            <Button x:Name="TestServer" Content="Test endpoint" Style="{StaticResource PrimaryButton}" DockPanel.Dock="Left"/>
+                                            <TextBlock x:Name="ServerStatus" Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource Muted}" FontSize="12"/>
+                                        </DockPanel>
                                     </StackPanel>
-                                </DockPanel>
-                                <StackPanel x:Name="Pairing" Visibility="Collapsed" Margin="0,10,0,0">
-                                    <ComboBox MinHeight="34" x:Name="Interfaces" Padding="6" AutomationProperties.Name="Network address"/>
-                                    <Image x:Name="Code" Width="208" Height="208" Margin="0,10" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                                    <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
-                                               Text="Scan in BlinkDive on your iPhone. Anyone with this code can use this connection until you disconnect or quit."/>
-                                </StackPanel>
+                                </Border>
                             </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-        </TabControl>
-    </DockPanel>
+
+                            <!-- ===== VIEW B: PROVIDER DETAIL ===== -->
+                            <StackPanel x:Name="ProviderDetailView" Visibility="Collapsed">
+                                <DockPanel Margin="0,0,0,12">
+                                    <Button x:Name="OpenProviderDocs" Content="Get API key ↗" Style="{StaticResource LinkButton}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                    <Button x:Name="BackToProviders" Content="← All providers" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                </DockPanel>
+
+                                <Border Style="{StaticResource SettingsGroup}" Padding="16,14">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,12">
+                                            <TextBlock x:Name="DetailProtocolTag" Text="OpenAI-Compatible" DockPanel.Dock="Right"
+                                                       FontSize="11.5" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                                            <StackPanel>
+                                                <TextBlock x:Name="DetailProviderName" Text="OpenAI" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                                                <TextBlock x:Name="DetailProviderSubtitle" Text="api.openai.com" Style="{StaticResource RowDesc}"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <Border Height="1" Background="{DynamicResource Outline}" Margin="0,0,0,12"/>
+
+                                        <StackPanel x:Name="DetailModelPanel" Margin="0,0,0,10">
+                                            <TextBlock Text="Model" Style="{StaticResource FieldLabel}"/>
+                                            <ComboBox x:Name="ProviderModelBox" IsEditable="True" MinHeight="32" AutomationProperties.Name="Provider model ID"/>
+                                        </StackPanel>
+
+                                        <StackPanel x:Name="DetailKeyPanel" Margin="0,0,0,10">
+                                            <DockPanel Margin="0,0,0,4">
+                                                <Button x:Name="ClearProviderKey" Content="Clear saved key" Style="{StaticResource LinkButton}" DockPanel.Dock="Right"/>
+                                                <TextBlock x:Name="DetailKeyLabel" Text="API key" Style="{StaticResource FieldLabel}" Margin="0"/>
+                                            </DockPanel>
+                                            <PasswordBox x:Name="ProviderApiKey" AutomationProperties.Name="Provider API key"/>
+                                            <TextBlock x:Name="DetailKeyHint" Style="{StaticResource RowDesc}" Margin="0,4,0,0"
+                                                       Text="Encrypted locally with Windows DPAPI."/>
+                                        </StackPanel>
+
+                                        <StackPanel x:Name="DetailEndpointPanel" Margin="0,0,0,10">
+                                            <TextBlock Text="API base URL" Style="{StaticResource FieldLabel}"/>
+                                            <TextBox x:Name="ProviderBaseUrl" AutomationProperties.Name="Provider base URL"/>
+                                        </StackPanel>
+
+                                        <StackPanel x:Name="DetailOptionsPanel" Margin="0,2,0,12">
+                                            <DockPanel Margin="0,4">
+                                                <CheckBox x:Name="SingleButton" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Limit API tasks to one button"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="Limit API tasks to one button" Style="{StaticResource RowTitle}"/>
+                                                    <TextBlock Text="Restrict selection to a single visible control." Style="{StaticResource RowDesc}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <DockPanel x:Name="UseForVisionRow" Margin="0,8,0,0">
+                                                <CheckBox x:Name="UseProviderForVision" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Also use for visual grounding"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="Use for Vision screenshots" Style="{StaticResource RowTitle}"/>
+                                                    <TextBlock Text="Send Set-of-Mark desktop screenshots to this model." Style="{StaticResource RowDesc}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </StackPanel>
+
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="SaveConnectProvider" Content="Connect &amp; save" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0"/>
+                                            <Button x:Name="TestProviderButton" Content="Test"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="ProviderTestStatus" Style="{StaticResource RowDesc}" Margin="0,8,0,0"
+                                                   AutomationProperties.LiveSetting="Polite"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- ==================== 3: CONNECTIONS ==================== -->
+                <TabItem Header="Connections" Tag="&#xE703;">
+                    <ScrollViewer Style="{StaticResource PageScroll}">
+                        <StackPanel x:Name="ConnectionsPage" MaxWidth="620" HorizontalAlignment="Stretch">
+                            <TextBlock Text="Connections" Style="{StaticResource PageTitle}"/>
+                            <TextBlock Text="External coding agents and local companion devices." Style="{StaticResource PageSubtitle}"/>
+
+                            <TextBlock Text="Codex MCP" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
+                            <Border Style="{StaticResource SettingsGroup}" Padding="16,13">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Button x:Name="AddCodex" Content="Add to Codex" Style="{StaticResource PrimaryButton}" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Codex MCP server" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Expose BlinkDive desktop tools to OpenAI Codex." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Height="1" Background="{DynamicResource Outline}" Margin="0,12"/>
+                                    <TextBox x:Name="CodexPrompt" IsReadOnly="True" TextWrapping="Wrap" FontSize="11.5" FontFamily="Consolas"
+                                             Padding="10,8" MinHeight="58" VerticalContentAlignment="Top"
+                                             AutomationProperties.Name="Starter prompt for Codex"
+                                             Text="Use the BlinkDive MCP tools to control my desktop. First call list_windows, then call session_manage (action=&quot;start&quot;, scope=&quot;desktop&quot;) so I can approve once in BlinkDive. After I approve, ask me what task to run, always observe_window before clicking #N elements, and verify action_status after each step."/>
+                                    <DockPanel Margin="0,8,0,0">
+                                        <Button x:Name="CopyCodexPrompt" Content="Copy prompt" Style="{StaticResource LinkButton}" DockPanel.Dock="Left" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="CodexPromptStatus" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource Muted}" FontSize="11.5" Visibility="Collapsed"
+                                                   AutomationProperties.LiveSetting="Polite"/>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="Mobile companion" Style="{StaticResource SectionHeading}"/>
+                            <Border Style="{StaticResource SettingsGroup}" Padding="16,13">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Button x:Name="Pair" Content="Pair iPhone" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="iPhone companion" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Send voice commands over local Wi-Fi." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <StackPanel x:Name="Pairing" Visibility="Collapsed" Margin="0,12,0,0">
+                                        <Border Height="1" Background="{DynamicResource Outline}" Margin="0,0,0,12"/>
+                                        <ComboBox x:Name="Interfaces" AutomationProperties.Name="Network address"/>
+                                        <Border Background="White" CornerRadius="10" Padding="10" HorizontalAlignment="Center" Margin="0,12">
+                                            <Image x:Name="Code" Width="184" Height="184" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                        </Border>
+                                        <TextBlock Style="{StaticResource RowDesc}" HorizontalAlignment="Center"
+                                                   Text="Scan in BlinkDive on your iPhone. Revoked when you disconnect or quit."/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- ==================== 4: STATUS (DIAGNOSTICS) ==================== -->
+                <TabItem Header="Status" Tag="&#xE9D9;">
+                    <ScrollViewer Style="{StaticResource PageScroll}">
+                        <StackPanel x:Name="DiagnosticsPage" MaxWidth="620" HorizontalAlignment="Stretch">
+                            <TextBlock Text="System status" Style="{StaticResource PageTitle}"/>
+                            <TextBlock Text="Permissions, OCR, speech engine, and model health." Style="{StaticResource PageSubtitle}"/>
+
+                            <Border Style="{StaticResource SettingsGroup}" Padding="16,13" Margin="0,0,0,16">
+                                <DockPanel>
+                                    <Button x:Name="RunDiagnosticsButton" Content="Re-check" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                    <DockPanel VerticalAlignment="Center">
+                                        <Ellipse x:Name="DiagSummaryDot" DockPanel.Dock="Left" Width="8" Height="8" Fill="#3ECF8E" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="DiagSummaryTitle" Text="Checking readiness…" Style="{StaticResource RowTitle}" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="DiagSummarySub" Text="Inspecting permissions and integrations." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <!-- ONE clean grouped list of system checks (NO chunky card stack) -->
+                            <Border x:Name="DiagnosticListGroup" Visibility="Collapsed" Style="{StaticResource SettingsGroup}" Padding="0" ClipToBounds="True">
+                                <ItemsControl x:Name="DiagnosticList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1" Padding="16,11">
+                                                <DockPanel>
+                                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                        <Ellipse Width="6" Height="6" Fill="{Binding DotBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                                        <Button Content="{Binding ActionLabel}" Tag="{Binding ActionId}" Click="OnDiagnosticActionClick"
+                                                                Style="{StaticResource LinkButton}" Visibility="{Binding ActionVisibility}"
+                                                                Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Title}" Style="{StaticResource RowTitle}"/>
+                                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource RowDesc}"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </DockPanel>
+        <local:SnowOverlay x:Name="Snow" Panel.ZIndex="99"/>
+    </Grid>
 </Window>

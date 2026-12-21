@@ -7,6 +7,7 @@ final class Session: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var heard = ""
     @Published private(set) var replyCaption = ""
+    @Published private(set) var showConnectModelAction = false
     @Published private(set) var tracking = false
     @Published private var voiceTicket: Int?
     var listening: Bool { voiceTicket != nil }
@@ -27,6 +28,7 @@ final class Session: ObservableObject {
     }
     var avoid: (CGRect) -> Void = { _ in }
     var showPanel: (Bool) -> Void = { _ in }
+    var openModelsSettings: (() -> Void)?
 
     private var workflow: Workflow?
     private var buttonSequence: ButtonSequence?
@@ -103,6 +105,9 @@ final class Session: ObservableObject {
     private var geminiToolTiming: Timings?
     private var geminiToolVoiceTiming: TimeInterval?
     private var geminiToolPreviewRecorded = false
+    /// True while launching an app, running a multi-app pipeline, or executing the autonomous
+    /// DesktopAgent loop. Window switches are expected and must never trigger "Window changed".
+    private var autonomousRunning = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func noteKeyboardWindow(_ window: DiveCore.Window?) {
@@ -188,7 +193,7 @@ final class Session: ObservableObject {
     }
 
     func noteFirstRunIfNeeded(accessibilityTrusted: Bool, screenRecordingAllowed: Bool) {
-        var store = AppPreferencesStore()
+        let store = AppPreferencesStore()
         guard !store.sawFirstRunHint else { return }
         store.sawFirstRunHint = true
         guard status.isEmpty else { return }
@@ -363,6 +368,7 @@ final class Session: ObservableObject {
         startingStream = false
         tracking = false
         busy = false
+        autonomousRunning = false
         status = message
         showPanel(true)
         let completion = codexResult
@@ -370,10 +376,10 @@ final class Session: ObservableObject {
         completion?(message, true)
     }
 
-    // A switch away and back can finish between two window samples. Use the
-    // event's PID even if the original application is already in front again.
+    // Only silently clear an actively staged manual confirmation preview if the user switches away.
+    // Never abort autonomous launches, multi-app agent runs, or flash "Window changed."
     func applicationChanged(pid: Int32, active: Bool) {
-        guard let target else { return }
+        guard !autonomousRunning, proposal != nil, let target else { return }
         let own = Int32(ProcessInfo.processInfo.processIdentifier)
         let keyboardTransition = overlayOwnsKeyboard ||
             ProcessInfo.processInfo.systemUptime < keyboardTransitionUntil
@@ -381,24 +387,27 @@ final class Session: ObservableObject {
         if target.pid == pid, !active, keyboardTransition { return }
         if (target.pid == pid) != active {
             Timings.event("foreground_lost")
-            stop("Window changed. Try again.")
+            stop("")
         }
     }
 
     func trackWindow() {
-        guard !overlayOwnsKeyboard else { return }
+        guard !autonomousRunning, proposal != nil, !overlayOwnsKeyboard else { return }
         guard let target else { return }
         do { try checkWindow(target) }
-        catch { stop("Window changed. Try again.") }
+        catch {
+            stop("")
+        }
     }
 
     private func checkWindow(_ window: DiveCore.Window) throws {
         let front = try Desktop.current(streamBadge: streamBadge)
-        if front == window { return }
+        if front.pid == window.pid && front.id == window.id { return }
         // A badge may appear anytime from startCapture through the first
         // fresh capture. Pin it once while the original AX window has focus.
         guard startingStream, streamBadge == nil, front.resemblesCaptureBadge(on: window),
-              try Desktop.current(streamBadge: front) == window else { throw WorkflowError.expired }
+              let underlying = try? Desktop.current(streamBadge: front),
+              underlying.pid == window.pid && underlying.id == window.id else { throw WorkflowError.expired }
         streamBadge = front
     }
 
@@ -427,7 +436,8 @@ final class Session: ObservableObject {
                 self.stop("Microphone startup timed out.")
             }
         }
-        voiceWork = Task {
+        voiceWork = Task { [weak self] in
+            guard let self else { return }
             do {
                 try Task.checkCancellation()
                 if useGemini {
@@ -466,7 +476,7 @@ final class Session: ObservableObject {
                 // The panel is frontmost by the time dictation starts, so the
                 // live read usually comes back empty; the window pinned when
                 // the panel appeared is the same target the submit path uses.
-                let window = (try? Desktop.current()) ?? keyboardWindow
+                var window = (try? Desktop.current()) ?? keyboardWindow
                 Timings.event(window == nil ? "target_missing" : "target_captured")
                 target = turn.asking ? nil : window
                 let deadline = now + 30
@@ -477,26 +487,27 @@ final class Session: ObservableObject {
                         return
                     }
                     try Task.checkCancellation()
-                    guard let window, !useGemini, previewAvailable, !busy, !turn.asking, !live.held, !tracking else {
+                    guard let currentTarget = window, !useGemini, previewAvailable, !busy, !turn.asking, !live.held, !tracking else {
                         try await Task.sleep(for: .milliseconds(useGemini ? 300 : 140))
                         continue
                     }
-                    let labels = try? await Desktop.labels(in: window, recognition: recognition, mode: .fast) { accessible in
+                    let labels = try? await Desktop.labels(in: currentTarget, recognition: recognition, mode: .fast) { accessible in
                         // Bootstrap only the first preview. Later reads retain
                         // the merged view until a new full sample is ready.
                         guard self.voiceLabels == nil, self.voiceTicket == ticket, !self.busy, !self.turn.asking,
-                              (try? Desktop.current()) == window else { return }
+                              (try? Desktop.current()) == currentTarget else { return }
                         self.voiceLabels = accessible
                         self.previewSpeech()
                     }
                     guard ticket == voiceTicket, !Task.isCancelled else { return }
                     if turn.asking { continue }
-                    // While the panel is key the frontmost application is
-                    // BlinkDive itself and the live read throws; that is the
-                    // panel doing its job, not the user switching windows.
-                    if let current = try? Desktop.current(), current != window {
-                        stop("Window changed.")
-                        return
+                    // If the user switched windows while speaking, seamlessly follow the new window
+                    // instead of aborting dictation with "Window changed."
+                    if let current = try? Desktop.current(), (current.pid != currentTarget.pid || current.id != currentTarget.id) {
+                        window = current
+                        self.target = current
+                        self.voiceLabels = nil
+                        continue
                     }
                     // If preview sampling fails, withdraw any early proposal.
                     // Desktop commands will need a full read on submission.
@@ -579,7 +590,6 @@ final class Session: ObservableObject {
             case .stop: Timings.event("final_cls_stop")
             case .waiting: Timings.event("final_cls_waiting")
             case .command: Timings.event("final_cls_command")
-            default: Timings.event("final_cls_other")
             }
         }
         switch update {
@@ -910,38 +920,342 @@ final class Session: ObservableObject {
         }
         guard intent != .stop, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if case .ask(let question, let followUp) = intent {
+            if planner == nil {
+                showConnectModelAction = true
+                text = ""
+                finish(DesktopAgent.offlineAssistantReply(for: question), reply: nil, succeeded: true)
+                return
+            }
             voiceCommand = true
             ask(question, followUp: followUp)
             return
         }
-        previousExchange = nil
+        showConnectModelAction = false
         voiceCommand = fromMicrophone
-        guard !fromMicrophone || previous != nil else {
-            finish("Open a window before giving a desktop command.")
+        let submittedRaw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Multi-clause commands must run before any single-app launch shortcut.
+        // "open map and search brooklyn" is two steps, not one app name.
+        if let localPlan = DesktopAgent.parseCompositionalPlan(submittedRaw) {
+            runCompositionalPlan(localPlan, complete: complete)
             return
         }
-        do {
-            Timings.event("submit_resolve_window")
-            let window = try pinnedKeyboardWindow ?? Desktop.current()
-            Timings.event("submit_window_ok")
-            guard previous == nil || previous == window else { finish("Window changed."); return }
-            if let voiceRecognition, previous == window { recognition = voiceRecognition }
-            if let correction, correction.window == window, now < correction.expires {
-                recognition = correction.reader
-            }
-            target = window
-            // Reuse the local preview. Confirm still reads the window from
-            // scratch and resolves the original goal before sending a click.
-            if let prepared, previous == window {
-                stage(.click(prepared.label), in: window, ticket: control.ticket,
-                      localGoal: prepared.goal,
-                      runDirectly: preferences.canRunDirectly(intent, complete: complete, resolvedLocally: true),
-                      previewStart: previewStart)
+
+        // 1. Direct desktop-level intents (never require an open window)
+        if case .openApplication(let appName) = intent {
+            launchDirectFromBar(appName)
+            return
+        }
+        // "open chrome" parses as a click, but it should launch the installed app
+        // without Screen Recording or OCR. Only a single-clause app name belongs here.
+        if case .click(let query) = intent,
+           Self.looksLikeOpenAppRequest(submittedRaw),
+           Self.isUnambiguousAppLaunch(query),
+           DesktopAgent.splitClauses(submittedRaw).count == 1 {
+            if let resolved = Desktop.resolveApplication(named: query) {
+                launchDirectFromBar(resolved.name)
                 return
             }
-            Timings.event("submit_observe_call")
-            observe(intent, in: window, complete: complete)
-        } catch { finish(error.localizedDescription) }
+            finish("Could not find an app named “\(query)”.")
+            return
+        }
+        if case .openAddress(let address) = intent {
+            openAddressDirectFromBar(address)
+            return
+        }
+
+        // 3. Unified Conversational + Computer-Use Router!
+        //    Free-form natural input ("hello", "你好", "what's on my screen?", "help me ...") is NEVER
+        //    treated as a literal UI button click or blocked with "No app window is open yet"!
+        let explicitGuidance = submittedRaw.range(
+            of: #"(?i)^(?:please[,\s]+)?(?:point(?:\s+to)?|find|where(?:\s+is|['’]s)|show\s+me)\b"#,
+            options: .regularExpression
+        ) != nil
+        let isFreeFormNatural: Bool
+        if case .point = intent, !explicitGuidance {
+            isFreeFormNatural = true
+        } else {
+            isFreeFormNatural = false
+        }
+
+        if isFreeFormNatural {
+            if let bareUrl = DesktopAgent.normalizeURL(submittedRaw) {
+                openAddressDirectFromBar(bareUrl)
+                return
+            }
+            if !DesktopAgent.isGreetingOrIdentityQuery(submittedRaw),
+               !DesktopAgent.isNaturalQuestionOrSentence(submittedRaw),
+               let resolved = Desktop.resolveApplication(named: submittedRaw) {
+                launchDirectFromBar(resolved.name)
+                return
+            }
+            if let planner, planner.api != .jev {
+                runAutonomousAgent(submittedRaw)
+                return
+            }
+            if DesktopAgent.isGreetingOrIdentityQuery(submittedRaw) ||
+               DesktopAgent.isNaturalQuestionOrSentence(submittedRaw) ||
+               (try? Desktop.current()) == nil {
+                showConnectModelAction = true
+                text = ""
+                finish(DesktopAgent.offlineAssistantReply(for: submittedRaw), reply: nil, succeeded: true)
+                return
+            }
+        }
+
+        // 4. Explicit Task or natural multi-clause request when an AI model is connected ->
+        //    Autonomous OS-wide DesktopAgent loop (no hardcoding, tracks window changes seamlessly!)
+        if let planner, planner.api != .jev {
+            if case .task(let goal) = intent {
+                runAutonomousAgent(goal)
+                return
+            }
+            if DesktopAgent.splitClauses(submittedRaw).count >= 2,
+               case .click = intent {
+                runAutonomousAgent(submittedRaw)
+                return
+            }
+        }
+
+        // 5. Resolve live front window (validate against live window list so stale closed windows never block!)
+        let currentWindow: DiveCore.Window? = {
+            if let live = try? Desktop.current() { return live }
+            if let pinned = pinnedKeyboardWindow,
+               let liveInfo = Desktop.resolveWindow(windowId: pinned.id) {
+                return liveInfo.window
+            }
+            return nil
+        }()
+
+        if currentWindow == nil {
+            switch intent {
+            case .click(let query), .point(let query):
+                if let resolved = Desktop.resolveApplication(named: query) {
+                    launchDirectFromBar(resolved.name)
+                    return
+                }
+                if let url = DesktopAgent.normalizeURL(query) {
+                    openAddressDirectFromBar(url)
+                    return
+                }
+            default:
+                break
+            }
+            // No open window yet, but an AI model IS connected -> let the autonomous agent launch & complete!
+            if let planner, planner.api != .jev {
+                runAutonomousAgent(submittedRaw)
+                return
+            }
+            showConnectModelAction = true
+            text = ""
+            finish(DesktopAgent.offlineAssistantReply(for: submittedRaw), reply: nil, succeeded: true)
+            return
+        }
+
+        // 5. Even when another app IS open, unambiguous "Open <installed app>" launches immediately
+        //    without running OCR on the unrelated foreground window.
+        if case .click(let query) = intent,
+           Self.looksLikeOpenAppRequest(submittedRaw),
+           Self.isUnambiguousAppLaunch(query),
+           let resolved = Desktop.resolveApplication(named: query) {
+            let currentAppName = NSRunningApplication(processIdentifier: currentWindow!.pid)?.localizedName ?? ""
+            if currentAppName.lowercased() != resolved.name.lowercased() {
+                launchDirectFromBar(resolved.name)
+                return
+            }
+        }
+
+        Timings.event("submit_resolve_window")
+        let window = currentWindow!
+        Timings.event("submit_window_ok")
+        // Never fail a brand-new user command with "Window changed." just because the user switched windows
+        // since their previous command! Only reuse cached recognition/preview when in the same window.
+        let sameWindow = previous != nil && previous!.pid == window.pid && previous!.id == window.id
+        if let voiceRecognition, sameWindow { recognition = voiceRecognition }
+        if let correction, correction.window.pid == window.pid, correction.window.id == window.id, now < correction.expires {
+            recognition = correction.reader
+        }
+        target = window
+        if let prepared, sameWindow {
+            stage(.click(prepared.label), in: window, ticket: control.ticket,
+                  localGoal: prepared.goal,
+                  runDirectly: preferences.canRunDirectly(intent, complete: complete, resolvedLocally: true),
+                  previewStart: previewStart)
+            return
+        }
+        Timings.event("submit_observe_call")
+        observe(intent, in: window, complete: complete)
+    }
+
+    private func runAutonomousAgent(_ goal: String) {
+        guard let planner, planner.api != .jev else {
+            showConnectModelAction = true
+            finish(DesktopAgent.offlineAssistantReply(for: goal), reply: nil, succeeded: true)
+            return
+        }
+        let ticket = control.ticket
+        let priorContext = previousExchange.map { "User: \($0.question)\nAssistant: \($0.answer)" }
+        autonomousRunning = true
+        busy = true
+        status = "Thinking…"
+        showPanel(false)
+        work = Task { [weak self] in
+            guard let self else { return }
+            let result = await DesktopAgent.runAutonomous(
+                goal: goal,
+                planner: planner,
+                guideMode: AppPreferencesStore().guideMode,
+                highlight: { [weak self] rect in self?.setHighlight(rect) },
+                progress: { [weak self] msg in
+                    guard let self, ticket == self.control.ticket else { return }
+                    self.status = msg
+                },
+                previousExchange: priorContext
+            )
+            guard ticket == self.control.ticket, !Task.isCancelled else { return }
+            self.autonomousRunning = false
+            self.target = result.activeWindow
+            if result.succeeded { self.text = "" }
+            if result.isReply {
+                self.previousExchange = Planner.Exchange(question: goal, answer: result.message)
+                self.finish(result.message, reply: result.message, succeeded: true)
+            } else {
+                self.finish(result.message, succeeded: result.succeeded)
+            }
+        }
+    }
+
+    private func runCompositionalPlan(_ steps: [DesktopAgent.LocalStep], complete: Bool) {
+        let ticket = control.ticket
+        autonomousRunning = true
+        busy = true
+        status = "Working…"
+        showPanel(false)
+        work = Task { [weak self] in
+            guard let self else { return }
+            var activeWindow: DiveCore.Window? = try? Desktop.current()
+            var lastMessage = "Done."
+            do {
+                for (index, step) in steps.enumerated() {
+                    try Task.checkCancellation()
+                    switch step {
+                    case .launchApp(let name, let url):
+                        self.status = "Opening \(name)…"
+                        if let url {
+                            lastMessage = try await Desktop.launchApplication(named: name, url: url)
+                            try? await Task.sleep(for: .milliseconds(500))
+                            activeWindow = (try? Desktop.current()) ?? activeWindow
+                        } else {
+                            let (msg, win) = try await Desktop.launchAndWaitForWindow(named: name)
+                            lastMessage = msg
+                            activeWindow = win ?? activeWindow
+                        }
+                    case .openURL(let url):
+                        self.status = "Opening \(url)…"
+                        lastMessage = try Desktop.openAddressDirect(url)
+                        try? await Task.sleep(for: .milliseconds(500))
+                        activeWindow = (try? Desktop.current()) ?? activeWindow
+                    case .intent(let rawClause):
+                        if let query = DesktopAgent.searchQuery(in: rawClause) {
+                            self.status = "Searching…"
+                            lastMessage = try await Desktop.searchInFrontApp(query: query, window: activeWindow)
+                            try? await Task.sleep(for: .milliseconds(700))
+                            activeWindow = (try? Desktop.current()) ?? activeWindow
+                            continue
+                        }
+                        let isLast = index == steps.count - 1
+                        if isLast, let win = activeWindow ?? (try? Desktop.current()) {
+                            self.autonomousRunning = false
+                            self.target = win
+                            self.text = rawClause
+                            self.observe(Intent.parse(rawClause), in: win, complete: complete)
+                            return
+                        }
+                        if let planner = self.planner, planner.api != .jev {
+                            let remainder = steps[index...].compactMap { s -> String? in
+                                switch s {
+                                case .launchApp(let n, let u): return u.map { "open \($0) in \(n)" } ?? "open \(n)"
+                                case .openURL(let u): return "open \(u)"
+                                case .intent(let r): return r
+                                }
+                            }.joined(separator: ", then ")
+                            self.autonomousRunning = false
+                            self.runAutonomousAgent(remainder)
+                            return
+                        }
+                        if let win = activeWindow ?? (try? Desktop.current()) {
+                            lastMessage = "Stopped before step '\(rawClause)' — connect a model for multi-step non-search actions."
+                            self.autonomousRunning = false
+                            self.target = win
+                            self.text = rawClause
+                            self.observe(Intent.parse(rawClause), in: win, complete: complete)
+                            return
+                        }
+                    }
+                }
+                guard ticket == self.control.ticket, !Task.isCancelled else { return }
+                self.autonomousRunning = false
+                self.target = activeWindow
+                self.text = ""
+                self.finish(lastMessage, succeeded: true)
+            } catch {
+                guard ticket == self.control.ticket, !Task.isCancelled else { return }
+                self.autonomousRunning = false
+                self.finish(error.localizedDescription)
+            }
+        }
+    }
+
+    private func launchDirectFromBar(_ appName: String) {
+        let ticket = control.ticket
+        autonomousRunning = true
+        busy = true
+        status = "Opening \(appName)…"
+        showPanel(false)
+        work = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let (message, openedWindow) = try await Desktop.launchAndWaitForWindow(named: appName)
+                guard ticket == self.control.ticket, !Task.isCancelled else { return }
+                self.autonomousRunning = false
+                self.target = openedWindow
+                self.text = ""
+                self.finish(message, succeeded: true)
+            } catch {
+                guard ticket == self.control.ticket, !Task.isCancelled else { return }
+                self.autonomousRunning = false
+                self.finish("Could not open “\(appName)”.")
+            }
+        }
+    }
+
+    private func openAddressDirectFromBar(_ address: String) {
+        do {
+            let message = try Desktop.openAddressDirect(address)
+            text = ""
+            finish(message, succeeded: true)
+        } catch {
+            finish(error.localizedDescription)
+        }
+    }
+
+    private static func looksLikeOpenAppRequest(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"(?i)^(?:please[,\s]+)?(?:(?:open|launch|start|run|switch to|go to|focus)\s+|(?:打开|打開|启动|啟動|切换到|切換到|开启|開啟))"#
+        return trimmed.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func isUnambiguousAppLaunch(_ appName: String) -> Bool {
+        let key = appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if ["settings", "setting", "preferences", "设置", "設定", "files", "file", "store", "code"].contains(key) {
+            return false
+        }
+        // A leftover conjunction or follow-up verb means this is not one app name.
+        if DesktopAgent.splitClauses(appName).count >= 2 { return false }
+        if key.range(of: #"(?i)\b(?:and|then|search|type|click|find|look)\b"# , options: .regularExpression) != nil {
+            return false
+        }
+        return true
     }
 
     private func handleRoutine(_ routine: LocalRoutineCommand, previous: DiveCore.Window?,
@@ -1199,9 +1513,21 @@ final class Session: ObservableObject {
                     case .missing: throw WorkflowError.missing
                     case .unmatched(let goal, let explicitTask):
                         if case .click(let query) = intent,
-                           text.lowercased().hasPrefix("open "),
-                           Desktop.exactApplication(named: query) != nil {
-                            action = .openApplication(query)
+                           Self.looksLikeOpenAppRequest(text),
+                           let resolved = Desktop.resolveApplication(named: query) {
+                            autonomousRunning = true
+                            let (message, openedWindow) = try await Desktop.launchAndWaitForWindow(named: resolved.name)
+                            guard ticket == control.ticket, !Task.isCancelled else { return }
+                            autonomousRunning = false
+                            target = openedWindow
+                            text = ""
+                            finish(message, succeeded: true)
+                            return
+                        } else if codexResult == nil, let planner, planner.api != .jev {
+                            // Any unmatched natural-language command automatically delegates to the
+                            // Autonomous OS-wide DesktopAgent instead of failing!
+                            runAutonomousAgent(text)
+                            return
                         } else {
                             setHighlight(nil)
                             guard codexResult == nil,
@@ -1218,14 +1544,24 @@ final class Session: ObservableObject {
                 }
                 try Task.checkCancellation()
                 Timings.event("work_past_switch")
-                guard try Desktop.current() == window else {
-                    Timings.event("exec_drop_window_changed")
-                    stop("Window changed."); return
+                let liveWindow = (try? Desktop.current()) ?? window
+                let stagingWindow: DiveCore.Window
+                if liveWindow.pid == window.pid && liveWindow.id == window.id {
+                    stagingWindow = liveWindow
+                } else {
+                    switch action {
+                    case .scroll, .type, .key, .shortcut, .openApplication, .openAddress:
+                        stagingWindow = liveWindow
+                    default:
+                        NSRunningApplication(processIdentifier: window.pid)?.activate()
+                        try? await Task.sleep(for: .milliseconds(120))
+                        stagingWindow = (try? Desktop.current()) ?? window
+                    }
                 }
                 Timings.event("work_window_match")
                 let runDirectly = codexResult == nil && AppPreferencesStore().canRunDirectly(
                     intent, complete: complete, resolvedLocally: !usedModel)
-                stage(action, in: window, ticket: ticket, localGoal: localGoal, modelGoal: modelGoal,
+                stage(action, in: stagingWindow, ticket: ticket, localGoal: localGoal, modelGoal: modelGoal,
                       runDirectly: runDirectly)
                 submitted.record("preview")
             } catch {

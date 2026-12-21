@@ -73,6 +73,13 @@ internal static class Vision
     {
         var result = new List<Target>();
         var engine = OcrEngine.TryCreateFromUserProfileLanguages();
+        if (engine == null)
+        {
+            var fallback = OcrEngine.AvailableRecognizerLanguages.FirstOrDefault(lang =>
+                lang.LanguageTag.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+                ?? OcrEngine.AvailableRecognizerLanguages.FirstOrDefault();
+            if (fallback != null) engine = OcrEngine.TryCreateFromLanguage(fallback);
+        }
         if (engine == null) return result;
         if (Math.Max(frame.Width, frame.Height) * scale > OcrEngine.MaxImageDimension) return result;
         var pixels = frame.Pixels;

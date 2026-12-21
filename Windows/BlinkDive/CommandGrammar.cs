@@ -2,13 +2,74 @@ using System.Text.RegularExpressions;
 
 namespace BlinkDive;
 
-internal enum Operation { Stop, Find, Click, Type, Scroll, Follow, Ask, FollowUp, Task }
+internal enum Operation { Stop, Find, Click, Type, Scroll, Follow, Ask, FollowUp, Task, Press, Open, Launch }
+
+internal sealed record KeyShortcut(ushort[] Modifiers, ushort VirtualKey, bool Extended, string Label)
+{
+    internal static KeyShortcut Parse(string text)
+    {
+        string[] raw = text.Trim().Split(['+', ' '], StringSplitOptions.RemoveEmptyEntries);
+        if (raw.Length == 0) throw new InvalidOperationException("Specify a key or shortcut.");
+        var modifiers = new List<ushort>();
+        ushort? key = null;
+        bool extended = false;
+        foreach (string token in raw)
+        {
+            string lower = token.ToLowerInvariant();
+            switch (lower)
+            {
+                case "ctrl" or "control" or "command" or "cmd":
+                    if (!modifiers.Contains(0x11)) modifiers.Add(0x11);
+                    break;
+                case "alt" or "option":
+                    if (!modifiers.Contains(0x12)) modifiers.Add(0x12);
+                    break;
+                case "shift":
+                    if (!modifiers.Contains(0x10)) modifiers.Add(0x10);
+                    break;
+                default:
+                    if (key != null) throw new InvalidOperationException($"Unsupported shortcut: {text}");
+                    (key, extended) = lower switch
+                    {
+                        "return" or "enter" => ((ushort)0x0D, false),
+                        "tab" => ((ushort)0x09, false),
+                        "escape" or "esc" => ((ushort)0x1B, false),
+                        "backspace" => ((ushort)0x08, false),
+                        "space" => ((ushort)0x20, false),
+                        "delete" or "del" => ((ushort)0x2E, true),
+                        "pageup" or "pgup" => ((ushort)0x21, true),
+                        "pagedown" or "pgdn" => ((ushort)0x22, true),
+                        "home" => ((ushort)0x24, true),
+                        "end" => ((ushort)0x23, true),
+                        "left" or "arrowleft" => ((ushort)0x25, true),
+                        "up" or "arrowup" => ((ushort)0x26, true),
+                        "right" or "arrowright" => ((ushort)0x27, true),
+                        "down" or "arrowdown" => ((ushort)0x28, true),
+                        _ when lower.Length == 1 && char.IsAsciiLetterOrDigit(lower[0]) =>
+                            ((ushort)char.ToUpperInvariant(lower[0]), false),
+                        _ when lower.Length is >= 2 and <= 3 && lower[0] == 'f' &&
+                               int.TryParse(lower[1..], out int fn) && fn is >= 1 and <= 12 =>
+                            ((ushort)(0x6F + fn), false),
+                        _ => throw new InvalidOperationException($"Unsupported key: {token}")
+                    };
+                    break;
+            }
+        }
+        if (key == null) throw new InvalidOperationException($"Unsupported shortcut: {text}");
+        return new KeyShortcut(modifiers.ToArray(), key.Value, extended, string.Join("+", raw));
+    }
+}
 
 internal sealed record Command(Operation Kind, string Text, string[]? Steps = null,
                                string? Evidence = null, int Seconds = 0)
 {
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly Regex ClickVerb = new(@"^(click(?: on)?|open|choose|select|press|go to|switch to)\s+", Options);
+    private static readonly Regex ClickIndexRegex = new(@"^(?:click|tap|press|select|choose|focus)\s+#([1-9]\d{0,3})$", Options);
+    private static readonly Regex LaunchAppRegex = new(@"^(?:launch|switch to|focus app|open app)\s+(.+)$", Options);
+    private static readonly Regex ClickPointRegex = new(@"^click\s+point\s+(\d{1,4})\s+(\d{1,4})(?:\s+for\s+(.+))?$", Options);
+    private static readonly Regex PressKeyRegex = new(@"^press\s+((?:(?:ctrl|control|alt|option|shift|command|cmd)[+\s]+)*(?:return|enter|tab|escape|esc|backspace|space|delete|del|pageup|pgup|pagedown|pgdn|home|end|left|right|up|down|arrowleft|arrowright|arrowup|arrowdown|f(?:1[0-2]|[1-9])|[a-z0-9]))$", Options);
+    private static readonly Regex UrlRegex = new(@"^(?:https?://\S+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?)$", Options);
 
     private static readonly Regex ExplicitFind = new(@"^(find|point to|where is|where['’]s|show me)\b[,:]?\s*", Options);
 
@@ -16,6 +77,25 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
         ExplicitFind.IsMatch(Regex.Replace(text.TrimStart(), @"^(?:please[,\s]+)", "", Options));
 
     internal string? LocalGoal { get; init; }
+    internal int? ElementIndex { get; init; }
+    internal int? PointX { get; init; }
+    internal int? PointY { get; init; }
+    internal KeyShortcut? Shortcut { get; init; }
+
+    internal static string? NormalizeUrl(string raw)
+    {
+        string value = raw.Trim();
+        if (value.Length == 0 || value.Any(char.IsWhiteSpace) || value.Any(char.IsControl)) return null;
+        if (!UrlRegex.IsMatch(value)) return null;
+        string candidate = value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                           value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            ? value
+            : "https://" + value;
+        return Uri.TryCreate(candidate, UriKind.Absolute, out var uri) &&
+               uri.Scheme is "http" or "https" && !string.IsNullOrWhiteSpace(uri.Host)
+            ? uri.AbsoluteUri
+            : null;
+    }
 
     public static Command Parse(string input)
     {
@@ -66,6 +146,40 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
             return new(Operation.Task, goal);
         }
         if (Regex.IsMatch(text, "^scroll (up|down)$", Options)) return new(Operation.Scroll, text[7..].ToLowerInvariant());
+        if (ClickIndexRegex.Match(text) is { Success: true } indexMatch)
+        {
+            int idx = int.Parse(indexMatch.Groups[1].Value);
+            return new Command(Operation.Click, $"#{idx}") { ElementIndex = idx };
+        }
+        if (LaunchAppRegex.Match(text) is { Success: true } launchMatch)
+        {
+            string targetApp = launchMatch.Groups[1].Value.Trim().TrimEnd('.', '!', '?');
+            if (targetApp.Length > 0 && targetApp.Length <= 120)
+                return new(Operation.Launch, targetApp);
+        }
+        if (Regex.Match(text, @"^(?:open|go to)\s+(?:the\s+)?(google chrome|chrome|microsoft edge|edge|firefox|notepad|file explorer|explorer|calculator|calc)(?:\s+app)?\.?$", Options) is { Success: true } knownAppMatch)
+        {
+            return new(Operation.Launch, knownAppMatch.Groups[1].Value);
+        }
+        if (PressKeyRegex.Match(text) is { Success: true } pressMatch)
+        {
+            var shortcut = KeyShortcut.Parse(pressMatch.Groups[1].Value);
+            return new Command(Operation.Press, shortcut.Label) { Shortcut = shortcut };
+        }
+        if (ClickPointRegex.Match(text) is { Success: true } pointMatch)
+        {
+            int px = int.Parse(pointMatch.Groups[1].Value);
+            int py = int.Parse(pointMatch.Groups[2].Value);
+            if (px is < 0 or > 1000 || py is < 0 or > 1000)
+                throw new InvalidOperationException("Point coordinates must be between 0 and 1000.");
+            string label = pointMatch.Groups[3].Success ? pointMatch.Groups[3].Value.Trim() : $"point ({px}, {py})";
+            return new Command(Operation.Click, label) { PointX = px, PointY = py };
+        }
+        if (Regex.Match(text, @"^(?:open|go to)\s+(\S+)$", Options) is { Success: true } openMatch &&
+            NormalizeUrl(openMatch.Groups[1].Value) is { } url)
+        {
+            return new(Operation.Open, url);
+        }
         var follow = Regex.Match(text, @"^follow (.+) for ([1-9]|[1-5][0-9]|60) seconds?\.?$", Options);
         if (follow.Success) return new(Operation.Follow, follow.Groups[1].Value, Seconds: int.Parse(follow.Groups[2].Value));
 
@@ -152,6 +266,9 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
     {
         Operation.Type => $"Type “{Text}”",
         Operation.Scroll => "Scroll " + Text,
+        Operation.Press => $"Press {Text}",
+        Operation.Open => $"Open {Text}",
+        Operation.Launch => $"Open {Text}",
         Operation.Follow => $"Follow “{Text}” for {Seconds} seconds",
         _ => "Click " + string.Join(" → ", Steps ?? [Text]) + (Evidence == null ? "" : $" → Verify “{Evidence}”")
     };

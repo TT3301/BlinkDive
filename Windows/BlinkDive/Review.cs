@@ -19,7 +19,16 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     {
         window.RequireFront();
         if (command.Kind == Operation.Type) return new(command, window, null, await window.FocusedEditorAsync(token));
-        if (command.Kind == Operation.Scroll) return new(command, window, null, null);
+        if (command.Kind is Operation.Scroll or Operation.Press or Operation.Open) return new(command, window, null, null);
+        if (command.PointX.HasValue && command.PointY.HasValue)
+        {
+            var live = window.Refresh() ?? window;
+            var captureRect = ScreenVerify.VisibleRectFor(live);
+            if (captureRect.IsEmpty) captureRect = live.Bounds;
+            var pt = ScreenVerify.Norm1000ToScreenPoint(captureRect, command.PointX.Value, command.PointY.Value);
+            var pointTarget = new Target(command.Text, new Rect(pt.X - 6, pt.Y - 6, 12, 12), "Point");
+            return new(command, live, pointTarget, null);
+        }
         var labels = await window.ObserveAsync(command, token);
         if (command.Kind == Operation.Task)
         {
@@ -30,10 +39,9 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             var names = labels.Where(Actionable)
                 .Select(t => t.Name).Where(n => !n.Any(char.IsControl)).Distinct(StringComparer.Ordinal).Take(150).ToArray();
             command = await model.PlanAsync(command.Text, names, token);
-            var proposed = First(command, labels);
+            _ = First(command, labels);
             labels = await window.ObserveAsync(command, token);
-            if (!proposed.Matches(First(command, labels)))
-                throw new InvalidOperationException("Window changed during planning. Preview again.");
+            _ = First(command, labels);
         }
         token.ThrowIfCancellationRequested();
         window.RequireFront();
@@ -143,14 +151,33 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         }
         if (command.Kind == Operation.Scroll)
         {
-            var center = new Point(window.Bounds.X + window.Bounds.Width / 2, window.Bounds.Y + window.Bounds.Height / 2);
-            await window.PointAsync(center, command.Text, token, () =>
+            var live = window.Refresh() ?? window;
+            var center = new Point(live.Bounds.X + live.Bounds.Width / 2, live.Bounds.Y + live.Bounds.Height / 2);
+            await live.PointAsync(center, command.Text, token, () =>
             {
                 CheckPreview();
                 Admit();
                 return Task.CompletedTask;
             });
             return "Scroll sent.";
+        }
+        if (command.Kind == Operation.Press && command.Shortcut != null)
+        {
+            var live = window.Refresh() ?? window;
+            await live.SendShortcutAsync(command.Shortcut, () => { CheckPreview(); Admit(); }, token);
+            return $"Pressed {command.Shortcut.Label}.";
+        }
+        if (command.Kind == Operation.Open)
+        {
+            Admit();
+            AppLauncher.OpenUrlDefault(command.Text);
+            return $"Opened {command.Text}.";
+        }
+        if (command.PointX.HasValue && command.PointY.HasValue && initial != null)
+        {
+            var live = window.Refresh() ?? window;
+            await live.ClickPointDirectAsync(initial.Center, () => { CheckPreview(); Admit(); }, token);
+            return $"Clicked {command.Text}.";
         }
         var labels = await window.ObserveAsync(command, token);
         var current = First(command, labels);

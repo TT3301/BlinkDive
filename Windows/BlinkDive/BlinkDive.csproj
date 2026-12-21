@@ -9,14 +9,21 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>BlinkDive.ico</ApplicationIcon>
     <Version>0.1.0</Version>
+    <!-- Never trim WPF; keep native WPF/ASP.NET DLLs embedded when publishing single-file. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="QRCoder" Version="1.7.0" />
     <PackageReference Include="System.Speech" Version="10.0.5" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <Resource Include="BlinkDive.ico" />
     <Resource Include="Focus.ico" />
     <Resource Include="../../docs/media/icon.png" Link="Bird.png" />
+    <Resource Include="../../iOS/App/Assets.xcassets/Bird.imageset/Bird.png" Link="BirdMark.png" />
+    <EmbeddedResource Include="ProvidersCatalog.json" />
     <InternalsVisibleTo Include="BlinkDive.Tests" />
   </ItemGroup>
 </Project>

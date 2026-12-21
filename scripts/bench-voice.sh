@@ -4,12 +4,18 @@
 # transcript first appears, and prints one row per utterance.
 set -e
 cd "$(dirname "$0")/.."
+if [ -z "${SDKROOT:-}" ] && [ "$(xcode-select -p 2>/dev/null || true)" = "/Library/Developer/CommandLineTools" ]; then
+    SDK_CANDIDATE="$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX26*.sdk 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [ -n "$SDK_CANDIDATE" ]; then
+        export SDKROOT="$SDK_CANDIDATE"
+    fi
+fi
 
 BIN=.build/benchvoice
-if [ ! -x "$BIN" ]; then
+if [ ! -x "$BIN" ] || [ bench/voice/main.swift -nt "$BIN" ] || [ Sources/BlinkDive/EarlybirdEngine.swift -nt "$BIN" ]; then
     mkdir -p .build
     echo "compiling benchmark (one time, takes a few minutes with -O)..."
-    swiftc -O -whole-module-optimization \
+    swiftc -O -whole-module-optimization -Xcc -DACCELERATE_NEW_LAPACK \
         Sources/BlinkDive/EarlybirdEngine.swift bench/voice/main.swift \
         -o "$BIN" 2>&1 | grep -v warning || true
 fi

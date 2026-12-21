@@ -81,10 +81,10 @@ public struct CodexCLI: Sendable {
             }
             switch event["type"] as? String {
             case "item.completed":
-                guard let item = event["item"] as? Object else { throw WorkflowError.invalid }
-                if item["type"] as? String == "reasoning" { continue }
-                guard item["type"] as? String == "agent_message" else { throw WorkflowError.invalid }
-                answer = item["text"] as? String
+                guard let item = event["item"] as? Object else { continue }
+                if item["type"] as? String == "agent_message", let text = item["text"] as? String {
+                    answer = text
+                }
             case "turn.failed", "error": throw Failure.failed
             case "turn.completed":
                 guard let answer, answer.utf8.count <= 16384,

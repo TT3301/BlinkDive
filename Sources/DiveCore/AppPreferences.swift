@@ -63,6 +63,7 @@ public struct AppPreferencesStore {
     public static let geminiScreenVideoKey = "GeminiScreenVideo"
     public static let guideModeKey = "GuideMode"
     public static let sawFirstRunHintKey = "SawFirstRunHint"
+    public static let sawStartSetupKey = "SawStartSetup"
 
     private let defaults: UserDefaults
 
@@ -159,5 +160,10 @@ public struct AppPreferencesStore {
     public var sawFirstRunHint: Bool {
         get { defaults.bool(forKey: Self.sawFirstRunHintKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.sawFirstRunHintKey) }
+    }
+
+    public var sawStartSetup: Bool {
+        get { defaults.bool(forKey: Self.sawStartSetupKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.sawStartSetupKey) }
     }
 }

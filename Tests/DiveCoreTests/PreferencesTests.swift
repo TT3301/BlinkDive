@@ -20,6 +20,7 @@ final class PreferencesTests: XCTestCase {
         XCTAssertFalse(store.geminiScreenVideo)
         XCTAssertFalse(store.guideMode)
         XCTAssertFalse(store.sawFirstRunHint)
+        XCTAssertFalse(store.sawStartSetup)
 
         store.appearance = .dark
         store.menuBarIcon = .monochrome
@@ -28,6 +29,7 @@ final class PreferencesTests: XCTestCase {
         store.geminiScreenVideo = true
         store.guideMode = true
         store.sawFirstRunHint = true
+        store.sawStartSetup = true
 
         let reloaded = AppPreferencesStore(defaults: defaults)
         XCTAssertEqual(reloaded.appearance, .dark)
@@ -37,6 +39,7 @@ final class PreferencesTests: XCTestCase {
         XCTAssertTrue(reloaded.geminiScreenVideo)
         XCTAssertTrue(reloaded.guideMode)
         XCTAssertTrue(reloaded.sawFirstRunHint)
+        XCTAssertTrue(reloaded.sawStartSetup)
 
         reloaded.appearance = .light
         reloaded.menuBarIcon = .scope

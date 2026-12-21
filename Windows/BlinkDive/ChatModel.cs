@@ -6,6 +6,12 @@ using System.Text.RegularExpressions;
 
 namespace BlinkDive;
 
+internal enum ProviderProtocol
+{
+    OpenAI,
+    Anthropic
+}
+
 internal sealed class ChatModel : TextModel
 {
     internal static readonly HttpClient Client = new(new HttpClientHandler
@@ -15,15 +21,33 @@ internal sealed class ChatModel : TextModel
     })
     {
         Timeout = TimeSpan.FromSeconds(75),
-        MaxResponseContentBufferSize = 1024 * 1024
+        MaxResponseContentBufferSize = 4 * 1024 * 1024
     };
 
     private readonly Uri endpoint;
     private readonly string model;
+    private readonly string? apiKey;
+    private readonly ProviderProtocol protocol;
+    private readonly string displayName;
+
     public override bool SingleButton { get; }
-    public override string Name => model;
+    public override string Name => displayName;
+    public string ModelId => model;
+    public string EndpointUrl => endpoint.AbsoluteUri;
+    public ProviderProtocol Protocol => protocol;
 
     public ChatModel(string url, string model, bool singleButton)
+        : this(url, model, singleButton, apiKey: null, protocol: ProviderProtocol.OpenAI, displayName: null)
+    {
+    }
+
+    public ChatModel(
+        string url,
+        string model,
+        bool singleButton,
+        string? apiKey,
+        ProviderProtocol protocol = ProviderProtocol.OpenAI,
+        string? displayName = null)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)) ||
@@ -32,8 +56,17 @@ internal sealed class ChatModel : TextModel
         if (string.IsNullOrWhiteSpace(model) || model.Any(char.IsControl) || model.Length > 128)
             throw new InvalidOperationException("Enter a model name.");
         endpoint = uri;
-        this.model = model;
+        this.model = model.Trim();
+        this.apiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim();
+        this.protocol = protocol;
+        this.displayName = string.IsNullOrWhiteSpace(displayName) ? this.model : displayName.Trim();
         SingleButton = singleButton;
+    }
+
+    public async Task<string> TestConnectionAsync(CancellationToken token)
+    {
+        var reply = await SendAsync("Reply with OK.", "Ping", token);
+        return string.IsNullOrWhiteSpace(reply.Text) ? "Connected" : reply.Text.Trim();
     }
 
     public override async Task<Command> PlanAsync(string goal, string[] labels, CancellationToken token)
@@ -101,20 +134,42 @@ internal sealed class ChatModel : TextModel
     protected override async Task<ModelReply> SendAsync(string system, string prompt, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
-        string? key = Environment.GetEnvironmentVariable("BLINKDIVE_API_KEY");
-        if (!string.IsNullOrWhiteSpace(key) && !endpoint.IsLoopback)
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        request.Content = JsonContent.Create(new
+        string? key = apiKey ?? Environment.GetEnvironmentVariable("BLINKDIVE_API_KEY");
+
+        if (protocol == ProviderProtocol.Anthropic)
         {
-            model,
-            max_tokens = 256,
-            messages = new[] { new { role = "system", content = system }, new { role = "user", content = prompt } }
-        });
-        using var response = await Client.SendAsync(request, token);
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Model request failed (HTTP {(int)response.StatusCode}). Check your endpoint and model.");
-        var root = await response.Content.ReadFromJsonAsync<JsonElement>(token);
-        return ParseReply(root);
+            if (!string.IsNullOrWhiteSpace(key) && (!endpoint.IsLoopback || apiKey != null))
+                request.Headers.Add("x-api-key", key);
+            request.Headers.Add("anthropic-version", "2023-06-01");
+            request.Content = JsonContent.Create(new
+            {
+                model,
+                max_tokens = 1024,
+                system,
+                messages = new[] { new { role = "user", content = prompt } }
+            });
+            using var response = await Client.SendAsync(request, token);
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException($"Model request failed (HTTP {(int)response.StatusCode}). Check your endpoint, API key and model.");
+            var root = await response.Content.ReadFromJsonAsync<JsonElement>(token);
+            return ParseAnthropicReply(root);
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(key) && (!endpoint.IsLoopback || apiKey != null))
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            request.Content = JsonContent.Create(new
+            {
+                model,
+                max_tokens = 512,
+                messages = new[] { new { role = "system", content = system }, new { role = "user", content = prompt } }
+            });
+            using var response = await Client.SendAsync(request, token);
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException($"Model request failed (HTTP {(int)response.StatusCode}). Check your endpoint, API key and model.");
+            var root = await response.Content.ReadFromJsonAsync<JsonElement>(token);
+            return ParseReply(root);
+        }
     }
 
     internal static ModelReply ParseReply(JsonElement root)
@@ -122,9 +177,37 @@ internal sealed class ChatModel : TextModel
         var usage = TokenUsage.Read(root);
         var choice = root.GetProperty("choices")[0];
         var message = choice.GetProperty("message");
-        if (choice.GetProperty("finish_reason").GetString() != "stop" ||
-            message.TryGetProperty("tool_calls", out var tools) && tools.ValueKind != JsonValueKind.Null)
+        string? finishReason = choice.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String
+            ? fr.GetString() : null;
+        if ((finishReason is not null and not "stop") ||
+            (message.TryGetProperty("tool_calls", out var tools) && tools.ValueKind != JsonValueKind.Null))
             return new("", usage, Complete: false);
         return new(message.GetProperty("content").GetString() ?? "", usage);
+    }
+
+    internal static ModelReply ParseAnthropicReply(JsonElement root)
+    {
+        TokenUsage? usage = null;
+        if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+        {
+            long input = u.TryGetProperty("input_tokens", out var i) && i.TryGetInt64(out long iv) ? iv : 0;
+            long output = u.TryGetProperty("output_tokens", out var o) && o.TryGetInt64(out long ov) ? ov : 0;
+            long? cached = u.TryGetProperty("cache_read_input_tokens", out var c) && c.TryGetInt64(out long cv) ? cv : null;
+            if (input > 0 || output > 0) usage = new(input, output, cached);
+        }
+        string? stopReason = root.TryGetProperty("stop_reason", out var sr) && sr.ValueKind == JsonValueKind.String
+            ? sr.GetString() : null;
+        if (stopReason is not null and not "end_turn" and not "stop_sequence")
+            return new("", usage, Complete: false);
+        if (!root.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+            return new("", usage, Complete: false);
+        var parts = new List<string>();
+        foreach (var block in content.EnumerateArray())
+        {
+            if (block.TryGetProperty("type", out var t) && t.GetString() == "text" &&
+                block.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
+                parts.Add(txt.GetString()!);
+        }
+        return new(string.Join("\n", parts), usage);
     }
 }

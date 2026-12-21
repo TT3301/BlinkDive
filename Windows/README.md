@@ -68,7 +68,7 @@ A sequence can click up to six distinct labels in one window. Each later target 
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Open Settings from the bar |
 | <kbd>Esc</kbd> | Stop |
 
-Right-click the bird and choose **Settings…** to adjust the theme, tray icon, animations and spoken answers. **Confirm before running** is on by default. Turning it off lets direct commands run on submission or final dictation. Uncertain speech, phone requests, MCP actions and `Task` plans still require review. Choose **Quit** from the tray menu to exit.
+Right-click the bird and choose **Settings…** to adjust the theme, tray icon, animations and spoken answers. **Confirm before running** is on by default. Turning it off lets direct commands run on submission or final dictation. Uncertain speech, phone requests, MCP actions and `Task` plans still require review. Turn on **Guide mode** to highlight and review without clicking, typing or scrolling. Choose **Quit** from the tray menu to exit.
 
 ## Voice
 
@@ -83,9 +83,9 @@ Install the **English (United States)** speech pack and allow desktop apps to us
 
 In **Settings → General → Live**, choose **BlinkDive Live** or **Gemini Live**. BlinkDive Live keeps audio on this PC. Only a locally dictated action can reopen the microphone during execution. Speaking can pause the next action. The bar accepts a correction for up to five seconds after a pause; silence does not resume a command. Typed, edited, iPhone and MCP actions do not start listening. Sensitive labels such as Send, Delete, Publish or Subscribe still wait for confirmation even in direct mode. If you move the pointer, the click stops.
 
-Gemini Live uses a key kept in memory and sends microphone audio to Google only after setup succeeds. The first completed transcript closes the microphone. Review the words, press Enter to preview, and confirm any action. No model tool calls are executed from this audio session. Screenshots stay on this PC.
+Gemini Live stores the entered key with Windows DPAPI for this user account and sends microphone audio to Google only after setup succeeds. The first completed transcript closes the microphone. Review the words, press Enter to preview, and confirm any action. No model tool calls are executed from this audio session. Screenshots stay on this PC.
 
-Open the bar, press <kbd>Ctrl</kbd> + <kbd>D</kbd> and say “Click Settings.” A partial transcript can highlight a control as you speak. If BlinkDive asks you to check the words, edit the transcript and press <kbd>Enter</kbd> to preview. You can always type the same command.
+BlinkDive Live prefers the on-device speech model when it is already downloaded, then a configured neural endpoint, then Windows dictation. Open the bar, press <kbd>Ctrl</kbd> + <kbd>D</kbd> and speak. When the intent is already clear, BlinkDive starts while you are still talking. Keep speaking to add the rest of the sentence, say stop, or press <kbd>Esc</kbd>. A partial transcript can highlight a control as you speak. If BlinkDive asks you to check the words, edit the transcript and press <kbd>Enter</kbd> to preview. You can always type the same command.
 
 ## Codex and MCP
 
@@ -93,16 +93,32 @@ Install [Codex CLI](https://developers.openai.com/codex/cli/) on your PATH and r
 
 | Button | What it connects | Try it |
 | --- | --- | --- |
-| **Models → Codex → Connect Codex** | BlinkDive uses your CLI login. Sign in through Codex if prompted, then choose **Codex default** or an available model. | `Ask How do I switch themes?` then `Follow up Give me a shorter version` |
-| **Connections → Add to Codex** | Registers this executable as a local MCP server. | Start a new Codex session and ask “Use BlinkDive to click Settings.” |
+| **Models & providers → Sign in with ChatGPT** | BlinkDive uses your ChatGPT / Codex CLI browser login — no API key needed. Choose **Codex default** or an available model. | `Ask How do I switch themes?` then `Follow up Give me a shorter version` |
+| **Connections → Add to Codex** | Registers this executable as a local MCP server and copies a ready-to-paste starter prompt. | Start a new Codex session and paste the starter prompt. |
 
-For an MCP request, bring the intended window forward, choose **Preview**, check the window and action, then choose **Confirm** or **Cancel**. The tool returns a status message. Register again if you move the executable. Run `codex mcp remove blinkdive` to remove the tool. **Disconnect** ends the model connection and revokes phone pairing.
+### Autonomous MCP session (Windows)
 
-Claude Desktop, Cursor and VS Code can launch `BlinkDive.exe --mcp` over stdio. Use an absolute executable path in the [client configuration](../README.md#other-mcp-clients). Check for the `desktop_action` tool and the `blinkdive://commands` resource.
+`BlinkDive.exe --mcp` exposes seven strict-schema stdio MCP tools plus the `blinkdive://commands` resource guide:
 
-## Compatible models
+| Tool | Purpose |
+| --- | --- |
+| `session_manage` | `start` / `status` / `end` a one-time user-authorized control session (`desktop` or single `window` scope, optional TTL and reason). While active, a non-activating corner badge shows remaining time and **Stop**; no per-step Preview/Confirm popups appear. |
+| `list_windows` | List visible top-level non-cloaked desktop windows (excluding BlinkDive processes). |
+| `select_window` | Restore, focus, and select a target window by `hwnd` or title/process `match`. |
+| `launch_app` | Launch or switch to an app (e.g. `chrome`, `edge`, `firefox`, `notepad`, `explorer`) and optionally open an `http`/`https` URL. |
+| `observe_window` | Capture window metadata, UIA controls, optional OCR text, and optional PNG screenshot without stealing focus. |
+| `desktop_action` | Run `Click`, `Press` (e.g. `Ctrl+L`, `Ctrl+T`, `Enter`), `Type`, `Scroll`, `Open <url>`, `Click point <x> <y>`, or sequences. Returns before/after frame-diff verification (`screenChanged`, `pixelDiffPercent`, `titleBefore`, `titleAfter`, `verified`, `reason`). |
+| `action_status` | Read session state, latest verification result, and bounded recent action history. |
 
-For Chat Completions, set the following environment variables before starting BlinkDive. Open **Settings… → Models**, select **Compatible API** and choose **Use compatible API**. For a model that selects one label at a time, enable **Limit API tasks to one button** before connecting.
+Without an active session, `desktop_action` falls back to the manual `Preview` / `Confirm` dialog (now tracking `HWND` + `PID` rather than exact bounds so minor resizes or popup focus flickers don't interrupt it). Register again if you move the executable. Run `codex mcp remove blinkdive` to remove the tool. **Disconnect** ends the model connection and revokes phone pairing.
+
+Claude Desktop, Cursor and VS Code can launch `BlinkDive.exe --mcp` over stdio using an absolute executable path.
+
+## Compatible models (300+ providers)
+
+Open **Settings… → Models & providers** to sign in with ChatGPT or pick from 300+ bundled AI providers (OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, xAI, Groq, Mistral, Alibaba DashScope/Qwen, Moonshot/Kimi, Zhipu/GLM, SiliconFlow, Together, Fireworks, Ollama, LM Studio, TypeSafe Jev, custom endpoints, and the full [models.dev](https://models.dev) catalog with one-click **Sync models.dev** refresh). Per-provider API keys are encrypted locally with Windows DPAPI, and both OpenAI-compatible (`/chat/completions`) and Anthropic (`/messages`) APIs are supported.
+
+You can also configure a fallback OpenAI-compatible endpoint through environment variables before starting BlinkDive:
 
 | Variable | Value |
 | --- | --- |
@@ -115,6 +131,22 @@ For Chat Completions, set the following environment variables before starting Bl
 **What reaches the model?** `Ask` sends your question. `Follow up` includes the last exchange. Hiding the bar, opening Settings, changing the model or switching target windows clears that exchange. For `Task` commands, BlinkDive checks exact labels and common English requests first. For example, `Task Show my sent mail` can preview a unique **Sent Items** tab locally. If both **Sent** and **Sent Items** are visible, specify the exact label. A goal such as `Task Enable dark mode` may send the goal and up to 150 actionable control names, which can contain private text. Screenshots stay local. Settings shows request counts and the token usage your provider reports. [Model guide](../docs/Models.md)
 
 With **Limit API tasks to one button** enabled, a recognized request stops if its matching control is missing. If the model suggests a label starting with **Send** or **Delete**, the request must explicitly name that action. You can always use the visible label, for example `Task Click Send`, and review the preview.
+
+### Optional Vision & Voice Server (OpenAI-compatible)
+
+By default, BlinkDive Windows does **not** connect to any remote GPU server. If you want to opt into an OpenAI-compatible Vision + ASR backend (for example, your own self-hosted [scripts/gpu-server/server.py](../scripts/gpu-server/server.py)):
+
+1. Configure **Vision chat completions URL**, **Vision model ID**, and **ASR transcriptions URL** in **Settings… → Models → Vision & voice server** (or set `BLINKDIVE_VISION_URL`, `BLINKDIVE_VISION_MODEL`, `BLINKDIVE_ASR_URL`, `BLINKDIVE_ASR_MODEL`, and optionally `BLINKDIVE_API_KEY` in the process environment).
+2. Click **Test server** to check `/health` and loaded models.
+3. Optionally enable **Hands-free continuous voice loop** in **Settings… → General** so `Ctrl+D` keeps listening after each command until you say `stop`/`停止` or double-tap `Esc`.
+
+To launch with a private `instabox port-forward` tunnel to your own sandbox (never hardcoded in the repository):
+
+```powershell
+.\scripts\start-blinkdive-remote.ps1 -BoxName <your-sandbox-name>
+```
+
+This script opens a local loopback tunnel to port `8000`, waits for `/health`, passes the loopback URLs via process environment variables for that session only, and tears down the tunnel when BlinkDive exits.
 
 ### TypeSafe Jev
 
@@ -135,12 +167,12 @@ Pairing lasts up to 24 hours. Choose **Disconnect** next to iPhone, switch addre
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows. From the repository root in PowerShell, run the tests and publish a self-contained x64 executable. The HTTPS test uses a temporary listener on a private IPv4 interface.
 
 ```powershell
+dotnet test Windows/LiveReplay.Tests -c Release
 dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
-dotnet publish Windows/BlinkDive -c Release -r win-x64 --self-contained true `
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-  -p:EnableCompressionInSingleFile=true -o Windows/BlinkDive/bin/preview
-.\Windows\BlinkDive\bin\preview\BlinkDive.exe
+./scripts/publish-windows.ps1
 ```
+
+`scripts/publish-windows.ps1` builds a non-single-file baseline, publishes the compressed single-file `win-x64` release with native libraries self-extracted, runs `--smoke-test` and a black-box normal launch check with no `dotnet` on `PATH`, verifies `wpfgfx_cor3.dll` and `PresentationNative_cor3.dll` load from the bundle extraction directory, and packages `dist/windows-0.1.0/BlinkDive-0.1.0-Windows-x64.zip`. Startup and unhandled errors are written to `%LOCALAPPDATA%\BlinkDive\logs\startup.log`.
 
 ### Windows vs. macOS: one clickable test, no model
 

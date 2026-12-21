@@ -3,35 +3,41 @@
         xmlns:local="clr-namespace:BlinkDive"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="BlinkDive" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        Width="464" SizeToContent="Height" Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
-        FontFamily="Segoe UI" FontSize="14" Foreground="{DynamicResource Ink}" UseLayoutRounding="True"
-        PreviewKeyDown="OnKey">
+        Width="520" SizeToContent="Height" Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft JhengHei UI" FontSize="14"
+        Foreground="{DynamicResource Ink}" UseLayoutRounding="True" PreviewKeyDown="OnKey">
     <Window.Resources>
         <Style TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-            <Setter Property="MinWidth" Value="36"/>
-            <Setter Property="MinHeight" Value="36"/>
-            <Setter Property="Padding" Value="9,6"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="MinWidth" Value="32"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Padding" Value="10,5"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border CornerRadius="18" Background="{TemplateBinding Background}">
+                        <Border x:Name="BtnBg" CornerRadius="10" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
                             <Grid>
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <Border x:Name="Tint" Margin="0" CornerRadius="18" IsHitTestVisible="False"/>
+                                <Border x:Name="Tint" CornerRadius="10" IsHitTestVisible="False"/>
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Tint" Property="Background" Value="#22A9C7D5"/>
+                                <Setter TargetName="Tint" Property="Background" Value="{DynamicResource NavHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BtnBg" Property="Opacity" Value="0.80"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Tint" Property="BorderBrush" Value="#739AE2"/>
-                                <Setter TargetName="Tint" Property="BorderThickness" Value="2"/>
+                                <Setter TargetName="Tint" Property="BorderBrush" Value="{DynamicResource FocusStroke}"/>
+                                <Setter TargetName="Tint" Property="BorderThickness" Value="1.4"/>
                             </Trigger>
-                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -39,74 +45,102 @@
         </Style>
         <Style TargetType="Button" x:Key="Primary" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{DynamicResource OnMint}"/>
-            <Setter Property="Background" Value="{DynamicResource Mint}"/>
-            <Setter Property="Padding" Value="15,6"/>
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryFg}"/>
+            <Setter Property="Background" Value="{DynamicResource PrimaryBg}"/>
+            <Setter Property="Padding" Value="14,5"/>
         </Style>
     </Window.Resources>
+
     <StackPanel>
         <local:LiveStatus x:Name="Live" Visibility="Collapsed"/>
-        <Border x:Name="Surface" Margin="12" CornerRadius="27" Background="{DynamicResource Panel}"
-                BorderThickness="1" BorderBrush="{DynamicResource Outline}">
-            <Border.Effect><DropShadowEffect BlurRadius="14" Direction="270" ShadowDepth="3" Opacity=".19"/></Border.Effect>
-            <StackPanel Margin="8">
+
+        <!-- Crisp architectural floating command palette (Windows 11 Fluent + instabox.sh monochrome) -->
+        <Border x:Name="Surface" Margin="20,12,20,24" CornerRadius="16" Background="{DynamicResource GlassPanel}"
+                BorderThickness="1" BorderBrush="{DynamicResource GlassBorder}" RenderTransformOrigin="0.5,0.5">
+            <Border.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform ScaleX="1" ScaleY="1"/>
+                    <TranslateTransform X="0" Y="0"/>
+                </TransformGroup>
+            </Border.RenderTransform>
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="24" Direction="270" ShadowDepth="8" Opacity="0.28" Color="#000000"/>
+            </Border.Effect>
+            <StackPanel Margin="10,8,10,8">
                 <DockPanel>
-                    <Button x:Name="OptionsButton" Click="Options" ToolTip="Settings (Ctrl+,)" AutomationProperties.Name="Settings" Padding="1">
-                        <Image Source="Bird.png" Width="34" Height="34" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <Button x:Name="OptionsButton" Click="Options" ToolTip="Settings (Ctrl+,)" AutomationProperties.Name="Settings" Padding="0" Width="34" Height="34">
+                        <Image Source="Bird.png" Width="25" Height="25" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Button>
-                    <StackPanel x:Name="Actions" Orientation="Horizontal" DockPanel.Dock="Right">
-                        <Button x:Name="CloseButton" Click="Dismiss" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                Content="&#xE711;" Foreground="{DynamicResource Muted}" Margin="0,0,4,0"
+                    <StackPanel x:Name="Actions" Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <Button x:Name="CloseButton" Click="Dismiss" FontFamily="Segoe MDL2 Assets" FontSize="10.5"
+                                Content="&#xE711;" Foreground="{DynamicResource Muted}" Margin="0,0,5,0"
+                                Background="Transparent" Padding="0" MinWidth="30" MinHeight="30" Width="30" Height="30"
                                 AutomationProperties.Name="Hide" ToolTip="Hide (Esc)"/>
-                        <Button x:Name="Voice" FontFamily="Segoe MDL2 Assets" FontSize="17" Content="&#xE720;"
-                                Background="{DynamicResource Ink}" Foreground="{DynamicResource Panel}"
+                        <Button x:Name="Voice" FontFamily="Segoe MDL2 Assets" FontSize="14" Content="&#xE720;"
+                                Background="{DynamicResource SecondaryBg}" Foreground="{DynamicResource Ink}"
+                                BorderBrush="{DynamicResource FieldBorder}" BorderThickness="1"
+                                Padding="0" MinWidth="32" MinHeight="32" Width="32" Height="32"
                                 ToolTip="Dictate (Ctrl+D)" AutomationProperties.Name="Dictate" Click="Dictate"/>
-                        <Button x:Name="Submit" Click="Preview" Style="{StaticResource Primary}" Padding="9,6" Visibility="Collapsed"
+                        <Button x:Name="Submit" Click="Preview" Style="{StaticResource Primary}" Padding="0" Visibility="Collapsed"
+                                MinWidth="32" MinHeight="32" Width="32" Height="32"
                                 ToolTip="Submit (Enter)" AutomationProperties.Name="Submit" FontFamily="Segoe MDL2 Assets" Content="&#xE74A;"/>
                         <Button x:Name="InlineConfirm" Click="Execute" Style="{StaticResource Primary}" Margin="0,0,6,0"
                                 ToolTip="Confirm (Ctrl+Enter)" Visibility="Collapsed" Content="Confirm" AutomationProperties.Name="Confirm (Ctrl+Enter)"/>
                         <Button x:Name="Halt" Click="Stop" Visibility="Collapsed" ToolTip="Stop (Esc)"
-                                AutomationProperties.Name="Stop" Background="{DynamicResource Ink}">
-                            <Rectangle Width="11" Height="11" RadiusX="2" RadiusY="2" Fill="{DynamicResource Panel}"/>
+                                MinWidth="32" MinHeight="32" Width="32" Height="32" Padding="0"
+                                AutomationProperties.Name="Stop" Background="{DynamicResource PrimaryBg}">
+                            <Rectangle Width="9" Height="9" RadiusX="2" RadiusY="2" Fill="{DynamicResource PrimaryFg}"/>
                         </Button>
                     </StackPanel>
-                    <Grid Margin="11,0,4,0">
-                        <TextBlock x:Name="Hint" Text="Type a command" Foreground="{DynamicResource Muted}" FontSize="16"
+                    <Grid Margin="10,0,8,0">
+                        <TextBlock x:Name="Hint" Text="Ask BlinkDive or type a command…" Foreground="{DynamicResource TextTertiary}" FontSize="14.5"
                                    Margin="2,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
                         <TextBox x:Name="Input" Background="Transparent" Foreground="{DynamicResource Ink}" BorderThickness="0"
-                                 FontSize="16" Padding="0" CaretBrush="{DynamicResource Ink}" AutomationProperties.Name="Command"
+                                 FontSize="14.5" Padding="0" CaretBrush="{DynamicResource Ink}" AutomationProperties.Name="Command"
                                  VerticalContentAlignment="Center" MaxLength="2000" TextChanged="Edited"/>
                     </Grid>
                 </DockPanel>
-                <DockPanel x:Name="PreviewHint" Visibility="Collapsed" Margin="12,5,12,2">
-                    <TextBlock DockPanel.Dock="Right" x:Name="Remaining" Foreground="{DynamicResource Muted}"
-                               FontSize="12" Margin="10,0,0,0"/>
-                    <TextBlock x:Name="PreviewTarget" FontSize="12" Foreground="{DynamicResource Muted}"
+                <DockPanel x:Name="PreviewHint" Visibility="Collapsed" Margin="10,7,8,2">
+                    <Border DockPanel.Dock="Right" Background="{DynamicResource SubtlePill}" CornerRadius="5" Padding="8,2" Margin="10,0,0,0">
+                        <TextBlock x:Name="Remaining" Foreground="{DynamicResource Muted}" FontSize="11.5" FontWeight="Medium"/>
+                    </Border>
+                    <TextBlock x:Name="PreviewTarget" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
                 </DockPanel>
-                <StackPanel x:Name="AnswerCard" Visibility="Collapsed" Margin="10,5,10,7">
-                    <Border Height="1" Background="{DynamicResource Outline}" Margin="0,0,0,4"/>
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right" Content="Follow up" Click="FollowAnswer"
-                                Foreground="{DynamicResource Mint}" FontWeight="SemiBold"
-                                ToolTip="Start a follow-up question" AutomationProperties.Name="Start a follow-up question"/>
-                        <TextBlock x:Name="AnswerHeading" Text="Answer" FontWeight="SemiBold"
+                <StackPanel x:Name="AnswerCard" Visibility="Collapsed" Margin="8,8,8,4">
+                    <Border Height="1" Background="{DynamicResource Outline}" Margin="0,0,0,8"/>
+                    <DockPanel Margin="0,0,0,4">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="ConnectModelFromAnswer" Content="Connect AI model" Click="OpenModelsSettings"
+                                    Style="{StaticResource Primary}" FontSize="12" MinHeight="26" Padding="10,2" Margin="0,0,6,0"
+                                    Visibility="Collapsed" AutomationProperties.Name="Connect AI model"/>
+                            <Button x:Name="FollowUpButton" Content="Follow up" Click="FollowAnswer"
+                                    Foreground="{DynamicResource Ink}" Background="{DynamicResource SubtlePill}"
+                                    BorderBrush="{DynamicResource GlassBorder}" BorderThickness="1"
+                                    FontWeight="Medium" FontSize="12" MinHeight="26" Padding="10,2"
+                                    AutomationProperties.Name="Start a follow-up question"/>
+                        </StackPanel>
+                        <TextBlock x:Name="AnswerHeading" Text="Answer" FontWeight="SemiBold" FontSize="12"
                                    Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                     </DockPanel>
                     <TextBox x:Name="AnswerText" IsReadOnly="True" IsReadOnlyCaretVisible="True"
                              BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}"
-                             CaretBrush="{DynamicResource Ink}" FontSize="15" MaxHeight="215" Padding="0,2"
+                             CaretBrush="{DynamicResource Ink}" FontSize="13.5" MaxHeight="220" Padding="0,2"
                              TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" IsUndoEnabled="False"
                              AutomationProperties.Name="Answer" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
                 <StackPanel x:Name="Details" Visibility="Collapsed">
-                    <Border Height="1" Background="{DynamicResource Outline}" Margin="9,8,9,8"/>
-                    <DockPanel Margin="10,0,0,2">
+                    <Border Height="1" Background="{DynamicResource Outline}" Margin="8,8,8,8"/>
+                    <DockPanel Margin="10,0,4,4">
+                        <Button x:Name="ConnectModelBtn" Click="OpenModelsSettings" DockPanel.Dock="Right" Style="{StaticResource Primary}"
+                                Visibility="Collapsed" Content="Connect AI model" Margin="12,0,0,0"
+                                AutomationProperties.Name="Connect AI model"/>
                         <Button x:Name="Confirm" Click="Execute" DockPanel.Dock="Right" Style="{StaticResource Primary}"
-                                ToolTip="Confirm (Ctrl+Enter)" Visibility="Collapsed" Content="Confirm" AutomationProperties.Name="Confirm (Ctrl+Enter)" Margin="12,0,0,0"/>
+                                ToolTip="Confirm (Ctrl+Enter)" Visibility="Collapsed" Content="Confirm"
+                                AutomationProperties.Name="Confirm (Ctrl+Enter)" Margin="12,0,0,0"/>
                         <ScrollViewer x:Name="MessageScroll" MaxHeight="200" VerticalScrollBarVisibility="Auto" VerticalAlignment="Center">
-                            <TextBlock x:Name="Status" LineHeight="21" TextWrapping="Wrap" Foreground="{DynamicResource Ink}"
-                                       AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock x:Name="Status" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource Ink}"
+                                       FontSize="13" AutomationProperties.LiveSetting="Polite"/>
                         </ScrollViewer>
                     </DockPanel>
                 </StackPanel>

@@ -28,6 +28,34 @@ enum KeychainStore {
         save(key, account: "gemini-live")
     }
 
+    static func loadInstaBoxKey() -> String {
+        load(account: "instabox-api")
+    }
+
+    @discardableResult
+    static func saveInstaBoxKey(_ key: String) -> Bool {
+        save(key, account: "instabox-api")
+    }
+
+    static func deleteInstaBoxKey() {
+        delete(account: "instabox-api")
+    }
+
+    static func loadChatGPTSession() -> Data? {
+        let raw = load(account: "chatgpt-oauth-session")
+        return raw.isEmpty ? nil : Data(raw.utf8)
+    }
+
+    @discardableResult
+    static func saveChatGPTSession(_ data: Data) -> Bool {
+        guard let str = String(data: data, encoding: .utf8) else { return false }
+        return save(str, account: "chatgpt-oauth-session")
+    }
+
+    static func deleteChatGPTSession() {
+        delete(account: "chatgpt-oauth-session")
+    }
+
     private static func plannerAccount(_ endpoint: String) -> String {
         "planner:\(endpoint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
     }

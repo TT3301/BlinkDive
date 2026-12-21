@@ -101,7 +101,7 @@ let leadMs = ((firstCorrect ?? -1) < 0 ? 0 : (audioSec - (firstCorrect ?? audioS
 if let lastUpdate = lastFullUpdate {
     let words = lastUpdate.words.map { String(format: "%@:%.2f", $0.text, $0.confidence) }.joined(separator: " ")
     let minConf = lastUpdate.words.map(\.confidence).min() ?? 1
-    print(String(format: "words=%s min_conf=%.2f", words, minConf))
+    print(String(format: "words=%@ min_conf=%.2f", words, minConf))
 }
 print(String(format: "audio_sec=%.2f first_correct=%@ lead_ms=%.0f tail_ms=%@ rtf=%.2fx load_ms=%.0f final=%@",
              audioSec,

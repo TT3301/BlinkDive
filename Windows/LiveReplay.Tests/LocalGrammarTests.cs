@@ -34,7 +34,9 @@ public sealed class LocalGrammarTests
     public void ChineseCommandsKeepLatinSpacesAndDoNotTreatPrintAsTyping()
     {
         Assert.Equal(new Command(Operation.Click, "Save As"), Command.Parse("点击 Save As"));
+        Assert.Equal(new Command(Operation.Click, "设置"), Command.Parse("请 点击 设置"));
         Assert.Equal(new Command(Operation.Type, "hello world"), Command.Parse("输入 hello world"));
+        Assert.Equal(new Command(Operation.Type, "先去然后回来"), Command.Parse("输入 先去然后回来"));
         Assert.Equal(new Command(Operation.Click, "打印"), Command.Parse("打印"));
         Assert.Equal(Operation.Stop, Command.Parse("停止").Kind);
         Assert.Equal(new Command(Operation.Scroll, "down"), Command.Parse("向下滚动"));

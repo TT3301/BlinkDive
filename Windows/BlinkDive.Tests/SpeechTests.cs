@@ -107,8 +107,8 @@ public class SpeechTests
     {
         Assert.Equal(new Command(Operation.Find, "Export"),
             new SpeechTurn().Receive("Click Save actually find Print I mean Export"));
-        Assert.Equal(new Command(Operation.Click, "Export"),
-            new SpeechTurn().Receive("Find Save actually click Print I mean Export"));
+        // Read-only Find utterances may never be promoted into Click actions.
+        Assert.Null(new SpeechTurn().Receive("Find Save actually click Print I mean Export"));
         Assert.Null(new SpeechTurn().Receive("actually"));
     }
 
@@ -144,8 +144,7 @@ public class SpeechTests
         Assert.Null(turn.ReviewSuggestion("Open Calendar", "Open Calculator", [calendar]));
         Assert.Null(turn.ReviewSuggestion("Open Calendar", "Open Calendar", []));
         Assert.Null(turn.ReviewSuggestion("Type Calendar", "Type Calendar", [calendar]));
-        Assert.Throws<InvalidOperationException>(() =>
-            turn.ReviewSuggestion("Open Calendar", "Open Calendar", [calendar, calendar]));
+        Assert.Null(turn.ReviewSuggestion("Open Calendar", "Open Calendar", [calendar, calendar]));
         turn.Receive("Click Calendar actually");
         Assert.Null(turn.ReviewSuggestion("Open Calendar", "Open Calendar", [calendar]));
         turn.Receive("Ask how to open Calendar");

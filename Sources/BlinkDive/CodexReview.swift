@@ -2,11 +2,21 @@ import AppKit
 import DiveCore
 import SwiftUI
 
+private enum ReviewPalette {
+    static let card = Color(red: 26 / 255, green: 26 / 255, blue: 26 / 255)
+    static let inset = Color(red: 18 / 255, green: 18 / 255, blue: 18 / 255)
+    static let footer = Color(red: 20 / 255, green: 20 / 255, blue: 20 / 255)
+    static let secondary = Color(red: 36 / 255, green: 36 / 255, blue: 36 / 255)
+    static let ink = Color.white
+    static let muted = Color(red: 163 / 255, green: 163 / 255, blue: 163 / 255)
+    static let line = Color.white.opacity(0.12)
+}
+
 @MainActor
 final class CodexReview {
     private let session = Session()
-    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 184),
-                                styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 444, height: 216),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var result: ((String, Bool) -> Void)?
     private var timer: Timer?
     private var monitor: Any?
@@ -15,8 +25,12 @@ final class CodexReview {
 
     func present(_ command: String, result: @escaping (String, Bool) -> Void) {
         self.result = result
-        panel.title = "BlinkDive · MCP"
+        panel.title = "BlinkDive · Review"
         panel.level = .floating
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
@@ -24,9 +38,9 @@ final class CodexReview {
                               preview: { [weak self] in self?.preview(command) },
                               cancel: { [weak self] in self?.cancel() })
         panel.contentView = NSHostingView(rootView: view)
-        panel.setContentSize(NSSize(width: 440, height: 184))
+        panel.setContentSize(NSSize(width: 444, height: 216))
         if let area = NSScreen.main?.visibleFrame {
-            panel.setFrameTopLeftPoint(NSPoint(x: area.maxX - 464, y: area.maxY - 24))
+            panel.setFrameTopLeftPoint(NSPoint(x: area.maxX - 462, y: area.maxY - 24))
         }
         panel.orderFrontRegardless()
         session.showPanel = { [weak self] visible in
@@ -71,7 +85,7 @@ final class CodexReview {
         do {
             let window = try Desktop.current()
             let name = NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "Desktop"
-            panel.title = "BlinkDive · MCP · " + name
+            panel.title = "BlinkDive · Review · " + name
             session.previewFromCodex(command, window: window) { [weak self] message, failed in
                 self?.finish(message, failed: failed)
             }
@@ -101,27 +115,105 @@ private struct ReviewView: View {
     let command: String
     let preview: () -> Void
     let cancel: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(session.active ? session.status : "Switch to the target window, then choose Preview.")
-            ScrollView {
-                Text(session.proposal ?? command)
-                    .fontWeight(.medium)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 11) {
+                    if let icon = NSApp.applicationIconImage {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 28, height: 28)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Review desktop action")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(ReviewPalette.ink)
+                        Text(session.active ? session.status : "Switch to the target window, then choose Preview.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(ReviewPalette.muted)
+                            .lineLimit(2)
+                    }
+                }
+
+                ScrollView {
+                    Text(session.proposal ?? command)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(ReviewPalette.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .frame(minHeight: 46, maxHeight: 80)
+                .background(ReviewPalette.inset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(ReviewPalette.line, lineWidth: 1))
             }
-            HStack {
+            .padding(20)
+
+            Rectangle().fill(ReviewPalette.line).frame(height: 1)
+
+            HStack(spacing: 8) {
                 if !session.active {
-                    Button("Preview", action: preview)
+                    Button(action: preview) {
+                        Text("Preview")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(ReviewPalette.ink)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6.5)
+                            .background(ReviewPalette.secondary, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(ReviewPalette.line, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
                 }
                 Spacer()
-                Button("Cancel", action: cancel)
+                Button(action: cancel) {
+                    Text("Cancel")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.82))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6.5)
+                        .background(ReviewPalette.secondary, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(ReviewPalette.line, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
                 if session.proposal != nil {
                     let revision = session.proposalRevision
-                    Button("Confirm") { session.confirm(revision: revision) }
-                        .buttonStyle(.borderedProminent)
+                    Button {
+                        session.confirm(revision: revision)
+                    } label: {
+                        Text("Confirm")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color(red: 10 / 255, green: 10 / 255, blue: 10 / 255))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6.5)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-        }.padding(18)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(ReviewPalette.footer)
+        }
+        .background(ReviewPalette.card)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.42), radius: 22, y: 9)
+        .padding(20)
+        .offset(y: appeared || reduceMotion ? 0 : 8)
+        .opacity(appeared || reduceMotion ? 1.0 : 0.0)
+        .onAppear {
+            if reduceMotion { appeared = true }
+            else {
+                withAnimation(.easeOut(duration: 0.22)) { appeared = true }
+            }
+        }
     }
 }

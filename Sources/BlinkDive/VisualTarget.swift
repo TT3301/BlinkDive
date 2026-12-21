@@ -17,7 +17,7 @@ final class VisualTarget {
     private var lastChange = ContinuousClock.now
 
     init(_ detector: SquareDetector, in window: DiveCore.Window) async throws {
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+        guard CGPreflightScreenCaptureAccess() else {
             throw CaptureError.permission
         }
         let content = try await SCShareableContent.current
@@ -143,7 +143,7 @@ final class VisualTarget {
         case permission, frame
         var errorDescription: String? {
             switch self {
-            case .permission: return "Allow BlinkDive in Screen Recording settings."
+            case .permission: return "Screen Recording permission is unavailable for this BlinkDive process. Enable it in System Settings → Privacy & Security → Screen Recording, then quit and reopen BlinkDive."
             case .frame: return "Could not read the window."
             }
         }
