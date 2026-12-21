@@ -5,7 +5,7 @@ import FoundationNetworking
 
 /// Wire formats are independent of model names and hosting providers.
 public enum ModelAPI: String, CaseIterable, Sendable {
-    case chat, responses, messages, gemini, ollama, jev, adapter
+    case chat, responses, messages, gemini, ollama, jev, laya, adapter
 
     public var title: String {
         switch self {
@@ -15,6 +15,7 @@ public enum ModelAPI: String, CaseIterable, Sendable {
         case .gemini: return "Gemini generateContent"
         case .ollama: return "Ollama Chat"
         case .jev: return "TypeSafe Jev (one control)"
+        case .laya: return "Laya (local decision model)"
         case .adapter: return "Custom JSON adapter"
         }
     }
@@ -27,6 +28,7 @@ public enum ModelAPI: String, CaseIterable, Sendable {
         case .gemini: return "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         case .ollama: return "http://127.0.0.1:11434/api/chat"
         case .jev: return "https://api.typesafe.ai/v1/systemone"
+        case .laya: return "http://127.0.0.1:8000/v1/systemone"
         case .adapter: return "http://127.0.0.1:8080/plan"
         }
     }
@@ -55,7 +57,7 @@ public enum ModelAPI: String, CaseIterable, Sendable {
                  input: String) throws -> URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 60
+        request.timeoutInterval = ModelRuntimeProfile.resolve(model: model, api: self).requestTimeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !apiKey.isEmpty {
             switch self {
@@ -68,8 +70,11 @@ public enum ModelAPI: String, CaseIterable, Sendable {
         var body: [String: Any]
         switch self {
         case .chat, .ollama:
+            let profile = ModelRuntimeProfile.resolve(model: model, api: self)
             body = ["model": model, "stream": false,
-                    "messages": [["role": "system", "content": instruction], user]]
+                    "messages": [["role": "system", "content": instruction], user],
+                    "max_tokens": profile.maxTokens,
+                    "temperature": profile.temperature]
             if self == .ollama { body["format"] = "json" }
         case .responses:
             body = ["model": model, "instructions": instruction, "input": input, "store": false]
@@ -77,11 +82,16 @@ public enum ModelAPI: String, CaseIterable, Sendable {
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             body = ["model": model, "system": instruction, "messages": [user], "max_tokens": 1024]
         case .gemini:
+            let profile = ModelRuntimeProfile.resolve(model: model, api: self)
             body = ["systemInstruction": ["parts": [["text": instruction]]],
                     "contents": [["role": "user", "parts": [["text": input]]]],
-                    "generationConfig": ["responseMimeType": "application/json"]]
+                    "generationConfig": ["responseMimeType": "application/json",
+                                         "maxOutputTokens": profile.maxTokens,
+                                         "temperature": profile.temperature]]
         case .jev:
             body = try JevChoice.body(model: model, input: input)
+        case .laya:
+            body = try LayaChoice.body(model: model, input: input)
         case .adapter:
             body = ["model": model, "instructions": instruction,
                     "observation": try JSONSerialization.jsonObject(with: Data(input.utf8))]
@@ -137,6 +147,8 @@ public enum ModelAPI: String, CaseIterable, Sendable {
             text = (json["message"] as? Object)?["content"] as? String
         case .jev:
             return try JevChoice.reply(data, candidates: candidates, goal: goal)
+        case .laya:
+            return try LayaChoice.reply(data, candidates: candidates, goal: goal)
         case .adapter:
             return data
         }

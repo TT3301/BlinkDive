@@ -336,6 +336,11 @@ private struct WindowsMatchedVoiceHud: View {
 
     private var pillLabel: String {
         if session.listening {
+            let acting = session.status
+            if session.busy || acting.hasPrefix("Opening") || acting.hasPrefix("Rolling")
+                || acting.hasPrefix("Undoing") {
+                return acting.isEmpty ? listeningLabel : acting
+            }
             return listeningLabel
         }
         if session.tracking && !session.status.isEmpty {
@@ -366,12 +371,12 @@ private struct WindowsMatchedVoiceHud: View {
             && session.status != "Preparing microphone…"
             && session.status != "Finishing dictation…"
             && session.status != "Thinking…"
-        if hasSubstantiveStatus && (!session.listening || session.heard.isEmpty) {
-            return session.status
-        }
         if session.listening {
             let live = !session.text.isEmpty ? session.text : session.heard
-            return live
+            if !live.isEmpty { return live }
+        }
+        if hasSubstantiveStatus && (!session.listening || session.heard.isEmpty) {
+            return session.status
         }
         if hasSubstantiveStatus {
             return session.status

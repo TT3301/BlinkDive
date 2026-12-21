@@ -3,7 +3,7 @@ set -euo pipefail
 
 # BlinkDive GPU Server Installer for InstaBox (keeps all heavy files on /data)
 # Usage:
-#   bash install-instabox.sh [qwen3-vl-8b-fp8|qwen3-vl-4b|qwen3-vl-32b-awq|asr-only] [port]
+#   bash install-instabox.sh [laya|laya-only|qwen3-vl-8b-fp8|qwen3-vl-4b|qwen3-vl-32b-awq|asr-only] [port]
 #
 # Security defaults:
 # - Binds strictly to 127.0.0.1 (no public port exposure; access via encrypted SSH tunnel).
@@ -17,7 +17,22 @@ REPO_URL="${BLINKDIVE_REPO_URL:-https://github.com/byte271/BlinkDive.git}"
 REPO_BRANCH="${BLINKDIVE_REPO_BRANCH:-cursor/blinkdive-eval-fixes-63c7}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+LAYA_MODEL=""
 case "$MODEL_TIER" in
+  laya)
+    VLM_MODEL=""
+    LAYA_MODEL="convaiinnovations/laya"
+    ASR_MODEL="Qwen/Qwen3-ASR-1.7B"
+    EST_VRAM="~6 GB (Laya + ASR)"
+    EST_SPEED="~20–60 ms/decision on RTX 5090"
+    ;;
+  laya-only)
+    VLM_MODEL=""
+    LAYA_MODEL="convaiinnovations/laya"
+    ASR_MODEL=""
+    EST_VRAM="~2 GB (Laya only)"
+    EST_SPEED="~20–45 ms/decision on RTX 5090"
+    ;;
   qwen3-vl-8b-fp8)
     VLM_MODEL="Qwen/Qwen3-VL-8B-Instruct-FP8"
     ASR_MODEL="Qwen/Qwen3-ASR-1.7B"
@@ -44,7 +59,7 @@ case "$MODEL_TIER" in
     ;;
   *)
     echo "Unknown model tier: $MODEL_TIER"
-    echo "Valid tiers: qwen3-vl-8b-fp8 | qwen3-vl-4b | qwen3-vl-32b-awq | asr-only"
+    echo "Valid tiers: laya | laya-only | qwen3-vl-8b-fp8 | qwen3-vl-4b | qwen3-vl-32b-awq | asr-only"
     exit 2
     ;;
 esac
@@ -95,6 +110,9 @@ if [ -f "$BASE_DIR/requirements.txt" ]; then
 else
   "$BASE_DIR/venv/bin/pip" install fastapi uvicorn pydantic pillow torch transformers accelerate qwen-asr --cache-dir "$BASE_DIR/pip-cache"
 fi
+if [ -n "$LAYA_MODEL" ]; then
+  "$BASE_DIR/venv/bin/pip" install "laya[fast,vision]" --cache-dir "$BASE_DIR/pip-cache"
+fi
 
 echo "==> [4/5] Generating cryptographic bearer token & one-time 6-digit pairing code"
 PAIR_ENV="$BASE_DIR/.pairing.env"
@@ -109,6 +127,7 @@ BLINKDIVE_API_KEY=$API_KEY
 BLINKDIVE_PAIR_CODE=$PAIR_CODE
 BLINKDIVE_PAIR_EXPIRES=$PAIR_EXPIRES
 BLINKDIVE_VLM_MODEL=$VLM_MODEL
+BLINKDIVE_LAYA_MODEL=$LAYA_MODEL
 BLINKDIVE_ASR_MODEL=$ASR_MODEL
 BLINKDIVE_TMP_DIR=$BASE_DIR/tmp
 HF_HOME=$BASE_DIR/hf-cache
@@ -139,7 +158,8 @@ echo "  BlinkDive GPU Server Ready (Loopback Encrypted Tunnel Only)"
 echo "================================================================"
 echo "  Model Tier   : $MODEL_TIER"
 echo "  VLM          : ${VLM_MODEL:-'(disabled)'}"
-echo "  ASR          : $ASR_MODEL"
+echo "  Laya         : ${LAYA_MODEL:-'(disabled)'}"
+echo "  ASR          : ${ASR_MODEL:-'(disabled)'}"
 echo "  Est. VRAM    : $EST_VRAM"
 echo "  Est. Speed   : $EST_SPEED"
 echo "  Bind Address : 127.0.0.1:$PORT  (PID $PID, NO public port)"

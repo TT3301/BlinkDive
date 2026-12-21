@@ -18,11 +18,15 @@ final class CodexTools {
     5. observe_window(windowId?, includeImage?, annotated?) — read AX/OCR labels with #1..#N IDs and optional Set-of-Mark PNG screenshot.
     6. desktop_action(command, windowId?) — run Click #N, Click <label>, Scroll up/down, Type <text>, Press <key/shortcut>, or Open <app/url>. Verified via before/after frame diff when a session is active.
     7. action_status(historyLimit?) — inspect session state and recent action verification records.
+    8. undo_last(windowId?) — undo the previous desktop step. Use this when the user says the last action was wrong.
     """
     private let controlSession = ControlSession()
     private let grantPanel = SessionGrantPanel()
     private var review: CodexReview?
     private var pendingID: AnyHashable?
+    private var actionTask: Task<Void, Never>?
+    private var lastActionCommand = ""
+    private var lastActionWindow: UInt32?
 
     func start() {
         signal(SIGPIPE, SIG_IGN)
@@ -225,6 +229,17 @@ final class CodexTools {
                 ] as Object
             ],
             [
+                "name": "undo_last",
+                "description": "Undo the previous desktop step. Call this when the user says the last action was wrong, 错了, 不要点, 算了, undo, or never mind.",
+                "inputSchema": [
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": [
+                        "windowId": ["type": "integer"]
+                    ] as Object
+                ] as Object
+            ],
+            [
                 "name": "action_status",
                 "description": "Inspect the active control session status, remaining time, last action result, and recent verification history.",
                 "inputSchema": [
@@ -243,6 +258,39 @@ final class CodexTools {
         case "list_windows":
             let windows = Desktop.listExternalWindows().map { $0.toJSON() }
             jsonResult(id, ["count": windows.count, "windows": windows])
+
+        case "undo_last":
+            guard controlSession.isActive else {
+                textResult(id, "Start a control session with session_manage before undo_last.", failed: true)
+                return
+            }
+            let reqWid = (args["windowId"] as? Int).flatMap(UInt32.init(exactly:))
+            if let reqWid, Desktop.resolveWindow(windowId: reqWid) == nil {
+                textResult(id, "The requested undo window is no longer available.", failed: true)
+                return
+            }
+            guard let target = controlSession.resolveTargetWindow(requestedWindowId: reqWid),
+                  controlSession.allows(target) else {
+                textResult(id, "Requested window is outside the authorized session.", failed: true)
+                return
+            }
+            actionTask?.cancel()
+            let pending = actionTask
+            actionTask = Task { @MainActor in
+                _ = await pending?.value
+                do {
+                    let live = try await Desktop.activateWindow(windowId: target.windowId)
+                    if lastActionWindow == target.windowId,
+                       case .scroll(let up, _) = Intent.parse(lastActionCommand) {
+                        try await Desktop.perform(.scroll(up: !up, lines: 5), in: live.window)
+                    } else {
+                        try await Desktop.perform(.shortcut(.commandZ), in: live.window)
+                    }
+                    jsonResult(id, ["undone": true, "windowId": Int(target.windowId)])
+                } catch {
+                    textResult(id, error.localizedDescription, failed: true)
+                }
+            }
 
         case "action_status":
             let limit = (args["historyLimit"] as? Int) ?? 5
@@ -400,8 +448,11 @@ final class CodexTools {
                     textResult(id, "Requested window is outside the authorized session.", failed: true)
                     return
                 }
-                Task { @MainActor in
+                actionTask?.cancel()
+                actionTask = Task { @MainActor in
                     await executeAuthorizedAction(id: id, command: command, target: target)
+                    lastActionCommand = command
+                    lastActionWindow = target.windowId
                 }
                 return
             }

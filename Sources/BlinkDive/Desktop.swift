@@ -500,6 +500,8 @@ enum Desktop {
     nonisolated private static func axLabels(in window: DiveCore.Window,
                                              controlsOnly: Bool = false) -> [DiveCore.Label] {
         guard isAccessibilityTrusted(), let target = axWindow(for: window) else { return [] }
+        AXUIElementSetMessagingTimeout(target, 0.35)
+        AXUIElementSetMessagingTimeout(AXUIElementCreateApplication(window.pid), 0.35)
         var labels = [DiveCore.Label]()
         var budget = 1600
         collectAXLabels(target, window: window, controlsOnly: controlsOnly,
@@ -551,7 +553,7 @@ enum Desktop {
                         let focused = boolAttribute(element, kAXFocusedAttribute)
                         let local = visible.offsetBy(dx: -window.bounds.minX, dy: -window.bounds.minY)
                         let supportsCheck = actionRole == "AXCheckBox" || actionRole == "AXRadioButton"
-                        let checked = supportsCheck && !controlsOnly ? checkState(element) : nil
+                        let checked = supportsCheck ? checkState(element) : nil
                         labels.append(DiveCore.Label(text, local, actionRole: actionRole, isChecked: checked,
                                                      isStaticText: role == "AXStaticText", isFocused: focused,
                                                      semanticRole: role))
@@ -697,8 +699,8 @@ enum Desktop {
             down.postTagged(tap: .cghidEventTap)
             let pressed = ProcessInfo.processInfo.systemUptime
             // Once the button is down, always release it, including on cancellation.
+            defer { up.postTagged(tap: .cghidEventTap) }
             await pause(6)
-            up.postTagged(tap: .cghidEventTap)
             let released = ProcessInfo.processInfo.systemUptime
             Timings.event("mouse_down", at: pressed)
             Timings.event("mouse_up", at: released)
@@ -755,12 +757,12 @@ enum Desktop {
         try Task.checkCancellation()
         down.postTagged(tap: .cghidEventTap)
         // Once the button is down, always release it, including on cancellation.
+        defer { up.postTagged(tap: .cghidEventTap) }
         await pause(8)
         for event in dragEvents {
             event.postTagged(tap: .cghidEventTap)
             await pause(11)
         }
-        up.postTagged(tap: .cghidEventTap)
         try Task.checkCancellation()
     }
 

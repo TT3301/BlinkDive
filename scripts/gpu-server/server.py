@@ -20,6 +20,7 @@ from transformers import AutoModelForImageTextToText, AutoProcessor
 
 VLM_REPO = os.environ.get("BLINKDIVE_VLM_MODEL", "Qwen/Qwen3-VL-8B-Instruct-FP8")
 ASR_REPO = os.environ.get("BLINKDIVE_ASR_MODEL", "Qwen/Qwen3-ASR-1.7B")
+LAYA_REPO = os.environ.get("BLINKDIVE_LAYA_MODEL", "").strip()
 TMP_DIR = os.environ.get("BLINKDIVE_TMP_DIR", "/data/blinkdive-ai/tmp")
 HF_CACHE_DIR = os.environ.get("HF_HOME", "/data/blinkdive-ai/hf-cache")
 API_KEY = os.environ.get("BLINKDIVE_API_KEY", "").strip()
@@ -39,10 +40,12 @@ pair_requests: dict[str, dict[str, Any]] = {}
 install_jobs_lock = threading.Lock()
 install_jobs: dict[str, dict[str, Any]] = {}
 MODEL_CATALOG = [
-    {"id": "qwen3-vl-8b-fp8", "vlm": "Qwen/Qwen3-VL-8B-Instruct-FP8", "asr": "Qwen/Qwen3-ASR-1.7B", "vram_gb": 14, "disk_gb": 12, "latency_ms": "120-320"},
-    {"id": "qwen3-vl-4b", "vlm": "Qwen/Qwen3-VL-4B-Instruct", "asr": "Qwen/Qwen3-ASR-1.7B", "vram_gb": 9, "disk_gb": 10, "latency_ms": "80-200"},
-    {"id": "qwen3-vl-32b-awq", "vlm": "Qwen/Qwen3-VL-32B-Instruct-AWQ", "asr": "Qwen/Qwen3-ASR-1.7B", "vram_gb": 26, "disk_gb": 22, "latency_ms": "380-820"},
-    {"id": "asr-only", "vlm": "", "asr": "Qwen/Qwen3-ASR-1.7B", "vram_gb": 4, "disk_gb": 3.5, "latency_ms": "40-110"},
+    {"id": "laya", "vlm": "", "laya": "convaiinnovations/laya", "asr": "Qwen/Qwen3-ASR-1.7B", "vram_gb": 6, "disk_gb": 5, "latency_ms": "20-60"},
+    {"id": "laya-only", "vlm": "", "laya": "convaiinnovations/laya", "asr": "", "vram_gb": 2, "disk_gb": 2, "latency_ms": "20-45"},
+    {"id": "qwen3-vl-8b-fp8", "vlm": "Qwen/Qwen3-VL-8B-Instruct-FP8", "laya": "", "asr": "Qwen/Qwen3-ASR-1.7B", "vram_gb": 14, "disk_gb": 12, "latency_ms": "120-320"},
+    {"id": "qwen3-vl-4b", "vlm": "Qwen/Qwen3-VL-4B-Instruct", "laya": "", "asr": "Qwen/Qwen3-ASR-1.7B", "vram_gb": 9, "disk_gb": 10, "latency_ms": "80-200"},
+    {"id": "qwen3-vl-32b-awq", "vlm": "Qwen/Qwen3-VL-32B-Instruct-AWQ", "laya": "", "asr": "Qwen/Qwen3-ASR-1.7B", "vram_gb": 26, "disk_gb": 22, "latency_ms": "380-820"},
+    {"id": "asr-only", "vlm": "", "laya": "", "asr": "Qwen/Qwen3-ASR-1.7B", "vram_gb": 4, "disk_gb": 3.5, "latency_ms": "40-110"},
 ]
 
 
@@ -105,35 +108,65 @@ app = FastAPI(
 
 vlm_lock = threading.Lock()
 asr_lock = threading.Lock()
+laya_lock = threading.Lock()
 state: dict[str, Any] = {
     "vlm_model": None,
     "vlm_processor": None,
     "asr_model": None,
+    "laya": None,
     "load_seconds": {},
 }
 
 
 def load_models() -> None:
-    t0 = time.perf_counter()
-    print(f"[load] Loading VLM {VLM_REPO} ...", flush=True)
-    processor = AutoProcessor.from_pretrained(VLM_REPO)
-    try:
-        model = AutoModelForImageTextToText.from_pretrained(
-            VLM_REPO,
-            dtype="auto",
-            device_map="cuda:0",
-        ).eval()
-    except Exception as fp8_err:
-        print(f"[load] FP8 direct load failed ({fp8_err}); retrying bfloat16...", flush=True)
-        model = AutoModelForImageTextToText.from_pretrained(
-            VLM_REPO,
-            dtype=torch.bfloat16,
-            device_map="cuda:0",
-        ).eval()
-    state["vlm_processor"] = processor
-    state["vlm_model"] = model
-    state["load_seconds"]["vlm"] = round(time.perf_counter() - t0, 2)
-    print(f"[load] VLM ready in {state['load_seconds']['vlm']}s", flush=True)
+    if VLM_REPO:
+        t0 = time.perf_counter()
+        print(f"[load] Loading VLM {VLM_REPO} ...", flush=True)
+        processor = AutoProcessor.from_pretrained(VLM_REPO)
+        try:
+            model = AutoModelForImageTextToText.from_pretrained(
+                VLM_REPO,
+                dtype="auto",
+                device_map="cuda:0",
+            ).eval()
+        except Exception as fp8_err:
+            print(f"[load] FP8 direct load failed ({fp8_err}); retrying bfloat16...", flush=True)
+            model = AutoModelForImageTextToText.from_pretrained(
+                VLM_REPO,
+                dtype=torch.bfloat16,
+                device_map="cuda:0",
+            ).eval()
+        state["vlm_processor"] = processor
+        state["vlm_model"] = model
+        state["load_seconds"]["vlm"] = round(time.perf_counter() - t0, 2)
+        print(f"[load] VLM ready in {state['load_seconds']['vlm']}s", flush=True)
+
+    if LAYA_REPO:
+        t_laya = time.perf_counter()
+        print(f"[load] Loading Laya {LAYA_REPO} ...", flush=True)
+        import laya
+
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        try:
+            router = laya.Router(preload=True, device=device)
+        except TypeError:
+            router = laya.Router(preload=True)
+        state["laya"] = router
+        state["load_seconds"]["laya"] = round(time.perf_counter() - t_laya, 2)
+        print(f"[load] Laya ready in {state['load_seconds']['laya']}s", flush=True)
+        try:
+            t_w = time.perf_counter()
+            router.predict(
+                {"goal": "Click Settings", "labels": ["Settings", "Cancel"]},
+                {"target": {"type": "choice", "instructions": "Pick the matching control.",
+                            "criteria": {"c0": "Settings", "c1": "Cancel", "none": "No match"}}},
+            )
+            print(f"[warmup] Laya warmed in {round((time.perf_counter()-t_w)*1000,1)}ms", flush=True)
+        except Exception as err:
+            print(f"[warmup] Laya warmup skipped: {err}", flush=True)
+
+    if not ASR_REPO:
+        return
 
     t1 = time.perf_counter()
     print(f"[load] Loading ASR {ASR_REPO} ...", flush=True)
@@ -159,20 +192,23 @@ def load_models() -> None:
             print(f"[warmup] ASR warmed in {round((time.perf_counter()-t_w)*1000,1)}ms", flush=True)
         except Exception as err:
             print(f"[warmup] ASR warmup skipped: {err}", flush=True)
-    try:
-        t_v = time.perf_counter()
-        tiny_img = Image.new("RGB", (224, 224), (240, 240, 240))
-        wp = processor.apply_chat_template(
-            [{"role": "user", "content": [{"type": "image", "image": tiny_img}, {"type": "text", "text": "Reply OK"}]}],
-            tokenize=False,
-            add_generation_prompt=True,
-        )
-        wi = processor(text=[wp], images=[tiny_img], padding=True, return_tensors="pt").to(model.device)
-        with torch.inference_mode():
-            model.generate(**wi, max_new_tokens=4, do_sample=False)
-        print(f"[warmup] VLM warmed in {round((time.perf_counter()-t_v)*1000,1)}ms", flush=True)
-    except Exception as err:
-        print(f"[warmup] VLM warmup skipped: {err}", flush=True)
+    if state["vlm_model"] is not None and state["vlm_processor"] is not None:
+        try:
+            t_v = time.perf_counter()
+            tiny_img = Image.new("RGB", (224, 224), (240, 240, 240))
+            processor = state["vlm_processor"]
+            model = state["vlm_model"]
+            wp = processor.apply_chat_template(
+                [{"role": "user", "content": [{"type": "image", "image": tiny_img}, {"type": "text", "text": "Reply OK"}]}],
+                tokenize=False,
+                add_generation_prompt=True,
+            )
+            wi = processor(text=[wp], images=[tiny_img], padding=True, return_tensors="pt").to(model.device)
+            with torch.inference_mode():
+                model.generate(**wi, max_new_tokens=4, do_sample=False)
+            print(f"[warmup] VLM warmed in {round((time.perf_counter()-t_v)*1000,1)}ms", flush=True)
+        except Exception as err:
+            print(f"[warmup] VLM warmup skipped: {err}", flush=True)
 
 
 def decode_data_url_image(url: str) -> Image.Image:
@@ -208,6 +244,7 @@ def health() -> dict[str, Any]:
             "ok": True,
             "gpu": "cpu",
             "vlm_model": VLM_REPO,
+            "laya_model": LAYA_REPO,
             "asr_model": ASR_REPO,
             "load_seconds": state["load_seconds"],
             "vram_allocated_gb": 0.0,
@@ -221,6 +258,7 @@ def health() -> dict[str, Any]:
         "ok": True,
         "gpu": torch.cuda.get_device_name(0),
         "vlm_model": VLM_REPO,
+        "laya_model": LAYA_REPO,
         "asr_model": ASR_REPO,
         "load_seconds": state["load_seconds"],
         "vram_allocated_gb": round(mem_alloc, 2),
@@ -382,6 +420,7 @@ def pair_status(session_id: str) -> dict[str, Any]:
             "gpu": hw["gpu"],
             "vram_total_gb": hw["vram_total_gb"],
             "vlm_model": VLM_REPO,
+            "laya_model": LAYA_REPO,
             "asr_model": ASR_REPO,
         }
 
@@ -402,6 +441,12 @@ def list_models() -> dict[str, Any]:
             "id": VLM_REPO,
             "role": "VLM",
             "status": "loaded" if state["vlm_model"] is not None else "configured",
+        })
+    if LAYA_REPO:
+        models_out.append({
+            "id": LAYA_REPO,
+            "role": "Laya",
+            "status": "loaded" if state["laya"] is not None else "configured",
         })
     if ASR_REPO:
         models_out.append({
@@ -454,7 +499,7 @@ def install_model(req: ModelInstallBody) -> dict[str, Any]:
     needed_gb = float(preset["disk_gb"]) + 2.0
     if free_gb < needed_gb:
         raise HTTPException(status_code=507, detail=f"Insufficient free disk on {target_dir}: {free_gb:.1f} GB free, need ~{needed_gb:.1f} GB.")
-    repos = [r for r in (preset["vlm"], preset["asr"]) if r]
+    repos = [r for r in (preset.get("vlm"), preset.get("laya"), preset.get("asr")) if r]
     with install_jobs_lock:
         current = install_jobs.get(req.tier)
         if current and current.get("status") == "downloading":
@@ -509,9 +554,10 @@ def chat_completions(req: ChatRequest) -> dict[str, Any]:
         ).to(model.device)
 
         prompt_tokens = int(inputs.input_ids.shape[1])
+        token_cap = 128 if "4B" in VLM_REPO else (256 if "32B" in VLM_REPO else 192)
         gen_kwargs: dict[str, Any] = {
-            "max_new_tokens": max(1, min(req.max_tokens, 1024)),
-            "do_sample": req.temperature > 0.0,
+            "max_new_tokens": max(1, min(req.max_tokens, token_cap)),
+            "do_sample": False,
         }
         if req.temperature > 0.0:
             gen_kwargs["temperature"] = req.temperature
@@ -586,3 +632,117 @@ def transcribe(
         "model": ASR_REPO,
         "latency_ms": elapsed_ms,
     }
+
+
+class SystemOneRequest(BaseModel):
+    model: str = ""
+    state: Any
+    questions: dict[str, Any]
+    lang: str | None = None
+    lang_guess: str | None = None
+    image: str | None = None
+
+
+def _laya_predict(state_value: Any, questions: dict[str, Any], image_url: str | None, lang_guess: str | None) -> dict[str, Any]:
+    router = state["laya"]
+    if router is None:
+        raise HTTPException(status_code=503, detail="Laya is not loaded.")
+    kwargs: dict[str, Any] = {}
+    if lang_guess:
+        kwargs["lang_guess"] = lang_guess
+    image = decode_data_url_image(image_url) if image_url else None
+    with laya_lock:
+        if image is not None:
+            try:
+                return router.predict(state_value, questions, image=image, **kwargs)
+            except TypeError:
+                pass
+        try:
+            return router.predict(state_value, questions, **kwargs)
+        except TypeError:
+            return router.predict(state_value, questions)
+
+
+@app.post("/v1/systemone", dependencies=[Depends(verify_auth)])
+def systemone(req: SystemOneRequest) -> dict[str, Any]:
+    if req.state is None:
+        raise HTTPException(status_code=400, detail="state is required.")
+    if not req.questions:
+        raise HTTPException(status_code=400, detail="questions are required.")
+    t0 = time.perf_counter()
+    result = _laya_predict(req.state, req.questions, req.image, req.lang_guess or req.lang)
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=500, detail="Laya returned an unexpected payload.")
+    result["latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+    result["model"] = LAYA_REPO or req.model
+    return result
+
+
+class ThroughputRequest(BaseModel):
+    rounds: int = 8
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, int(round((pct / 100) * (len(ordered) - 1)))))
+    return round(ordered[index], 1)
+
+
+@app.post("/benchmark/throughput", dependencies=[Depends(verify_auth)])
+def benchmark_throughput(req: ThroughputRequest) -> dict[str, Any]:
+    rounds = max(3, min(req.rounds, 16))
+    samples: list[float] = []
+    tokens = 0
+    family = "unknown"
+    if state["laya"] is not None:
+        family = "laya"
+        questions = {
+            "target": {
+                "type": "choice",
+                "instructions": "Select the control that starts a blank document.",
+                "criteria": {"c0": "New Document", "c1": "Cancel", "none": "No match"},
+            }
+        }
+        for _ in range(rounds):
+            t0 = time.perf_counter()
+            _laya_predict({"goal": "Start a blank document", "labels": ["New Document", "Cancel"]}, questions, None, "en")
+            samples.append((time.perf_counter() - t0) * 1000)
+        elapsed = sum(samples) / 1000
+        return {
+            "ok": True,
+            "family": family,
+            "rounds": rounds,
+            "p50_ms": _percentile(samples, 50),
+            "p95_ms": _percentile(samples, 95),
+            "decisions_per_sec": round(rounds / elapsed, 2) if elapsed else 0,
+        }
+    if state["vlm_model"] is not None and state["vlm_processor"] is not None:
+        family = "qwen-vl"
+        processor = state["vlm_processor"]
+        model = state["vlm_model"]
+        prompt = processor.apply_chat_template(
+            [{"role": "user", "content": [{"type": "text", "text": "Reply with the word OK."}]}],
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+        inputs = processor(text=[prompt], padding=True, return_tensors="pt").to(model.device)
+        prompt_tokens = int(inputs.input_ids.shape[1])
+        for _ in range(rounds):
+            t0 = time.perf_counter()
+            with vlm_lock, torch.inference_mode():
+                output_ids = model.generate(**inputs, max_new_tokens=16, do_sample=False)
+            samples.append((time.perf_counter() - t0) * 1000)
+            tokens += max(0, int(output_ids.shape[1]) - prompt_tokens)
+        elapsed = sum(samples) / 1000
+        return {
+            "ok": True,
+            "family": family,
+            "rounds": rounds,
+            "p50_ms": _percentile(samples, 50),
+            "p95_ms": _percentile(samples, 95),
+            "tokens_per_sec": round(tokens / elapsed, 2) if elapsed else 0,
+        }
+    raise HTTPException(status_code=503, detail="No decision or vision model is loaded.")
+

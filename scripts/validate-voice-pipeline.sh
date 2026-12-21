@@ -9,9 +9,9 @@ cd "$(dirname "$0")/.."
 
 TEXT="${1:-scroll down three times}"
 MODE="${2:-clean}"
-AIFF=$(mktemp /tmp/bd-voice-XXXX.aiff)
-WAV=$(mktemp /tmp/bd-voice-XXXX.wav)
-LOG=$(mktemp /tmp/bd-voice-log-XXXX.log)
+AIFF=$(mktemp /tmp/bd-voice.XXXXXX).aiff
+WAV=$(mktemp /tmp/bd-voice.XXXXXX).wav
+LOG=$(mktemp /tmp/bd-voice-log.XXXXXX).log
 say -o "$AIFF" "$TEXT"
 afconvert -f WAVE -d LEI16@16000 -c 1 "$AIFF" "$WAV" 2>/dev/null
 NOISE_SECONDS=0
@@ -19,12 +19,12 @@ if [ "$MODE" = "rotation" ]; then
     # Two commands back to back with a silence gap: both must fire. Uses
     # confirm-off because the leading path is what this mode exercises.
     defaults write org.blinkdive.app RunDirectCommands -bool true
-    AIFF2=$(mktemp /tmp/bd-voice2-XXXX.aiff)
-    WAV2=$(mktemp /tmp/bd-voice2-XXXX.wav)
+    AIFF2=$(mktemp /tmp/bd-voice2.XXXXXX).aiff
+    WAV2=$(mktemp /tmp/bd-voice2.XXXXXX).wav
     say -o "$AIFF2" "scroll up"
     afconvert -f WAVE -d LEI16@16000 -c 1 "$AIFF2" "$WAV2" 2>/dev/null
     CLEAN_WAV="$WAV"
-    WAV=$(mktemp /tmp/bd-voice-rot-XXXX.wav)
+    WAV=$(mktemp /tmp/bd-voice-rot.XXXXXX).wav
     python3 scripts/make-rotation-fixture.py "$CLEAN_WAV" "$WAV2" "$WAV" 1.9 >/dev/null
     rm -f "$CLEAN_WAV" "$WAV2" "$AIFF2"
 elif [ "$MODE" = "noise" ]; then
@@ -33,7 +33,7 @@ elif [ "$MODE" = "noise" ]; then
     # waiting out the noise tail.
     NOISE_SECONDS=8
     CLEAN_WAV="$WAV"
-    WAV=$(mktemp /tmp/bd-voice-noise-XXXX.wav)
+    WAV=$(mktemp /tmp/bd-voice-noise.XXXXXX).wav
     python3 scripts/make-noise-fixture.py "$CLEAN_WAV" "$WAV" 4.5 "$NOISE_SECONDS" >/dev/null
     rm -f "$CLEAN_WAV"
 fi
@@ -74,7 +74,7 @@ VIS_BEFORE=$(read_vis)
 # Scroll down then scroll up nets zero displacement, so a before/after probe
 # misses successful execution. Sample the visible range through the run and
 # pass every sample to the assertion: any deviation proves physical scrolling.
-VIS_SAMPLES=$(mktemp /tmp/bd-voice-vis-XXXX.log)
+VIS_SAMPLES=$(mktemp /tmp/bd-voice-vis.XXXXXX).log
 (while true; do read_vis >> "$VIS_SAMPLES"; sleep 0.4; done) &
 VIS_SAMPLER=$!
 # Wait long enough for the whole injection plus the endpoint tail: autovoice
@@ -123,9 +123,11 @@ if rotation_mode:
     ok = len(subs) >= 2 and moved
     print("ROTATION OK" if ok else "ROTATION FAILED")
     sys.exit(0 if ok else 1)
-missing = [k for k in ("audio_injected", "endpoint_quiet") if k not in events]
-if missing:
-    print(f"PIPELINE INCOMPLETE — missing: {', '.join(missing)}")
+missing = [k for k in ("audio_injected",) if k not in events]
+acted = "endpoint_quiet" in events or "stream_clause" in events or "voice_submit" in events
+if missing or not acted:
+    need = missing + ([] if acted else ["endpoint_quiet|stream_clause|voice_submit"])
+    print(f"PIPELINE INCOMPLETE — missing: {', '.join(need)}")
     print("raw rows:", rows[:12])
     sys.exit(1)
 
@@ -135,16 +137,16 @@ start = events["audio_injected"]
 # inject_end is not reliable: once the session submits, capture stops and the
 # injection pump stops with it. The wav length is known exactly, so use it.
 end = start + wav_seconds - noise_seconds  # real speech end, not the noise tail
-endpoint = events["endpoint_quiet"]
+endpoint = events.get("endpoint_quiet") or events.get("stream_clause") or events.get("voice_submit")
 first = events.get("recog_first")
 final = events.get("recog_final")
 
 print(f"speech length:            {end - start:.2f}s")
 if first:
     print(f"first partial:            {(first - start) * 1000:.0f}ms after injection start")
-print(f"endpoint after speech:    {(endpoint - end) * 1000:.0f}ms")
-if final:
-    print(f"final flush after submit: {(final - endpoint) * 1000:.0f}ms")
+print(f"action after speech:      {(endpoint - end) * 1000:.0f}ms")
+if final and "endpoint_quiet" in events:
+    print(f"final flush after submit: {(final - events['endpoint_quiet']) * 1000:.0f}ms")
 if noise_seconds:
     budget = noise_seconds - 1.0
     verdict = "ESCAPE OK" if (endpoint - end) < budget else "ESCAPE FAILED"
@@ -152,6 +154,6 @@ if noise_seconds:
 print()
 if not noise_seconds:
     print("reference: freefall v0.3.0 scroll action p50 is 875ms after speech end")
-    print(f"this pipeline submitted   {(endpoint - end) * 1000:.0f}ms after speech end")
+    print(f"this pipeline acted       {(endpoint - end) * 1000:.0f}ms after speech end")
 PYEOF
 rm -f "$AIFF" "$WAV" "$LOG"

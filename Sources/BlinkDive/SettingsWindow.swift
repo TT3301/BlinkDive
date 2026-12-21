@@ -6,16 +6,16 @@ import DiveCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Unified Pure-Black / Pure-White Monochrome Tokens (1:1 Match with Windows Preferences.xaml)
+// MARK: - Comfortable macOS Settings tokens. Soft charcoal instead of pure black.
 
 private enum SettingsTheme {
     static let liveEmerald = Color(red: 62 / 255, green: 207 / 255, blue: 142 / 255)   // #3ECF8E
-    static let canvasDark = Color.black                                                 // #000000
-    static let sidebarDark = Color(red: 8 / 255, green: 8 / 255, blue: 10 / 255)        // #08080A
-    static let groupDark = Color(red: 10 / 255, green: 10 / 255, blue: 13 / 255)        // #0A0A0D
-    static let fieldDark = Color(red: 16 / 255, green: 16 / 255, blue: 20 / 255)        // #101014
-    static let navSelDark = Color(red: 22 / 255, green: 22 / 255, blue: 27 / 255)       // #16161B
-    static let lineDark = Color(red: 31 / 255, green: 31 / 255, blue: 36 / 255)         // #1F1F24
+    static let canvasDark = Color(red: 22 / 255, green: 22 / 255, blue: 24 / 255)      // #161618
+    static let sidebarDark = Color(red: 28 / 255, green: 28 / 255, blue: 31 / 255)     // #1C1C1F
+    static let groupDark = Color(red: 36 / 255, green: 36 / 255, blue: 40 / 255)       // #242428
+    static let fieldDark = Color(red: 44 / 255, green: 44 / 255, blue: 48 / 255)       // #2C2C30
+    static let navSelDark = Color(red: 52 / 255, green: 52 / 255, blue: 58 / 255)      // #34343A
+    static let lineDark = Color(red: 58 / 255, green: 58 / 255, blue: 64 / 255)        // #3A3A40
 
     static let canvasLight = Color.white                                                // #FFFFFF
     static let sidebarLight = Color(red: 244 / 255, green: 244 / 255, blue: 245 / 255)  // #F4F4F5
@@ -111,6 +111,14 @@ final class AppPreferences: ObservableObject {
         didSet { store.geminiScreenVideo = geminiScreenVideo }
     }
 
+    @Published var actWhileSpeaking: Bool {
+        didSet { store.actWhileSpeaking = actWhileSpeaking }
+    }
+
+    @Published var codexVoiceAssist: Bool {
+        didSet { store.codexVoiceAssist = codexVoiceAssist }
+    }
+
     var onIconChanged: ((MenuBarIconStyle) -> Void)?
     var onRepliesChanged: ((Bool) -> Void)?
 
@@ -127,6 +135,8 @@ final class AppPreferences: ObservableObject {
         self.repliesEnabled = store.repliesEnabled
         self.liveVoice = store.liveVoice
         self.geminiScreenVideo = store.geminiScreenVideo
+        self.actWhileSpeaking = store.actWhileSpeaking
+        self.codexVoiceAssist = store.codexVoiceAssist
     }
 
     func applyAppearance() {
@@ -201,7 +211,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         )
         let hosting = NSHostingView(rootView: rootView)
         hosting.sizingOptions = []
-        let size = NSSize(width: 880, height: 624)
+        let size = NSSize(width: 1080, height: 760)
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -213,7 +223,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = true
         win.contentView = hosting
-        win.contentMinSize = NSSize(width: 740, height: 520)
+        win.contentMinSize = NSSize(width: 900, height: 620)
         win.setContentSize(size)
         win.collectionBehavior = [.fullScreenPrimary]
         win.isReleasedWhenClosed = false
@@ -628,11 +638,11 @@ private struct SettingsGroup<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(colorScheme == .dark ? SettingsTheme.groupDark : SettingsTheme.groupLight)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(colorScheme == .dark ? SettingsTheme.lineDark : SettingsTheme.lineLight, lineWidth: 1)
         )
     }
@@ -669,6 +679,18 @@ private struct SettingsView: View {
     @State private var instaBoxPort = UserDefaults.standard.string(forKey: "InstaBoxPort") ?? "8000"
     @State private var instaBoxStatus = ""
     @State private var checkingInstaBox = false
+    @State private var instaBoxAccount = ""
+    @State private var instaBoxMachines: [InstaBoxMachine] = []
+    @State private var instaBoxBusy = false
+    @State private var instaBoxCreateName = "blinkdive-gpu"
+    @State private var instaBoxCreateTemplate = "rtx5090"
+    @State private var instaBoxModelTier = "qwen3-vl-8b-fp8"
+    @State private var instaBoxTunnel: Process?
+    @State private var connectedInstaBoxID = UserDefaults.standard.string(forKey: "InstaBoxConnectedID") ?? ""
+    @State private var showCodexPrivacy = false
+    @State private var pendingCodexPrivacyAction = ""
+    @State private var showCodexVoicePrivacy = false
+    @State private var showSeasonalExtras = false
     @State private var codexPromptStatus = ""
     @State private var diagItems: [MacDiagItem] = []
     @State private var diagCheckedAt = ""
@@ -704,7 +726,7 @@ private struct SettingsView: View {
             HStack(spacing: 0) {
                 // LEFT SIDEBAR (196pt, exact Windows match!)
                 sidebar
-                    .frame(width: 196)
+                    .frame(width: 220)
                     .background(colorScheme == .dark ? SettingsTheme.sidebarDark : SettingsTheme.sidebarLight)
 
                 Rectangle()
@@ -724,10 +746,10 @@ private struct SettingsView: View {
                             case .status: statusPage
                             }
                         }
-                        .frame(maxWidth: 620, alignment: .leading)
-                        .padding(.horizontal, 32)
-                        .padding(.top, 32)
-                        .padding(.bottom, 28)
+                        .frame(maxWidth: 820, alignment: .leading)
+                        .padding(.horizontal, 44)
+                        .padding(.top, 36)
+                        .padding(.bottom, 40)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -772,6 +794,29 @@ private struct SettingsView: View {
             if next == .status { runDiagnostics() }
         }
         .onDisappear { codexTask?.cancel() }
+        .alert(s.t("Codex credentials stay on this Mac", "Codex 憑證只留在這台 Mac", "Codex 凭证只留在这台 Mac"),
+               isPresented: $showCodexPrivacy) {
+            Button(s.t("Cancel", "取消", "取消"), role: .cancel) { pendingCodexPrivacyAction = "" }
+            Button(s.t("I understand, continue", "我已了解，繼續", "我已了解，继续")) {
+                CodexPrivacy.grantCredentialConsent()
+                let action = pendingCodexPrivacyAction
+                pendingCodexPrivacyAction = ""
+                if action == "import" { importCodexLogin() }
+                else if action == "cli" { startCodex(register: false) }
+            }
+        } message: {
+            Text(CodexPrivacy.credentialStatement)
+        }
+        .alert(s.t("Codex voice privacy", "Codex 語音隱私", "Codex 语音隐私"),
+               isPresented: $showCodexVoicePrivacy) {
+            Button(s.t("Cancel", "取消", "取消"), role: .cancel) {}
+            Button(s.t("Allow ChatGPT transcription", "允許 ChatGPT 聽寫", "允许 ChatGPT 听写")) {
+                CodexPrivacy.grantVoiceConsent()
+                preferences.codexVoiceAssist = true
+            }
+        } message: {
+            Text(CodexPrivacy.voiceStatement)
+        }
         .onChange(of: planUnmatched) { _, enabled in
             if session.planner?.usesCodex == true {
                 defaults.set(enabled, forKey: "PlanUnmatchedRequests")
@@ -805,12 +850,12 @@ private struct SettingsView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 38)
-            .padding(.bottom, 18)
+            .padding(.horizontal, 18)
+            .padding(.top, 42)
+            .padding(.bottom, 22)
 
             // 5 Navigation items
-            VStack(spacing: 2) {
+            VStack(spacing: 4) {
                 ForEach(Array(SettingsSection.allCases.enumerated()), id: \.element.id) { idx, item in
                     let selected = section == item
                     Button {
@@ -826,10 +871,10 @@ private struct SettingsView: View {
                                 .foregroundStyle(selected ? Color.primary : Color.secondary)
                             Spacer()
                         }
-                        .padding(.horizontal, 11)
-                        .frame(height: 34)
+                        .padding(.horizontal, 12)
+                        .frame(height: 40)
                         .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .fill(selected
                                       ? (colorScheme == .dark ? SettingsTheme.navSelDark : SettingsTheme.navSelLight)
                                       : Color.clear)
@@ -840,7 +885,7 @@ private struct SettingsView: View {
                     .keyboardShortcut(KeyEquivalent(Character("\(idx + 1)")), modifiers: .command)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
 
             Spacer()
 
@@ -875,42 +920,43 @@ private struct SettingsView: View {
     // MARK: - Page Header Helpers
 
     private func pageHeader(title: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 26, weight: .semibold))
             Text(subtitle)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13.5))
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.bottom, 18)
+        .padding(.bottom, 26)
     }
 
-    private func sectionHeading(_ title: String, topMargin: CGFloat = 18) -> some View {
+    private func sectionHeading(_ title: String, topMargin: CGFloat = 26) -> some View {
         Text(title)
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(.secondary)
-            .padding(.leading, 2)
+            .padding(.leading, 4)
             .padding(.top, topMargin)
-            .padding(.bottom, 8)
+            .padding(.bottom, 10)
     }
 
     private var rowDivider: some View {
-        Rectangle().fill(lineColor).frame(height: 1).padding(.horizontal, 16)
+        Rectangle().fill(lineColor).frame(height: 1).padding(.horizontal, 20)
     }
 
     private func rowToggle(title: String, desc: String, isOn: Binding<Bool>) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13.5, weight: .medium))
-                Text(desc).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .center, spacing: 18) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.system(size: 14.5, weight: .medium))
+                Text(desc).font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            Spacer(minLength: 16)
             Toggle(title, isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
     }
 
     // MARK: - 0. GENERAL (Theme + App Language + Icon Colors + Christmas DIY Studio + Shortcuts)
@@ -919,7 +965,7 @@ private struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             pageHeader(
                 title: s.t("General", "一般", "通用"),
-                subtitle: s.t("Appearance, app language, icon colors, and Christmas DIY.", "外觀、應用語言、圖示顏色與聖誕節 DIY 裝扮。", "外观、应用语言、图标颜色与圣诞节 DIY 装扮。")
+                subtitle: s.t("Appearance, language, and a few optional extras.", "外觀、語言，以及少量可選裝飾。", "外观、语言，以及少量可选装饰。")
             )
 
             sectionHeading(s.t("Appearance & Language", "外觀與語言", "外观与语言"), topMargin: 0)
@@ -938,9 +984,9 @@ private struct SettingsView: View {
                         Text(s.t("Dark", "純黑深色", "纯黑深色")).tag(AppearanceMode.dark)
                     }
                     .labelsHidden()
-                    .frame(width: 142)
+                    .frame(minWidth: 168, idealWidth: 188)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.vertical, 16)
 
                 rowDivider
 
@@ -958,21 +1004,20 @@ private struct SettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 142)
+                    .frame(minWidth: 168, idealWidth: 188)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.vertical, 16)
 
                 rowDivider
 
                 // Icon Color Swatches
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.t("Icon color", "圖示顏色", "图标颜色")).font(.system(size: 13.5, weight: .medium))
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(s.t("Icon color", "圖示顏色", "图标颜色")).font(.system(size: 14.5, weight: .medium))
                         Text(s.t("Tint the floating bird medallion, command bar, and menu bar icon.", "自訂浮動小鳥徽章、輸入框與選單列圖示顏色。", "自定义浮动小鸟徽章、输入框与菜单栏图标颜色。"))
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                            .font(.system(size: 12.5)).foregroundStyle(.secondary)
                     }
-                    Spacer()
-                    HStack(spacing: 8) {
+                    HStack(spacing: 12) {
                         ForEach(IconColorTheme.allCases) { colorItem in
                             let (r, g, b) = colorItem.rgb
                             let selected = preferences.iconColor == colorItem
@@ -982,7 +1027,7 @@ private struct SettingsView: View {
                                 ZStack {
                                     Circle()
                                         .fill(Color(red: r, green: g, blue: b))
-                                        .frame(width: 22, height: 22)
+                                        .frame(width: 26, height: 26)
                                         .overlay(
                                             Circle().strokeBorder(
                                                 selected ? Color.accentColor : Color.gray.opacity(0.45),
@@ -1001,7 +1046,7 @@ private struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.vertical, 16)
 
                 rowDivider
 
@@ -1019,13 +1064,28 @@ private struct SettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 142)
+                    .frame(minWidth: 168, idealWidth: 188)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.vertical, 16)
             }
 
-            // CHRISTMAS DIY STUDIO
-            sectionHeading(s.t("Merry Christmas · DIY Studio", "聖誕節 DIY 裝扮", "圣诞节 DIY 装扮"))
+            // Seasonal extras stay collapsed so General is not crowded.
+            sectionHeading(s.t("Seasonal extras", "季節裝飾", "季节装饰"))
+            SettingsGroup {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Christmas DIY", "聖誕節 DIY", "圣诞节 DIY")).font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Snowfall and command-bar toppers. Hidden until you open them.", "下雪與輸入框掛件，預設收合以免畫面擁擠。", "下雪与输入框挂件，默认收起以免画面拥挤。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(showSeasonalExtras ? s.t("Hide", "收起", "收起") : s.t("Show", "展開", "展开")) {
+                        showSeasonalExtras.toggle()
+                    }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 16)
+            }
+            if showSeasonalExtras {
             SettingsGroup {
                 rowToggle(
                     title: s.t("Merry Christmas · Snowfall", "聖誕快樂 · 下雪特效", "圣诞快乐 · 下雪特效"),
@@ -1082,7 +1142,8 @@ private struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.vertical, 16)
+            }
             }
 
             // SHORTCUTS
@@ -1107,7 +1168,7 @@ private struct SettingsView: View {
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, 20).padding(.vertical, 14)
     }
 
     // MARK: - 1. VOICE & CONTROL
@@ -1138,6 +1199,12 @@ private struct SettingsView: View {
                     desc: s.t("Read short AI answers aloud while using voice mode.", "使用語音模式時朗讀簡短 AI 回覆。", "使用语音模式时朗读简短 AI 回复。"),
                     isOn: $preferences.repliesEnabled
                 )
+                rowDivider
+                rowToggle(
+                    title: s.t("Act while speaking", "邊說邊做", "边说边做"),
+                    desc: s.t("Start a finished command while you are still talking, for example opening Chrome as soon as “Open Chrome” is clear, or before you finish “then open apple.com”. Speaking again steers the current action.", "指令一清楚就開始做，例如聽到「打開 Chrome」就先打開，不必等整句結束。中途再說一句會立刻改做新指令。", "指令一清楚就开始做，例如听到“打开 Chrome”就先打开，不必等整句结束。中途再说一句会立刻改做新指令。"),
+                    isOn: $preferences.actWhileSpeaking
+                )
             }
 
             sectionHeading(s.t("Live voice engine", "即時語音引擎", "实时语音引擎"))
@@ -1156,19 +1223,19 @@ private struct SettingsView: View {
                         Text("中文（简体）").tag("zh-Hans-CN")
                     }
                     .labelsHidden()
-                    .frame(width: 164)
+                    .frame(minWidth: 180, idealWidth: 200)
                     .onChange(of: speechLanguage) { _, next in
                         UserDefaults.standard.set(next, forKey: "SpeechLanguage")
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.vertical, 16)
 
                 rowDivider
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(s.t("Voice mode", "語音模式", "语音模式")).font(.system(size: 13.5, weight: .medium))
-                        Text(s.t("BlinkDive Live runs on-device first; Gemini Live streams audio to Google.", "BlinkDive Live 優先本機離線辨識；Gemini Live 即時串流至 Google。", "BlinkDive Live 优先本地离线识别；Gemini Live 实时流式传输至 Google。"))
+                        Text(s.t("BlinkDive Live stays on-device first. Codex voice can refine the transcript after you opt in.", "BlinkDive Live 優先本機辨識；同意後可用 Codex 語音做第二路校正。", "BlinkDive Live 优先本地识别；同意后可用 Codex 语音做第二路校正。"))
                             .font(.system(size: 11.5)).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -1178,14 +1245,31 @@ private struct SettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 164)
+                    .frame(minWidth: 180, idealWidth: 200)
                     .onChange(of: preferences.liveVoice) { _, voice in
                         if voice == .gemini, session.geminiKey.isEmpty {
                             session.geminiKey = KeychainStore.loadGeminiKey()
                         }
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.vertical, 16)
+
+                rowDivider
+                rowToggle(
+                    title: s.t("Codex voice in BlinkDive Live", "在 BlinkDive Live 接入 Codex 語音", "在 BlinkDive Live 接入 Codex 语音"),
+                    desc: s.t("Local recognition still starts actions immediately. After you finish a phrase, ChatGPT transcribes the same audio for a more accurate second pass. Requires ChatGPT sign-in and a privacy confirmation.", "本機辨識仍會立刻開始動作；一句話說完後再用 ChatGPT 校正聽寫。需要登入 ChatGPT 並確認隱私聲明。", "本地识别仍会立刻开始动作；一句话说完后再用 ChatGPT 校正听写。需要登录 ChatGPT 并确认隐私声明。"),
+                    isOn: Binding(
+                        get: { preferences.codexVoiceAssist },
+                        set: { enabled in
+                            if enabled {
+                                showCodexVoicePrivacy = true
+                            } else {
+                                preferences.codexVoiceAssist = false
+                                CodexPrivacy.revokeVoiceConsent()
+                            }
+                        }
+                    )
+                )
 
                 if preferences.liveVoice == .gemini {
                     rowDivider
@@ -1200,7 +1284,7 @@ private struct SettingsView: View {
                         Text(s.t("Stored in the macOS Keychain.", "安全加密儲存於 macOS 鑰匙圈。", "安全加密存储于 macOS 钥匙串。"))
                             .font(.system(size: 11.5)).foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .padding(.horizontal, 20).padding(.vertical, 16)
                 }
             }
         }
@@ -1223,6 +1307,23 @@ private struct SettingsView: View {
                 title: s.t("Models", "AI 模型", "AI 模型"),
                 subtitle: s.t("One active model drives voice and screen control. Switch anytime.", "單一啟用模型驅動語音與桌面操作，可隨時切換。", "单一启用模型驱动语音与桌面操作，可随时切换。")
             )
+
+            SettingsGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(s.t("Privacy for Codex and ChatGPT", "Codex 與 ChatGPT 隱私", "Codex 与 ChatGPT 隐私"))
+                        .font(.system(size: 13.5, weight: .medium))
+                    Text(s.t("BlinkDive may read a Codex login already on this Mac. Tokens stay in the Keychain and are never uploaded to BlinkDive. They are used only to call OpenAI / ChatGPT for your account.", "BlinkDive 可能讀取這台 Mac 上已有的 Codex 登入。權杖只存在鑰匙圈，不會上傳到 BlinkDive，只會在你使用該帳號時傳給 OpenAI / ChatGPT。", "BlinkDive 可能读取这台 Mac 上已有的 Codex 登录。权杖只存在钥匙串，不会上传到 BlinkDive，只会在你使用该账号时传给 OpenAI / ChatGPT。"))
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if CodexPrivacy.codexAuthFileExists() {
+                        Button(s.t("Use Codex login on this Mac…", "使用這台 Mac 上的 Codex 登入…", "使用这台 Mac 上的 Codex 登录…")) {
+                            pendingCodexPrivacyAction = "import"
+                            showCodexPrivacy = true
+                        }
+                    }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 16)
+            }
 
             // Active Model Single-Source Banner (Exact match to Windows Active Model card)
             SettingsGroup {
@@ -1247,7 +1348,7 @@ private struct SettingsView: View {
                         Button(s.t("Disconnect", "斷開", "断开"), role: .destructive) { disableModelSettings() }
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 13)
+                .padding(.horizontal, 20).padding(.vertical, 16)
             }
 
             sectionHeading(s.t("Direct connections", "快速連接", "快速连接"))
@@ -1291,58 +1392,12 @@ private struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.vertical, 16)
+            }
 
-                rowDivider
-
-                // InstaBox GPU Row
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("InstaBox GPU").font(.system(size: 13.5, weight: .medium))
-                            Text(s.t("Encrypted SSH tunnel to your cloud GPU (RTX 5090 · Qwen3-VL).", "透過加密 SSH 隧道連接你的雲端 RTX 5090 視覺模型。", "通过加密 SSH 隧道连接你的云端 RTX 5090 视觉模型。"))
-                                .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button(showRemoteCompute ? s.t("Hide", "收起", "收起") : s.t("Configure", "設定", "配置")) {
-                            showRemoteCompute.toggle()
-                        }
-                    }
-
-                    if showRemoteCompute {
-                        Divider().overlay(lineColor)
-                        HStack(spacing: 10) {
-                            TextField("sandbox-name", text: $instaBoxSandbox)
-                                .textFieldStyle(.roundedBorder)
-                                .onChange(of: instaBoxSandbox) { _, value in
-                                    defaults.set(value.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "InstaBoxSandbox")
-                                }
-                            TextField("8000", text: $instaBoxPort)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 78)
-                                .onChange(of: instaBoxPort) { _, value in
-                                    defaults.set(value.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "InstaBoxPort")
-                                }
-                            Button(checkingInstaBox ? "Checking…" : s.t("Check", "檢查", "检查")) { checkInstaBox() }
-                                .disabled(checkingInstaBox)
-                            Button(s.t("Copy tunnel", "複製隧道命令", "复制隧道命令")) {
-                                let target = instaBoxSandbox.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
-                                let cmd = "instabox port-forward \(target.isEmpty ? "<sandbox>" : target) \(port):\(port)"
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(cmd, forType: .string)
-                                instaBoxStatus = "Copied: \(cmd)"
-                            }
-                        }
-                        SecureField("InstaBox API key (optional · Keychain)", text: $instaBoxKey)
-                            .textFieldStyle(.roundedBorder)
-                            .onChange(of: instaBoxKey) { _, key in KeychainStore.saveInstaBoxKey(key) }
-                        if !instaBoxStatus.isEmpty {
-                            Text(instaBoxStatus).font(.system(size: 11.5)).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+            sectionHeading("InstaBox")
+            SettingsGroup {
+                instaBoxPanel
             }
 
             sectionHeading(s.t("API & Local Providers", "自訂 API 與本機模型", "自定义 API 与本地模型"))
@@ -1370,7 +1425,7 @@ private struct SettingsView: View {
                                 modelName = savedModel
                             } else {
                                 endpoint = newValue?.defaultEndpoint ?? ""
-                                modelName = newValue == .jev ? "jev-1.14.0" : ""
+                                modelName = newValue == .jev ? "jev-1.14.0" : (newValue == .laya ? "convaiinnovations/laya" : "")
                             }
                             apiKey = ""
                             planUnmatched = false
@@ -1378,7 +1433,10 @@ private struct SettingsView: View {
                         if let selectedAPI {
                             apiFields(for: selectedAPI)
                         } else {
-                            Button("Connect Codex CLI") { startCodex(register: false) }
+                            Button("Connect Codex CLI") {
+                                pendingCodexPrivacyAction = "cli"
+                                showCodexPrivacy = true
+                            }
                         }
                     }
 
@@ -1402,7 +1460,7 @@ private struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 14)
+                .padding(.horizontal, 20).padding(.vertical, 18)
             }
         }
         .disabled(codexTask != nil)
@@ -1506,7 +1564,7 @@ private struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 14)
+                .padding(.horizontal, 20).padding(.vertical, 18)
             }
         }
     }
@@ -1530,27 +1588,32 @@ private struct SettingsView: View {
             )
 
             SettingsGroup {
-                HStack(spacing: 10) {
-                    Circle().fill(summaryColor).frame(width: 8, height: 8)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(summaryTitle).font(.system(size: 13.5, weight: .semibold))
-                        Text(diagCheckedAt.isEmpty
-                             ? s.t("Checking macOS permissions…", "正在檢查 macOS 權限…", "正在检查 macOS 权限…")
-                             : s.t("Live check · updated \(diagCheckedAt)", "即時偵測 · 更新於 \(diagCheckedAt)", "实时检测 · 更新于 \(diagCheckedAt)"))
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        Circle().fill(summaryColor).frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(summaryTitle).font(.system(size: 14.5, weight: .semibold))
+                            Text(diagCheckedAt.isEmpty
+                                 ? s.t("Checking macOS permissions…", "正在檢查 macOS 權限…", "正在检查 macOS 权限…")
+                                 : s.t("Live check · updated \(diagCheckedAt)", "即時偵測 · 更新於 \(diagCheckedAt)", "实时检测 · 更新于 \(diagCheckedAt)"))
+                                .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
                     }
-                    Spacer()
-                    Button(s.t("Reveal .app", "在 Finder 顯示", "在 Finder 显示")) {
-                        Desktop.revealAppInFinder()
-                    }
-                    Button(s.t("Relaunch", "重新啟動", "重启应用")) {
-                        Desktop.relaunchApp()
-                    }
-                    Button(s.t("Re-check", "重新檢查", "重新检查")) {
-                        runDiagnostics()
+                    HStack(spacing: 10) {
+                        Button(s.t("Reveal .app", "在 Finder 顯示", "在 Finder 显示")) {
+                            Desktop.revealAppInFinder()
+                        }
+                        Button(s.t("Relaunch", "重新啟動", "重启应用")) {
+                            Desktop.relaunchApp()
+                        }
+                        Button(s.t("Re-check", "重新檢查", "重新检查")) {
+                            runDiagnostics()
+                        }
+                        Spacer()
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 13)
+                .padding(.horizontal, 20).padding(.vertical, 16)
             }
             .padding(.bottom, 16)
 
@@ -1716,6 +1779,418 @@ private struct SettingsView: View {
         default:
             break
         }
+    }
+
+    private var instaBoxPanel: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("InstaBox").font(.system(size: 14.5, weight: .medium))
+                    Text(instaBoxAccount.isEmpty
+                         ? s.t("Sign in with the InstaBox CLI or an API key, then pick a running machine.", "用 InstaBox CLI 或 API Key 授權，然後選擇已開啟的虛擬機。", "用 InstaBox CLI 或 API Key 授权，然后选择已开启的虚拟机。")
+                         : instaBoxAccount)
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button(instaBoxBusy ? s.t("Refreshing…", "重新整理中…", "刷新中…") : s.t("Refresh", "重新整理", "刷新")) {
+                    refreshInstaBox()
+                }
+                .disabled(instaBoxBusy)
+            }
+
+            HStack(spacing: 10) {
+                Button(s.t("Install CLI", "安裝 CLI", "安装 CLI")) { installInstaBoxCLI() }
+                    .disabled(instaBoxBusy)
+                Button(s.t("Sign in", "登入", "登录")) { signInInstaBox() }
+                    .disabled(instaBoxBusy)
+                Spacer()
+            }
+
+            SecureField(s.t("InstaBox API key (ibk_… · Keychain)", "InstaBox API Key（ibk_… · 鑰匙圈）", "InstaBox API Key（ibk_… · 钥匙串）"), text: $instaBoxKey)
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: instaBoxKey) { _, key in KeychainStore.saveInstaBoxKey(key) }
+
+            Text(s.t("Authorize once with the CLI or an API key. BlinkDive then creates the machine, installs the model, opens the tunnel, and connects — no InstaBox console needed.", "用 CLI 或 API Key 授權一次即可。之後由 BlinkDive 建立虛擬機、安裝模型、打開隧道並連接，不必再開 InstaBox 控制台。", "用 CLI 或 API Key 授权一次即可。之后由 BlinkDive 创建虚拟机、安装模型、打开隧道并连接，不必再打开 InstaBox 控制台。"))
+                .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 12) {
+                TextField("8000", text: $instaBoxPort)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 88)
+                    .onChange(of: instaBoxPort) { _, value in
+                        defaults.set(value.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "InstaBoxPort")
+                    }
+                Text(s.t("Tunnel port", "隧道連接埠", "隧道端口"))
+                    .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                Spacer()
+                if !connectedInstaBoxID.isEmpty {
+                    Button(s.t("Disconnect", "斷開連接", "断开连接")) { disconnectInstaBox() }
+                }
+            }
+
+            if instaBoxMachines.isEmpty {
+                Text(s.t("No machines loaded yet. Refresh after signing in.", "尚未載入虛擬機。登入後請重新整理。", "尚未加载虚拟机。登录后请刷新。"))
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(instaBoxMachines) { machine in
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(machine.isRunning ? SettingsTheme.liveEmerald : Color.secondary.opacity(0.4))
+                                .frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(machine.displayName).font(.system(size: 12.5, weight: .medium))
+                                Text([machine.state, machine.gpu, machine.vcpus.isEmpty ? "" : "\(machine.vcpus) vCPU"]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if connectedInstaBoxID == machine.id || connectedInstaBoxID == machine.name {
+                                Text(s.t("Connected", "已連接", "已连接"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(SettingsTheme.liveEmerald)
+                            } else if machine.isRunning {
+                                Button(s.t("Deploy & connect", "部署並連接", "部署并连接")) { deployInstaBox(machine) }
+                                    .disabled(instaBoxBusy)
+                                Button(s.t("Connect", "連接", "连接")) { connectInstaBox(machine) }
+                            } else {
+                                Button(s.t("Start", "啟動", "启动")) { startInstaBox(machine) }
+                            }
+                        }
+                        .padding(.vertical, 12)
+                        if machine.id != instaBoxMachines.last?.id {
+                            Divider().overlay(lineColor)
+                        }
+                    }
+                }
+            }
+
+            Divider().overlay(lineColor)
+            HStack(spacing: 12) {
+                Picker(s.t("Model", "模型", "模型"), selection: $instaBoxModelTier) {
+                    Text("Laya + ASR").tag("laya")
+                    Text("Laya only").tag("laya-only")
+                    Text("Qwen3-VL 8B FP8").tag("qwen3-vl-8b-fp8")
+                    Text("Qwen3-VL 4B").tag("qwen3-vl-4b")
+                    Text("Qwen3-VL 32B AWQ").tag("qwen3-vl-32b-awq")
+                    Text("ASR only").tag("asr-only")
+                }
+                .frame(maxWidth: 240)
+                Spacer()
+            }
+            HStack(spacing: 12) {
+                TextField(s.t("New machine name", "新虛擬機名稱", "新虚拟机名称"), text: $instaBoxCreateName)
+                    .textFieldStyle(.roundedBorder)
+                TextField(s.t("GPU template", "GPU 範本", "GPU 模板"), text: $instaBoxCreateTemplate)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 140)
+                Button(s.t("Create", "建立", "创建")) { createInstaBox() }
+                    .disabled(instaBoxBusy)
+                Button(s.t("Create, deploy & connect", "建立、部署並連接", "创建、部署并连接")) {
+                    createDeployConnectInstaBox()
+                }
+                .disabled(instaBoxBusy)
+                Button(s.t("Test speed", "測試速度", "测试速度")) { testInstaBoxSpeed() }
+                    .disabled(instaBoxBusy)
+            }
+
+            if !instaBoxStatus.isEmpty {
+                Text(instaBoxStatus).font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 16)
+        .onAppear { if instaBoxMachines.isEmpty { refreshInstaBox() } }
+    }
+
+    private func installInstaBoxCLI() {
+        instaBoxBusy = true
+        instaBoxStatus = s.t("Installing InstaBox CLI…", "正在安裝 InstaBox CLI…", "正在安装 InstaBox CLI…")
+        Task {
+            do {
+                _ = try await InstaBoxRuntime.ensureCLI()
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = s.t("InstaBox CLI is ready.", "InstaBox CLI 已就緒。", "InstaBox CLI 已就绪。")
+                }
+            } catch {
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func signInInstaBox() {
+        instaBoxBusy = true
+        instaBoxStatus = s.t("Opening InstaBox sign-in…", "正在打開 InstaBox 登入…", "正在打开 InstaBox 登录…")
+        let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
+        Task {
+            do {
+                let account = try await InstaBoxRuntime.login(apiKey: key)
+                await MainActor.run {
+                    instaBoxAccount = account
+                    instaBoxStatus = account
+                    refreshInstaBox()
+                }
+            } catch {
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func deployInstaBox(_ machine: InstaBoxMachine) {
+        instaBoxBusy = true
+        instaBoxStatus = s.t("Deploying the model on \(machine.displayName)…", "正在於 \(machine.displayName) 部署模型…", "正在于 \(machine.displayName) 部署模型…")
+        let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
+        let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
+        let tier = instaBoxModelTier
+        Task {
+            do {
+                let bearer = try await InstaBoxRuntime.deployModel(machine: machine, tier: tier, port: port, apiKey: key)
+                let plannerEndpoint = (tier == "laya" || tier == "laya-only")
+                    ? "http://127.0.0.1:\(port)/v1/systemone"
+                    : "http://127.0.0.1:\(port)/v1/chat/completions"
+                if !bearer.isEmpty { KeychainStore.savePlannerKey(bearer, endpoint: plannerEndpoint) }
+                let connected = await connectInstaBox(machine, port: port)
+                guard connected else {
+                    instaBoxBusy = false
+                    return
+                }
+                applyInstaBoxPlanner(port: port, bearer: bearer, tier: tier)
+                instaBoxBusy = false
+                instaBoxStatus = s.t("Model installed and connected.", "模型已安裝並連接。", "模型已安装并连接。")
+            } catch {
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func createDeployConnectInstaBox() {
+        instaBoxBusy = true
+        instaBoxStatus = s.t("Creating a GPU machine…", "正在建立 GPU 虛擬機…", "正在创建 GPU 虚拟机…")
+        let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
+        let name = instaBoxCreateName
+        let template = instaBoxCreateTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                _ = try await InstaBoxRuntime.ensureCLI()
+                if key.isEmpty { _ = try await InstaBoxRuntime.login(apiKey: "") }
+                let machine = try await InstaBoxRuntime.createMachine(name: name, template: template, apiKey: key)
+                await MainActor.run { deployInstaBox(machine) }
+            } catch {
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func testInstaBoxSpeed() {
+        instaBoxBusy = true
+        instaBoxStatus = s.t("Testing remote throughput…", "正在測試遠端吞吐速度…", "正在测试远端吞吐速度…")
+        let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
+        let bearer = [
+            KeychainStore.loadPlannerKey(endpoint: "http://127.0.0.1:\(port)/v1/systemone"),
+            KeychainStore.loadPlannerKey(endpoint: "http://127.0.0.1:\(port)/v1/chat/completions")
+        ].first { !$0.isEmpty } ?? ""
+        Task {
+            do {
+                let report = try await InstaBoxRuntime.benchmarkThroughput(port: port, bearer: bearer)
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = report
+                }
+            } catch {
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func applyInstaBoxPlanner(port: Int, bearer: String, tier: String) {
+        let endpoint = "http://127.0.0.1:\(port)/v1/chat/completions"
+        let model: String
+        let api: ModelAPI
+        switch tier {
+        case "laya", "laya-only":
+            model = "convaiinnovations/laya"
+            api = .laya
+        case "qwen3-vl-4b":
+            model = "Qwen/Qwen3-VL-4B-Instruct"
+            api = .chat
+        case "qwen3-vl-32b-awq":
+            model = "Qwen/Qwen3-VL-32B-Instruct-AWQ"
+            api = .chat
+        case "asr-only":
+            instaBoxStatus = s.t("ASR is installed. The current desktop model was left unchanged.", "語音模型已安裝，目前的桌面模型保持不變。", "语音模型已安装，当前桌面模型保持不变。")
+            return
+        default:
+            model = "Qwen/Qwen3-VL-8B-Instruct-FP8"
+            api = .chat
+        }
+        let resolvedEndpoint = api == .laya
+            ? "http://127.0.0.1:\(port)/v1/systemone"
+            : endpoint
+        do {
+            let planner = try Planner(model: model, api: api, endpoint: resolvedEndpoint, apiKey: bearer, onTiming: Timings.network)
+            defaults.set(model, forKey: "PlannerModel")
+            defaults.set(api.rawValue, forKey: "PlannerAPI")
+            defaults.set(resolvedEndpoint, forKey: "PlannerEndpoint")
+            defaults.set(!bearer.isEmpty, forKey: "PlannerRequiresKey")
+            session.planner = planner
+            selectedAPI = api
+            self.endpoint = resolvedEndpoint
+            modelName = model
+            requiresKey = !bearer.isEmpty
+        } catch {
+            instaBoxStatus = error.localizedDescription
+        }
+    }
+
+    private func refreshInstaBox() {
+        instaBoxBusy = true
+        instaBoxStatus = s.t("Checking InstaBox…", "正在檢查 InstaBox…", "正在检查 InstaBox…")
+        let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
+        Task {
+            do {
+                let account = try await InstaBoxRuntime.whoami(apiKey: key)
+                let machines = try await InstaBoxRuntime.listMachines(apiKey: key)
+                await MainActor.run {
+                    instaBoxAccount = account
+                    instaBoxMachines = machines
+                    instaBoxStatus = machines.isEmpty
+                        ? s.t("Signed in. No machines yet — create one below.", "已登入。還沒有虛擬機，可在下方建立。", "已登录。还没有虚拟机，可在下方创建。")
+                        : s.t("\(machines.count) machine\(machines.count == 1 ? "" : "s") loaded.", "已載入 \(machines.count) 台虛擬機。", "已加载 \(machines.count) 台虚拟机。")
+                    instaBoxBusy = false
+                }
+            } catch {
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func connectInstaBox(_ machine: InstaBoxMachine) {
+        let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
+        Task { _ = await connectInstaBox(machine, port: port) }
+    }
+
+    @discardableResult
+    private func connectInstaBox(_ machine: InstaBoxMachine, port: Int) async -> Bool {
+        disconnectInstaBox()
+        do {
+            let process = try InstaBoxRuntime.connect(
+                machine: machine, port: port, apiKey: InstaBoxRuntime.resolvedKey(instaBoxKey))
+            instaBoxTunnel = process
+            var ready = false
+            for _ in 0..<20 {
+                if !process.isRunning { break }
+                if await InstaBoxRuntime.health(port: port) { ready = true; break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard ready else {
+                process.terminate()
+                instaBoxTunnel = nil
+                instaBoxStatus = s.t("The InstaBox tunnel did not become ready.", "InstaBox 隧道沒有就緒。", "InstaBox 隧道没有就绪。")
+                return false
+            }
+            connectedInstaBoxID = machine.id
+            defaults.set(machine.displayName, forKey: "InstaBoxSandbox")
+            defaults.set(machine.id, forKey: "InstaBoxConnectedID")
+            instaBoxSandbox = machine.displayName
+            instaBoxStatus = s.t("Connected to \(machine.displayName) on 127.0.0.1:\(port).", "已連接到 \(machine.displayName)，本機 127.0.0.1:\(port)。", "已连接到 \(machine.displayName)，本机 127.0.0.1:\(port)。")
+            return true
+        } catch {
+            instaBoxStatus = error.localizedDescription
+            return false
+        }
+    }
+
+    private func disconnectInstaBox() {
+        instaBoxTunnel?.terminate()
+        instaBoxTunnel = nil
+        connectedInstaBoxID = ""
+        defaults.removeObject(forKey: "InstaBoxConnectedID")
+        instaBoxStatus = s.t("Disconnected from InstaBox.", "已斷開 InstaBox。", "已断开 InstaBox。")
+    }
+
+    private func startInstaBox(_ machine: InstaBoxMachine) {
+        instaBoxBusy = true
+        let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
+        Task {
+            do {
+                try await InstaBoxRuntime.startMachine(machine, apiKey: key)
+                await MainActor.run { refreshInstaBox() }
+            } catch {
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func createInstaBox() {
+        instaBoxBusy = true
+        instaBoxStatus = s.t("Creating InstaBox machine…", "正在建立 InstaBox 虛擬機…", "正在创建 InstaBox 虚拟机…")
+        let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
+        let name = instaBoxCreateName
+        let template = instaBoxCreateTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                let machine = try await InstaBoxRuntime.createMachine(name: name, template: template, apiKey: key)
+                await MainActor.run {
+                    instaBoxStatus = s.t("Created \(machine.displayName).", "已建立 \(machine.displayName)。", "已创建 \(machine.displayName)。")
+                    refreshInstaBox()
+                }
+            } catch {
+                await MainActor.run {
+                    instaBoxBusy = false
+                    instaBoxStatus = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func importCodexLogin() {
+        guard CodexPrivacy.hasCredentialConsent() else {
+            pendingCodexPrivacyAction = "import"
+            showCodexPrivacy = true
+            return
+        }
+        guard let imported = ChatGPTClient.importCodexAuthIfPresent() else {
+            feedbackIsError = true
+            feedbackMessage = s.t("No Codex login was found on this Mac.", "這台 Mac 上找不到 Codex 登入。", "这台 Mac 上找不到 Codex 登录。")
+            return
+        }
+        if let encoded = try? JSONEncoder().encode(imported) {
+            KeychainStore.saveChatGPTSession(encoded)
+        }
+        let client = ChatGPTClient(session: imported) { updated in
+            if let encoded = try? JSONEncoder().encode(updated) {
+                KeychainStore.saveChatGPTSession(encoded)
+            }
+        }
+        defaults.set("chatgpt-oauth", forKey: "PlannerAPI")
+        let model = defaults.string(forKey: "ChatGPTModel") ?? ChatGPTClient.defaultModels[0]
+        session.planner = Planner(chatGPT: client, model: model)
+        chatGPTAccountEmail = imported.email ?? ""
+        feedbackIsError = false
+        feedbackMessage = s.t("Using the local Codex login. Tokens stay in the Keychain.", "已使用本機 Codex 登入。權杖只存在鑰匙圈。", "已使用本地 Codex 登录。权杖只存在钥匙串。")
     }
 
     // MARK: - Backend Actions (Preserved 100%)

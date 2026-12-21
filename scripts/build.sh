@@ -18,6 +18,11 @@ if [ -f "iOS/App/Assets.xcassets/Bird.imageset/Bird.png" ]; then
   cp "iOS/App/Assets.xcassets/Bird.imageset/Bird.png" "$app/Contents/Resources/BirdMark.png"
 fi
 cp -R Resources/Earlybird "$app/Contents/Resources/"
+mkdir -p "$app/Contents/Resources/gpu-server"
+cp scripts/gpu-server/install-instabox.sh scripts/gpu-server/server.py scripts/gpu-server/blinkdive-cli.py "$app/Contents/Resources/gpu-server/"
+if [ -f scripts/gpu-server/requirements.txt ]; then
+  cp scripts/gpu-server/requirements.txt "$app/Contents/Resources/gpu-server/"
+fi
 cp LICENSE NOTICE "$app/Contents/Resources/"
 cp "$bin_dir/BlinkDive" "$app/Contents/MacOS/"
 cp Info.plist "$app/Contents/"

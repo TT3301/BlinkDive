@@ -41,6 +41,8 @@ internal static class InstaBoxEvaluator
 {
     internal static readonly InstaBoxModelPreset[] Presets =
     [
+        new("laya", "", "Qwen/Qwen3-ASR-1.7B", 8, 5, "~6 GB (Laya + ASR)", "~20–60 ms/decision"),
+        new("laya-only", "", "", 4, 2, "~2 GB (Laya only)", "~20–45 ms/decision"),
         new("qwen3-vl-8b-fp8", "Qwen/Qwen3-VL-8B-Instruct-FP8", "Qwen/Qwen3-ASR-1.7B", 16, 12, "~14 GB (VLM + ASR)", "~120–320 ms/step"),
         new("qwen3-vl-4b", "Qwen/Qwen3-VL-4B-Instruct", "Qwen/Qwen3-ASR-1.7B", 11, 10, "~9 GB (VLM + ASR)", "~80–200 ms/step"),
         new("qwen3-vl-32b-awq", "Qwen/Qwen3-VL-32B-Instruct-AWQ", "Qwen/Qwen3-ASR-1.7B", 28, 22, "~26 GB (VLM + ASR)", "~380–820 ms/step"),

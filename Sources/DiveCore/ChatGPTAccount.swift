@@ -111,8 +111,12 @@ public actor ChatGPTClient {
         return comps.url!
     }
 
-    /// Optional convenience: import existing ~/.codex/auth.json session if present.
-    public static func importCodexAuthIfPresent() -> ChatGPTSession? {
+    public static let transcribeEndpoint = "https://chatgpt.com/backend-api/transcribe"
+
+    /// Reads ~/.codex/auth.json only after the user accepted the privacy statement.
+    /// Tokens stay in process memory / Keychain and are never uploaded to BlinkDive.
+    public static func importCodexAuthIfPresent(consented: Bool = CodexPrivacy.hasCredentialConsent()) -> ChatGPTSession? {
+        guard consented else { return nil }
         let authURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".codex/auth.json")
         guard let data = try? Data(contentsOf: authURL),
@@ -166,6 +170,49 @@ public actor ChatGPTClient {
             let refreshed = try await ensureValidSession(forceRefresh: true)
             return try await sendResponsesRequest(session: refreshed, model: model, instruction: instruction, input: input)
         }
+    }
+
+    /// Transcribe a 16-bit WAV with the signed-in ChatGPT session.
+    /// The access token is sent only to ChatGPT as an Authorization header.
+    public func transcribeWav(_ wav: Data) async throws -> String {
+        let active = try await ensureValidSession(forceRefresh: false)
+        do {
+            return try await sendTranscribe(session: active, wav: wav)
+        } catch Failure.sessionExpired {
+            let refreshed = try await ensureValidSession(forceRefresh: true)
+            return try await sendTranscribe(session: refreshed, wav: wav)
+        }
+    }
+
+    private func sendTranscribe(session active: ChatGPTSession, wav: Data) async throws -> String {
+        let boundary = "BlinkDive\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
+        body.append(wav)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+
+        var req = URLRequest(url: URL(string: Self.transcribeEndpoint)!)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(active.accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue("codex_cli_rs", forHTTPHeaderField: "originator")
+        if let accountId = active.accountId, !accountId.isEmpty {
+            req.setValue(accountId, forHTTPHeaderField: "ChatGPT-Account-ID")
+        }
+        req.httpBody = body
+        let (data, resp) = try await urlSession.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw Failure.sessionExpired }
+        guard (200..<300).contains(status) else {
+            throw Failure.serverError(status, Self.extractErrorMessage(from: data))
+        }
+        if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let text = root["text"] as? String {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
     }
 
     public func fetchAvailableModels() async -> [String] {

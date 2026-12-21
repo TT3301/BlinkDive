@@ -154,6 +154,8 @@ public struct AppPreferencesStore {
     public static let muteRepliesKey = "MuteSpokenReplies"
     public static let liveVoiceKey = "LiveVoice"
     public static let geminiScreenVideoKey = "GeminiScreenVideo"
+    public static let actWhileSpeakingKey = "ActWhileSpeaking"
+    public static let codexVoiceAssistKey = "CodexVoiceAssist"
     public static let guideModeKey = "GuideMode"
     public static let sawFirstRunHintKey = "SawFirstRunHint"
     public static let sawStartSetupKey = "SawStartSetup"
@@ -294,6 +296,23 @@ public struct AppPreferencesStore {
     public var geminiScreenVideo: Bool {
         get { defaults.bool(forKey: Self.geminiScreenVideoKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.geminiScreenVideoKey) }
+    }
+
+    /// Start a completed spoken clause while the rest of the sentence is still
+    /// being said. On by default so BlinkDive Live can keep up with Skydive-like pacing.
+    public var actWhileSpeaking: Bool {
+        get {
+            if defaults.object(forKey: Self.actWhileSpeakingKey) == nil { return true }
+            return defaults.bool(forKey: Self.actWhileSpeakingKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.actWhileSpeakingKey) }
+    }
+
+    /// When ChatGPT is signed in and the user opted in, BlinkDive Live can send
+    /// utterance audio to ChatGPT transcribe for a second, more accurate pass.
+    public var codexVoiceAssist: Bool {
+        get { defaults.bool(forKey: Self.codexVoiceAssistKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.codexVoiceAssistKey) }
     }
 
     /// Preview and highlight without sending clicks, typing or scrolling.

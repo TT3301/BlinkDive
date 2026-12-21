@@ -30,14 +30,18 @@ enum DesktopAgent {
         guideMode: Bool,
         highlight: (CGRect?) -> Void,
         progress: (String) -> Void,
-        maxSteps: Int = 10,
-        previousExchange: String? = nil
+        maxSteps: Int? = nil,
+        previousExchange: String? = nil,
+        record: ((String, DiveCore.Window?) -> Void)? = nil
     ) async -> RunResult {
+        let stepBudget = maxSteps ?? ModelRuntimeProfile.resolve(model: planner.model, api: planner.api).maxAutonomousSteps
         var history = [String]()
         var activeWindow: DiveCore.Window? = try? Desktop.current()
         let installedApps = Array(Desktop.installedAppNames().prefix(120))
+        var loopGuard = ActionLoopGuard()
+        var previousFingerprint = ""
 
-        for step in 1...maxSteps {
+        for step in 1...stepBudget {
             if Task.isCancelled {
                 return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow)
             }
@@ -75,7 +79,8 @@ enum DesktopAgent {
                 },
                 installedApps: installedApps,
                 controls: indexedLabels.enumerated().map { idx, label in
-                    Planner.DesktopControlSummary(id: idx + 1, text: label.text, role: label.actionRole)
+                    Planner.DesktopControlSummary(id: idx + 1, text: label.text, role: label.actionRole,
+                                                  selected: label.isChecked)
                 },
                 history: history
             )
@@ -129,9 +134,11 @@ enum DesktopAgent {
                         try? await Task.sleep(for: .milliseconds(550))
                         activeWindow = (try? Desktop.current()) ?? activeWindow
                         history.append("step \(step): \(msg)")
+                        record?("open", activeWindow)
                     } else {
                         let (msg, win) = try await Desktop.launchAndWaitForWindow(named: appName)
                         activeWindow = win ?? activeWindow
+                        record?("open", activeWindow)
                         history.append("step \(step): \(msg)")
                     }
                 } catch {
@@ -186,6 +193,18 @@ enum DesktopAgent {
                     continue
                 }
                 let targetLabel = indexedLabels[idx - 1]
+                let actionKey = "click:\(normalize(targetLabel.text))"
+                let wantsClear = goal.range(of: #"(?i)uncheck|turn off|disable|关闭|關閉|取消勾选|取消勾選|关掉|關掉"#, options: .regularExpression) != nil
+                if loopGuard.shouldSkipRepeat(actionKey: actionKey, alreadySelected: targetLabel.isChecked == true && !wantsClear) {
+                    history.append("step \(step): skipped already-selected or repeated \(targetLabel.text)")
+                    if loopGuard.record(actionKey: actionKey, changed: false) {
+                        highlight(nil)
+                        return RunResult(succeeded: false,
+                                         message: "The page stopped changing after selecting “\(targetLabel.text)”. Tell me the next option if you want me to continue.",
+                                         activeWindow: activeWindow)
+                    }
+                    continue
+                }
                 let screenBox = targetLabel.rect.offsetBy(dx: win.bounds.minX, dy: win.bounds.minY)
                 highlight(screenBox)
                 if guideMode {
@@ -196,14 +215,58 @@ enum DesktopAgent {
                 progress("Clicking \(targetLabel.text)…")
                 do {
                     if let fresh = try? Desktop.current() { activeWindow = fresh }
+                    let before = previousFingerprint.isEmpty ? ActionLoopGuard.fingerprint(indexedLabels) : previousFingerprint
                     try await Desktop.perform(.click(targetLabel), in: activeWindow ?? win)
-                    try? await Task.sleep(for: .milliseconds(400))
+                    try? await Task.sleep(for: .milliseconds(450))
                     highlight(nil)
                     activeWindow = (try? Desktop.current()) ?? activeWindow
-                    history.append("step \(step): clicked #\(idx) (\(targetLabel.text))")
+                    var afterLabels = indexedLabels
+                    if let live = activeWindow, let ax = try? await Desktop.controls(in: live), !ax.isEmpty {
+                        afterLabels = Array(ax.prefix(80))
+                    }
+                    let after = ActionLoopGuard.fingerprint(afterLabels)
+                    let changed = after != before
+                    previousFingerprint = after
+                    history.append("step \(step): clicked #\(idx) (\(targetLabel.text))\(changed ? "" : " [no visual change]")")
+                    record?("click", activeWindow)
+                    if loopGuard.record(actionKey: actionKey, changed: changed) {
+                        return RunResult(succeeded: false,
+                                         message: "Stopped repeating “\(targetLabel.text)” because the page did not move on. Say the next choice if you want me to continue.",
+                                         activeWindow: activeWindow)
+                    }
                 } catch {
                     highlight(nil)
                     history.append("step \(step): click(\(targetLabel.text)) failed: \(error.localizedDescription)")
+                }
+
+            case "click_point":
+                guard let x = action.x, let y = action.y, let win = activeWindow else {
+                    history.append("step \(step): click_point unavailable")
+                    continue
+                }
+                let actionKey = "point:\(x):\(y)"
+                if loopGuard.shouldSkipRepeat(actionKey: actionKey, alreadySelected: false) {
+                    history.append("step \(step): skipped repeated point \(x),\(y)")
+                    if loopGuard.record(actionKey: actionKey, changed: false) {
+                        return RunResult(succeeded: false,
+                                         message: "Stopped repeating the same click. Say the next choice if you want me to continue.",
+                                         activeWindow: activeWindow)
+                    }
+                    continue
+                }
+                if guideMode {
+                    return RunResult(succeeded: true, message: "Guide mode: click point \(x), \(y).", activeWindow: activeWindow)
+                }
+                progress("Clicking…")
+                do {
+                    let live = (try? Desktop.current()) ?? win
+                    try await Desktop.perform(.clickPoint(x: x, y: y, target: nil, kind: .single), in: live)
+                    try? await Task.sleep(for: .milliseconds(450))
+                    activeWindow = (try? Desktop.current()) ?? activeWindow
+                    history.append("step \(step): clicked point \(x),\(y)")
+                    _ = loopGuard.record(actionKey: actionKey, changed: true)
+                } catch {
+                    history.append("step \(step): click_point failed: \(error.localizedDescription)")
                 }
 
             case "type":
@@ -223,6 +286,7 @@ enum DesktopAgent {
                     }
                     try? await Task.sleep(for: .milliseconds(350))
                     history.append("step \(step): typed text\(action.submit ? " + Enter" : "")")
+                    record?("type", activeWindow)
                 } catch {
                     history.append("step \(step): type failed: \(error.localizedDescription)")
                 }
@@ -262,8 +326,22 @@ enum DesktopAgent {
                     try await Desktop.perform(.scroll(up: up, lines: lines), in: live)
                     try? await Task.sleep(for: .milliseconds(300))
                     history.append("step \(step): scrolled \(up ? "up" : "down")")
+                    record?(up ? "scroll-up" : "scroll-down", activeWindow)
                 } catch {
                     history.append("step \(step): scroll failed: \(error.localizedDescription)")
+                }
+
+            case "undo":
+                progress("Undoing last step…")
+                do {
+                    if let win = activeWindow ?? (try? Desktop.current()) {
+                        try await Desktop.perform(.shortcut(.commandZ), in: win)
+                        history.append("step \(step): undid last step")
+                    } else {
+                        history.append("step \(step): undo skipped (no window)")
+                    }
+                } catch {
+                    history.append("step \(step): undo failed: \(error.localizedDescription)")
                 }
 
             case "wait":
@@ -278,7 +356,7 @@ enum DesktopAgent {
         }
 
         highlight(nil)
-        return RunResult(succeeded: false, message: "Stopped after \(maxSteps) steps.", activeWindow: activeWindow)
+        return RunResult(succeeded: false, message: "Stopped after \(stepBudget) steps.", activeWindow: activeWindow)
     }
 
     // MARK: - General Compositional Offline Multi-Step Pipeline (No Hardcoded Phrases)

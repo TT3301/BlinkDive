@@ -97,7 +97,72 @@ final class Dictation {
     private var updateHandler: ((String, Bool, Bool) -> Void)?
     private var earlybirdForwarded = ""
     private(set) var pause = SpeechPause()
+    private let pcmLock = NSLock()
+    private var pcmRing: [Int16] = []
+    private let pcmLimit = 16000 * 20
     var usesVoiceProcessing: Bool { capture.usesVoiceProcessing }
+
+    /// Snapshot of recent 16 kHz mono PCM as a WAV, used only when Codex voice
+    /// assist is opted in. Audio stays on this Mac until that request is made.
+    func snapshotWav() -> Data? {
+        pcmLock.lock()
+        let samples = pcmRing
+        pcmLock.unlock()
+        guard samples.count >= 3200 else { return nil }
+        return Self.wav(from: samples)
+    }
+
+    func resetCapturedAudio() {
+        pcmLock.lock()
+        pcmRing.removeAll(keepingCapacity: true)
+        pcmLock.unlock()
+    }
+
+    private func appendPCM(from buffer: AVAudioPCMBuffer) {
+        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
+        guard let converter = AVAudioConverter(from: buffer.format, to: format) else { return }
+        let ratio = 16000.0 / max(1.0, buffer.format.sampleRate)
+        let frames = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 32
+        guard let scratch = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: max(frames, 256)) else { return }
+        var provided = false
+        var error: NSError?
+        let status = converter.convert(to: scratch, error: &error) { _, outStatus in
+            if provided {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            provided = true
+            outStatus.pointee = .haveData
+            return buffer
+        }
+        guard status != .error, error == nil, let ptr = scratch.int16ChannelData?[0], scratch.frameLength > 0 else { return }
+        let chunk = Array(UnsafeBufferPointer(start: ptr, count: Int(scratch.frameLength)))
+        pcmLock.lock()
+        pcmRing.append(contentsOf: chunk)
+        if pcmRing.count > pcmLimit {
+            pcmRing.removeFirst(pcmRing.count - pcmLimit)
+        }
+        pcmLock.unlock()
+    }
+
+    private static func wav(from samples: [Int16]) -> Data {
+        var data = Data()
+        func ascii(_ value: String) { data.append(contentsOf: value.utf8) }
+        func u32(_ value: UInt32) {
+            var next = value.littleEndian
+            withUnsafeBytes(of: &next) { data.append(contentsOf: $0) }
+        }
+        func u16(_ value: UInt16) {
+            var next = value.littleEndian
+            withUnsafeBytes(of: &next) { data.append(contentsOf: $0) }
+        }
+        let payload = UInt32(samples.count * 2)
+        ascii("RIFF"); u32(36 + payload); ascii("WAVE")
+        ascii("fmt "); u32(16); u16(1); u16(1); u32(16000); u32(32000); u16(2); u16(16)
+        ascii("data"); u32(payload)
+        samples.withUnsafeBytes { data.append(contentsOf: $0) }
+        return data
+    }
 
     var onLevel: ((Float, TimeInterval) -> Void)? {
         get { levelHandler }
@@ -296,6 +361,7 @@ final class Dictation {
                 ear.lock.unlock()
                 request?.append(buffer)
                 earlybirdTap.process(buffer)
+                self?.appendPCM(from: buffer)
                 fluidBox.lock.lock()
                 fluidBox.buffers.append(buffer)
                 let pending = fluidBox.buffers.count
@@ -343,6 +409,7 @@ final class Dictation {
         recognition?.cancel()
         recognition = nil
         recognizer = nil
+        resetCapturedAudio()
     }
 
     private func observeVoice(rms: Float, at time: TimeInterval) {
