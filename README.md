@@ -30,9 +30,9 @@
 
 > [!WARNING]
 > **BlinkDive is beta software.** It moves your pointer, types and clicks on
-> your own machines after an on-screen review. Read the preview before every
-> confirmation, keep **Confirm before running** on while you evaluate it, and
-> test with non-sensitive work only. macOS builds are locally signed and not
+> your own machines. Ordinary commands run as soon as they are understood.
+> Send, Delete, and Pay still wait for review. Turn on **Confirm before running**
+> while you evaluate it, and test with non-sensitive work only. macOS builds are locally signed and not
 > notarized by Apple; Windows preview binaries are unsigned.
 
 <picture>
@@ -84,9 +84,9 @@ curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh |
 | Start or stop voice | <kbd>⌘</kbd> <kbd>D</kbd> | <kbd>Ctrl</kbd> + <kbd>D</kbd> |
 | Confirm a preview | <kbd>⌘</kbd> <kbd>Return</kbd> | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> |
 | Open Settings | <kbd>⌘</kbd> <kbd>,</kbd> | <kbd>Ctrl</kbd> + <kbd>,</kbd> |
-| Stop immediately | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
+| Stop immediately | <kbd>Esc</kbd> twice | <kbd>Esc</kbd> twice |
 
-In **Settings…**, turning off **Confirm before running** runs direct commands on final input. Sensitive actions (Send, Delete, Pay) and model plans still require confirmation. **Guide mode** keeps every confirmed action as a preview.
+Ordinary commands run as soon as they are understood. Send, Delete, and Pay still wait for review, including when those words appear in a longer click request. Opening an app or address runs directly. Turn on **Confirm before running** in **Settings…** to review clicks, typing, and scrolling. **Guide mode** keeps every action as a preview. **Slow pointer** walks the cursor to each click.
 
 ## Commands
 
@@ -123,7 +123,7 @@ One confirmation runs the chain. Between clicks the next label must appear in th
 
 Press <kbd>⌘</kbd> <kbd>D</kbd> (macOS) / <kbd>Ctrl</kbd> + <kbd>D</kbd> (Windows) or click the microphone in the bar.
 
-- **macOS & iOS**: Predictive on-device streaming via the bundled Earlybird-29M engine emits each word as you finish it, with per-word confidence deciding when a transcript must be reviewed first. Audio never leaves the device. Measured end to end (`scripts/validate-voice-pipeline.sh`): a low-regret command with confirmation off starts executing ~250 ms after speech ends, and the confirmation path submits in ~500 ms.
+- **macOS & iOS**: Predictive on-device streaming via the bundled Earlybird-29M engine emits each word as you finish it, with per-word confidence deciding when a transcript must be reviewed first. Audio never leaves the device unless you opt in to Codex voice. With **Act while speaking** on, a finished clause such as `Open Chrome` starts while you are still saying `then open apple.com`. Measured end to end (`scripts/validate-voice-pipeline.sh`): a low-regret command with confirmation off starts executing ~250 ms after speech ends, and the confirmation path submits in ~500 ms.
 - **Windows**: Choose **BlinkDive Live (Local)** (offline Whisper + local speech), **Codex Live (ChatGPT Voice)** (full-duplex open-mic streaming), or **Gemini Live**. Continuous conversation keeps the microphone open across replies and actions so you can interrupt, steer, or say `stop`.
 
 Say `Click Save, actually… Print` — the first preview is discarded at the correction, and a correction during confirmation cancels the pending click. Words after `Type` are literal.
@@ -145,8 +145,8 @@ Say `Follow blue square for 20 seconds`, review and confirm. Each click moves th
 
 Optional. Open **Settings… → Models** to connect a single active model across voice and desktop control:
 
-- **ChatGPT**: Direct OAuth browser sign-in (or Codex CLI) — no API key required.
-- **InstaBox GPU**: Encrypted SSH loopback tunnel to your cloud GPU (e.g. RTX 5090 running `Qwen3-VL-8B-Instruct-FP8` + `Qwen3-ASR-1.7B`) with hardware evaluation, reverse device-code pairing (`blinkdive pair - XXXX-XXXX`), fingerprint approval, and installed model switching. [InstaBox GPU guide →](docs/INSTABOX_REMOTE_SETUP.md)
+- **ChatGPT**: Direct OAuth browser sign-in (or Codex CLI) — no API key required. BlinkDive may also reuse a Codex login already on this computer, but only after you accept the privacy statement. Those tokens stay in the local Keychain / DPAPI and are never uploaded to BlinkDive.
+- **InstaBox GPU**: Sign in with the InstaBox CLI or an `ibk_` API key, list running machines, connect or disconnect a tunnel, or create a new instance from Settings. [InstaBox GPU guide →](docs/INSTABOX_REMOTE_SETUP.md)
 - **300+ Providers**: OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Qwen/DashScope, Ollama, LM Studio, TypeSafe Jev, and custom JSON adapters. API keys are encrypted locally (macOS Keychain / Windows DPAPI). [Configuration details →](docs/Models.md)
 - **Codex & Agent MCP**: Register BlinkDive as a local stdio MCP server from **Settings → Connections → Add to Codex** (compatible with Codex CLI, Claude Desktop, Cursor, and VS Code).
 

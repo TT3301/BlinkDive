@@ -1029,6 +1029,8 @@
                                                             <Button x:Name="AddInstaBoxModelBtn" DockPanel.Dock="Right" Content="Add model"
                                                                     Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="8,0,0,0"/>
                                                             <ComboBox x:Name="InstaBoxAddModelBox" IsEnabled="False" AutomationProperties.Name="Model to add to InstaBox">
+                                                                <ComboBoxItem>laya · Laya + ASR (6 GB)</ComboBoxItem>
+                                                                <ComboBoxItem>laya-only · Laya (2 GB)</ComboBoxItem>
                                                                 <ComboBoxItem>qwen3-vl-8b-fp8 · Qwen3-VL-8B-FP8 (14 GB)</ComboBoxItem>
                                                                 <ComboBoxItem>qwen3-vl-4b · Qwen3-VL-4B (9 GB)</ComboBoxItem>
                                                                 <ComboBoxItem>qwen3-vl-32b-awq · Qwen3-VL-32B-AWQ (26 GB)</ComboBoxItem>
@@ -1051,6 +1053,8 @@
                                                         <StackPanel>
                                                             <TextBlock Text="Installer preset" Style="{StaticResource FieldLabel}"/>
                                                             <ComboBox x:Name="InstaBoxModelPreset" AutomationProperties.Name="InstaBox model preset">
+                                                                <ComboBoxItem>laya (6 GB)</ComboBoxItem>
+                                                                <ComboBoxItem>laya-only (2 GB)</ComboBoxItem>
                                                                 <ComboBoxItem>qwen3-vl-8b-fp8 (14 GB)</ComboBoxItem>
                                                                 <ComboBoxItem>qwen3-vl-4b (9 GB)</ComboBoxItem>
                                                                 <ComboBoxItem>qwen3-vl-32b-awq (26 GB)</ComboBoxItem>

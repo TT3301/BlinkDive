@@ -4,7 +4,11 @@ import DiveCore
 @MainActor
 final class Session: ObservableObject {
     @Published private(set) var text = ""
-    @Published private(set) var status = ""
+    @Published private(set) var status = "" {
+        didSet { statusDidChange() }
+    }
+    var statusDidChange: () -> Void = {}
+    private var statusBeforePause = ""
     @Published private(set) var heard = ""
     @Published private(set) var replyCaption = ""
     @Published private(set) var showConnectModelAction = false
@@ -109,6 +113,18 @@ final class Session: ObservableObject {
     /// True while launching an app, running a multi-app pipeline, or executing the autonomous
     /// DesktopAgent loop. Window switches are expected and must never trigger "Window changed".
     private var autonomousRunning = false
+    /// Dual-path execution: completed clauses run while the microphone stays open.
+    private var streamingActive = false
+    private var dispatchedClauseCores: [String] = []
+    private var streamingQueue: [String] = []
+    private var streamingWork: Task<Void, Never>?
+    private var tailLead: Task<Void, Never>?
+    private var journal = ActionJournal()
+    private var journalWindows: [DiveCore.Window?] = []
+    private var utteranceGeneration = 0
+    private var rollbackGeneration = 0
+    private var rollbackWork: Task<Void, Never>?
+    private var rollbackConsumed = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func noteKeyboardWindow(_ window: DiveCore.Window?) {
@@ -309,7 +325,26 @@ final class Session: ObservableObject {
         speechTiming = nil
     }
 
+    func noteUserTakeover() {
+        guard busy || autonomousRunning || tracking else { return }
+        UserTakeover.paused = true
+        if status != "Paused" {
+            statusBeforePause = status
+            status = "Paused"
+        }
+    }
+
+    func resumeAfterUserPause() {
+        guard UserTakeover.paused else { return }
+        if UserTakeover.buttonHeld { return }
+        UserTakeover.paused = false
+        if status == "Paused" {
+            status = statusBeforePause.isEmpty && (liveAudio || listening) ? "Listening…" : statusBeforePause
+        }
+    }
+
     func stop(_ message: String = "Stopped", tearDownAudio: Bool = true) {
+        UserTakeover.paused = false
         if liveAudio || listening { Timings.event("stop_now") }
         if tearDownAudio {
             completeGeminiTools(status: "cancelled", detail: message.isEmpty ? "Cancelled." : message)
@@ -321,6 +356,8 @@ final class Session: ObservableObject {
         control.interrupt()
         work?.cancel()
         work = nil
+        rollbackWork?.cancel()
+        rollbackWork = nil
         timeout?.cancel()
         timeout = nil
         review = nil
@@ -333,11 +370,19 @@ final class Session: ObservableObject {
         silence = nil
         leading?.cancel()
         leading = nil
+        tailLead?.cancel()
+        tailLead = nil
         awaitingFinal?.cancel()
         awaitingFinal = nil
+        utteranceGeneration += 1
         if tearDownAudio {
             liveAudio = false
             live.reset()
+            streamingWork?.cancel()
+            streamingWork = nil
+            streamingQueue.removeAll()
+            dispatchedClauseCores.removeAll()
+            streamingActive = false
             finishVoice()
         } else {
             speech.finishUtterance()
@@ -429,6 +474,10 @@ final class Session: ObservableObject {
         text = ""
         heard = ""
         replyCaption = ""
+        dispatchedClauseCores.removeAll()
+        streamingQueue.removeAll()
+        streamingActive = false
+        speech.resetCapturedAudio()
         let ticket = control.ticket
         voiceTicket = ticket
         if !useGemini, Dictation.authorizationIsSettled {
@@ -529,6 +578,15 @@ final class Session: ObservableObject {
 
     private func receiveSpeech(_ words: String, final: Bool, needsReview: Bool) {
         speechUncertain = needsReview
+        if RollbackPhrase.matches(words) {
+            if !rollbackConsumed {
+                rollbackConsumed = true
+                rollbackLastStep(spoken: true)
+            }
+            if final { rollbackConsumed = false }
+            return
+        }
+        if final { rollbackConsumed = false }
         if replyEcho.isEcho(words) {
             if final { reopenEar() }
             return
@@ -538,6 +596,8 @@ final class Session: ObservableObject {
         if final {
             awaitingFinal?.cancel()
             awaitingFinal = nil
+            silence?.cancel()
+            silence = nil
         }
         let received = Timings()
         if !final, heard.isEmpty { Timings.event("recog_first") }
@@ -554,6 +614,8 @@ final class Session: ObservableObject {
             silence = nil
             leading?.cancel()
             leading = nil
+            tailLead?.cancel()
+            tailLead = nil
         }
         // When quiet is established the same anti-starvation rule covers the
         // leading task: recognition keep-alive and rotation updates during
@@ -566,10 +628,20 @@ final class Session: ObservableObject {
             voiceLabels = nil
         }
         // Speech during a run invalidates the action that was already authorized.
-        // The new words stay in the field. Return starts a fresh preview.
-        if liveAudio, busy || tracking || live.held {
+        // Dual-path streaming keeps the microphone live so the next clause can
+        // queue while the first clause is still opening. A new spoken command
+        // steers the run immediately instead of waiting for Return.
+        if liveAudio, live.held {
             holdSpoken(update)
             return
+        }
+        if liveAudio, (busy && !streamingActive) || tracking {
+            if case .command(let command) = update {
+                steerSpoken(command)
+            } else {
+                holdSpoken(update)
+                return
+            }
         }
         // An early confirmation authorizes only this transcript. Keep listening
         // during the fresh read, but never transfer approval to a revision.
@@ -616,7 +688,30 @@ final class Session: ObservableObject {
             if !equivalent || spokenClick == nil {
                 previewSpeech()
             }
+            if AppPreferencesStore().actWhileSpeaking, !speechUncertain {
+                considerStreamingClauses(command, final: final)
+            }
+            if streamingActive || !dispatchedClauseCores.isEmpty {
+                if final {
+                    considerStreamingClauses(command, final: true)
+                    drainStreamingQueue()
+                    if streamingQueue.isEmpty, !streamingActive {
+                        dispatchedClauseCores.removeAll()
+                        utteranceGeneration += 1
+                        speech.rotatePredictiveUtterance()
+                        speech.resetCapturedAudio()
+                        status = "Listening…"
+                    }
+                    reopenEar()
+                    return
+                }
+                // The first clause is already running, but the recognizer still
+                // needs an endpoint flush before the rest of the sentence can close.
+                scheduleStreamingEndpoint(command)
+                return
+            }
             if final {
+                maybeRefineWithCodexVoice()
                 // Review friction should scale with action regret. A misheard
                 // scroll or keystroke costs the user one reverse command and
                 // is visible immediately; a misheard click or typed text can
@@ -653,7 +748,14 @@ final class Session: ObservableObject {
             // measurably stranded noise-floor commands with no submission at
             // all. In clean speech the leading fire simply wins the race and
             // the submission cancels this task.
-            if !AppPreferencesStore().confirmBeforeRunning {
+            let prefs = AppPreferencesStore()
+            // Speak-while-acting owns early execution so a leading submit cannot
+            // close the microphone while the rest of the sentence is still coming.
+            if prefs.actWhileSpeaking {
+                scheduleStreamingEndpoint(command)
+                return
+            }
+            if !prefs.confirmBeforeRunning || Self.isLowRegretLeading(command) {
                 scheduleLeadingAction()
             }
             let ticket = control.ticket
@@ -662,7 +764,9 @@ final class Session: ObservableObject {
             // as soon as the microphone confirms quiet; one that trails off or
             // still awaits its target keeps the conservative stall, because a
             // mid-thought pause must not cut it short.
-            let resolved = spokenClick != nil || Endpointing.isSelfContained(Intent.parse(command))
+            let resolved = spokenClick != nil
+                || Endpointing.isSelfContained(Intent.parse(command))
+                || Self.looksLikeOpenAppRequest(command)
             // When the level gate already proves the room quiet, the quiet
             // window itself is the mid-thought protection: any further text
             // the recognizer produces is a noise artifact, and re-arming the
@@ -694,19 +798,18 @@ final class Session: ObservableObject {
 
     private func scheduleLeadingAction() {
         guard !speechUncertain else { Timings.event("leading_skip_uncertain"); return }
-        // Two low-regret categories may fire while the speaker is finishing:
-        // a resolved click whose target is already verified, and simple
-        // self-contained commands whose worst mishearing outcome is a scroll
-        // or keystroke the user can undo with the reverse command. Anything
-        // that types text, opens things or chains steps still waits.
+        // Low-regret commands may fire while the speaker is finishing: a
+        // resolved click, a scroll or keystroke, or opening an app or address.
+        // Typing and chained steps still wait.
         let leadingSimple: Bool
         switch Intent.parse(text) {
-        case .scroll, .repeatScroll, .key, .shortcut:
+        case .scroll, .repeatScroll, .key, .shortcut, .openApplication, .openAddress:
             leadingSimple = true
         default:
-            leadingSimple = false
+            leadingSimple = Session.looksLikeOpenAppRequest(text)
         }
-        let leadingClick = spokenClick != nil && !AppPreferencesStore.holdsForReview(spokenClick!.label.text)
+        let leadingClick = !AppPreferencesStore().confirmBeforeRunning
+            && spokenClick != nil && !AppPreferencesStore.holdsForReview(spokenClick!.label.text)
         guard leadingClick || leadingSimple else { Timings.event("leading_skip_kind"); return }
         Timings.event("leading_sched")
         let ticket = control.ticket
@@ -716,7 +819,8 @@ final class Session: ObservableObject {
         leading = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(220))
             guard let self, !Task.isCancelled, self.control.ticket == ticket,
-                  self.voiceTicket == voice, self.text == command, !self.busy else {
+                  self.voiceTicket == voice, self.text == command, !self.busy,
+                  self.dispatchedClauseCores.isEmpty, !self.streamingActive else {
                 Timings.event("leading_drop_guard")
                 return
             }
@@ -846,7 +950,11 @@ final class Session: ObservableObject {
         submit(final: false)
     }
 
-    private func submit(final: Bool) {
+    private func submit(final: Bool, fromStreaming: Bool = false) {
+        if !fromStreaming, liveAudio, AppPreferencesStore().actWhileSpeaking,
+           streamingActive || !dispatchedClauseCores.isEmpty {
+            return
+        }
         Timings.event(final ? "voice_submit" : "manual_submit")
         let preferences = AppPreferencesStore()
         if typedGeminiInput, !final, liveAudio, preferences.liveVoice == .gemini {
@@ -892,6 +1000,10 @@ final class Session: ObservableObject {
         // Pressing Return on the reviewed transcript is the confirmation —
         // the user had the text in front of them and chose to run it.
         if !final, transcriptNeedsReview, voiceCommand { transcriptNeedsReview = false }
+        if RollbackPhrase.matches(text) {
+            rollbackLastStep(spoken: listening || transcriptNeedsReview)
+            return
+        }
         let routine = LocalRoutineCommand.parse(text)
         let intent = Intent.parse(text)
         let keepEar = liveAudio && intent != .stop &&
@@ -1112,7 +1224,18 @@ final class Session: ObservableObject {
                     guard let self, ticket == self.control.ticket else { return }
                     self.status = msg
                 },
-                previousExchange: priorContext
+                previousExchange: priorContext,
+                record: { [weak self] kind, window in
+                    guard let self else { return }
+                    switch kind {
+                    case "click": self.recordJournal(.click(kind), in: window)
+                    case "type": self.recordJournal(.type(kind), in: window)
+                    case "scroll-up": self.recordJournal(.scroll(up: true, lines: 5), in: window)
+                    case "scroll-down": self.recordJournal(.scroll(up: false, lines: 5), in: window)
+                    case "open": self.recordJournal(.open(kind), in: window)
+                    default: self.recordJournal(.other(kind), in: window)
+                    }
+                }
             )
             guard ticket == self.control.ticket, !Task.isCancelled else { return }
             self.autonomousRunning = false
@@ -1140,6 +1263,7 @@ final class Session: ObservableObject {
             do {
                 for (index, step) in steps.enumerated() {
                     try Task.checkCancellation()
+                    try await UserTakeover.waitWhilePaused()
                     switch step {
                     case .launchApp(let name, let url):
                         self.status = "Opening \(name)…"
@@ -1221,6 +1345,7 @@ final class Session: ObservableObject {
                 guard ticket == self.control.ticket, !Task.isCancelled else { return }
                 self.autonomousRunning = false
                 self.target = openedWindow
+                self.recordJournal(.open(appName), in: openedWindow)
                 self.text = ""
                 self.finish(message, succeeded: true)
             } catch {
@@ -1340,7 +1465,11 @@ final class Session: ObservableObject {
         if voiceCommand, case .click(let label) = action, case .click(let query) = Intent.parse(text) {
             needsNumberCheck = SpeechTurn.numbers(in: query) != SpeechTurn.numbers(in: label.text)
         }
-        if runDirectly && !needsNumberCheck {
+        var allowDirect = runDirectly
+        if case .click(let label) = action, AppPreferencesStore.holdsForReview(label.text) {
+            allowDirect = false
+        }
+        if allowDirect && !needsNumberCheck {
             confirm(revision: proposalRevision)
             return
         }
@@ -1350,7 +1479,7 @@ final class Session: ObservableObject {
         status = AppPreferencesStore().guideMode ? "Guide mode · review only" : "Review the action"
         expire(ticket, after: 12)
         if voiceCommand {
-            speak(workflow == nil ? "Ready. Confirm to proceed." : "Review the steps, then confirm.")
+            replyCaption = workflow == nil ? "Ready. Confirm to proceed." : "Review the steps, then confirm."
         }
     }
 
@@ -1536,7 +1665,7 @@ final class Session: ObservableObject {
                                   explicitTask || UserDefaults.standard.bool(forKey: "PlanUnmatchedRequests") else {
                                 throw WorkflowError.missing
                             }
-                            let mode: Planner.Mode = explicitTask && planner?.api != .jev ? .workflow : .target
+                            let mode: Planner.Mode = explicitTask && planner?.api != .jev && planner?.api != .laya ? .workflow : .target
                             usedModel = true
                             if mode == .target { modelGoal = goal }
                             guard let planned = try await plan(goal, in: labels, mode: mode) else { return }
@@ -1977,6 +2106,10 @@ final class Session: ObservableObject {
 
     private func noteLevel(_ rms: Float, at time: TimeInterval) {
         guard liveAudio, live.armed, busy || tracking else { return }
+        // Autonomous multi-step work must keep going without another spoken
+        // instruction. Raw microphone energy (breath, fan, click) used to pause
+        // the agent and never resume until the user talked again.
+        guard !autonomousRunning else { return }
         guard live.sample(rms: rms, at: time) == .onset else { return }
         Timings.metric("voice_interrupt_dispatch", max(0, now - time) * 1000)
         pauseWork(status: "Paused.")
@@ -2018,6 +2151,253 @@ final class Session: ObservableObject {
         showPanel(true)
     }
 
+    private func scheduleStreamingEndpoint(_ command: String) {
+        let ticket = control.ticket
+        let currentVoiceTicket = voiceTicket
+        guard silence == nil else { return }
+        let resolved = Endpointing.isSelfContained(Intent.parse(command))
+            || Self.looksLikeOpenAppRequest(command)
+            || StreamingClauses.readyTail(command) != nil
+        let stall = Endpointing.stallMilliseconds(for: command, resolved: resolved)
+        silence = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(stall))
+            while !Task.isCancelled, let self, self.control.ticket == ticket,
+                  self.voiceTicket == currentVoiceTicket {
+                if self.speech.pause.isQuiet(at: self.now) {
+                    Timings.event("endpoint_quiet")
+                    self.speech.finishAudio()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    private func considerStreamingClauses(_ transcript: String, final: Bool) {
+        let extracted = StreamingClauses.extractReady(
+            transcript, isFinal: final, dispatchedCores: dispatchedClauseCores)
+        for clause in extracted.ready {
+            enqueueStreamingClause(clause)
+        }
+        if !final, extracted.ready.isEmpty, let tail = StreamingClauses.readyTail(transcript),
+           Self.isLowRegretLeading(tail) {
+            scheduleStableTail(tail)
+        }
+    }
+
+    private func scheduleStableTail(_ clause: String) {
+        let ticket = control.ticket
+        let voice = voiceTicket
+        tailLead?.cancel()
+        tailLead = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard let self, !Task.isCancelled, self.control.ticket == ticket,
+                  self.voiceTicket == voice, !self.speechUncertain else { return }
+            guard StreamingClauses.readyTail(self.text) == clause else { return }
+            // A settled phrase such as "scroll down" can still grow a qualifier.
+            // Wait until speech has actually stopped before starting a single clause.
+            var speechWait = 0
+            var unvoicedRun = 0
+            while speechWait < 1200 {
+                if self.speech.pause.voicedNow {
+                    unvoicedRun = 0
+                } else {
+                    unvoicedRun += 40
+                    if unvoicedRun >= 250 { break }
+                }
+                try? await Task.sleep(for: .milliseconds(40))
+                speechWait += 40
+                guard !Task.isCancelled, StreamingClauses.readyTail(self.text) == clause else { return }
+            }
+            guard unvoicedRun >= 250 else { return }
+            self.enqueueStreamingClause(clause)
+        }
+    }
+
+    private func steerSpoken(_ command: String) {
+        streamingWork?.cancel()
+        streamingWork = nil
+        streamingQueue.removeAll()
+        dispatchedClauseCores.removeAll()
+        streamingActive = false
+        tailLead?.cancel()
+        tailLead = nil
+        work?.cancel()
+        work = nil
+        control.interrupt()
+        visualTarget?.stop()
+        visualTarget = nil
+        tracking = false
+        busy = false
+        autonomousRunning = false
+        proposal = nil
+        setHighlight(nil, force: true)
+        text = command
+        status = "Listening…"
+        previewSpeech()
+    }
+
+    private static func isLowRegretLeading(_ command: String) -> Bool {
+        switch Intent.parse(command) {
+        case .scroll, .repeatScroll, .key, .shortcut, .openApplication, .openAddress:
+            return true
+        default:
+            return looksLikeOpenAppRequest(command)
+        }
+    }
+
+    private func recordJournal(_ entry: ActionJournal.Entry, in window: DiveCore.Window?) {
+        journal.record(entry)
+        journalWindows.append(window)
+    }
+
+    private func waitForStreamingSubmission() async {
+        for _ in 0..<80 {
+            if Task.isCancelled { return }
+            if !busy { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func enqueueStreamingClause(_ clause: String) {
+        let core = StreamingClauses.coreKey(clause)
+        guard !core.isEmpty else { return }
+        let clauseCount = max(1, StreamingClauses.split(text).count)
+        if dispatchedClauseCores.count >= clauseCount, dispatchedClauseCores.last == core { return }
+        dispatchedClauseCores.append(core)
+        streamingQueue.append(clause)
+        leading?.cancel()
+        leading = nil
+        tailLead?.cancel()
+        tailLead = nil
+        Timings.event("stream_clause")
+        drainStreamingQueue()
+    }
+
+    private func drainStreamingQueue() {
+        guard streamingWork == nil else { return }
+        streamingWork = Task { [weak self] in
+            guard let self else { return }
+            self.streamingActive = true
+            self.autonomousRunning = true
+            while !Task.isCancelled, !self.streamingQueue.isEmpty {
+                let clause = self.streamingQueue.removeFirst()
+                self.status = clause
+                await self.executeStreamingClause(clause)
+            }
+            self.streamingActive = false
+            self.autonomousRunning = false
+            self.streamingWork = nil
+            if self.liveAudio { self.status = "Listening…" }
+        }
+    }
+
+    private func executeStreamingClause(_ clause: String) async {
+        let trimmed = clause.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let plan = DesktopAgent.parseCompositionalPlan(trimmed) {
+            for step in plan {
+                guard !Task.isCancelled else { return }
+                switch step {
+                case .launchApp(let name, let url):
+                    status = "Opening \(name)…"
+                    if let url {
+                        if (try? await Desktop.launchApplication(named: name, url: url)) != nil {
+                            recordJournal(.open(name), in: target)
+                        }
+                    } else if let opened = try? await Desktop.launchAndWaitForWindow(named: name) {
+                        target = opened.window ?? target
+                        recordJournal(.open(name), in: opened.window)
+                    }
+                case .openURL(let url):
+                    status = "Opening \(url)…"
+                    if (try? Desktop.openAddressDirect(url)) != nil {
+                        recordJournal(.other(url), in: target)
+                    }
+                case .intent(let raw):
+                    await executeStreamingClause(raw)
+                }
+            }
+            return
+        }
+        if Session.looksLikeOpenAppRequest(trimmed) {
+            let query = trimmed.replacingOccurrences(
+                of: #"(?i)^(?:please[,\s]+)?(?:(?:open|launch|start|run|switch to|go to|focus)\s+|(?:打开|打開|启动|啟動|切换到|切換到|开启|開啟)\s*)"#,
+                with: "", options: .regularExpression)
+            if Session.isUnambiguousAppLaunch(query), let resolved = Desktop.resolveApplication(named: query) {
+                status = "Opening \(resolved.name)…"
+                do {
+                    let opened = try await Desktop.launchAndWaitForWindow(named: resolved.name)
+                    target = opened.window ?? target
+                    recordJournal(.open(resolved.name), in: opened.window)
+                } catch {
+                    status = error.localizedDescription
+                }
+                return
+            }
+        }
+        if case .openAddress(let address) = Intent.parse(trimmed) {
+            _ = try? Desktop.openAddressDirect(address)
+            return
+        }
+        if let url = DesktopAgent.normalizeURL(
+            trimmed.replacingOccurrences(
+                of: #"(?i)^(?:please[,\s]+)?(?:(?:open|go to|visit)\s+|(?:打开|打開|访问|訪問)\s*)"#,
+                with: "", options: .regularExpression)
+        ) {
+            _ = try? Desktop.openAddressDirect(url)
+            return
+        }
+        switch Intent.parse(trimmed) {
+        case .scroll(let up, let amount):
+            if let window = target ?? (try? Desktop.current()) {
+                try? await Desktop.perform(.scroll(up: up, lines: amount.lines(in: window)), in: window, streamBadge: streamBadge)
+                recordJournal(.scroll(up: up, lines: amount.lines(in: window)), in: window)
+            }
+        case .key(let key) where [.escape, .up, .down, .left, .right].contains(key):
+            if let window = target ?? (try? Desktop.current()) {
+                try? await Desktop.perform(.key(key), in: window, streamBadge: streamBadge)
+                recordJournal(.other(key.rawValue), in: window)
+            }
+        default:
+            // Higher-regret clauses wait for the normal confirmation path.
+            text = trimmed
+            submit(final: true, fromStreaming: true)
+            await waitForStreamingSubmission()
+        }
+    }
+
+    private func maybeRefineWithCodexVoice() {
+        let prefs = AppPreferencesStore()
+        guard prefs.codexVoiceAssist, CodexPrivacy.hasVoiceConsent(),
+              let data = KeychainStore.loadChatGPTSession(),
+              let session = try? JSONDecoder().decode(ChatGPTSession.self, from: data),
+              let wav = speech.snapshotWav() else { return }
+        let local = text
+        let generation = utteranceGeneration
+        speech.resetCapturedAudio()
+        Task { [weak self] in
+            let client = ChatGPTClient(session: session) { updated in
+                if let encoded = try? JSONEncoder().encode(updated) {
+                    KeychainStore.saveChatGPTSession(encoded)
+                }
+            }
+            guard let refined = try? await client.transcribeWav(wav), !refined.isEmpty else { return }
+            await MainActor.run {
+                guard let self, self.liveAudio, self.utteranceGeneration == generation else { return }
+                if SpeechTurn.isEquivalentCommand(refined, local) { return }
+                // Prefer the Codex transcript only when local parsing could not
+                // already name a concrete desktop action.
+                let localIntent = Intent.parse(local)
+                let refinedIntent = Intent.parse(refined)
+                if case .point = localIntent, refinedIntent != localIntent {
+                    self.text = refined
+                    self.status = "Listening…"
+                }
+            }
+        }
+    }
+
     private func reopenEar() {
         guard liveAudio, AppPreferencesStore().liveVoice == .blinkdive else { return }
         do {
@@ -2044,6 +2424,7 @@ final class Session: ObservableObject {
             avoid(screenRect(for: label, in: window))
             let timing = Timings()
             try await Desktop.perform(action, in: window, streamBadge: streamBadge)
+            recordJournal(.click(label.text), in: window)
             timing.record("click_dispatch")
             try Task.checkCancellation()
             return
@@ -2052,8 +2433,99 @@ final class Session: ObservableObject {
         defer { showPanel(true) }
         try await Desktop.perform(action, in: window, editor: reviewedEditor)
         try Task.checkCancellation()
-        if case .scroll(let up, let lines) = action {
+        switch action {
+        case .scroll(let up, let lines):
             lastScroll = (up: up, lines: lines, window: window, at: now)
+            recordJournal(.scroll(up: up, lines: lines), in: window)
+        case .type(let value), .typeIn(_, let value, _):
+            recordJournal(.type(value), in: window)
+        case .shortcut(let shortcut):
+            recordJournal(.shortcut(shortcut.title), in: window)
+        case .click(let label):
+            recordJournal(.click(label.text), in: window)
+        default:
+            recordJournal(.other(action.description), in: window)
+        }
+    }
+
+    func rollbackLastStep(spoken: Bool) {
+        Timings.event("rollback")
+        streamingWork?.cancel()
+        streamingWork = nil
+        streamingQueue.removeAll()
+        streamingActive = false
+        tailLead?.cancel()
+        tailLead = nil
+        leading?.cancel()
+        leading = nil
+        silence?.cancel()
+        silence = nil
+        awaitingFinal?.cancel()
+        awaitingFinal = nil
+        control.interrupt()
+        work?.cancel()
+        work = nil
+        proposal = nil
+        setHighlight(nil, force: true)
+        busy = true
+        autonomousRunning = true
+        status = spoken ? "Rolling back…" : "Undoing last step…"
+        let pendingPreview = proposal
+        _ = pendingPreview
+        let last = journal.last
+        let recorded = journalWindows.last ?? nil
+        rollbackWork?.cancel()
+        rollbackGeneration += 1
+        let generation = rollbackGeneration
+        rollbackWork = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.rollbackGeneration == generation {
+                    self.busy = false
+                    self.autonomousRunning = false
+                    self.rollbackWork = nil
+                }
+            }
+            guard !Task.isCancelled else { return }
+            guard let last else {
+                self.status = "Stopped. Nothing to undo."
+                if self.liveAudio { self.status = "Listening…" }
+                return
+            }
+            if case .open = last {
+                _ = self.journal.pop()
+                if !self.journalWindows.isEmpty { self.journalWindows.removeLast() }
+                self.status = "Opening an app cannot be undone automatically."
+                if self.liveAudio { self.status = "Listening…" }
+                return
+            }
+            let window = recorded ?? self.target
+            guard let window else {
+                self.status = "Stopped. The original window is no longer available."
+                if self.liveAudio { self.status = "Listening…" }
+                return
+            }
+            do {
+                switch last {
+                case .scroll(let up, let lines):
+                    try await Desktop.perform(.scroll(up: !up, lines: lines), in: window, streamBadge: self.streamBadge)
+                case .click, .type, .shortcut:
+                    try await Desktop.perform(.shortcut(.commandZ), in: window, streamBadge: self.streamBadge)
+                case .open, .other:
+                    self.status = "That step cannot be undone automatically."
+                    if self.liveAudio { self.status = "Listening…" }
+                    return
+                }
+                guard !Task.isCancelled, self.rollbackGeneration == generation else { return }
+                _ = self.journal.pop()
+                if !self.journalWindows.isEmpty { self.journalWindows.removeLast() }
+                self.status = "Undid the last step."
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.status = error.localizedDescription
+            }
+            guard !Task.isCancelled, self.rollbackGeneration == generation else { return }
+            if self.liveAudio { self.status = "Listening…" }
         }
     }
 

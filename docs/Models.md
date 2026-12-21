@@ -8,8 +8,8 @@ BlinkDive uses **one active model** at a time as the single source of truth for 
 
 | Connection | Platforms | Auth & storage | Best for |
 | --- | --- | --- | --- |
-| **ChatGPT** | macOS & Windows | Direct browser OAuth (or Codex CLI session); tokens stored locally | Zero-API-key setup, conversational Q&A, and desktop task planning |
-| **InstaBox GPU** | Windows (and any client via loopback URL) | InstaBox account + 5-gate device-code pairing (`blinkdive pair - XXXX-XXXX`) + SHA-256 fingerprint audit + DPAPI bearer token | Fast private Vision (`Qwen3-VL-8B-Instruct-FP8` / `32B-AWQ`) + ASR (`Qwen3-ASR-1.7B`) over an encrypted SSH loopback tunnel ([Setup guide](INSTABOX_REMOTE_SETUP.md)) |
+| **ChatGPT** | macOS & Windows | Direct browser OAuth, or an explicit opt-in to reuse a local Codex login; tokens stored locally | Zero-API-key setup, conversational Q&A, and desktop task planning |
+| **InstaBox GPU** | Windows (and any client via loopback URL) | InstaBox account + 5-gate device-code pairing (`blinkdive pair - XXXX-XXXX`) + SHA-256 fingerprint audit + DPAPI bearer token | Fast private Laya decisions or Vision (`Qwen3-VL-8B-Instruct-FP8` / `32B-AWQ`) + ASR (`Qwen3-ASR-1.7B`) over an encrypted SSH loopback tunnel ([Setup guide](INSTABOX_REMOTE_SETUP.md), [prices](Model-Install-Pricing.md)) |
 | **300+ Providers** | Windows (models.dev directory) & macOS | Local Keychain (macOS) / Windows DPAPI | OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Qwen/DashScope, Ollama, LM Studio, TypeSafe Jev, and custom endpoints |
 
 ## Supported protocols
@@ -22,9 +22,16 @@ BlinkDive uses **one active model** at a time as the single source of truth for 
 | Gemini `generateContent` | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | `x-goog-api-key` |
 | Ollama Chat | `http://127.0.0.1:11434/api/chat` | `Authorization: Bearer` (optional) |
 | TypeSafe Jev (one control) | `https://api.typesafe.ai/v1/systemone` | `Authorization: Bearer` (required) |
+| Laya (local decision model) | `http://127.0.0.1:8000/v1/systemone` | `Authorization: Bearer` (InstaBox tunnel) |
 | Custom JSON adapter | `http://127.0.0.1:8080/plan` | `Authorization: Bearer` |
 
 Use **HTTPS** for remote servers; **HTTP** is permitted on loopback (`127.0.0.1` / `localhost`). API keys are encrypted locally in the macOS Keychain or Windows DPAPI and never written to plain-text config or logs. **Disconnect** clears the active model connection (and tears down any active InstaBox SSH tunnel).
+
+## Codex credentials and privacy
+
+BlinkDive can read a Codex login already stored on the computer (`~/.codex/auth.json`) so you do not have to sign in twice. That file is read only after you accept the privacy statement in Settings. Access and refresh tokens stay in the local Keychain or Windows DPAPI. BlinkDive never uploads Codex credentials to BlinkDive servers, analytics, or any third party. Tokens are sent only as Authorization headers to OpenAI / ChatGPT endpoints when you use that account.
+
+Codex voice inside BlinkDive Live is a second recognition path: on-device speech still starts local actions while you talk, and ChatGPT transcription can refine the finished phrase after you opt in. Microphone audio for that pass goes to ChatGPT and is not stored by BlinkDive. On Windows, if ChatGPT transcription fails or returns no text, the same audio may be sent to the custom ASR endpoint configured in Settings.
 
 ## Live voice engines
 

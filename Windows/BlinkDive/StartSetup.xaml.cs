@@ -591,7 +591,7 @@ public partial class StartSetup : Window
         BadgeCodexText.Foreground = hasCodex ? emerald : new SolidColorBrush(Color.FromRgb(212, 212, 216));
         CodexSub.Text = hasCodex
             ? "Detected your signed-in ChatGPT / Codex session — ready for fast neural transcription."
-            : "Reuses your signed-in ChatGPT or ~/.codex/auth.json session. Sign in inside Settings.";
+            : "Sign in with ChatGPT in Settings. BlinkDive reads ~/.codex/auth.json only after you accept the privacy statement; tokens stay on this PC and are never uploaded to BlinkDive.";
     }
 
     private void CloseClicked(object sender, RoutedEventArgs e)

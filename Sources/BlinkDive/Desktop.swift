@@ -13,6 +13,22 @@ public enum SynthesizedEventTag {
     public static let value: Int64 = 0x626C6E6B
 }
 
+/// Physical mouse or keyboard input pauses the current action. The action
+/// resumes after the user stops, unless Stop cancels it.
+enum UserTakeover {
+    @MainActor static var paused = false
+
+    @MainActor static var buttonHeld = false
+
+    static func waitWhilePaused() async throws {
+        while await MainActor.run(body: { paused || buttonHeld }) {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        try Task.checkCancellation()
+    }
+}
+
 extension CGEvent {
     public func postTagged(tap: CGEventTapLocation) {
         setIntegerValueField(.eventSourceUserData, value: SynthesizedEventTag.value)
@@ -149,8 +165,16 @@ enum Desktop {
     static func perform(_ action: DiveCore.Action, in window: DiveCore.Window,
                         streamBadge: DiveCore.Window? = nil, editor: AXUIElement? = nil) async throws {
         try Task.checkCancellation()
+        let waitedForUser = await MainActor.run { UserTakeover.paused || UserTakeover.buttonHeld }
+        try await UserTakeover.waitWhilePaused()
         try validate(window, streamBadge: streamBadge)
         try ensureAccessibility()
+        if waitedForUser, case .click(let label) = action {
+            let live = try await controls(in: window)
+            guard live.contains(where: { normalize($0.text) == normalize(label.text) }) else {
+                throw Failure.targetNotVisible
+            }
+        }
         switch action {
         case .click(let label):
             try validate(window, requireExactBounds: true, streamBadge: streamBadge)
@@ -500,6 +524,8 @@ enum Desktop {
     nonisolated private static func axLabels(in window: DiveCore.Window,
                                              controlsOnly: Bool = false) -> [DiveCore.Label] {
         guard isAccessibilityTrusted(), let target = axWindow(for: window) else { return [] }
+        AXUIElementSetMessagingTimeout(target, 0.35)
+        AXUIElementSetMessagingTimeout(AXUIElementCreateApplication(window.pid), 0.35)
         var labels = [DiveCore.Label]()
         var budget = 1600
         collectAXLabels(target, window: window, controlsOnly: controlsOnly,
@@ -551,7 +577,7 @@ enum Desktop {
                         let focused = boolAttribute(element, kAXFocusedAttribute)
                         let local = visible.offsetBy(dx: -window.bounds.minX, dy: -window.bounds.minY)
                         let supportsCheck = actionRole == "AXCheckBox" || actionRole == "AXRadioButton"
-                        let checked = supportsCheck && !controlsOnly ? checkState(element) : nil
+                        let checked = supportsCheck ? checkState(element) : nil
                         labels.append(DiveCore.Label(text, local, actionRole: actionRole, isChecked: checked,
                                                      isStaticText: role == "AXStaticText", isFocused: focused,
                                                      semanticRole: role))
@@ -666,12 +692,9 @@ enum Desktop {
         // Moving the pointer is not itself an action. Validate and hit-test once
         // immediately before pressing the button instead of paying for two AX reads.
         guard window.bounds.contains(center), isOnScreen(center) else { throw Failure.targetNotVisible }
-        let source = CGEventSource(stateID: .combinedSessionState)
-        guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
-                                 mouseCursorPosition: center, mouseButton: .left)
-        else { throw Failure.targetNotVisible }
+        guard let source = CGEventSource(stateID: .combinedSessionState) else { throw Failure.targetNotVisible }
         let before = CGEvent(source: nil)?.location
-        move.postTagged(tap: .cghidEventTap)
+        try await glidePointer(to: center, from: before, source: source)
         try await Task.sleep(for: .milliseconds(4))
         if let now = CGEvent(source: nil)?.location, let before {
             let atTarget = hypot(now.x - center.x, now.y - center.y) <= 3
@@ -697,8 +720,8 @@ enum Desktop {
             down.postTagged(tap: .cghidEventTap)
             let pressed = ProcessInfo.processInfo.systemUptime
             // Once the button is down, always release it, including on cancellation.
+            defer { up.postTagged(tap: .cghidEventTap) }
             await pause(6)
-            up.postTagged(tap: .cghidEventTap)
             let released = ProcessInfo.processInfo.systemUptime
             Timings.event("mouse_down", at: pressed)
             Timings.event("mouse_up", at: released)
@@ -755,12 +778,12 @@ enum Desktop {
         try Task.checkCancellation()
         down.postTagged(tap: .cghidEventTap)
         // Once the button is down, always release it, including on cancellation.
+        defer { up.postTagged(tap: .cghidEventTap) }
         await pause(8)
         for event in dragEvents {
             event.postTagged(tap: .cghidEventTap)
             await pause(11)
         }
-        up.postTagged(tap: .cghidEventTap)
         try Task.checkCancellation()
     }
 
@@ -973,6 +996,7 @@ enum Desktop {
         let source = CGEventSource(stateID: .combinedSessionState)
         for character in text {
             try Task.checkCancellation()
+            try await UserTakeover.waitWhilePaused()
             try validate(window)
             guard let focused = focusedEditableControl(in: window.pid),
                   CFEqual(focused, initial), elementVisible(focused, in: window)
@@ -995,6 +1019,25 @@ enum Desktop {
 
     private static func pause(_ milliseconds: UInt64) async {
         try? await Task.sleep(for: .milliseconds(milliseconds))
+    }
+
+    /// Fast mode jumps to the target. Slow mode walks the pointer so the click is easy to follow.
+    private static func glidePointer(to center: CGPoint, from start: CGPoint?, source: CGEventSource) async throws {
+        let origin = start ?? center
+        let slow = AppPreferencesStore().slowPointer
+        let steps = slow ? 10 : 1
+        for step in 1...steps {
+            try Task.checkCancellation()
+            try await UserTakeover.waitWhilePaused()
+            let progress = CGFloat(step) / CGFloat(steps)
+            let point = CGPoint(x: origin.x + (center.x - origin.x) * progress,
+                                y: origin.y + (center.y - origin.y) * progress)
+            guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                                     mouseCursorPosition: point, mouseButton: .left)
+            else { throw Failure.targetNotVisible }
+            move.postTagged(tap: .cghidEventTap)
+            if slow { await pause(12) }
+        }
     }
 
     private static func secureInputFocused(in pid: Int32) -> Bool {

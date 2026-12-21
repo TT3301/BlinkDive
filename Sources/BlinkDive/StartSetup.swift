@@ -5,8 +5,7 @@ import CoreGraphics
 import DiveCore
 import SwiftUI
 
-/// First-launch setup: permissions, microphone, and how to begin.
-/// Matches Settings: quiet surfaces, careful type, BlinkDive branding only.
+/// First-launch guide: one step at a time, one primary action, skippable.
 @MainActor
 final class StartSetupController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
@@ -25,7 +24,7 @@ final class StartSetupController: NSObject, NSWindowDelegate {
         let root = StartSetupView(finish: { [weak self] in self?.finish() })
         let hosting = NSHostingView(rootView: root)
         hosting.sizingOptions = []
-        let size = NSSize(width: 520, height: 608)
+        let size = NSSize(width: 640, height: 560)
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -38,6 +37,8 @@ final class StartSetupController: NSObject, NSWindowDelegate {
         win.isMovableByWindowBackground = true
         win.contentView = hosting
         win.isReleasedWhenClosed = false
+        win.isOpaque = true
+        win.backgroundColor = .windowBackgroundColor
         win.delegate = self
         win.center()
         window = win
@@ -60,92 +61,78 @@ final class StartSetupController: NSObject, NSWindowDelegate {
 
 private struct StartSetupView: View {
     let finish: () -> Void
+    @State private var step = 0
     @State private var accessibility = Desktop.isAccessibilityTrusted()
     @State private var screen = Desktop.isScreenRecordingTrusted()
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     @Environment(\.colorScheme) private var colorScheme
 
+    private let lastStep = 4
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 setupBird
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("BLINKDIVE")
                         .font(.system(size: 11, weight: .semibold))
                         .tracking(1.6)
                         .foregroundStyle(.secondary)
-                    Text("Set up this Mac")
-                        .font(.system(size: 22, weight: .semibold))
-                        .tracking(-0.3)
+                    Text(title)
+                        .font(.system(size: 26, weight: .semibold))
                 }
                 Spacer()
+                Text("\(step + 1) / \(lastStep + 1)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
             }
             .padding(.bottom, 10)
 
-            Text("Allow access, then open the bar and speak or type.")
-                .font(.system(size: 13))
+            progress
+                .padding(.bottom, 22)
+
+            Text(subtitle)
+                .font(.system(size: 14.5))
                 .foregroundStyle(.secondary)
-                .padding(.bottom, 18)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 22)
 
-            setupCard(title: "Permissions") {
-                Text("Accessibility lets BlinkDive click and type. Screen Recording lets it read the front window.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                permissionRow("Accessibility", granted: accessibility) {
-                    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
-                    _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-                    openPrivacy("Privacy_Accessibility")
-                }
-                permissionRow("Screen Recording", granted: screen) {
-                    _ = CGRequestScreenCaptureAccess()
-                    openPrivacy("Privacy_ScreenCapture")
-                }
-            }
+            stepBody
 
-            setupCard(title: "Microphone") {
-                Text("Used only when you speak. Typing still works without it.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                permissionRow("Microphone", granted: microphone) {
-                    Task { microphone = await AVCaptureDevice.requestAccess(for: .audio) }
-                }
-            }
-
-            setupCard(title: "How to begin") {
-                Text("Press Control-Option-Space to open BlinkDive. Speak, or type a command. Escape stops the current action.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 14)
+            Spacer(minLength: 18)
 
             HStack {
-                Button("Check again") { refresh() }
+                Button("Skip for now", action: finish)
                     .buttonStyle(.plain)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(action: finish) {
-                    Text("Start using BlinkDive")
-                        .font(.system(size: 13, weight: .semibold))
+                if step > 0 {
+                    Button("Back") { step -= 1 }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.trailing, 8)
+                }
+                Button(action: advance) {
+                    Text(step == lastStep ? "Start using BlinkDive" : "Continue")
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 9)
                         .background(colorScheme == .dark ? Color.white : Color(red: 24 / 255, green: 24 / 255, blue: 27 / 255),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 36)
-        .padding(.bottom, 24)
-        .frame(width: 520, height: 608, alignment: .topLeading)
+        .padding(.horizontal, 36)
+        .padding(.top, 40)
+        .padding(.bottom, 28)
+        .frame(width: 640, height: 560, alignment: .topLeading)
+        .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
         .background(colorScheme == .dark
-                    ? Color.black
+                    ? Color(red: 22 / 255, green: 22 / 255, blue: 24 / 255)
                     : Color.white)
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -153,6 +140,85 @@ private struct StartSetupView: View {
         }
         .onReceive(Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()) { _ in
             refresh()
+        }
+    }
+
+    private var title: String {
+        switch step {
+        case 0: return "Speak, and the Mac follows"
+        case 1: return "Allow the Mac permissions"
+        case 2: return "Try one command"
+        case 3: return "Optional: connect a model"
+        default: return "You are ready"
+        }
+    }
+
+    private var subtitle: String {
+        switch step {
+        case 0:
+            return "BlinkDive turns a sentence into a desktop action. You can type or talk. Local commands stay on this Mac unless Apple Speech needs the network for a language, or you later connect a model."
+        case 1:
+            return "Grant each permission when you are ready. Typing still works if you skip the microphone."
+        case 2:
+            return "Open the bar, then try a small command. Watch the highlight before anything runs."
+        case 3:
+            return "Local commands work offline. Connect ChatGPT or InstaBox later from Settings if you want multi-step help."
+        default:
+            return "Press Control-Option-Space any time. Escape stops the current action."
+        }
+    }
+
+    @ViewBuilder private var stepBody: some View {
+        switch step {
+        case 0:
+            setupCard {
+                labeled("1", "Open the bar with Control-Option-Space")
+                labeled("2", "Say or type what you want")
+                labeled("3", "BlinkDive can start the first step while you are still speaking")
+            }
+        case 1:
+            setupCard {
+                permissionRow("Accessibility", detail: "Lets BlinkDive click and type.", granted: accessibility) {
+                    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
+                    _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                    openPrivacy("Privacy_Accessibility")
+                }
+                permissionRow("Screen Recording", detail: "Lets BlinkDive read the front window.", granted: screen) {
+                    _ = CGRequestScreenCaptureAccess()
+                    openPrivacy("Privacy_ScreenCapture")
+                }
+                permissionRow("Microphone", detail: "Used only when you speak.", granted: microphone) {
+                    Task { microphone = await AVCaptureDevice.requestAccess(for: .audio) }
+                }
+            }
+        case 2:
+            setupCard {
+                labeled("⌘", "Press Control-Option-Space")
+                labeled("Aa", "Type Find Settings, then Return")
+                labeled("✓", "Confirm only if a preview asks you to")
+            }
+        case 3:
+            setupCard {
+                labeled("ChatGPT", "Sign in from Settings → Models. Tokens stay in the Keychain.")
+                labeled("InstaBox", "Authorize the CLI or an API key. BlinkDive can then deploy the GPU model without the console.")
+                labeled("Privacy", "Codex credentials are never uploaded to BlinkDive.")
+            }
+        default:
+            setupCard {
+                labeled("⌃⌥Space", "Show or hide the command bar")
+                labeled("⌘D", "Start or stop voice")
+                labeled("Esc", "Stop immediately")
+            }
+        }
+    }
+
+    private var progress: some View {
+        HStack(spacing: 8) {
+            ForEach(0...lastStep, id: \.self) { index in
+                Capsule()
+                    .fill(index <= step ? Color.primary : Color.primary.opacity(0.12))
+                    .frame(height: 4)
+            }
         }
     }
 
@@ -169,36 +235,38 @@ private struct StartSetupView: View {
         .frame(width: 40, height: 40)
         .background(Color(red: 16 / 255, green: 16 / 255, blue: 16 / 255),
                     in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-        )
     }
 
-    private func setupCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.system(size: 13.5, weight: .semibold))
+    private func setupCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
             content()
         }
-        .padding(16)
+        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(colorScheme == .dark ? Color(red: 10 / 255, green: 10 / 255, blue: 13 / 255) : Color(red: 247 / 255, green: 247 / 255, blue: 248 / 255))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(colorScheme == .dark ? Color(red: 36 / 255, green: 36 / 255, blue: 40 / 255) : Color(red: 247 / 255, green: 247 / 255, blue: 248 / 255))
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(colorScheme == .dark ? Color(red: 31 / 255, green: 31 / 255, blue: 36 / 255) : Color(red: 228 / 255, green: 228 / 255, blue: 231 / 255),
-                              lineWidth: 1)
-        )
-        .padding(.bottom, 10)
     }
 
-    private func permissionRow(_ title: String, granted: Bool, allow: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
+    private func labeled(_ mark: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(mark)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 64, alignment: .leading)
+                .foregroundStyle(.secondary)
+            Text(text)
+                .font(.system(size: 14))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func permissionRow(_ title: String, detail: String, granted: Bool, allow: @escaping () -> Void) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 14.5, weight: .medium))
+                Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary)
+            }
             Spacer()
             Text(granted ? "Ready" : "Needed")
                 .font(.system(size: 12, weight: .medium))
@@ -206,12 +274,17 @@ private struct StartSetupView: View {
             if !granted {
                 Button("Allow", action: allow)
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
+    }
+
+    private func advance() {
+        if step >= lastStep { finish() }
+        else { step += 1 }
     }
 
     private func refresh() {

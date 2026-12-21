@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.2.0",
+    [string]$Version = "0.2.1",
     [string]$OutDir = "",
     [switch]$SkipBaseline,
     [switch]$SkipTests

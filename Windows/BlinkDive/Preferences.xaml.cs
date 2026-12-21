@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -109,7 +110,7 @@ public partial class Preferences : Window
         ApplyAppLanguage();
         Motion.IsChecked = Read("Motion", 1) == 1;
         Speak.IsChecked = Read("Speak", 0) == 1;
-        ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 0) != 1;
+        ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 1) != 1;
         GuideMode.IsChecked = Read("GuideMode", 0) == 1;
         ContinuousVoice.IsChecked = Read("ContinuousVoice", 1) == 1;
         SingleButton.IsChecked = Read("SingleButton", 0) == 1;
@@ -122,8 +123,8 @@ public partial class Preferences : Window
         LiveVoice.SelectedIndex = Math.Clamp(Read("LiveVoice", 0), 0, 2);
         SpeechLanguage.SelectedIndex = Math.Clamp(Read("SpeechLanguage", 0), 0, 2);
         WhisperModelTier.SelectedIndex = Math.Clamp(Read("WhisperModelTier", 0), 0, LocalWhisperAsr.Models.Length - 1);
-        InstaBoxModelPreset.SelectedIndex = 0;
-        InstaBoxAddModelBox.SelectedIndex = 0;
+        InstaBoxModelPreset.SelectedIndex = 2;
+        InstaBoxAddModelBox.SelectedIndex = 2;
         RefreshWhisperStatus();
         ShowLiveChoice();
         UpdateDirectHint();
@@ -786,6 +787,20 @@ public partial class Preferences : Window
         BlinkDiveLiveHint.Visibility = gemini ? Visibility.Collapsed : Visibility.Visible;
         if (codex)
         {
+            if (!ChatGPTAccount.HasCodexCredentialConsent() && ChatGPTAccount.HasCodexAuthFile())
+            {
+                var consent = MessageBox.Show(
+                    this,
+                    "BlinkDive can read the Codex login already stored on this PC (~/.codex/auth.json). Tokens stay in Windows DPAPI and are never uploaded to BlinkDive. Allow this local read?",
+                    "BlinkDive · Codex privacy",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+                if (consent == MessageBoxResult.Yes)
+                {
+                    ChatGPTAccount.GrantCodexCredentialConsent();
+                    _ = ChatGPTAccount.TryRestoreSaved();
+                }
+            }
             bool hasSession = ChatGPTAccount.HasCodexOrSavedSession();
             bool hasCli = IsCodexCliInstalled();
             CodexInstallPanel.Visibility = hasCli ? Visibility.Collapsed : Visibility.Visible;

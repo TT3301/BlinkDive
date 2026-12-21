@@ -56,6 +56,8 @@ final class PreferencesTests: XCTestCase {
         let defaults = makeIsolatedDefaults()
         let store = AppPreferencesStore(defaults: defaults)
         let click = Intent.click("Settings")
+        XCTAssertTrue(store.canRunDirectly(click, complete: true, resolvedLocally: true))
+        store.confirmBeforeRunning = true
         XCTAssertFalse(store.canRunDirectly(click, complete: true, resolvedLocally: true))
         store.confirmBeforeRunning = false
         let reloaded = AppPreferencesStore(defaults: defaults)
@@ -65,6 +67,8 @@ final class PreferencesTests: XCTestCase {
         reloaded.guideMode = false
         XCTAssertFalse(reloaded.canRunDirectly(.click("Delete"), complete: true, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(.click("Send"), complete: true, resolvedLocally: true))
+        XCTAssertTrue(AppPreferencesStore.holdsForReview("Click the Send button"))
+        XCTAssertTrue(AppPreferencesStore.holdsForReview("Pay now"))
         XCTAssertFalse(reloaded.canRunDirectly(Intent.parse("Click Save then click Delete"),
                                                complete: true, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(click, complete: false, resolvedLocally: true))

@@ -1881,7 +1881,7 @@ public partial class Bar
         var original = settings.Connect.Content;
         settings.Connect.Content = "Cancel";
         settings.CodexInstallHint.Visibility = Visibility.Collapsed;
-        Report("Opening ChatGPT sign-in in your browser…");
+        Report("ChatGPT tokens stay on this PC and are never uploaded to BlinkDive. Opening sign-in…");
         using var work = new CancellationTokenSource();
         running = work;
         ChatGPTAccount? account = null;

@@ -42,7 +42,7 @@ internal static class VisionAgentLoop
             {
                 token.ThrowIfCancellationRequested();
                 CheckPointerTakeover(lastAgentCursor);
-                progress("Cooking…");
+                progress("Working…");
 
                 // Keep synced to the real foreground external window when user switches tabs/apps
                 if (FrontWindow.Current() is { } liveFg)

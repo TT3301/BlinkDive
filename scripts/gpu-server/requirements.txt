@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pydantic
+pillow
+torch
+transformers
+accelerate
+qwen-asr
+huggingface_hub

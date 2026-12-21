@@ -1170,7 +1170,7 @@ public partial class Bar : Window
         streamingWorkerCts = cts;
         streamingWorkerRunning = true;
         desktopHud.ClearSubtitle();
-        desktopHud.ShowActing("Cooking…", settings.Animate);
+        desktopHud.ShowActing("Working…", settings.Animate);
         try
         {
             var planner = new VisionPlanner(visionUrl, visionModel, ResolveVisionApiKey());
@@ -1235,7 +1235,7 @@ public partial class Bar : Window
         streamingWorkerCts = cts;
         streamingWorkerRunning = true;
         desktopHud.ClearSubtitle();
-        desktopHud.ShowActing("Cooking…", settings.Animate);
+        desktopHud.ShowActing("Working…", settings.Animate);
         try
         {
             var result = await DesktopAgent.RunAutonomousAsync(
@@ -2100,7 +2100,7 @@ public partial class Bar : Window
         executing = true;
         autonomousRunning = true;
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
-        ShowActivity("Cooking…");
+        ShowActivity("Working…");
         try
         {
             var loopResult = await VisionAgentLoop.RunAsync(
@@ -2161,7 +2161,7 @@ public partial class Bar : Window
         executing = true;
         autonomousRunning = true;
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
-        ShowActivity("Cooking…");
+        ShowActivity("Working…");
         try
         {
             var loopResult = await DesktopAgent.RunAutonomousAsync(

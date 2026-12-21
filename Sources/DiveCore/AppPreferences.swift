@@ -154,6 +154,9 @@ public struct AppPreferencesStore {
     public static let muteRepliesKey = "MuteSpokenReplies"
     public static let liveVoiceKey = "LiveVoice"
     public static let geminiScreenVideoKey = "GeminiScreenVideo"
+    public static let actWhileSpeakingKey = "ActWhileSpeaking"
+    public static let slowPointerKey = "SlowPointer"
+    public static let codexVoiceAssistKey = "CodexVoiceAssist"
     public static let guideModeKey = "GuideMode"
     public static let sawFirstRunHintKey = "SawFirstRunHint"
     public static let sawStartSetupKey = "SawStartSetup"
@@ -243,7 +246,7 @@ public struct AppPreferencesStore {
     }
 
     public var confirmBeforeRunning: Bool {
-        get { !(defaults.object(forKey: Self.runDirectCommandsKey) as? Bool ?? false) }
+        get { !(defaults.object(forKey: Self.runDirectCommandsKey) as? Bool ?? true) }
         nonmutating set { defaults.set(!newValue, forKey: Self.runDirectCommandsKey) }
     }
 
@@ -251,8 +254,17 @@ public struct AppPreferencesStore {
     public static func holdsForReview(_ text: String) -> Bool {
         let key = normalize(text)
         if key.isEmpty { return false }
-        if ["delete", "send", "pay", "purchase", "erase", "shred"].contains(key) { return true }
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let sensitive: Set<String> = ["delete", "send", "pay", "purchase", "erase", "shred", "buy", "checkout", "发送", "發送", "删除", "刪除", "支付", "购买", "購買"]
+        if words.contains(where: { sensitive.contains($0) }) { return true }
+        if sensitive.contains(key) { return true }
         return key.hasPrefix("delete") || key.hasPrefix("erase")
+    }
+
+    /// Slow the pointer so a person can follow each click, matching Skydive's mouse-speed control.
+    public var slowPointer: Bool {
+        get { defaults.bool(forKey: Self.slowPointerKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.slowPointerKey) }
     }
 
     public func canRunDirectly(_ intent: Intent, complete: Bool, resolvedLocally: Bool) -> Bool {
@@ -294,6 +306,23 @@ public struct AppPreferencesStore {
     public var geminiScreenVideo: Bool {
         get { defaults.bool(forKey: Self.geminiScreenVideoKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.geminiScreenVideoKey) }
+    }
+
+    /// Start a completed spoken clause while the rest of the sentence is still
+    /// being said. On by default so BlinkDive Live can keep up with Skydive-like pacing.
+    public var actWhileSpeaking: Bool {
+        get {
+            if defaults.object(forKey: Self.actWhileSpeakingKey) == nil { return true }
+            return defaults.bool(forKey: Self.actWhileSpeakingKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.actWhileSpeakingKey) }
+    }
+
+    /// When ChatGPT is signed in and the user opted in, BlinkDive Live can send
+    /// utterance audio to ChatGPT transcribe for a second, more accurate pass.
+    public var codexVoiceAssist: Bool {
+        get { defaults.bool(forKey: Self.codexVoiceAssistKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.codexVoiceAssistKey) }
     }
 
     /// Preview and highlight without sending clicks, typing or scrolling.

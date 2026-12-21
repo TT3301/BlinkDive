@@ -336,13 +336,20 @@ private struct WindowsMatchedVoiceHud: View {
 
     private var pillLabel: String {
         if session.listening {
+            let acting = session.status
+            if session.busy || acting == "Paused" || acting.hasPrefix("Opening") || acting.hasPrefix("Rolling")
+                || acting.hasPrefix("Undoing") || acting.hasPrefix("Clicking") || acting.hasPrefix("Typing") {
+                return acting.isEmpty ? listeningLabel : acting
+            }
+            let live = !session.text.isEmpty ? session.text : session.heard
+            if !live.isEmpty { return live }
             return listeningLabel
         }
         if session.tracking && !session.status.isEmpty {
             return session.status
         }
         if isActing {
-            return Self.actingVerbs[verbIndex % Self.actingVerbs.count]
+            return session.status.isEmpty ? "Working…" : session.status
         }
         if session.proposal != nil {
             switch appLanguage.resolved {
@@ -366,12 +373,12 @@ private struct WindowsMatchedVoiceHud: View {
             && session.status != "Preparing microphone…"
             && session.status != "Finishing dictation…"
             && session.status != "Thinking…"
-        if hasSubstantiveStatus && (!session.listening || session.heard.isEmpty) {
-            return session.status
-        }
         if session.listening {
             let live = !session.text.isEmpty ? session.text : session.heard
-            return live
+            if !live.isEmpty { return live }
+        }
+        if hasSubstantiveStatus && (!session.listening || session.heard.isEmpty) {
+            return session.status
         }
         if hasSubstantiveStatus {
             return session.status
@@ -675,21 +682,21 @@ struct CommandBar: View {
         switch appLanguage.resolved {
         case .zhHant:
             return [
-                "向 BlinkDive 提問或輸入指令…",
+                "控制電腦",
                 "試試：打開系統設定",
                 "試試：打開 Chrome",
                 "試試：向下捲動"
             ]
         case .zhHans:
             return [
-                "向 BlinkDive 提问或输入指令…",
+                "控制电脑",
                 "试试：打开系统设置",
                 "试试：打开 Chrome",
                 "试试：向下滚动"
             ]
         default:
             return [
-                "Ask BlinkDive or type a command…",
+                "Control computer",
                 "Try: Open Settings",
                 "Try: Open Chrome",
                 "Try: Scroll down"

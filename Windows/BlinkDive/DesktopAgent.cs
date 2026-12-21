@@ -123,7 +123,7 @@ internal static class DesktopAgent
             {
                 token.ThrowIfCancellationRequested();
                 CheckPointerTakeover(lastAgentCursor);
-                progress("Cooking…");
+                progress("Working…");
 
                 var openWindows = FrontWindow.ListWindows();
                 if (FrontWindow.Current() is { } liveFg)
