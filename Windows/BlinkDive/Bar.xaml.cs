@@ -85,6 +85,7 @@ public partial class Bar : Window
     private readonly AgentOverlay agentOverlay = new();
     private readonly DesktopHud desktopHud = new();
     private long lastEscapeTimestamp;
+    private long lastEscapeEvent;
     private FrontWindow? target;
     private CancellationTokenSource? running;
     private Review? review;
@@ -245,11 +246,9 @@ public partial class Bar : Window
             if (id == 1 && !executing) Toggle();
             else if (id == 2)
             {
-                long now = Stopwatch.GetTimestamp();
-                bool doubleTap = lastEscapeTimestamp != 0 &&
-                    Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromSeconds(1);
-                lastEscapeTimestamp = now;
+                if (!ConsumeEscape(out bool doubleTap)) return;
                 if (doubleTap) Cancel("Stopped.");
+                else if (executing) Report("Press Esc again to stop.");
             }
             else Cancel("Stopped.");
         }
@@ -359,6 +358,22 @@ public partial class Bar : Window
 
     private void Stop(object sender, RoutedEventArgs e) => Cancel("Stopped.");
 
+    // The focused bar and the global Esc hotkey can both see one key press.
+    // Count that press once, then treat a second press within a second as stop.
+    private bool ConsumeEscape(out bool doubleTap)
+    {
+        long now = Stopwatch.GetTimestamp();
+        doubleTap = false;
+        if (lastEscapeEvent != 0 &&
+            Stopwatch.GetElapsedTime(lastEscapeEvent, now) < TimeSpan.FromMilliseconds(80))
+            return false;
+        doubleTap = lastEscapeTimestamp != 0 &&
+            Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromSeconds(1);
+        lastEscapeTimestamp = now;
+        lastEscapeEvent = now;
+        return true;
+    }
+
     private void OnKey(object sender, KeyEventArgs e)
     {
         if (e.IsRepeat && (e.Key is Key.Return or Key.Escape ||
@@ -369,10 +384,11 @@ public partial class Bar : Window
         }
         if (e.Key == Key.Escape)
         {
-            long now = Stopwatch.GetTimestamp();
-            bool doubleTap = lastEscapeTimestamp != 0 &&
-                Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromMilliseconds(900);
-            lastEscapeTimestamp = now;
+            if (!ConsumeEscape(out bool doubleTap))
+            {
+                e.Handled = true;
+                return;
+            }
             if (doubleTap)
             {
                 Cancel("Stopped.");
