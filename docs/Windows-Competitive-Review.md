@@ -1,38 +1,38 @@
-# Windows 竞争核查：把真实优势做出来
+# Windows Competitive Review: Turning Real Advantages into Results
 
-## 谁是首要对手
+## Who is the main competitor
 
-最符合 18k 线索的是 [Freefall](https://github.com/walidboulanouar/freefall)，本次查看 GitHub 首页约 **23.7k** 星。读的发行版是 [v0.3.0，8fc22dd](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0)，不是只看首页。它已发 Windows x64 MSI 预览（未签名），也有 Linux 预览；不能把“支持 Windows”作为 BlinkDive 独占。OpenAI [Skydive](https://openai.com/index/meet-skydive/) 是 Mac 原生体验参照，不等于 Windows 市场的全部。也抽查了 [Valen Open Skydive](https://github.com/Valen-Team/open-skydive)、[ThinkFlowLab openSkydive](https://github.com/ThinkFlowLab/openSkydive) 与 [Hari OpenDive](https://github.com/BOT-HARI-01/opendive)，各自公开描述已覆盖本地语音、热切换接管或多模型中的一项或多项；不能宣称单项首创。
+The closest match to the "18k" lead is [Freefall](https://github.com/walidboulanouar/freefall), which showed about **23.7k** stars on its GitHub page at the time of this review. We read the actual release, [v0.3.0, 8fc22dd](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0), not just the landing page. It already ships an (unsigned) Windows x64 MSI preview and a Linux preview, so "supports Windows" cannot be claimed as unique to BlinkDive. OpenAI [Skydive](https://openai.com/index/meet-skydive/) is the reference for a native Mac experience, but it is not the whole Windows market. We also spot-checked [Valen Open Skydive](https://github.com/Valen-Team/open-skydive), [ThinkFlowLab openSkydive](https://github.com/ThinkFlowLab/openSkydive), and [Hari OpenDive](https://github.com/BOT-HARI-01/opendive); their public descriptions already cover one or more of local voice, hot-switch takeover, or multiple models, so no single feature can be claimed as a first.
 
-### Freefall 到底做对了什么
+### What Freefall gets right
 
-- 它不是把所有工作交给一只大模型。Python brain 负责规划、决策与时序，客户端负责采集和执行。语言模型慢时，焦点能先出现，用户不会一直盯空白。它有本地常见快捷键，能完全跳过 planner；对高层任务则用 planner，Jev 等结构化决策器另查风险、目标变化或完成情况。
-- Windows Rust 客户端分开处理 Windows Graphics Capture 和 UIA 语义。标准控件有 Invoke/Toggle/Select/Value 等语义操作；只有需要物理操控时才使用 SendInput。比起每一步重新截图、扫全树再挪鼠标，这条路径在原生控件上有很强的延迟潜力。实现位置是发行版的 `clients/windows/src/win/{capture,ax,input}.rs`。不等于每个 Windows App、每个语义动作都支持。
-- Live 不是简单地上传转写。发行版包含 `src/freefall/live/interactions.py` 和 `agent.py`：区分 Gemini 双工的打断事件行为，语音一开始能取消工具。它的 README 同时写明 Live 仍是预览，因此不能从功能清单推论质量已过关。
-- 实际运行其公开离线基准：5 类 × 3 次，使用 Freefall 自己的假模型、假决策器和模拟 App，不接触真实桌面。中位的“说完→第一动作”分别是滚动 878 ms、搜索 2009 ms、点击 2430 ms；滚动 0 planner 请求，搜索和点击 1 次。**这是对方路径和速度来源的证据，不是 Freefall Windows 跑分，更不是 BlinkDive 领先证据。** 它故意注入 300 ms STT、1200 ms 模型起始时间和 400 ms 决策延迟。公开 [BENCHMARKS](https://github.com/walidboulanouar/freefall/blob/v0.3.0/BENCHMARKS.md) 也把合成测试与模型任务分开。
+- It doesn't hand all work to one large model. A Python brain handles planning, decisions, and timing, while the client captures and executes. When the language model is slow, focus can appear first so the user isn't staring at a blank screen. Common local shortcuts skip the planner entirely; high-level tasks use the planner, and structured deciders such as Jev separately check risk, target changes, or completion.
+- The Windows Rust client handles Windows Graphics Capture and UIA semantics separately. Standard controls get semantic actions such as Invoke / Toggle / Select / Value; SendInput is used only when physical input is required. Compared with re-screenshotting, scanning the whole tree, and moving the mouse on every step, this path has strong latency potential on native controls. The implementation lives in the release's `clients/windows/src/win/{capture,ax,input}.rs`. This does not mean every Windows app or every semantic action is supported.
+- Live is not simply uploading a transcript. The release includes `src/freefall/live/interactions.py` and `agent.py`, which distinguish Gemini full-duplex interruption events so that starting to speak can cancel a tool. Its README also states Live is still a preview, so quality cannot be inferred from the feature list.
+- We actually ran its public offline benchmark: 5 categories × 3 runs, using Freefall's own fake model, fake decider, and simulated apps, without touching a real desktop. Median "finished speaking → first action" was 878 ms for scroll, 2009 ms for search, and 2430 ms for click; scroll made 0 planner requests, search and click made 1. **This is evidence of where the competitor's path and speed come from — not a Freefall Windows benchmark, and certainly not evidence that BlinkDive leads.** It deliberately injects 300 ms of STT, 1200 ms of model startup, and 400 ms of decision latency. The public [BENCHMARKS](https://github.com/walidboulanouar/freefall/blob/v0.3.0/BENCHMARKS.md) also separates synthetic tests from model tasks.
 
-### 定位和成本
+### Positioning and cost
 
-第一批用户不是想找另一个通用聊天助手的人。我会先选 **做重复桌面操作、但不愿一直共享屏幕的人**：一条已经验证过的多步任务，用自然语音或短命令启动，已知步骤由本地执行，有改口时停，界面不对时问，最后告诉用户哪一步实际完成。优势必须做成“跑完一项工作快且可控”，而不是“也能用 Gemini”。
+The first users are not people looking for another general-purpose chat assistant. We target **people who do repetitive desktop work but don't want to share their screen constantly**: a verified multi-step task started with natural speech or a short command, known steps executed locally, stopping when the user changes their mind, asking when the screen doesn't look right, and finally reporting which steps actually completed. The advantage must be "finishes a job fast and under control," not "can also use Gemini."
 
-Jev 是低价的结构化判断，不是语音模型。[TypeSafe 官方](https://typesafe.ai/pricing)列明 $0.042/百万输入 token、输出免费；若每个判断 1000 个输入 token，$1 理论上约 23,800 次判断，不包含前面的转录、语音会话、模型规划、截图 token 或重试。此次限时 1.16 促销不计为长期成本。BlinkDive 自己的 macOS `JevChoice` 与 Windows `JevModel` 已走单目标选择；不能把这条路和完整人声/多步计划的成本混在一起。正式对照算**每个成功工作流的端到端费用**，不是比某个模型单价。
+Jev is a low-cost structured judge, not a voice model. [TypeSafe's official pricing](https://typesafe.ai/pricing) lists \$0.042 per million input tokens with free output; at 1,000 input tokens per judgment, \$1 covers roughly 23,800 judgments in theory, excluding transcription, voice sessions, model planning, screenshot tokens, or retries. The limited-time 1.16 promotion is not counted as a long-term cost. BlinkDive's own macOS `JevChoice` and Windows `JevModel` already use single-target selection; that path's cost must not be mixed with full voice or multi-step planning. The formal comparison is **end-to-end cost per successful workflow**, not the unit price of a given model.
 
-本轮 macOS 增加可保存的同 App 本地例程：例如在浏览器前台键入
-`Save routine Dark layout: Click Settings then click Dark then verify Dark mode enabled`；
-第二次只输入 `Run routine Dark layout`。保存不点任何东西，不导出屏幕；重跑还是要看实际控件并重新确认。如果结果本来就可见，直接停，不冒充成功。这是可测试定位，不是经过用户验证的市场结论；也不等于 Freefall 或系统快捷指令做不到。
+This round, macOS adds saveable, same-app local routines. For example, with a browser in front, type:
+`Save routine Dark layout: Click Settings then click Dark then verify Dark mode enabled`;
+then next time simply enter `Run routine Dark layout`. Saving doesn't click anything or export the screen; replaying still reads the actual controls and asks for confirmation again. If the result is already visible, it stops instead of faking success. This is a testable positioning, not a user-validated market conclusion, and it doesn't mean Freefall or system shortcuts can't do the same.
 
-## Windows 差在哪，以及本轮确实改了什么
+## Where Windows falls short, and what this round actually changed
 
-| Windows 差距 | 本轮处理 |
+| Windows gap | What this round did |
 | --- | --- |
-| 公共 main 的 WPF 构建失败 | 在公开 `beee0d6` 实际重现 CS7036：旧系统语音取消调用没有传所需参数。累积本地候选已有修复，能交叉发布 x64 程序。 |
-| 语音链路比 macOS 薄 | Windows 本地主要是 System.Speech en-US；当前 Gemini 模式是听写后审阅，不是双工对话。没有拿系统朗读冒充 GPT-Live。优先把启动、识别、确认、送达、可见结果各段分开定位，再换 STT 或播放栈。 |
-| Windows 多步与读屏不一致 | Windows 新增 `Local task …` 与明确的 `Task Click … then …` 离线路由，多步一定确认；Find 改口不能变 Click。Windows 尚未实现此轮 macOS 的本地保存/调用例程。 |
-| 固定空等叠加慢 UIA/OCR | 原循环每次先等 50 ms 再读。新版第一读立即开始，读取时间计入两次观察间隔，保留至少两次独立读和总时限；不删除指针移入后的检查。比如读耗时 120 ms 时，不再额外固定睡 50 ms。是已移除的人工等待，不是声称整台电脑快了 50 ms。 |
-| 越序验证与人工接管 | 将还不该出现的后续标签纳入检查；指针移入重新读后再查允许派发，不能为了快用旧坐标直接点。仍需原生机器验证窗口切换、DPI、覆盖和外放。 |
+| Public `main` WPF build failed | Reproduced CS7036 on public `beee0d6`: an old system-speech cancel call was missing a required argument. The accumulated local candidate includes the fix and cross-publishes an x64 build. |
+| Voice pipeline thinner than macOS | Windows local speech was mainly System.Speech en-US; the Gemini mode at that time was dictate-then-review, not full-duplex conversation. System text-to-speech was never passed off as GPT-Live. The priority is to isolate startup, recognition, confirmation, delivery, and visible result as separate stages before swapping the STT or playback stack. |
+| Inconsistent multi-step and screen reading on Windows | Windows added `Local task …` and explicit `Task Click … then …` offline routing; multi-step always requires confirmation, and a Find correction can't turn into a Click. Windows does not yet implement this round's macOS local save / run routines. |
+| Fixed idle waits stacking on slow UIA/OCR | The old loop waited 50 ms before every read. The new version starts the first read immediately, counts read time toward the interval between observations, and keeps at least two independent reads and an overall time limit; the check after the pointer moves in is kept. For example, if a read takes 120 ms, there is no extra fixed 50 ms sleep. This removes artificial waiting; it does not claim the whole machine got 50 ms faster. |
+| Out-of-order verification and manual takeover | Later labels that should not appear yet are now included in the check; after the pointer moves in and the screen is re-read, dispatch is checked again — never clicking stale coordinates for speed. Window switching, DPI, overlays, and external displays still need native-machine verification. |
 
-## 怎么拿到超过对手的证据
+## How to get evidence that beats the competitor
 
-第一关用同一 Windows 11 x64、同一浏览器、同一 100%/150% 显示组合、同样确认策略。拿 BlinkDive 前后两个私下构建和 Freefall v0.3.0，在无真实个人资料的页面上跑。先用同一明确文字命令消除语音模型变量，再另跑同一个真人录音（先征同意）。预热和冷启动分开，计“换窗口时没点错”而不只计成功操作速度。至少每组 20 次，随机交替；报告成功/停止率、p50/p95、为一次成功花的 API 用量，锁定硬件和模型版本。只要误点击或跳过确认仍发生，本轮就不拿速度当胜利。
+First gate: same Windows 11 x64 machine, same browser, same 100% / 150% display combination, same confirmation policy. Run two private BlinkDive builds (before / after) and Freefall v0.3.0 on pages with no real personal data. First remove the voice-model variable with the same explicit text command, then separately run the same real human recording (with consent). Separate warm and cold starts, and count "didn't misclick when the window changed," not just successful operation speed. At least 20 runs per group, randomly interleaved; report success / stop rate, p50 / p95, and API usage per successful run, with hardware and model versions pinned. As long as misclicks or skipped confirmations still happen, speed is not counted as a win this round.
 
-目标：风险/歧义不劣于对照，重复任务总时间 p95 至少快 20% 或云端请求少至少一半，并且首次配置的成本算进去。若测不出优势，先不做“比 Freefall 好”的宣传。正式 Windows 的最高价值后续是比较语义动作和鼠标路径，在证明目标身份及不抢焦点后才将部分控件切到 UIA 原生 pattern，不照搬、不跳过确认。
+Goal: risk / ambiguity no worse than the baseline, repeated-task total time at least 20% faster at p95 or at least half the cloud requests, with first-time setup cost included. If no advantage can be measured, don't market "better than Freefall." The highest-value follow-up for the official Windows build is comparing semantic actions against mouse paths, and only after proving target identity and no focus stealing, switching some controls to native UIA patterns — without copying, and without skipping confirmation.
