@@ -133,6 +133,15 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             throw new InvalidOperationException("Target changed under the pointer. Preview again.");
     }
 
+    // A pause may move the control. Keep the original name, role, id, and checked state.
+    private static Target SameControl(Target expected, Target observed)
+    {
+        if (expected.Name != observed.Name || expected.Role != observed.Role ||
+            expected.Checked != observed.Checked || expected.Id != observed.Id)
+            throw new InvalidOperationException("Target changed. Preview again.");
+        return observed;
+    }
+
     public async Task<string> RunAsync(Action<string> progress, CancellationToken token)
     {
         if (Interlocked.Exchange(ref consumed, 1) != 0 || Expired || command.Kind == Operation.Find)
@@ -196,8 +205,9 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             if (UserTakeover.ConsumeResume() || UserTakeover.Paused)
             {
                 labels = await window.ObserveAsync(command, token);
-                current = i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels)
+                var resumed = i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels)
                     ?? throw new InvalidOperationException("Target changed. Preview again.");
+                current = SameControl(current, resumed);
             }
             progress($"Step {i + 1} of {steps.Length}   ·   {current.Name}");
             Admit();
@@ -217,8 +227,10 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
                             throw new InvalidOperationException("Target changed. Preview again.");
                         if (Math.Abs(live.Center.X - current.Center.X) > 3 || Math.Abs(live.Center.Y - current.Center.Y) > 3)
                             throw new InvalidOperationException("Paused. Re-check the target.");
-                        current = live;
+                        // Compare against the pre-hover target. Copying live over current
+                        // first would make CheckHover accept a checkbox that changed state.
                         CheckHover(current, live);
+                        current = live;
                         foreach (string milestone in future) RequireAbsent(milestone, hovered);
                         if (i == 0) CheckPreview();
                         Admit();
@@ -228,8 +240,9 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
                 catch (InvalidOperationException error) when (error.Message == "Paused. Re-check the target." && attempt < 2)
                 {
                     labels = await window.ObserveAsync(command, token);
-                    current = i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels)
+                    var resumed = i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels)
                         ?? throw new InvalidOperationException("Target changed. Preview again.");
+                    current = SameControl(current, resumed);
                 }
             }
             if (!clicked) throw new InvalidOperationException("Target changed. Preview again.");
@@ -289,8 +302,9 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             {
                 await UserTakeover.WaitWhilePausedAsync(token, progress);
                 var refreshed = await window.ObserveAsync(command, token);
-                target = Target.Resolve(command.Text, refreshed)
+                var observed = Target.Resolve(command.Text, refreshed)
                     ?? throw new InvalidOperationException("Target changed. Preview again.");
+                target = SameControl(target, observed);
                 try
                 {
                     await window.PointAsync(target.Center, null, token, async () =>

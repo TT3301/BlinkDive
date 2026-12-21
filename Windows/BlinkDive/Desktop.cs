@@ -478,6 +478,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     public async Task SendShortcutAsync(KeyShortcut shortcut, Action admit, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
         if (await FocusedIsPasswordAsync(token))
             throw new InvalidOperationException("Keyboard shortcuts are blocked in password fields.");
@@ -533,13 +534,16 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
         admit();
         UserTakeover.AgentClicking = true;
-        Native.Send(Native.Input.Mouse(2));
-        LocalTiming.Mark(TimingStage.InputSent);
-        try { await Task.Delay(10, token); }
+        try
+        {
+            Native.Send(Native.Input.Mouse(2));
+            LocalTiming.Mark(TimingStage.InputSent);
+            await Task.Delay(10, token);
+        }
         finally
         {
-            Native.Send(Native.Input.Mouse(4));
-            UserTakeover.AgentClicking = false;
+            try { Native.Send(Native.Input.Mouse(4)); }
+            finally { UserTakeover.AgentClicking = false; }
         }
     }
 
@@ -637,6 +641,9 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         await validateAfterHover();
         token.ThrowIfCancellationRequested();
         await UserTakeover.WaitWhilePausedAsync(token);
+        // A hold can outlast the preview or move the control after the first hover read.
+        if (UserTakeover.ConsumeResume())
+            await validateAfterHover();
         RequireReady();
         if (!Visible(point) || !Native.GetCursorPos(out var cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
         {
@@ -653,13 +660,16 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         {
             token.ThrowIfCancellationRequested();
             UserTakeover.AgentClicking = true;
-            Native.Send(Native.Input.Mouse(2));
-            LocalTiming.Mark(TimingStage.InputSent);
-            try { await Task.Delay(6, token); }
+            try
+            {
+                Native.Send(Native.Input.Mouse(2));
+                LocalTiming.Mark(TimingStage.InputSent);
+                await Task.Delay(6, token);
+            }
             finally
             {
-                Native.Send(Native.Input.Mouse(4));
-                UserTakeover.AgentClicking = false;
+                try { Native.Send(Native.Input.Mouse(4)); }
+                finally { UserTakeover.AgentClicking = false; }
             }
         }
     }

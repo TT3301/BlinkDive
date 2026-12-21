@@ -139,25 +139,32 @@ internal static class UserTakeover
         if (code >= 0 && Armed)
         {
             var info = Marshal.PtrToStructure<MouseLlHook>(lParam);
-            if ((info.Flags & LlmhfInjected) == 0 && !OverOwnWindow(info.Point))
+            if ((info.Flags & LlmhfInjected) == 0)
             {
                 int msg = (int)wParam;
-                if (msg is WmLButtonDown or WmRButtonDown or WmMButtonDown)
-                {
-                    buttonsDown++;
-                    NotePhysical(info.Point);
-                }
-                else if (msg is WmLButtonUp or WmRButtonUp or WmMButtonUp)
+                bool ownWindow = OverOwnWindow(info.Point);
+                // A drag can start on another app and end on the HUD or command bar.
+                // Count that release even when the pointer is over BlinkDive, or the
+                // pause stays latched after the user lets go.
+                if (msg is WmLButtonUp or WmRButtonUp or WmMButtonUp)
                 {
                     if (buttonsDown > 0) buttonsDown--;
-                    NotePhysical(info.Point);
+                    if (!ownWindow) NotePhysical(info.Point);
                 }
-                else if (msg == WmMouseMove)
+                else if (!ownWindow)
                 {
-                    if (!havePhysical ||
-                        Math.Abs(info.Point.X - lastPhysical.X) > 2 ||
-                        Math.Abs(info.Point.Y - lastPhysical.Y) > 2)
+                    if (msg is WmLButtonDown or WmRButtonDown or WmMButtonDown)
+                    {
+                        buttonsDown++;
                         NotePhysical(info.Point);
+                    }
+                    else if (msg == WmMouseMove)
+                    {
+                        if (!havePhysical ||
+                            Math.Abs(info.Point.X - lastPhysical.X) > 2 ||
+                            Math.Abs(info.Point.Y - lastPhysical.Y) > 2)
+                            NotePhysical(info.Point);
+                    }
                 }
             }
         }
