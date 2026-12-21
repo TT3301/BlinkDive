@@ -310,6 +310,74 @@ public class ModelTests
     public void RejectsUnsupportedEndpoints(string url) =>
         Assert.Throws<InvalidOperationException>(() => new ChatModel(url, "test", true));
 
+    [Fact]
+    public void ProviderCatalogLoadsOver100ProvidersIncludingMajorAndLocal()
+    {
+        var all = ProviderCatalog.All;
+        Assert.True(all.Count >= 100, $"Expected >=100 providers, got {all.Count}");
+        Assert.True(ProviderCatalog.Find("chatgpt")?.IsChatGpt);
+        Assert.NotNull(ProviderCatalog.Find("openai"));
+        Assert.True(ProviderCatalog.Find("anthropic")?.IsAnthropic);
+        Assert.NotNull(ProviderCatalog.Find("deepseek"));
+        Assert.NotNull(ProviderCatalog.Find("openrouter"));
+        Assert.NotNull(ProviderCatalog.Find("google"));
+        Assert.True(ProviderCatalog.Find("ollama")?.IsLocal);
+        Assert.True(ProviderCatalog.Find("typesafe-jev")?.IsJev);
+        Assert.NotNull(ProviderCatalog.Find("custom"));
+    }
+
+    [Fact]
+    public void ProviderCatalogSearchAndCategoryFilteringWork()
+    {
+        var popular = ProviderCatalog.Filter("", "Popular");
+        Assert.True(popular.Count >= 10);
+        Assert.All(popular, p => Assert.True(p.Popular));
+
+        var local = ProviderCatalog.Filter("", "Local");
+        Assert.NotEmpty(local);
+        Assert.Contains(local, p => p.Id == "ollama");
+
+        var china = ProviderCatalog.Filter("", "China");
+        Assert.NotEmpty(china);
+
+        var deepseek = ProviderCatalog.Filter("deepseek", "Popular");
+        Assert.NotEmpty(deepseek);
+        Assert.Equal("deepseek", deepseek[0].Id);
+
+        var claude = ProviderCatalog.Filter("claude", "Local");
+        Assert.Contains(claude, p => p.Id == "anthropic");
+    }
+
+    [Theory]
+    [InlineData("https://api.openai.com/v1", false, "https://api.openai.com/v1/chat/completions")]
+    [InlineData("https://api.openai.com/v1/", false, "https://api.openai.com/v1/chat/completions")]
+    [InlineData("https://api.openai.com/v1/chat/completions", false, "https://api.openai.com/v1/chat/completions")]
+    [InlineData("https://api.anthropic.com/v1", true, "https://api.anthropic.com/v1/messages")]
+    [InlineData("https://api.anthropic.com/v1/messages", true, "https://api.anthropic.com/v1/messages")]
+    public void ProviderCatalogNormalizesEndpointsWithoutDuplication(string raw, bool anthropic, string expected) =>
+        Assert.Equal(expected, ProviderCatalog.NormalizeEndpoint(raw, anthropic ? ProviderProtocol.Anthropic : ProviderProtocol.OpenAI));
+
+    [Fact]
+    public void AnthropicReplyParsesTextUsageAndRejectsTruncation()
+    {
+        var ok = ChatModel.ParseAnthropicReply(JsonSerializer.Deserialize<JsonElement>("""
+            {"stop_reason":"end_turn",
+             "content":[{"type":"text","text":"Click Settings"}],
+             "usage":{"input_tokens":120,"cache_read_input_tokens":40,"output_tokens":12}}
+            """));
+        Assert.True(ok.Complete);
+        Assert.Equal("Click Settings", ok.Text);
+        Assert.Equal(new TokenUsage(120, 12, 40), ok.Usage);
+
+        var truncated = ChatModel.ParseAnthropicReply(JsonSerializer.Deserialize<JsonElement>("""
+            {"stop_reason":"max_tokens",
+             "content":[{"type":"text","text":"Click"}],
+             "usage":{"input_tokens":100,"output_tokens":512}}
+            """));
+        Assert.False(truncated.Complete);
+        Assert.Equal(new TokenUsage(100, 512, null), truncated.Usage);
+    }
+
     private sealed class Replay(ModelReply reply) : TextModel
     {
         public override string Name => "Replay";

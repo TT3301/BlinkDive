@@ -19,6 +19,19 @@ internal sealed class CommandReceipt
     public volatile CommandStatus Status = CommandStatus.Pending;
 }
 
+internal sealed record ScreenFramePayload(
+    string ImageBase64,
+    int Width,
+    int Height,
+    string WindowTitle,
+    string MachineName);
+
+internal sealed record RemoteTouchCommand(
+    string Action,
+    double Nx,
+    double Ny,
+    int DeltaY);
+
 internal sealed class PhoneBridge : IAsyncDisposable
 {
     // Only the outcome crosses back to the phone. Keep a bounded history per pairing.
@@ -45,7 +58,9 @@ internal sealed class PhoneBridge : IAsyncDisposable
     });
 
     public PhoneBridge(IPAddress host, Func<string, Exchange?, CancellationToken, Task<string?>> ask,
-                       Func<string, CommandReceipt, CancellationToken, Task<bool>> offer)
+                       Func<string, CommandReceipt, CancellationToken, Task<bool>> offer,
+                       Func<CancellationToken, Task<ScreenFramePayload?>>? captureScreen = null,
+                       Func<RemoteTouchCommand, CancellationToken, Task<string>>? handleTouch = null)
     {
         if (!Private(host)) throw new ArgumentException("Select a private IPv4 address.");
         this.host = host;
@@ -135,6 +150,37 @@ internal sealed class PhoneBridge : IAsyncDisposable
                         lock (receipts) match = receipts.FirstOrDefault(item => item.Id == id);
                         if (match == null) return Error(404, "Check the result on your computer.");
                         return Results.Json(new { answer = match.Status.ToString().ToLowerInvariant() });
+                    case "/v1/screen":
+                        if (captureScreen == null)
+                            return Error(503, "Remote screen view is unavailable.");
+                        var frame = await captureScreen(work.Token);
+                        if (frame == null)
+                            return Error(503, "Could not capture the desktop screen.");
+                        return Results.Json(new
+                        {
+                            imageBase64 = frame.ImageBase64,
+                            width = frame.Width,
+                            height = frame.Height,
+                            windowTitle = frame.WindowTitle,
+                            machineName = frame.MachineName
+                        });
+                    case "/v1/touch":
+                        if (handleTouch == null)
+                            return Error(503, "Remote desktop touch is unavailable.");
+                        string touchAction = Field(body, "action", 24);
+                        if (touchAction is not ("click" or "doubleClick" or "rightClick" or "scroll"))
+                            return Error(400, "Unsupported touch action.");
+                        double nx = UnitCoordinate(body, "nx");
+                        double ny = UnitCoordinate(body, "ny");
+                        int deltaY = 0;
+                        if (body.TryGetProperty("deltaY", out var dyProp) && dyProp.ValueKind != JsonValueKind.Null)
+                        {
+                            if (dyProp.ValueKind != JsonValueKind.Number || !dyProp.TryGetInt32(out int parsedDelta))
+                                return Error(400, "Invalid scroll delta.");
+                            deltaY = Math.Clamp(parsedDelta, -1800, 1800);
+                        }
+                        string touchAnswer = await handleTouch(new RemoteTouchCommand(touchAction, nx, ny, deltaY), work.Token);
+                        return Results.Json(new { answer = string.IsNullOrWhiteSpace(touchAnswer) ? "Done" : touchAnswer });
                     default: return Error(404, "Unknown endpoint.");
                 }
             }
@@ -148,6 +194,15 @@ internal sealed class PhoneBridge : IAsyncDisposable
             if (!context.RequestAborted.IsCancellationRequested && !lifetime.IsCancellationRequested)
                 await result.ExecuteAsync(context);
         });
+    }
+
+    private static double UnitCoordinate(JsonElement obj, string name)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(name, out var value) ||
+            value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out double num) ||
+            double.IsNaN(num) || double.IsInfinity(num) || num < 0.0 || num > 1.0)
+            throw new JsonException();
+        return num;
     }
 
     private static string Field(JsonElement obj, string name, int limit)

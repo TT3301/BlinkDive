@@ -119,4 +119,22 @@ final class PairingProtocolTests: XCTestCase {
             XCTAssertEqual(error as? PairingError, .commandTooLong(length: 501, limit: 500))
         }
     }
+
+    func testTouchRequestValidationAndDualModePresets() throws {
+        let valid = try DesktopTouchRequest(action: .click, nx: 0.5, ny: 0.25, deltaY: -4000)
+        XCTAssertEqual(valid.action, .click)
+        XCTAssertEqual(valid.nx, 0.5)
+        XCTAssertEqual(valid.ny, 0.25)
+        XCTAssertEqual(valid.deltaY, -1800)
+
+        for (x, y) in [(-0.01, 0.5), (1.01, 0.5), (0.5, -0.5), (0.5, 1.2), (.nan, 0.5), (.infinity, 0.5)] {
+            XCTAssertThrowsError(try DesktopTouchRequest(action: .click, nx: x, ny: y)) { error in
+                XCTAssertEqual(error as? PairingError, .invalidCoordinates)
+            }
+        }
+
+        XCTAssertEqual(BlinkDiveAppMode.allCases, [.standalonePhone, .remoteComputer])
+        XCTAssertFalse(InstaBoxModelPreset.recommended.isEmpty)
+        XCTAssertEqual(InstaBoxModelPreset.recommended.first?.modelID, "Qwen/Qwen3-VL-8B-Instruct-FP8")
+    }
 }

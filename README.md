@@ -6,63 +6,87 @@
 
 <p align="center">
   <strong>Control your desktop with a sentence.</strong><br>
-  Speak or type. Review the highlighted target and confirm.
+  Speak or type in English or Chinese. Review the highlighted target and confirm.
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> &thinsp;
-  <a href="#commands">Commands</a> &thinsp;
-  <a href="iOS/README.md">iPhone</a> &thinsp;
-  <a href="Windows/README.md">Windows</a> &thinsp;
-  <a href="docs/benchmarks/">Benchmarks</a> &thinsp;
-  <a href="docs/Models.md">Models</a>
+  <a href="#install">Install</a> &thinsp;·&thinsp;
+  <a href="#commands">Commands</a> &thinsp;·&thinsp;
+  <a href="Windows/README.md">Windows</a> &thinsp;·&thinsp;
+  <a href="iOS/README.md">iPhone</a> &thinsp;·&thinsp;
+  <a href="docs/Models.md">Models</a> &thinsp;·&thinsp;
+  <a href="docs/INSTABOX_REMOTE_SETUP.md">InstaBox GPU</a> &thinsp;·&thinsp;
+  <a href="docs/benchmarks/">Benchmarks</a>
 </p>
 
 <p align="center">
-&thinsp; <a href="https://linux.do/"><img src="docs/media/linux-do.svg" align="absmiddle" width="90" height="32" alt="LINUX DO community"></a>
+  <a href="https://linux.do/"><img src="docs/media/linux-do.svg" align="absmiddle" width="90" height="32" alt="LINUX DO community"></a>
+</p>
+
+<p align="center">
+  <sub>Compute sponsored by</sub><br>
+  <a href="https://instabox.sh"><img src="docs/media/instabox.svg" align="absmiddle" width="96" height="32" alt="InstaBox — Compute Sponsor"></a>
 </p>
 
 > [!WARNING]
 > **BlinkDive is beta software.** It moves your pointer, types and clicks on
 > your own machines after an on-screen review. Read the preview before every
 > confirmation, keep **Confirm before running** on while you evaluate it, and
-> test with non-sensitive work only. macOS builds are ad hoc signed and not
-> notarized by Apple.
+> test with non-sensitive work only. macOS builds are locally signed and not
+> notarized by Apple; Windows preview binaries are unsigned.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/preview.png">
-  <img src="docs/media/BlueSquare.webp" alt="BlinkDive tracking a blue square in the macOS reaction test">
+  <img src="docs/media/BlueSquare.webp" alt="BlinkDive real-world macOS voice demo: GitHub target preview, System Settings multi-step command, and hands-free app launch">
 </picture>
 
-BlinkDive runs in the macOS menu bar, the Windows system tray or on iPhone. It reads the front window and recognizes missing labels on device. Direct commands work offline. Connect a model only if you want planning, questions and spoken replies.
+<p align="center">
+  <sub>Real-world macOS voice demo (GitHub, System Settings, Dark Mode Calculator launch) — <a href="docs/media/BlueSquare.mp4">Watch with voice audio (MP4)</a></sub>
+</p>
+
+BlinkDive runs in the **macOS menu bar**, the **Windows system tray**, and on **iPhone**. It reads the front window via Accessibility / Windows UI Automation and recognizes unlabeled text locally via on-device OCR. Direct commands work completely offline. Connect ChatGPT, an encrypted InstaBox GPU, or any of 300+ AI providers only when you want autonomous multi-step planning, visual grounding, questions, and spoken replies.
+
+## Highlights
+
+- **Cross-platform native apps**: Unified pure-black left-sidebar Settings, instant **App Language** switching (`English / 繁體中文 / 简体中文`), **6 Icon Color themes**, and **Christmas DIY Studio** (Snowfall, perched Snowman/Santa Hat/Tree, and custom freehand drawing sticker on the input bar) across macOS 14+ (SwiftUI), Windows 10/11 (native WPF .NET 10 single-file x64), and Dual-Mode Liquid Glass iPhone (iOS 17–27).
+- **Fast local-first voice**: Predictive on-device Earlybird-29M streaming on macOS & iOS; **BlinkDive Live** (offline Whisper / local ASR), **Codex Live** (ChatGPT Voice over open-mic), and **Gemini Live** on Windows. Hands-free continuous conversation lets you speak mid-task, correct targets, or say `stop`.
+- **Unified Model Hub (300+ providers)**: Direct ChatGPT OAuth sign-in, first-class **InstaBox GPU** integration (end-to-end encrypted SSH tunnel, 5-gate device-code pairing, hardware VRAM/speed evaluator, installed model switcher), plus 300+ OpenAI-compatible and Anthropic providers from [models.dev](https://models.dev) with Keychain / DPAPI local encryption.
+- **Visual Grounding & Anti-Loop Safety**: Pure-English grounding skill ([`skills/blinkdive-grounding/SKILL.md`](skills/blinkdive-grounding/SKILL.md)), Set-of-Mark visual annotations with per-monitor DPI alignment, selection-state detection (`[SELECTED]`), and programmatic repeat-click / scroll-edge / no-change circuit breakers.
+- **MCP Server for Coding Agents**: Register BlinkDive with Codex CLI, Claude Desktop, Cursor, or VS Code (`--mcp`) with one-time user-authorized `session_manage` scoping and before/after frame-diff verification.
 
 ## Install
 
-**macOS 14+** — one command clones, builds, installs and launches:
+**macOS 14+** — one command clones, builds, signs, installs, and launches:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh | bash
 ```
 
-**iPhone** — sign the IPA with your own certificate: [iOS guide](iOS/README.md)
+> Tip: run `./scripts/sign-cert.sh` once before `./scripts/build.sh` to create a local `"BlinkDive Dev"` code-signing certificate in your Login Keychain so macOS preserves Accessibility and Screen Recording grants across rebuilds.
 
-**Windows 10 (2004+) / 11 x64** — preview build and pairing: [Windows guide](Windows/README.md)
+**Windows 10 (2004+) / 11 x64** — self-contained single-file release, pure-black Settings UI, Codex Live, and InstaBox GPU pairing: [Windows guide →](Windows/README.md)
+
+**iPhone (iOS 17+)** — sign the IPA with your own Apple development certificate: [iOS guide →](iOS/README.md)
+
+**Remote Cloud GPU (InstaBox RTX 5090)** — one-line encrypted Vision + ASR server install with 5-gate pairing: [InstaBox GPU setup guide →](docs/INSTABOX_REMOTE_SETUP.md)
 
 ## First run
 
-1. Choose **Show BlinkDive** from the menu bar bird icon.
-2. Grant **Accessibility** and **Screen Recording** when macOS asks, then reopen the app.
+1. Choose **Show BlinkDive** from the menu bar / system tray bird icon (or complete the interactive onboarding guide for mic & permission checks). The bar opens before any permission prompt.
+2. On macOS, grant **Accessibility** and **Screen Recording** when ready to control another app, then reopen BlinkDive.
 3. Type `Find Settings` and press <kbd>Return</kbd>. The pointer marks the match.
 4. Try `Click Settings`. Review the highlight and press **Confirm**.
+5. Turn on **Guide mode** in **Settings…** to highlight and review without clicking, typing, or scrolling.
 
-| Shortcut | Action |
-| --- | --- |
-| <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd> | Show or hide the bar |
-| <kbd>⌘</kbd> <kbd>D</kbd> | Start dictation |
-| <kbd>⌘</kbd> <kbd>Return</kbd> | Confirm a preview |
-| <kbd>Esc</kbd> | Stop |
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Show or hide the command bar | <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd> | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> |
+| Start or stop voice | <kbd>⌘</kbd> <kbd>D</kbd> | <kbd>Ctrl</kbd> + <kbd>D</kbd> |
+| Confirm a preview | <kbd>⌘</kbd> <kbd>Return</kbd> | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> |
+| Open Settings | <kbd>⌘</kbd> <kbd>,</kbd> | <kbd>Ctrl</kbd> + <kbd>,</kbd> |
+| Stop immediately | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
-In **Settings…**, turning off **Confirm before running** runs direct commands on final input. Model plans still need confirmation.
+In **Settings…**, turning off **Confirm before running** runs direct commands on final input. Sensitive actions (Send, Delete, Pay) and model plans still require confirmation. **Guide mode** keeps every confirmed action as a preview.
 
 ## Commands
 
@@ -77,12 +101,12 @@ In **Settings…**, turning off **Confirm before running** runs direct commands 
 | `Scroll down` / `Page down` / `Again` | Viewport-aware scroll at the pointer; repeat within fifteen seconds. |
 | `Press Return` / `Press Command Space` | One whitelisted key or shortcut; blocked in password fields. |
 | `Back` / `Reload page` / `Open new tab` | Browser navigation when a known browser is active. |
-| `Launch Safari` / `Open the Notes app` | Open a matching installed app. |
+| `Launch Safari` / `Open Chrome` / `打開瀏覽器` | Open or switch to a matching installed app (English & Chinese). |
 | `Open example.com` | Open a validated web address after review. |
 | `Click` / `Double click` / `Right click` | Use the current pointer position after preview. |
 | `Click point 500 250 for Blue square` | Coordinate-normalized visual click. |
 | `Drag point 100 200 to 800 700 for File icon` | Guarded visual drag. |
-| `Save routine X: Click A then click B` / `Run routine X` | Save and replay per-app recipes with revalidation. |
+| `Save routine X: Click A then click B` / `Run routine X` | Save and replay per-app recipes with revalidation (macOS). |
 | `Turn on notifications` | Propose a click only if the checkbox is off. |
 | `Follow Target for 10 seconds` | Click the control each time it settles elsewhere. |
 
@@ -97,11 +121,12 @@ One confirmation runs the chain. Between clicks the next label must appear in th
 <details>
 <summary><strong>Dictation and spoken corrections</strong></summary>
 
-Press <kbd>⌘</kbd> <kbd>D</kbd> or use the microphone in the bar. Recognition is predictive and on-device: the bundled Earlybird-29M streaming engine emits each word as you finish it rather than a beat later, with per-word confidence deciding when a transcript must be eyeballed first. Audio never leaves this Mac. In **Settings → General → Live** choose **BlinkDive Live**: it can stop the next action while you speak, and an early settled phrase can start sooner with confirmation off. Delete, Send and model plans always wait for review.
+Press <kbd>⌘</kbd> <kbd>D</kbd> (macOS) / <kbd>Ctrl</kbd> + <kbd>D</kbd> (Windows) or click the microphone in the bar.
 
-Say `Click Save, actually… Print` — the first preview is discarded at the correction, and a correction during confirmation cancels the pending click. Words after `Type` are literal. `Stop` halts dictation; spoken replies can be interrupted by speech when echo-cancelling voice processing is available.
+- **macOS & iOS**: Predictive on-device streaming via the bundled Earlybird-29M engine emits each word as you finish it, with per-word confidence deciding when a transcript must be reviewed first. Audio never leaves the device. Measured end to end (`scripts/validate-voice-pipeline.sh`): a low-regret command with confirmation off starts executing ~250 ms after speech ends, and the confirmation path submits in ~500 ms.
+- **Windows**: Choose **BlinkDive Live (Local)** (offline Whisper + local speech), **Codex Live (ChatGPT Voice)** (full-duplex open-mic streaming), or **Gemini Live**. Continuous conversation keeps the microphone open across replies and actions so you can interrupt, steer, or say `stop`.
 
-Measured end to end with injected speech (`scripts/validate-voice-pipeline.sh`, reproducible without a microphone): a low-regret command with confirmation off starts executing about a quarter second after you stop speaking, and the confirmation path submits in about half a second — against a published 875 ms reference for cloud-planner pipelines. Steady fan noise neither blocks submission nor triggers it early.
+Say `Click Save, actually… Print` — the first preview is discarded at the correction, and a correction during confirmation cancels the pending click. Words after `Type` are literal.
 
 </details>
 
@@ -112,26 +137,44 @@ Measured end to end with injected speech (`scripts/validate-voice-pipeline.sh`, 
 open "file://$PWD/Benchmarks/Reaction.html#visual"
 ```
 
-Say `Follow blue square for 20 seconds`, review and confirm. Each click moves the square; BlinkDive finds its new position and clicks again. The page downloads per-hit latency JSON for repeatable comparisons. [More benchmark pages →](docs/benchmarks/)
+Say `Follow blue square for 20 seconds`, review and confirm. Each click moves the square; BlinkDive finds its new position and clicks again. The page downloads per-hit latency JSON for repeatable comparisons. [All benchmarks →](docs/benchmarks/)
 
 </details>
 
 ## Connect a model
 
-Optional. **Settings… → Models** supports Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, Ollama and a custom adapter. Questions send only what you type; desktop plans send window labels — screenshots never leave the device. [Configuration details →](docs/Models.md)
+Optional. Open **Settings… → Models** to connect a single active model across voice and desktop control:
 
-Codex CLI users can register BlinkDive as a local MCP server from **Settings → Connections → Add to Codex**; every `desktop_action` still requires local confirmation.
+- **ChatGPT**: Direct OAuth browser sign-in (or Codex CLI) — no API key required.
+- **InstaBox GPU**: Encrypted SSH loopback tunnel to your cloud GPU (e.g. RTX 5090 running `Qwen3-VL-8B-Instruct-FP8` + `Qwen3-ASR-1.7B`) with hardware evaluation, reverse device-code pairing (`blinkdive pair - XXXX-XXXX`), fingerprint approval, and installed model switching. [InstaBox GPU guide →](docs/INSTABOX_REMOTE_SETUP.md)
+- **300+ Providers**: OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Qwen/DashScope, Ollama, LM Studio, TypeSafe Jev, and custom JSON adapters. API keys are encrypted locally (macOS Keychain / Windows DPAPI). [Configuration details →](docs/Models.md)
+- **Codex & Agent MCP**: Register BlinkDive as a local stdio MCP server from **Settings → Connections → Add to Codex** (compatible with Codex CLI, Claude Desktop, Cursor, and VS Code).
 
 ## Build from source
+
+**macOS:**
 
 ```sh
 git clone https://github.com/byte271/BlinkDive.git
 cd BlinkDive
+./scripts/sign-cert.sh   # optional: stable local cert for TCC grants
 ./scripts/build.sh
 open dist/BlinkDive.app
 ```
 
-`swift test` runs the core suite; `swift run -c release DiveReplay` runs the portable replay. The [verification guide](docs/Verification.md) covers live window tests and timing traces.
+**Windows:**
+
+```powershell
+dotnet test Windows/LiveReplay.Tests -c Release
+dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
+./scripts/publish-windows.ps1
+```
+
+`swift test` runs the macOS core suite; `swift run -c release DiveReplay` runs the portable replay; `dotnet test` runs the 279-test Windows suite. See the [verification guide](docs/Verification.md) for live window tests, `--smoke-test`, `--settings-audit`, and timing traces.
+
+## Acknowledgements
+
+Compute sponsored by [InstaBox](https://instabox.sh) · Community on [LINUX DO](https://linux.do/)
 
 ## License
 

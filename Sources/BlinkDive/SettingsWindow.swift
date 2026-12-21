@@ -1,6 +1,45 @@
 import AppKit
+import ApplicationServices
+import AVFoundation
+import CoreGraphics
 import DiveCore
 import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Unified Pure-Black / Pure-White Monochrome Tokens (1:1 Match with Windows Preferences.xaml)
+
+private enum SettingsTheme {
+    static let liveEmerald = Color(red: 62 / 255, green: 207 / 255, blue: 142 / 255)   // #3ECF8E
+    static let canvasDark = Color.black                                                 // #000000
+    static let sidebarDark = Color(red: 8 / 255, green: 8 / 255, blue: 10 / 255)        // #08080A
+    static let groupDark = Color(red: 10 / 255, green: 10 / 255, blue: 13 / 255)        // #0A0A0D
+    static let fieldDark = Color(red: 16 / 255, green: 16 / 255, blue: 20 / 255)        // #101014
+    static let navSelDark = Color(red: 22 / 255, green: 22 / 255, blue: 27 / 255)       // #16161B
+    static let lineDark = Color(red: 31 / 255, green: 31 / 255, blue: 36 / 255)         // #1F1F24
+
+    static let canvasLight = Color.white                                                // #FFFFFF
+    static let sidebarLight = Color(red: 244 / 255, green: 244 / 255, blue: 245 / 255)  // #F4F4F5
+    static let groupLight = Color(red: 247 / 255, green: 247 / 255, blue: 248 / 255)    // #F7F7F8
+    static let fieldLight = Color.white                                                 // #FFFFFF
+    static let navSelLight = Color(red: 230 / 255, green: 230 / 255, blue: 234 / 255)   // #E6E6EA
+    static let lineLight = Color(red: 228 / 255, green: 228 / 255, blue: 231 / 255)     // #E4E4E7
+}
+
+// MARK: - Live Multi-Language Localization (Auto / English / 繁體中文 / 简体中文)
+
+private struct MacStrings {
+    let lang: AppUILanguage
+
+    private var code: AppUILanguage { lang.resolved }
+
+    func t(_ en: String, _ zhHant: String, _ zhHans: String) -> String {
+        switch code {
+        case .zhHant: return zhHant
+        case .zhHans: return zhHans
+        default: return en
+        }
+    }
+}
 
 @MainActor
 final class AppPreferences: ObservableObject {
@@ -13,6 +52,35 @@ final class AppPreferences: ObservableObject {
         }
     }
 
+    @Published var appLanguage: AppUILanguage {
+        didSet {
+            store.appLanguage = appLanguage
+            NotificationCenter.default.post(name: .blinkDiveAppearanceChanged, object: nil)
+        }
+    }
+
+    @Published var iconColor: IconColorTheme {
+        didSet {
+            store.iconColor = iconColor
+            onIconChanged?(menuBarIcon)
+            NotificationCenter.default.post(name: .blinkDiveAppearanceChanged, object: nil)
+        }
+    }
+
+    @Published var christmasSnow: Bool {
+        didSet {
+            store.christmasSnow = christmasSnow
+            NotificationCenter.default.post(name: .blinkDiveAppearanceChanged, object: nil)
+        }
+    }
+
+    @Published var barTopper: BarTopperStyle {
+        didSet {
+            store.barTopper = barTopper
+            NotificationCenter.default.post(name: .blinkDiveAppearanceChanged, object: nil)
+        }
+    }
+
     @Published var menuBarIcon: MenuBarIconStyle {
         didSet {
             store.menuBarIcon = menuBarIcon
@@ -22,6 +90,10 @@ final class AppPreferences: ObservableObject {
 
     @Published var confirmBeforeRunning: Bool {
         didSet { store.confirmBeforeRunning = confirmBeforeRunning }
+    }
+
+    @Published var guideMode: Bool {
+        didSet { store.guideMode = guideMode }
     }
 
     @Published var repliesEnabled: Bool {
@@ -45,8 +117,13 @@ final class AppPreferences: ObservableObject {
     init(store: AppPreferencesStore = AppPreferencesStore()) {
         self.store = store
         self.appearance = store.appearance
+        self.appLanguage = store.appLanguage
+        self.iconColor = store.iconColor
+        self.christmasSnow = store.christmasSnow
+        self.barTopper = store.barTopper
         self.menuBarIcon = store.menuBarIcon
         self.confirmBeforeRunning = store.confirmBeforeRunning
+        self.guideMode = store.guideMode
         self.repliesEnabled = store.repliesEnabled
         self.liveVoice = store.liveVoice
         self.geminiScreenVideo = store.geminiScreenVideo
@@ -64,18 +141,35 @@ final class AppPreferences: ObservableObject {
     }
 
     static func statusBarImage(for style: MenuBarIconStyle) -> NSImage? {
-        let image: NSImage?
+        let base: NSImage?
         switch style {
         case .bird:
-            image = NSImage(named: "BlinkDiveTemplate")
+            base = NSImage(named: "BlinkDiveTemplate")
                 ?? NSImage(systemSymbolName: style.symbolName, accessibilityDescription: "BlinkDive")
         case .monochrome, .scope:
-            image = NSImage(systemSymbolName: style.symbolName, accessibilityDescription: "BlinkDive")
+            base = NSImage(systemSymbolName: style.symbolName, accessibilityDescription: "BlinkDive")
                 ?? NSImage(named: "BlinkDiveTemplate")
         }
-        image?.isTemplate = true
-        image?.size = NSSize(width: 18, height: 18)
-        return image
+        guard let source = base else { return nil }
+        let colorTheme = AppPreferencesStore().iconColor
+        let size = NSSize(width: 18, height: 18)
+        if colorTheme == .obsidian || colorTheme == .polarWhite {
+            let copy = source.copy() as? NSImage ?? source
+            copy.isTemplate = true
+            copy.size = size
+            return copy
+        }
+        // Colored status bar icon when user selects Holiday Red / Pine Green / Arctic Blue / Gold!
+        let (r, g, b) = colorTheme.rgb
+        let tint = NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+        let tinted = NSImage(size: size, flipped: false) { rect in
+            source.draw(in: rect)
+            tint.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        tinted.isTemplate = false
+        return tinted
     }
 }
 
@@ -105,19 +199,21 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             session: session,
             onTestModel: onTestModel
         )
-        // The grouped form is scrollable and has no reliable intrinsic window size.
         let hosting = NSHostingView(rootView: rootView)
         hosting.sizingOptions = []
-        let size = NSSize(width: 560, height: 580)
+        let size = NSSize(width: 880, height: 624)
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         win.title = "BlinkDive Settings"
+        win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
+        win.isMovableByWindowBackground = true
         win.contentView = hosting
-        win.contentMinSize = NSSize(width: 480, height: 460)
+        win.contentMinSize = NSSize(width: 740, height: 520)
         win.setContentSize(size)
         win.collectionBehavior = [.fullScreenPrimary]
         win.isReleasedWhenClosed = false
@@ -131,10 +227,418 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // Drop unapplied edits, including the secure field, when the user closes Settings.
         window = nil
     }
 }
+
+private enum SettingsSection: String, CaseIterable, Identifiable {
+    case general
+    case voice
+    case models
+    case connections
+    case status
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .general: return "gearshape"
+        case .voice: return "waveform"
+        case .models: return "cpu"
+        case .connections: return "link"
+        case .status: return "checkmark.shield"
+        }
+    }
+
+    func title(_ s: MacStrings) -> String {
+        switch self {
+        case .general: return s.t("General", "一般", "通用")
+        case .voice: return s.t("Voice", "語音與控制", "语音与控制")
+        case .models: return s.t("Models", "AI 模型", "AI 模型")
+        case .connections: return s.t("Connections", "連線與整合", "连接与集成")
+        case .status: return s.t("Status", "系統狀態", "系统状态")
+        }
+    }
+}
+
+private enum DiagSeverity {
+    case ok, warn, fail
+
+    var color: Color {
+        switch self {
+        case .ok: return SettingsTheme.liveEmerald
+        case .warn: return Color(red: 245 / 255, green: 158 / 255, blue: 11 / 255)
+        case .fail: return Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255)
+        }
+    }
+}
+
+private struct MacDiagItem: Identifiable {
+    let id: String
+    let icon: String
+    let title: String
+    let detail: String
+    let status: String
+    let severity: DiagSeverity
+    let actionLabel: String?
+    let actionKey: String?
+    let secondaryLabel: String?
+    let secondaryKey: String?
+}
+
+// MARK: - Gentle Merry Christmas Snowfall Overlay (matches Windows SnowOverlay)
+
+private struct MacSnowOverlay: View {
+    let enabled: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Flake {
+        let xFrac: Double
+        let speed: Double
+        let size: Double
+        let drift: Double
+        let phase: Double
+        let opacity: Double
+    }
+
+    private static let flakes: [Flake] = (0..<34).map { i in
+        let seed = Double(i * 97 + 13)
+        return Flake(
+            xFrac: (seed * 0.6180339887).truncatingRemainder(dividingBy: 1.0),
+            speed: 18.0 + Double((i * 19) % 24),
+            size: 2.0 + Double((i * 7) % 4) * 0.85,
+            drift: 8.0 + Double((i * 11) % 14),
+            phase: Double(i) * 0.85,
+            opacity: 0.35 + Double((i * 13) % 5) * 0.12
+        )
+    }
+
+    var body: some View {
+        if enabled {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
+                let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+                Canvas { ctx, size in
+                    let flakeColor = colorScheme == .dark
+                        ? Color.white
+                        : Color(red: 148 / 255, green: 184 / 255, blue: 224 / 255)
+                    for f in Self.flakes {
+                        let y = (t * f.speed + f.phase * 42.0).truncatingRemainder(dividingBy: max(1, size.height))
+                        let x = f.xFrac * size.width + sin(t * 0.9 + f.phase) * f.drift
+                        let rect = CGRect(x: x, y: y, width: f.size, height: f.size)
+                        ctx.fill(Path(ellipseIn: rect), with: .color(flakeColor.opacity(f.opacity)))
+                    }
+                    // Gentle winter snowdrift along the bottom edge
+                    var driftPath = Path()
+                    let baseY = size.height
+                    driftPath.move(to: CGPoint(x: 0, y: baseY))
+                    let steps = 28
+                    for i in 0...steps {
+                        let px = size.width * CGFloat(i) / CGFloat(steps)
+                        let h = 9.0 + 4.5 * sin(Double(i) * 0.72) + 2.0 * cos(Double(i) * 1.65)
+                        driftPath.addLine(to: CGPoint(x: px, y: baseY - CGFloat(h)))
+                    }
+                    driftPath.addLine(to: CGPoint(x: size.width, y: baseY))
+                    driftPath.closeSubpath()
+                    ctx.fill(driftPath, with: .color(flakeColor.opacity(colorScheme == .dark ? 0.24 : 0.32)))
+                }
+            }
+            .allowsHitTesting(false)
+            .ignoresSafeArea()
+        }
+    }
+}
+
+// MARK: - Interactive Christmas DIY Sticker Drawing Canvas (Draw Your Own Bar Sticker!)
+
+private struct DiyStroke: Identifiable {
+    let id = UUID()
+    var points: [CGPoint]
+    let color: Color
+    let nsColor: NSColor
+    let width: CGFloat
+}
+
+private struct MacDiyDrawingPad: View {
+    let strings: MacStrings
+    let onSaved: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var strokes: [DiyStroke] = []
+    @State private var currentPoints: [CGPoint] = []
+    @State private var selectedColorIndex: Int = 0
+    @State private var brushWidth: CGFloat = 4.0
+    @State private var savedPreview: NSImage? = NSImage(contentsOf: AppPreferencesStore.customStickerURL)
+    @State private var statusNote: String = ""
+
+    private let palette: [(Color, NSColor)] = [
+        (.white, .white),
+        (Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255), NSColor(srgbRed: 239 / 255, green: 68 / 255, blue: 68 / 255, alpha: 1)),
+        (Color(red: 34 / 255, green: 197 / 255, blue: 94 / 255), NSColor(srgbRed: 34 / 255, green: 197 / 255, blue: 94 / 255, alpha: 1)),
+        (Color(red: 250 / 255, green: 204 / 255, blue: 21 / 255), NSColor(srgbRed: 250 / 255, green: 204 / 255, blue: 21 / 255, alpha: 1)),
+        (Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255), NSColor(srgbRed: 56 / 255, green: 189 / 255, blue: 248 / 255, alpha: 1)),
+        (.black, .black)
+    ]
+
+    private let canvasSize = CGSize(width: 240, height: 96)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 14) {
+                // Freehand drawing canvas
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(colorScheme == .dark ? Color(red: 14 / 255, green: 14 / 255, blue: 18 / 255) : Color(red: 236 / 255, green: 238 / 255, blue: 242 / 255))
+                    Canvas { ctx, size in
+                        // Subtle dotted grid
+                        for gx in stride(from: 16.0, to: size.width, by: 16.0) {
+                            for gy in stride(from: 16.0, to: size.height, by: 16.0) {
+                                ctx.fill(Path(ellipseIn: CGRect(x: gx, y: gy, width: 1.5, height: 1.5)),
+                                         with: .color(Color.secondary.opacity(0.22)))
+                            }
+                        }
+                        for stroke in strokes {
+                            draw(points: stroke.points, color: stroke.color, width: stroke.width, in: &ctx)
+                        }
+                        if !currentPoints.isEmpty {
+                            draw(points: currentPoints, color: palette[selectedColorIndex].0, width: brushWidth, in: &ctx)
+                        }
+                    }
+                    if strokes.isEmpty && currentPoints.isEmpty {
+                        Text(strings.t("Draw here…", "在這裡手繪貼紙…", "在这里手绘贴纸…"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(width: canvasSize.width, height: canvasSize.height)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(colorScheme == .dark ? SettingsTheme.lineDark : SettingsTheme.lineLight, lineWidth: 1)
+                )
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let p = CGPoint(
+                                x: min(max(0, value.location.x), canvasSize.width),
+                                y: min(max(0, value.location.y), canvasSize.height)
+                            )
+                            currentPoints.append(p)
+                        }
+                        .onEnded { _ in
+                            if !currentPoints.isEmpty {
+                                let pair = palette[selectedColorIndex]
+                                strokes.append(DiyStroke(points: currentPoints, color: pair.0, nsColor: pair.1, width: brushWidth))
+                                currentPoints = []
+                            }
+                        }
+                )
+
+                // Saved sticker preview
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(strings.t("Current DIY sticker", "目前自訂貼紙", "当前自定义贴纸"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(colorScheme == .dark ? Color.black : Color.white)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(colorScheme == .dark ? SettingsTheme.lineDark : SettingsTheme.lineLight, lineWidth: 1)
+                            )
+                        if let img = savedPreview {
+                            Image(nsImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .padding(6)
+                        } else {
+                            Text("—").foregroundStyle(.tertiary)
+                        }
+                    }
+                    .frame(width: 112, height: 66)
+                }
+            }
+
+            // Brush palette + size + actions
+            HStack(spacing: 8) {
+                ForEach(0..<palette.count, id: \.self) { i in
+                    Button {
+                        selectedColorIndex = i
+                    } label: {
+                        Circle()
+                            .fill(palette[i].0)
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(selectedColorIndex == i ? Color.accentColor : Color.gray.opacity(0.45),
+                                                  lineWidth: selectedColorIndex == i ? 2.2 : 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider().frame(height: 16)
+
+                ForEach([2.5, 4.5, 7.5], id: \.self) { size in
+                    Button {
+                        brushWidth = size
+                    } label: {
+                        Circle()
+                            .fill(brushWidth == size ? Color.primary : Color.secondary.opacity(0.45))
+                            .frame(width: size + 4, height: size + 4)
+                            .frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+
+                Button(strings.t("Undo", "復原", "撤销")) {
+                    if !strokes.isEmpty { strokes.removeLast() }
+                }
+                .controlSize(.small)
+                .disabled(strokes.isEmpty)
+
+                Button(strings.t("Clear", "清空", "清空")) {
+                    strokes.removeAll()
+                    currentPoints.removeAll()
+                }
+                .controlSize(.small)
+                .disabled(strokes.isEmpty)
+
+                Button(strings.t("Import image…", "匯入圖片…", "导入图片…")) {
+                    importStickerImage()
+                }
+                .controlSize(.small)
+
+                Button(strings.t("Save to bar", "套用到輸入框", "应用到输入框")) {
+                    saveCanvasToPNG()
+                }
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+                .disabled(strokes.isEmpty)
+            }
+
+            if !statusNote.isEmpty {
+                Text(statusNote)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func draw(points: [CGPoint], color: Color, width: CGFloat, in ctx: inout GraphicsContext) {
+        guard let first = points.first else { return }
+        if points.count == 1 {
+            ctx.fill(Path(ellipseIn: CGRect(x: first.x - width / 2, y: first.y - width / 2, width: width, height: width)), with: .color(color))
+            return
+        }
+        var path = Path()
+        path.move(to: first)
+        for p in points.dropFirst() { path.addLine(to: p) }
+        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+    }
+
+    private func saveCanvasToPNG() {
+        let scale: CGFloat = 2.0
+        let pixelW = Int(canvasSize.width * scale)
+        let pixelH = Int(canvasSize.height * scale)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
+            NSGraphicsContext.restoreGraphicsState()
+            return
+        }
+        NSGraphicsContext.current = ctx
+        let cg = ctx.cgContext
+        cg.scaleBy(x: scale, y: scale)
+        // Flip Y from SwiftUI top-left to AppKit bottom-left
+        cg.translateBy(x: 0, y: canvasSize.height)
+        cg.scaleBy(x: 1, y: -1)
+        cg.setLineCap(.round)
+        cg.setLineJoin(.round)
+        for stroke in strokes {
+            guard let first = stroke.points.first else { continue }
+            cg.setStrokeColor(stroke.nsColor.cgColor)
+            cg.setFillColor(stroke.nsColor.cgColor)
+            cg.setLineWidth(stroke.width)
+            if stroke.points.count == 1 {
+                cg.fillEllipse(in: CGRect(x: first.x - stroke.width / 2, y: first.y - stroke.width / 2, width: stroke.width, height: stroke.width))
+            } else {
+                cg.beginPath()
+                cg.move(to: first)
+                for p in stroke.points.dropFirst() { cg.addLine(to: p) }
+                cg.strokePath()
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        guard let pngData = rep.representation(using: .png, properties: [:]) else { return }
+        do {
+            try pngData.write(to: AppPreferencesStore.customStickerURL, options: .atomic)
+            savedPreview = NSImage(data: pngData)
+            statusNote = strings.t("Saved! Perched above your command bar.", "已儲存並套用到輸入框上方！", "已保存并应用到输入框上方！")
+            onSaved()
+        } catch {
+            statusNote = error.localizedDescription
+        }
+    }
+
+    private func importStickerImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .gif, .tiff, .webP]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url,
+              let image = NSImage(contentsOf: url),
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return }
+        do {
+            try png.write(to: AppPreferencesStore.customStickerURL, options: .atomic)
+            savedPreview = NSImage(data: png)
+            statusNote = strings.t("Imported image applied to command bar!", "已匯入圖片並套用到輸入框上方！", "已导入图片并应用到输入框上方！")
+            onSaved()
+        } catch {
+            statusNote = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Grouped Container (Exact Windows SettingsGroup Match)
+
+private struct SettingsGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(colorScheme == .dark ? SettingsTheme.groupDark : SettingsTheme.groupLight)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(colorScheme == .dark ? SettingsTheme.lineDark : SettingsTheme.lineLight, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Unified macOS SettingsView (Pure-Black Left Sidebar Matching Windows 1:1)
 
 @MainActor
 private struct SettingsView: View {
@@ -143,7 +647,10 @@ private struct SettingsView: View {
     let onTestModel: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
+    @State private var section: SettingsSection = .general
+    @State private var speechLanguage: String = UserDefaults.standard.string(forKey: "SpeechLanguage") ?? "auto"
     @State private var selectedAPI: ModelAPI?
     @State private var endpoint: String
     @State private var modelName: String
@@ -151,10 +658,29 @@ private struct SettingsView: View {
     @State private var planUnmatched: Bool
     @State private var requiresKey: Bool
     @State private var codexTask: Task<Void, Never>?
+    @State private var chatGPTAccountEmail = ""
+    @State private var chatGPTModels: [String] = ChatGPTClient.defaultModels
     @State private var feedbackMessage = ""
     @State private var feedbackIsError = false
+    @State private var showRemoteCompute = false
+    @State private var showDiyPad = false
+    @State private var instaBoxKey = KeychainStore.loadInstaBoxKey()
+    @State private var instaBoxSandbox = UserDefaults.standard.string(forKey: "InstaBoxSandbox") ?? ""
+    @State private var instaBoxPort = UserDefaults.standard.string(forKey: "InstaBoxPort") ?? "8000"
+    @State private var instaBoxStatus = ""
+    @State private var checkingInstaBox = false
+    @State private var codexPromptStatus = ""
+    @State private var diagItems: [MacDiagItem] = []
+    @State private var diagCheckedAt = ""
+
+    private static let codexStarterPrompt = "Use the BlinkDive MCP tools to control my desktop. First call list_windows, then call session_manage (action=\"start\", scope=\"desktop\") so I can approve once in BlinkDive. After I approve, ask me what task to run, always observe_window before clicking #N elements, and verify action_status after each step."
 
     private let defaults = UserDefaults.standard
+
+    private var s: MacStrings { MacStrings(lang: preferences.appLanguage) }
+    private var lineColor: Color { colorScheme == .dark ? SettingsTheme.lineDark : SettingsTheme.lineLight }
+    private var primaryBg: Color { colorScheme == .dark ? .white : Color(red: 24 / 255, green: 24 / 255, blue: 27 / 255) }
+    private var primaryFg: Color { colorScheme == .dark ? Color(red: 10 / 255, green: 10 / 255, blue: 10 / 255) : .white }
 
     init(preferences: AppPreferences, session: Session, onTestModel: @escaping () -> Void) {
         self.preferences = preferences
@@ -171,29 +697,79 @@ private struct SettingsView: View {
     }
 
     var body: some View {
-        TabView {
-            generalSettings
-                .tabItem { Label("General", systemImage: "gearshape") }
-            modelSettings
-                .tabItem { Label("Models", systemImage: "cpu") }
-            connectionSettings
-                .tabItem { Label("Connections", systemImage: "link") }
-        }
-        .formStyle(.grouped)
-        .safeAreaInset(edge: .bottom) {
-            if !feedbackMessage.isEmpty {
-                HStack {
-                    Text(feedbackMessage)
-                        .foregroundStyle(feedbackIsError ? Color.red : Color.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let codexTask {
-                        Button("Cancel") { codexTask.cancel() }
+        ZStack {
+            (colorScheme == .dark ? SettingsTheme.canvasDark : SettingsTheme.canvasLight)
+                .ignoresSafeArea()
+
+            HStack(spacing: 0) {
+                // LEFT SIDEBAR (196pt, exact Windows match!)
+                sidebar
+                    .frame(width: 196)
+                    .background(colorScheme == .dark ? SettingsTheme.sidebarDark : SettingsTheme.sidebarLight)
+
+                Rectangle()
+                    .fill(lineColor)
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+
+                // RIGHT CONTENT PANE
+                VStack(spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            switch section {
+                            case .general: generalPage
+                            case .voice: voicePage
+                            case .models: modelsPage
+                            case .connections: connectionsPage
+                            case .status: statusPage
+                            }
+                        }
+                        .frame(maxWidth: 620, alignment: .leading)
+                        .padding(.horizontal, 32)
+                        .padding(.top, 32)
+                        .padding(.bottom, 28)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if !feedbackMessage.isEmpty {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(feedbackIsError ? Color.red : SettingsTheme.liveEmerald)
+                                .frame(width: 6, height: 6)
+                            Text(feedbackMessage)
+                                .font(.system(size: 12))
+                                .foregroundStyle(feedbackIsError ? Color.red : Color.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let codexTask {
+                                Button(s.t("Cancel", "取消", "取消")) { codexTask.cancel() }
+                                    .controlSize(.small)
+                            }
+                            Button(s.t("Dismiss", "關閉", "关闭")) { feedbackMessage = "" }
+                                .controlSize(.small)
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 9)
+                        .background(colorScheme == .dark ? SettingsTheme.groupDark : SettingsTheme.groupLight)
+                        .overlay(alignment: .top) { Rectangle().fill(lineColor).frame(height: 1) }
                     }
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 10)
-                .background(.regularMaterial)
             }
+
+            // Merry Christmas Snowfall Overlay (non-interactive)
+            MacSnowOverlay(enabled: preferences.christmasSnow)
+        }
+        .onAppear { runDiagnostics() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            runDiagnostics()
+        }
+        .onReceive(Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()) { _ in
+            if section == .status { runDiagnostics() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("BlinkDiveOpenModelsTab"))) { _ in
+            section = .models
+        }
+        .onChange(of: section) { _, next in
+            if next == .status { runDiagnostics() }
         }
         .onDisappear { codexTask?.cancel() }
         .onChange(of: planUnmatched) { _, enabled in
@@ -201,176 +777,1082 @@ private struct SettingsView: View {
                 defaults.set(enabled, forKey: "PlanUnmatchedRequests")
             }
         }
-        .padding(.top, 12)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: feedbackMessage)
     }
 
-    private var generalSettings: some View {
-        Form {
-            Section("Appearance") {
-                Picker("Theme", selection: $preferences.appearance) {
-                    ForEach(AppearanceMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
+    // MARK: - Sidebar
 
-                Picker("Menu Bar Icon", selection: $preferences.menuBarIcon) {
-                    ForEach(MenuBarIconStyle.allCases) { style in
-                        Label(style.title, systemImage: style.symbolName).tag(style)
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Brand header (clear of traffic lights)
+            HStack(spacing: 10) {
+                let (r, g, b) = preferences.iconColor.rgb
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(red: r, green: g, blue: b))
+                        .frame(width: 28, height: 28)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                        )
+                    BlinkDiveBirdGlyph(size: 16, darkGlyph: preferences.iconColor.usesDarkGlyph)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("BlinkDive")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("macOS")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 38)
+            .padding(.bottom, 18)
+
+            // 5 Navigation items
+            VStack(spacing: 2) {
+                ForEach(Array(SettingsSection.allCases.enumerated()), id: \.element.id) { idx, item in
+                    let selected = section == item
+                    Button {
+                        section = item
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                                .frame(width: 18)
+                            Text(item.title(s))
+                                .font(.system(size: 13, weight: selected ? .medium : .regular))
+                                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 11)
+                        .frame(height: 34)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(selected
+                                      ? (colorScheme == .dark ? SettingsTheme.navSelDark : SettingsTheme.navSelLight)
+                                      : Color.clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .keyboardShortcut(KeyEquivalent(Character("\(idx + 1)")), modifiers: .command)
+                }
+            }
+            .padding(.horizontal, 10)
+
+            Spacer()
+
+            // Quiet compute sponsor footer
+            Rectangle().fill(lineColor).frame(height: 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    if let url = URL(string: "https://instabox.sh") {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(s.t("Compute by", "算力贊助", "算力赞助"))
+                            .foregroundStyle(.secondary)
+                        Text("InstaBox ↗")
+                            .fontWeight(.medium)
+                            .foregroundStyle(.primary)
+                    }
+                    .font(.system(size: 11.5))
+                }
+                .buttonStyle(.plain)
+
+                Text("⌃⌥Space · ⌘D")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+    }
+
+    // MARK: - Page Header Helpers
+
+    private func pageHeader(title: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 20, weight: .semibold))
+            Text(subtitle)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.bottom, 18)
+    }
+
+    private func sectionHeading(_ title: String, topMargin: CGFloat = 18) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 2)
+            .padding(.top, topMargin)
+            .padding(.bottom, 8)
+    }
+
+    private var rowDivider: some View {
+        Rectangle().fill(lineColor).frame(height: 1).padding(.horizontal, 16)
+    }
+
+    private func rowToggle(title: String, desc: String, isOn: Binding<Bool>) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13.5, weight: .medium))
+                Text(desc).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    // MARK: - 0. GENERAL (Theme + App Language + Icon Colors + Christmas DIY Studio + Shortcuts)
+
+    private var generalPage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            pageHeader(
+                title: s.t("General", "一般", "通用"),
+                subtitle: s.t("Appearance, app language, icon colors, and Christmas DIY.", "外觀、應用語言、圖示顏色與聖誕節 DIY 裝扮。", "外观、应用语言、图标颜色与圣诞节 DIY 装扮。")
+            )
+
+            sectionHeading(s.t("Appearance & Language", "外觀與語言", "外观与语言"), topMargin: 0)
+            SettingsGroup {
+                // Theme
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Theme", "主題外觀", "主题外观")).font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Pure black dark mode, crisp light mode, or follow macOS.", "純黑深色模式、純白淺色模式或跟隨系統。", "纯黑深色模式、纯白浅色模式或跟随系统。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Theme", selection: $preferences.appearance) {
+                        Text(s.t("System", "跟隨系統", "跟随系统")).tag(AppearanceMode.system)
+                        Text(s.t("Light", "淺色", "浅色")).tag(AppearanceMode.light)
+                        Text(s.t("Dark", "純黑深色", "纯黑深色")).tag(AppearanceMode.dark)
+                    }
+                    .labelsHidden()
+                    .frame(width: 142)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+
+                rowDivider
+
+                // App Language
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("App language", "應用程式語言", "应用语言")).font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Switch the interface language immediately without restarting.", "立即切換介面語言，無需重新啟動。", "立即切换界面语言，无需重启。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("App language", selection: $preferences.appLanguage) {
+                        ForEach(AppUILanguage.allCases) { lang in
+                            Text(lang.title).tag(lang)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 142)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+
+                rowDivider
+
+                // Icon Color Swatches
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Icon color", "圖示顏色", "图标颜色")).font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Tint the floating bird medallion, command bar, and menu bar icon.", "自訂浮動小鳥徽章、輸入框與選單列圖示顏色。", "自定义浮动小鸟徽章、输入框与菜单栏图标颜色。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    HStack(spacing: 8) {
+                        ForEach(IconColorTheme.allCases) { colorItem in
+                            let (r, g, b) = colorItem.rgb
+                            let selected = preferences.iconColor == colorItem
+                            Button {
+                                preferences.iconColor = colorItem
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color(red: r, green: g, blue: b))
+                                        .frame(width: 22, height: 22)
+                                        .overlay(
+                                            Circle().strokeBorder(
+                                                selected ? Color.accentColor : Color.gray.opacity(0.45),
+                                                lineWidth: selected ? 2.2 : 1
+                                            )
+                                        )
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundStyle(colorItem.usesDarkGlyph ? .black : .white)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help(colorItem.title)
+                        }
                     }
                 }
-                .pickerStyle(.menu)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+
+                rowDivider
+
+                // Menu bar icon style
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Menu bar icon", "選單列圖示樣式", "菜单栏图标样式")).font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Icon shape shown in the macOS menu bar.", "顯示在 macOS 頂部選單列的圖示形狀。", "显示在 macOS 顶部菜单栏的图标形状。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Menu bar icon", selection: $preferences.menuBarIcon) {
+                        ForEach(MenuBarIconStyle.allCases) { style in
+                            Label(style.title, systemImage: style.symbolName).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 142)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
 
-            Section("Voice and Commands") {
-                Toggle("Confirm before running", isOn: $preferences.confirmBeforeRunning)
-                if !preferences.confirmBeforeRunning {
-                    Text("Direct commands run immediately. Model plans still ask for confirmation.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Toggle("Speak Replies", isOn: $preferences.repliesEnabled)
-                Picker("Live", selection: $preferences.liveVoice) {
-                    ForEach(LiveVoice.allCases) { voice in
-                        Text(voice.title).tag(voice)
+            // CHRISTMAS DIY STUDIO
+            sectionHeading(s.t("Merry Christmas · DIY Studio", "聖誕節 DIY 裝扮", "圣诞节 DIY 装扮"))
+            SettingsGroup {
+                rowToggle(
+                    title: s.t("Merry Christmas · Snowfall", "聖誕快樂 · 下雪特效", "圣诞快乐 · 下雪特效"),
+                    desc: s.t("Gentle snowfall and winter snowdrift along the bottom edge.", "視窗中飄落柔和雪花並在底部堆起雪堆。", "窗口中飘落柔和雪花并在底部堆起雪堆。"),
+                    isOn: $preferences.christmasSnow
+                )
+
+                rowDivider
+
+                // Bar Topper picker (Snowman / Santa Hat / Pine Tree / Custom Drawing)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.t("Command bar topper", "輸入框上方掛件", "输入框上方挂件"))
+                                .font(.system(size: 13.5, weight: .medium))
+                            Text(s.t("Place a little snowman, Santa hat, tree, or your own hand-drawn sticker on the bar.", "在輸入框與語音浮窗上方放置小雪人、聖誕帽、小聖誕樹或自己畫的貼紙。", "在输入框与语音浮窗上方放置小雪人、圣诞帽、小圣诞树或自己画的贴纸。"))
+                                .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("Topper", selection: $preferences.barTopper) {
+                            Text(s.t("None", "無", "无")).tag(BarTopperStyle.none)
+                            Text(s.t("Snowman ⛄", "小雪人 ⛄", "小雪人 ⛄")).tag(BarTopperStyle.snowman)
+                            Text(s.t("Santa Hat 🎅", "聖誕帽 🎅", "圣诞帽 🎅")).tag(BarTopperStyle.santaHat)
+                            Text(s.t("Pine Tree 🎄", "小聖誕樹 🎄", "小圣诞树 🎄")).tag(BarTopperStyle.pineTree)
+                            Text(s.t("Custom DIY 🎨", "自己畫的圖片 🎨", "自己画的图片 🎨")).tag(BarTopperStyle.customDrawing)
+                        }
+                        .labelsHidden()
+                        .frame(width: 156)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button(showDiyPad
+                               ? s.t("Hide drawing pad", "收起畫板", "收起画板")
+                               : s.t("Open DIY drawing pad 🎨", "打開手繪 / 圖片貼紙畫板 🎨", "打开手绘 / 图片贴纸画板 🎨")) {
+                            showDiyPad.toggle()
+                        }
+                        .controlSize(.small)
+
+                        if preferences.barTopper != .none {
+                            BarTopperView(
+                                style: preferences.barTopper,
+                                customImage: NSImage(contentsOf: AppPreferencesStore.customStickerURL),
+                                scale: 0.72
+                            )
+                        }
+                        Spacer()
+                    }
+
+                    if showDiyPad || preferences.barTopper == .customDrawing {
+                        Divider().overlay(lineColor)
+                        MacDiyDrawingPad(strings: s) {
+                            preferences.barTopper = .customDrawing
+                            NotificationCenter.default.post(name: .blinkDiveAppearanceChanged, object: nil)
+                        }
                     }
                 }
-                .onChange(of: preferences.liveVoice) { _, voice in
-                    if voice == .blinkdive { session.geminiKey = "" }
-                }
-                if preferences.liveVoice == .gemini {
-                    SecureField("Gemini API key", text: $session.geminiKey)
-                        .textFieldStyle(.roundedBorder)
-                    Toggle("Share screen context with Gemini", isOn: $preferences.geminiScreenVideo)
-                    Text(preferences.geminiScreenVideo
-                         ? "While listening, compressed window frames and concise visible text/control metadata can be sent to Google. Turn this off to keep screen content on this Mac."
-                         : "The key stays in memory until you quit. Gemini Live sends microphone audio to Google while it is listening. Screen context stays off unless enabled.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("BlinkDive Live listens on this Mac. Speech can stop the next action. Audio is not uploaded.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
 
-            Section("Keyboard Shortcuts") {
-                LabeledContent("Show or Hide", value: "⌃⌥Space")
-                LabeledContent("Dictate", value: "⌘D")
-                LabeledContent("Confirm", value: "⌘Return")
-                LabeledContent("Open Settings", value: "⌘,")
+            // SHORTCUTS
+            sectionHeading(s.t("Shortcuts", "快捷鍵", "快捷键"))
+            SettingsGroup {
+                shortcutRow(s.t("Toggle command bar", "喚起 / 隱藏輸入框", "唤起 / 隐藏输入框"), keys: "⌃ ⌥ Space")
+                rowDivider
+                shortcutRow(s.t("Start or stop voice", "開始 / 停止語音", "开始 / 停止语音"), keys: "⌘ D")
+                rowDivider
+                shortcutRow(s.t("Confirm previewed action", "確認預覽動作", "确认预览动作"), keys: "⌘ Return")
+                rowDivider
+                shortcutRow(s.t("Stop immediately", "立即停止", "立即停止"), keys: "Esc")
             }
         }
     }
+
+    private func shortcutRow(_ label: String, keys: String) -> some View {
+        HStack {
+            Text(label).font(.system(size: 13.5))
+            Spacer()
+            Text(keys)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    // MARK: - 1. VOICE & CONTROL
+
+    private var voicePage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            pageHeader(
+                title: s.t("Voice & control", "語音與控制", "语音与控制"),
+                subtitle: s.t("Speech recognition, safety confirmations, and live voice mode.", "語音辨識語言、安全確認與即時語音模式。", "语音识别语言、安全确认与实时语音模式。")
+            )
+
+            sectionHeading(s.t("Execution safety", "執行安全", "执行安全"), topMargin: 0)
+            SettingsGroup {
+                rowToggle(
+                    title: s.t("Confirm before running", "執行前確認", "执行前确认"),
+                    desc: s.t("Highlight the target first and wait for ⌘Return. Turn off for instant voice actions.", "先高亮目標等待確認；關閉後可直接即時執行一般指令。", "先高亮目标等待确认；关闭后可直接实时执行常规指令。"),
+                    isOn: $preferences.confirmBeforeRunning
+                )
+                rowDivider
+                rowToggle(
+                    title: s.t("Guide mode (highlight only)", "引導模式（僅高亮提示）", "引导模式（仅高亮提示）"),
+                    desc: s.t("Marks targets visually without clicking, typing, or scrolling.", "僅標示元素位置，不實際點擊、輸入或捲動。", "仅标示元素位置，不实际点击、输入或滚动。"),
+                    isOn: $preferences.guideMode
+                )
+                rowDivider
+                rowToggle(
+                    title: s.t("Speak replies aloud", "語音朗讀回覆", "语音朗读回复"),
+                    desc: s.t("Read short AI answers aloud while using voice mode.", "使用語音模式時朗讀簡短 AI 回覆。", "使用语音模式时朗读简短 AI 回复。"),
+                    isOn: $preferences.repliesEnabled
+                )
+            }
+
+            sectionHeading(s.t("Live voice engine", "即時語音引擎", "实时语音引擎"))
+            SettingsGroup {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Speech recognition language", "語音辨識語言", "语音识别语言")).font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Language heard by BlinkDive Live.", "BlinkDive Live 語音辨識使用的語言。", "BlinkDive Live 语音识别使用的语言。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Speech language", selection: $speechLanguage) {
+                        Text(s.t("Auto (System)", "自動（系統）", "自动（系统）")).tag("auto")
+                        Text("English (US)").tag("en-US")
+                        Text("中文（繁體）").tag("zh-Hant-TW")
+                        Text("中文（简体）").tag("zh-Hans-CN")
+                    }
+                    .labelsHidden()
+                    .frame(width: 164)
+                    .onChange(of: speechLanguage) { _, next in
+                        UserDefaults.standard.set(next, forKey: "SpeechLanguage")
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+
+                rowDivider
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Voice mode", "語音模式", "语音模式")).font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("BlinkDive Live runs on-device first; Gemini Live streams audio to Google.", "BlinkDive Live 優先本機離線辨識；Gemini Live 即時串流至 Google。", "BlinkDive Live 优先本地离线识别；Gemini Live 实时流式传输至 Google。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Live", selection: $preferences.liveVoice) {
+                        ForEach(LiveVoice.allCases) { voice in
+                            Text(voice.title).tag(voice)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 164)
+                    .onChange(of: preferences.liveVoice) { _, voice in
+                        if voice == .gemini, session.geminiKey.isEmpty {
+                            session.geminiKey = KeychainStore.loadGeminiKey()
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+
+                if preferences.liveVoice == .gemini {
+                    rowDivider
+                    VStack(alignment: .leading, spacing: 8) {
+                        SecureField("Gemini API key", text: $session.geminiKey)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: session.geminiKey) { _, key in
+                                KeychainStore.saveGeminiKey(key)
+                            }
+                        Toggle(s.t("Share screen context with Gemini", "與 Gemini 共享畫面摘要", "与 Gemini 共享画面摘要"), isOn: $preferences.geminiScreenVideo)
+                            .toggleStyle(.switch)
+                        Text(s.t("Stored in the macOS Keychain.", "安全加密儲存於 macOS 鑰匙圈。", "安全加密存储于 macOS 钥匙串。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                }
+            }
+        }
+    }
+
+    // MARK: - 2. MODELS (Unified Active Model Banner + ChatGPT + InstaBox + API)
 
     private var savedAPI: ModelAPI {
         ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? "") ?? .chat
     }
 
-    private var modelSettings: some View {
+    private var modelsPage: some View {
         let canConfigure = selectedAPI != nil || session.planner != nil
-        let canDisconnect = session.planner?.usesCodex == true ||
+        let canDisconnect = session.planner?.usesManagedAccount == true ||
             (selectedAPI == savedAPI && (session.planner != nil || requiresKey))
-        return Form {
-            Section {
-                if let planner = session.planner, planner.usesCodex {
-                    Picker("Codex model", selection: Binding(
-                        get: { planner.model },
-                        set: { selectCodexModel($0) }
-                    )) {
-                        ForEach(session.codexModels, id: \.self) { Text($0).tag($0) }
+        let signedInChatGPT = session.planner?.usesChatGPT == true
+
+        return VStack(alignment: .leading, spacing: 0) {
+            pageHeader(
+                title: s.t("Models", "AI 模型", "AI 模型"),
+                subtitle: s.t("One active model drives voice and screen control. Switch anytime.", "單一啟用模型驅動語音與桌面操作，可隨時切換。", "单一启用模型驱动语音与桌面操作，可随时切换。")
+            )
+
+            // Active Model Single-Source Banner (Exact match to Windows Active Model card)
+            SettingsGroup {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(session.planner != nil ? SettingsTheme.liveEmerald : Color.secondary.opacity(0.4))
+                        .frame(width: 7.5, height: 7.5)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.planner?.model ?? s.t("No model connected", "尚未連接模型", "尚未连接模型"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text(session.planner != nil
+                             ? s.t("Active model ready for natural-language control.", "目前啟用中，支援自然語言多步驟操作。", "当前已启用，支持自然语言多步骤操作。")
+                             : s.t("Choose ChatGPT, InstaBox GPU, or an API provider below.", "在下方選擇 ChatGPT、InstaBox GPU 或自訂 API。", "在下方选择 ChatGPT、InstaBox GPU 或自定义 API。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
                     }
-                } else {
-                    Picker("Provider", selection: $selectedAPI) {
-                        if session.planner == nil {
-                            Text("Codex").tag(Optional<ModelAPI>.none)
-                        }
-                        ForEach(ModelAPI.allCases, id: \.self) { api in
-                            Text(api.title).tag(Optional(api))
-                        }
+                    Spacer()
+                    if session.planner != nil {
+                        Button(s.t("Test", "測試", "测试"), action: onTestModel)
+                            .disabled(hasUnappliedModelChanges)
                     }
-                    .onChange(of: selectedAPI) { _, newValue in
-                        if newValue == savedAPI, let savedModel = defaults.string(forKey: "PlannerModel") {
-                            endpoint = ModelSettings.savedEndpoint(defaults)
-                            modelName = savedModel
-                        } else {
-                            endpoint = newValue?.defaultEndpoint ?? ""
-                            modelName = newValue == .jev ? "jev-1.14.0" : ""
-                        }
-                        apiKey = ""
-                        planUnmatched = false
-                    }
-                    if let selectedAPI {
-                        apiFields(for: selectedAPI)
-                    } else {
-                        Button("Connect Codex") { startCodex(register: false) }
+                    if canDisconnect {
+                        Button(s.t("Disconnect", "斷開", "断开"), role: .destructive) { disableModelSettings() }
                     }
                 }
+                .padding(.horizontal, 16).padding(.vertical, 13)
+            }
 
-                if canConfigure {
-                    Toggle("Send unmatched commands to the model", isOn: $planUnmatched)
-                }
-
-                Text(selectedAPI == .jev
-                     ? "Jev selects one visible control per task. It receives your goal and control names."
-                     : "Ask sends your question. Tasks may share visible control names.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-
-                if canConfigure {
-                    HStack(spacing: 10) {
-                        if selectedAPI != nil {
-                            Button("Apply") { applyModelSettings() }
-                                .buttonStyle(.borderedProminent)
-                        }
-                        if session.planner != nil {
-                            Button("Test Model", action: onTestModel)
-                                .disabled(hasUnappliedModelChanges)
-                                .help(hasUnappliedModelChanges ? "Apply changes before testing" : "Test with sample labels")
+            sectionHeading(s.t("Direct connections", "快速連接", "快速连接"))
+            SettingsGroup {
+                // ChatGPT OAuth Row
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("ChatGPT").font(.system(size: 13.5, weight: .medium))
+                            Text(signedInChatGPT
+                                 ? (chatGPTAccountEmail.isEmpty ? "Direct OAuth session stored in Keychain." : "Signed in as \(chatGPTAccountEmail)")
+                                 : s.t("Direct OAuth sign-in with your ChatGPT account.", "直接使用瀏覽器登入 ChatGPT 帳號（免 Codex CLI）。", "直接使用浏览器登录 ChatGPT 账号（免 Codex CLI）。"))
+                                .font(.system(size: 11.5)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if canDisconnect {
-                            Button("Disconnect", role: .destructive) { disableModelSettings() }
+                        Button {
+                            if signedInChatGPT { disableModelSettings() } else { startChatGPTSignIn() }
+                        } label: {
+                            Text(signedInChatGPT ? s.t("Sign out", "登出", "退出") : s.t("Sign in", "登入", "登录"))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(signedInChatGPT ? Color.primary : primaryFg)
+                                .padding(.horizontal, 14).padding(.vertical, 6)
+                                .background(signedInChatGPT ? Color.secondary.opacity(0.15) : primaryBg,
+                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let planner = session.planner, planner.usesChatGPT {
+                        HStack {
+                            Text(s.t("ChatGPT model", "選擇模型", "选择模型")).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                            Spacer()
+                            Picker("ChatGPT model", selection: Binding(
+                                get: { planner.model },
+                                set: { selectChatGPTModel($0) }
+                            )) {
+                                ForEach(chatGPTModels, id: \.self) { Text($0).tag($0) }
+                            }
+                            .labelsHidden()
+                            .frame(maxWidth: 210)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+
+                rowDivider
+
+                // InstaBox GPU Row
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("InstaBox GPU").font(.system(size: 13.5, weight: .medium))
+                            Text(s.t("Encrypted SSH tunnel to your cloud GPU (RTX 5090 · Qwen3-VL).", "透過加密 SSH 隧道連接你的雲端 RTX 5090 視覺模型。", "通过加密 SSH 隧道连接你的云端 RTX 5090 视觉模型。"))
+                                .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(showRemoteCompute ? s.t("Hide", "收起", "收起") : s.t("Configure", "設定", "配置")) {
+                            showRemoteCompute.toggle()
+                        }
+                    }
+
+                    if showRemoteCompute {
+                        Divider().overlay(lineColor)
+                        HStack(spacing: 10) {
+                            TextField("sandbox-name", text: $instaBoxSandbox)
+                                .textFieldStyle(.roundedBorder)
+                                .onChange(of: instaBoxSandbox) { _, value in
+                                    defaults.set(value.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "InstaBoxSandbox")
+                                }
+                            TextField("8000", text: $instaBoxPort)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 78)
+                                .onChange(of: instaBoxPort) { _, value in
+                                    defaults.set(value.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "InstaBoxPort")
+                                }
+                            Button(checkingInstaBox ? "Checking…" : s.t("Check", "檢查", "检查")) { checkInstaBox() }
+                                .disabled(checkingInstaBox)
+                            Button(s.t("Copy tunnel", "複製隧道命令", "复制隧道命令")) {
+                                let target = instaBoxSandbox.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
+                                let cmd = "instabox port-forward \(target.isEmpty ? "<sandbox>" : target) \(port):\(port)"
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(cmd, forType: .string)
+                                instaBoxStatus = "Copied: \(cmd)"
+                            }
+                        }
+                        SecureField("InstaBox API key (optional · Keychain)", text: $instaBoxKey)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: instaBoxKey) { _, key in KeychainStore.saveInstaBoxKey(key) }
+                        if !instaBoxStatus.isEmpty {
+                            Text(instaBoxStatus).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+            }
+
+            sectionHeading(s.t("API & Local Providers", "自訂 API 與本機模型", "自定义 API 与本地模型"))
+            SettingsGroup {
+                VStack(alignment: .leading, spacing: 11) {
+                    if let planner = session.planner, planner.usesCodex {
+                        Picker("Codex model", selection: Binding(
+                            get: { planner.model },
+                            set: { selectCodexModel($0) }
+                        )) {
+                            ForEach(session.codexModels, id: \.self) { Text($0).tag($0) }
+                        }
+                    } else {
+                        Picker(s.t("Provider", "服務商", "服务商"), selection: $selectedAPI) {
+                            if session.planner == nil {
+                                Text("Codex CLI").tag(Optional<ModelAPI>.none)
+                            }
+                            ForEach(ModelAPI.allCases, id: \.self) { api in
+                                Text(api.title).tag(Optional(api))
+                            }
+                        }
+                        .onChange(of: selectedAPI) { _, newValue in
+                            if newValue == savedAPI, let savedModel = defaults.string(forKey: "PlannerModel") {
+                                endpoint = ModelSettings.savedEndpoint(defaults)
+                                modelName = savedModel
+                            } else {
+                                endpoint = newValue?.defaultEndpoint ?? ""
+                                modelName = newValue == .jev ? "jev-1.14.0" : ""
+                            }
+                            apiKey = ""
+                            planUnmatched = false
+                        }
+                        if let selectedAPI {
+                            apiFields(for: selectedAPI)
+                        } else {
+                            Button("Connect Codex CLI") { startCodex(register: false) }
+                        }
+                    }
+
+                    if canConfigure {
+                        Toggle(s.t("Send unmatched commands to the model", "未命中本機規則時交由 AI 規劃", "未命中本地规则时交由 AI 规划"), isOn: $planUnmatched)
+                            .toggleStyle(.switch)
+                        HStack(spacing: 10) {
+                            if selectedAPI != nil {
+                                Button {
+                                    applyModelSettings()
+                                } label: {
+                                    Text(s.t("Apply & connect", "套用並連接", "应用并连接"))
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(primaryFg)
+                                        .padding(.horizontal, 14).padding(.vertical, 6)
+                                        .background(primaryBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14)
+            }
+        }
+        .disabled(codexTask != nil)
+        .onAppear {
+            if let data = KeychainStore.loadChatGPTSession(),
+               let s = try? JSONDecoder().decode(ChatGPTSession.self, from: data) {
+                if let email = s.email { chatGPTAccountEmail = email }
+                if session.planner?.usesChatGPT == true {
+                    let refreshClient = ChatGPTClient(session: s) { updated in
+                        if let encoded = try? JSONEncoder().encode(updated) {
+                            KeychainStore.saveChatGPTSession(encoded)
+                        }
+                    }
+                    Task {
+                        let live = await refreshClient.fetchAvailableModels()
+                        await MainActor.run {
+                            if !live.isEmpty {
+                                chatGPTModels = live
+                                if let current = session.planner, current.usesChatGPT,
+                                   !live.contains(where: { $0.caseInsensitiveCompare(current.model) == .orderedSame }) {
+                                    selectChatGPTModel(live[0])
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        .disabled(codexTask != nil)
     }
 
     @ViewBuilder private func apiFields(for api: ModelAPI) -> some View {
         if api != .jev {
-            TextField("Endpoint", text: $endpoint)
+            TextField("Endpoint URL", text: $endpoint)
                 .textFieldStyle(.roundedBorder)
                 .onChange(of: endpoint) { _, _ in
                     apiKey = ""
                     planUnmatched = false
                 }
         }
-
         TextField("Model ID", text: $modelName)
             .textFieldStyle(.roundedBorder)
-
         SecureField(
             api == .jev ? "TypeSafe API key" :
-                (api == savedAPI && requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional)"),
+                (api == savedAPI && requiresKey && session.planner == nil ? "Re-enter API key" : "API Key (optional · Keychain)"),
             text: $apiKey
         )
         .textFieldStyle(.roundedBorder)
-        Text("Keys stay in memory until you disconnect or quit.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
     }
 
-    private var connectionSettings: some View {
-        Form {
-            Section("Codex Tools") {
-                Text("Let Codex request desktop actions through BlinkDive. You review each request.")
-                Button("Add to Codex") { startCodex(register: true) }
-                    .disabled(codexTask != nil)
+    // MARK: - 3. CONNECTIONS
+
+    private var connectionsPage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            pageHeader(
+                title: s.t("Connections", "連線與整合", "连接与集成"),
+                subtitle: s.t("External coding agents and MCP integrations.", "外部程式碼代理與 MCP 桌面控制整合。", "外部代码代理与 MCP 桌面控制集成。")
+            )
+
+            sectionHeading("Codex MCP", topMargin: 0)
+            SettingsGroup {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Codex MCP server").font(.system(size: 13.5, weight: .medium))
+                            Text(s.t("Expose BlinkDive desktop tools to OpenAI Codex.", "讓 OpenAI Codex 透過 MCP 安全檢視並操作桌面。", "让 OpenAI Codex 通过 MCP 安全查看并操作桌面。"))
+                                .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            startCodex(register: true)
+                        } label: {
+                            Text(s.t("Add to Codex", "加入 Codex", "添加到 Codex"))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(primaryFg)
+                                .padding(.horizontal, 14).padding(.vertical, 6)
+                                .background(primaryBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(codexTask != nil)
+                    }
+
+                    Divider().overlay(lineColor)
+
+                    Text(Self.codexStarterPrompt)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .textSelection(.enabled)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(colorScheme == .dark ? SettingsTheme.fieldDark : SettingsTheme.fieldLight,
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(lineColor, lineWidth: 1))
+
+                    HStack(spacing: 10) {
+                        Button(s.t("Copy prompt", "複製提示詞", "复制提示词")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(Self.codexStarterPrompt, forType: .string)
+                            codexPromptStatus = s.t("Copied!", "已複製！", "已复制！")
+                        }
+                        if !codexPromptStatus.isEmpty {
+                            Text(codexPromptStatus).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14)
             }
+        }
+    }
+
+    // MARK: - 4. STATUS (Live Auto-Refreshing Accessibility & Screen Recording Diagnostics!)
+
+    private var statusPage: some View {
+        let fails = diagItems.filter { $0.severity == .fail }.count
+        let warns = diagItems.filter { $0.severity == .warn }.count
+        let summaryColor: Color = fails > 0 ? DiagSeverity.fail.color : warns > 0 ? DiagSeverity.warn.color : DiagSeverity.ok.color
+        let summaryTitle = fails > 0
+            ? s.t("\(fails) permission\(fails == 1 ? "" : "s") required", "尚有 \(fails) 項權限待開啟", "尚有 \(fails) 项权限待开启")
+            : warns > 0
+                ? s.t("Ready · \(warns) optional item\(warns == 1 ? "" : "s")", "就緒 · \(warns) 項可選項目", "就绪 · \(warns) 项可选项")
+                : s.t("All systems ready", "全部系統就緒", "全部系统就绪")
+
+        return VStack(alignment: .leading, spacing: 0) {
+            pageHeader(
+                title: s.t("System status", "系統狀態", "系统状态"),
+                subtitle: s.t("Live permissions, app discovery, and model health (auto-refreshes).", "即時權限偵測、應用程式掃描與模型連線狀態（自動即時重新整理）。", "实时权限检测、应用扫描与模型连接状态（自动实时刷新）。")
+            )
+
+            SettingsGroup {
+                HStack(spacing: 10) {
+                    Circle().fill(summaryColor).frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(summaryTitle).font(.system(size: 13.5, weight: .semibold))
+                        Text(diagCheckedAt.isEmpty
+                             ? s.t("Checking macOS permissions…", "正在檢查 macOS 權限…", "正在检查 macOS 权限…")
+                             : s.t("Live check · updated \(diagCheckedAt)", "即時偵測 · 更新於 \(diagCheckedAt)", "实时检测 · 更新于 \(diagCheckedAt)"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(s.t("Reveal .app", "在 Finder 顯示", "在 Finder 显示")) {
+                        Desktop.revealAppInFinder()
+                    }
+                    Button(s.t("Relaunch", "重新啟動", "重启应用")) {
+                        Desktop.relaunchApp()
+                    }
+                    Button(s.t("Re-check", "重新檢查", "重新检查")) {
+                        runDiagnostics()
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 13)
+            }
+            .padding(.bottom, 16)
+
+            // ONE clean grouped list of diagnostics (exact match to Windows DiagnosticListGroup)
+            SettingsGroup {
+                ForEach(Array(diagItems.enumerated()), id: \.element.id) { idx, item in
+                    if idx > 0 { rowDivider }
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.system(size: 13.5, weight: .medium))
+                            Text(item.detail)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 10)
+                        HStack(spacing: 6) {
+                            Circle().fill(item.severity.color).frame(width: 6.5, height: 6.5)
+                            Text(item.status).font(.system(size: 12)).foregroundStyle(.secondary)
+                            if let actionLabel = item.actionLabel, let actionKey = item.actionKey {
+                                Button(actionLabel) { handleDiagAction(actionKey) }
+                                    .controlSize(.small)
+                                    .padding(.leading, 4)
+                            }
+                            if let secLabel = item.secondaryLabel, let secKey = item.secondaryKey {
+                                Button(secLabel) { handleDiagAction(secKey) }
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 11)
+                }
+            }
+        }
+    }
+
+    private func runDiagnostics() {
+        var rows = [MacDiagItem]()
+
+        // 1. Authoritative live Accessibility check (uncached TCC + real AX probe)
+        let axOK = Desktop.isAccessibilityTrusted()
+        rows.append(MacDiagItem(
+            id: "ax",
+            icon: "hand.point.up.left",
+            title: s.t("Accessibility permission", "輔助使用（無障礙）權限", "辅助功能（无障碍）权限"),
+            detail: axOK
+                ? s.t("Granted & verified live. BlinkDive can read controls, click, type, and send shortcuts.",
+                      "已授權並通過即時驗證。BlinkDive 可讀取元件並執行點擊與輸入。",
+                      "已授权并通过实时验证。BlinkDive 可读取控件并执行点击与输入。")
+                : s.t("Not granted for this build. In System Settings → Accessibility, remove (−) any old BlinkDive entry, add (+) this BlinkDive.app, then click Relaunch.",
+                      "目前版本尚未取得權限：在「輔助使用」先選舊 BlinkDive 點「−」移除，再點「+」加入此 BlinkDive.app 後點「重新啟動」。",
+                      "当前版本尚未取得权限：在「辅助功能」先选旧 BlinkDive 点「−」移除，再点「+」添加此 BlinkDive.app 后点「重启应用」。"),
+            status: axOK ? s.t("Ready", "就緒", "就绪") : s.t("Action required", "需要授權", "需要授权"),
+            severity: axOK ? .ok : .fail,
+            actionLabel: axOK ? nil : s.t("Open Settings", "開啟設定", "打开设置"),
+            actionKey: axOK ? nil : "privacy_ax",
+            secondaryLabel: axOK ? nil : s.t("Relaunch", "重啟", "重启"),
+            secondaryKey: axOK ? nil : "relaunch"
+        ))
+
+        // 2. Screen Recording permission
+        let screenOK = Desktop.isScreenRecordingTrusted()
+        rows.append(MacDiagItem(
+            id: "screen",
+            icon: "rectangle.dashed.badge.record",
+            title: s.t("Screen Recording permission", "螢幕錄製權限", "屏幕录制权限"),
+            detail: screenOK
+                ? s.t("Granted. On-screen OCR and visual grounding are active.",
+                      "已授權。本機 OCR 與視覺定位已就緒。",
+                      "已授权。本地 OCR 与视觉定位已就绪。")
+                : s.t("Not granted. macOS requires relaunching BlinkDive after enabling Screen Recording.",
+                      "尚未授權。開啟螢幕錄製權限後需點擊「重啟」讓 macOS 套用新權限。",
+                      "尚未授权。开启屏幕录制权限后需点击「重启」让 macOS 应用新权限。"),
+            status: screenOK ? s.t("Ready", "就緒", "就绪") : s.t("Action required", "需要授權", "需要授权"),
+            severity: screenOK ? .ok : .fail,
+            actionLabel: screenOK ? nil : s.t("Open Settings", "開啟設定", "打开设置"),
+            actionKey: screenOK ? nil : "privacy_screen",
+            secondaryLabel: screenOK ? nil : s.t("Relaunch", "重啟", "重启"),
+            secondaryKey: screenOK ? nil : "relaunch"
+        ))
+
+        // 3. Microphone
+        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        rows.append(MacDiagItem(
+            id: "mic",
+            icon: "mic",
+            title: s.t("Microphone permission", "麥克風權限", "麦克风权限"),
+            detail: micStatus == .authorized
+                ? s.t("Granted. Press ⌘D to dictate hands-free.", "已授權。按 ⌘D 即可即時語音控制。", "已授权。按 ⌘D 即可实时语音控制。")
+                : s.t("Allow microphone access for live voice commands.", "允許麥克風權限以使用即時語音指令。", "允许麦克风权限以使用实时语音指令。"),
+            status: micStatus == .authorized ? s.t("Ready", "就緒", "就绪") : s.t("Optional", "未請求", "未请求"),
+            severity: micStatus == .authorized ? .ok : (micStatus == .notDetermined ? .warn : .fail),
+            actionLabel: micStatus == .authorized ? nil : s.t("Open Settings", "開啟設定", "打开设置"),
+            actionKey: micStatus == .authorized ? nil : "privacy_mic",
+            secondaryLabel: nil,
+            secondaryKey: nil
+        ))
+
+        // 4. AI Model
+        if let planner = session.planner {
+            rows.append(MacDiagItem(
+                id: "model",
+                icon: "cpu",
+                title: s.t("AI model & autonomous agent", "AI 模型與自主代理", "AI 模型与自主代理"),
+                detail: "Connected: \(planner.model)",
+                status: s.t("Connected", "已連接", "已连接"),
+                severity: .ok,
+                actionLabel: nil, actionKey: nil, secondaryLabel: nil, secondaryKey: nil
+            ))
+        } else {
+            rows.append(MacDiagItem(
+                id: "model",
+                icon: "cpu",
+                title: s.t("AI model & autonomous agent", "AI 模型與自主代理", "AI 模型与自主代理"),
+                detail: s.t("Local commands work offline; connect ChatGPT or InstaBox GPU for multi-step AI.", "本機指令離線即可運作；連接 ChatGPT 或 InstaBox GPU 解鎖多步驟 AI。", "本地指令离线即可运行；连接 ChatGPT 或 InstaBox GPU 解锁多步骤 AI。"),
+                status: s.t("Not connected", "未連接", "未连接"),
+                severity: .warn,
+                actionLabel: s.t("Models", "設定模型", "配置模型"),
+                actionKey: "open_models",
+                secondaryLabel: nil, secondaryKey: nil
+            ))
+        }
+
+        // 5. App Discovery
+        let discoveredApps = Desktop.installedAppNames()
+        rows.append(MacDiagItem(
+            id: "apps",
+            icon: "square.grid.2x2",
+            title: s.t("App discovery & OS launcher", "應用程式掃描與啟動器", "应用扫描与启动器"),
+            detail: s.t("Discovered \(discoveredApps.count) macOS apps.", "已掃描 \(discoveredApps.count) 個本機應用程式。", "已扫描 \(discoveredApps.count) 个本地应用。"),
+            status: discoveredApps.isEmpty ? "Warning" : s.t("Ready", "就緒", "就绪"),
+            severity: discoveredApps.isEmpty ? .warn : .ok,
+            actionLabel: nil, actionKey: nil, secondaryLabel: nil, secondaryKey: nil
+        ))
+
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm:ss"
+        diagCheckedAt = fmt.string(from: Date())
+        diagItems = rows
+    }
+
+    private func handleDiagAction(_ key: String) {
+        switch key {
+        case "privacy_ax":
+            let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
+            _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+        case "privacy_screen":
+            _ = CGRequestScreenCaptureAccess()
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(url)
+            }
+        case "privacy_mic":
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(url)
+            }
+        case "relaunch":
+            Desktop.relaunchApp()
+        case "open_models":
+            section = .models
+        default:
+            break
+        }
+    }
+
+    // MARK: - Backend Actions (Preserved 100%)
+
+    private func findInstaBoxCLI() -> String? {
+        let candidates = ["/opt/homebrew/bin/instabox", "/usr/local/bin/instabox"]
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            return path
+        }
+        let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        for dir in envPath.split(separator: ":") {
+            let candidate = String(dir) + "/instabox"
+            if FileManager.default.isExecutableFile(atPath: candidate) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private func checkInstaBox() {
+        guard let cli = findInstaBoxCLI() else {
+            instaBoxStatus = "InstaBox CLI not found. Install with: npm install -g instabox"
+            return
+        }
+        let sandbox = instaBoxSandbox.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !sandbox.isEmpty, sandbox.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"#, options: .regularExpression) == nil {
+            instaBoxStatus = "Sandbox name may only contain letters, digits, '.', '_' or '-'."
+            return
+        }
+        var key = instaBoxKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty { key = KeychainStore.loadInstaBoxKey().trimmingCharacters(in: .whitespacesAndNewlines) }
+        if key.isEmpty { key = (ProcessInfo.processInfo.environment["INSTABOX_API_KEY"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        checkingInstaBox = true
+        instaBoxStatus = sandbox.isEmpty ? "Checking InstaBox account…" : "Checking sandbox \(sandbox)…"
+        let args = sandbox.isEmpty ? ["whoami", "--json"] : ["get", sandbox, "--json"]
+        Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: cli)
+            process.arguments = args
+            var env = ProcessInfo.processInfo.environment
+            if !key.isEmpty { env["INSTABOX_API_KEY"] = key }
+            process.environment = env
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+            let message: String
+            do {
+                try process.run()
+                let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15, execute: deadline)
+                async let stdoutTask: Data = Task.detached(priority: .utility) { outPipe.fileHandleForReading.readDataToEndOfFile() }.value
+                async let stderrTask: Data = Task.detached(priority: .utility) { errPipe.fileHandleForReading.readDataToEndOfFile() }.value
+                let (data, _) = await (stdoutTask, stderrTask)
+                process.waitUntilExit()
+                deadline.cancel()
+                if process.terminationReason == .uncaughtSignal && process.terminationStatus == SIGTERM {
+                    message = "Timed out checking InstaBox CLI."
+                } else if process.terminationStatus == 3 {
+                    message = "Not authorized. Enter an API key or run instabox login."
+                } else if process.terminationStatus != 0 {
+                    message = sandbox.isEmpty ? "Check failed (exit \(process.terminationStatus))." : "Could not read '\(sandbox)' (exit \(process.terminationStatus))."
+                } else if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if sandbox.isEmpty {
+                        message = "Connected · account authenticated (\((obj["plan"] as? String) ?? "active"))."
+                    } else {
+                        let state = (obj["state"] as? String) ?? "unknown"
+                        let vcpus = obj["vcpus"].map { "\($0)" } ?? "?"
+                        message = "Connected · '\(sandbox)' is \(state) (\(vcpus) vCPU)."
+                    }
+                } else {
+                    message = "Connected to InstaBox."
+                }
+            } catch {
+                message = "Check failed: \(error.localizedDescription)"
+            }
+            await MainActor.run {
+                checkingInstaBox = false
+                instaBoxStatus = message
+            }
+        }
+    }
+
+    private func startChatGPTSignIn() {
+        feedbackIsError = false
+        feedbackMessage = "Opening ChatGPT sign-in in your browser…"
+        codexTask = Task { @MainActor in
+            defer { codexTask = nil }
+            do {
+                let oauthSession = try await ChatGPTClient.signInWithBrowser { url in
+                    DispatchQueue.main.async { NSWorkspace.shared.open(url) }
+                }
+                try Task.checkCancellation()
+                if let encoded = try? JSONEncoder().encode(oauthSession) {
+                    KeychainStore.saveChatGPTSession(encoded)
+                }
+                let client = ChatGPTClient(session: oauthSession) { updated in
+                    if let encoded = try? JSONEncoder().encode(updated) {
+                        KeychainStore.saveChatGPTSession(encoded)
+                    }
+                }
+                feedbackMessage = "Loading latest ChatGPT models…"
+                let liveModels = await client.fetchAvailableModels()
+                try Task.checkCancellation()
+                chatGPTModels = liveModels.isEmpty ? ChatGPTClient.defaultModels : liveModels
+                let savedModel = defaults.string(forKey: "ChatGPTModel")
+                let chosenModel = (savedModel != nil && chatGPTModels.contains(savedModel!)) ? savedModel! : chatGPTModels[0]
+                defaults.set("chatgpt-oauth", forKey: "PlannerAPI")
+                defaults.set(chosenModel, forKey: "ChatGPTModel")
+                defaults.set(true, forKey: "PlanUnmatchedRequests")
+                chatGPTAccountEmail = oauthSession.email ?? ""
+                apiKey = ""
+                planUnmatched = true
+                session.stop("")
+                session.planner = Planner(chatGPT: client, model: chosenModel)
+                feedbackMessage = oauthSession.email.map { "Signed in to ChatGPT (\($0)) · \(chosenModel)." } ?? "Signed in to ChatGPT · \(chosenModel)."
+                runDiagnostics()
+            } catch {
+                feedbackIsError = !Task.isCancelled
+                feedbackMessage = Task.isCancelled ? "Cancelled." : error.localizedDescription
+            }
+        }
+    }
+
+    private func selectChatGPTModel(_ model: String) {
+        defaults.set(model, forKey: "ChatGPTModel")
+        if let data = KeychainStore.loadChatGPTSession(),
+           let s = try? JSONDecoder().decode(ChatGPTSession.self, from: data) {
+            let client = ChatGPTClient(session: s) { updated in
+                if let encoded = try? JSONEncoder().encode(updated) {
+                    KeychainStore.saveChatGPTSession(encoded)
+                }
+            }
+            session.planner = Planner(chatGPT: client, model: model)
+            feedbackIsError = false
+            feedbackMessage = "Switched ChatGPT model to \(model)."
         }
     }
 
@@ -385,7 +1867,10 @@ private struct SettingsView: View {
                     guard let app = Bundle.main.executableURL else { throw CocoaError(.fileNoSuchFile) }
                     try await cli.register(app: app)
                     try Task.checkCancellation()
-                    feedbackMessage = "Added to Codex. Start a new Codex session."
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Self.codexStarterPrompt, forType: .string)
+                    codexPromptStatus = "Added & prompt copied!"
+                    feedbackMessage = "Added to Codex and copied starter prompt."
                 } else {
                     let models = try await cli.connect { feedbackMessage = "Sign in to Codex in your browser." }
                     try Task.checkCancellation()
@@ -433,36 +1918,40 @@ private struct SettingsView: View {
         guard let selectedAPI else { return }
         let name = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedKey = KeychainStore.loadPlannerKey(endpoint: address)
         let reuseKey = requiresKey && apiKey.isEmpty && address == ModelSettings.savedEndpoint(defaults)
-        if selectedAPI == .jev && apiKey.isEmpty && !reuseKey {
+        let resolvedKey = apiKey.isEmpty ? savedKey : apiKey
+        if selectedAPI == .jev && resolvedKey.isEmpty {
             feedbackIsError = true
             feedbackMessage = "Enter your TypeSafe API key."
             return
         }
         do {
             let planner: Planner
-            if reuseKey {
-                guard let current = session.planner, current.api == selectedAPI else {
-                    feedbackIsError = true
-                    feedbackMessage = "Re-enter your API key to apply changes."
-                    return
-                }
+            if reuseKey, apiKey.isEmpty, let current = session.planner, current.api == selectedAPI {
                 planner = try current.updatingModel(name, api: selectedAPI, endpoint: address, onTiming: Timings.network)
+            } else if reuseKey, apiKey.isEmpty, !savedKey.isEmpty {
+                planner = try Planner(model: name, api: selectedAPI, endpoint: address, apiKey: savedKey, onTiming: Timings.network)
             } else {
-                planner = try Planner(model: name, api: selectedAPI, endpoint: address,
-                                      apiKey: apiKey, onTiming: Timings.network)
+                planner = try Planner(model: name, api: selectedAPI, endpoint: address, apiKey: resolvedKey, onTiming: Timings.network)
             }
             defaults.set(name, forKey: "PlannerModel")
             defaults.set(selectedAPI.rawValue, forKey: "PlannerAPI")
             defaults.set(address, forKey: "PlannerEndpoint")
-            requiresKey = reuseKey || !apiKey.isEmpty
+            requiresKey = reuseKey || !resolvedKey.isEmpty
             defaults.set(requiresKey, forKey: "PlannerRequiresKey")
             defaults.set(planUnmatched, forKey: "PlanUnmatchedRequests")
+            if !apiKey.isEmpty {
+                KeychainStore.savePlannerKey(apiKey, endpoint: address)
+            } else if requiresKey, !savedKey.isEmpty {
+                KeychainStore.savePlannerKey(savedKey, endpoint: address)
+            }
             apiKey = ""
             session.planner = planner
             session.stop("Ready to use \(name).")
             feedbackIsError = false
             feedbackMessage = "Ready to use \(name)."
+            runDiagnostics()
         } catch {
             feedbackIsError = true
             feedbackMessage = error.localizedDescription
@@ -470,12 +1959,16 @@ private struct SettingsView: View {
     }
 
     private func disableModelSettings() {
-        if session.planner?.usesCodex == true {
+        if session.planner?.usesChatGPT == true {
+            KeychainStore.deleteChatGPTSession()
+            defaults.removeObject(forKey: "PlannerAPI")
+            defaults.removeObject(forKey: "ChatGPTModel")
+            chatGPTAccountEmail = ""
+        } else if session.planner?.usesCodex == true {
             defaults.set(false, forKey: "PlanUnmatchedRequests")
         } else {
-            for key in ModelSettings.preferenceKeys {
-                defaults.removeObject(forKey: key)
-            }
+            KeychainStore.deletePlannerKey(endpoint: ModelSettings.savedEndpoint(defaults))
+            for key in ModelSettings.preferenceKeys { defaults.removeObject(forKey: key) }
             selectedAPI = .chat
             endpoint = ModelAPI.chat.defaultEndpoint
             modelName = ""
@@ -488,5 +1981,6 @@ private struct SettingsView: View {
         session.stop("Model disconnected.")
         feedbackIsError = false
         feedbackMessage = "Model disconnected."
+        runDiagnostics()
     }
 }

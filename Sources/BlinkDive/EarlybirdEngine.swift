@@ -541,17 +541,17 @@ public final class EarlybirdModel: @unchecked Sendable {
                 .appendingPathComponent("Resources", isDirectory: true)
                 .appendingPathComponent("Earlybird", isDirectory: true)
         )
-        // Repo root derived from source file path for `swift test` only (never embedded in release binaries!)
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent() // Audio
-            .deletingLastPathComponent() // Jarvis
-            .deletingLastPathComponent() // Sources
-            .deletingLastPathComponent() // repo root
-        candidates.append(
-            sourceRoot
-                .appendingPathComponent("Resources", isDirectory: true)
-                .appendingPathComponent("Earlybird", isDirectory: true)
-        )
+        // Walk up from this source file so macOS, iOS and the shared copy all
+        // resolve the single Resources/Earlybird directory during `swift test`.
+        var sourceRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        for _ in 0..<6 {
+            candidates.append(
+                sourceRoot
+                    .appendingPathComponent("Resources", isDirectory: true)
+                    .appendingPathComponent("Earlybird", isDirectory: true)
+            )
+            sourceRoot.deleteLastPathComponent()
+        }
         #endif
 
         for dir in candidates {

@@ -17,6 +17,7 @@
     <Compile Include="../BlinkDive/SpeechGuidanceGuard.cs" />
     <Compile Include="../BlinkDive/VoiceWindowScope.cs" />
     <Compile Include="../BlinkDive/CommandGrammar.cs" />
+    <Compile Include="../BlinkDive/ChineseCommand.cs" />
     <Compile Include="../BlinkDive/ActionReview.cs" />
     <Compile Include="../BlinkDive/GeminiLive.cs" />
   </ItemGroup>

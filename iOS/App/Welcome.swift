@@ -10,10 +10,10 @@ struct Welcome: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private let pages: [(LocalizedStringKey, LocalizedStringKey, LocalizedStringKey)] = [
-        ("Morning", "Begin with\nyour voice.", "Try “Find coffee in Maps.” BlinkDive Live listens in your language."),
-        ("Golden hour", "A little room\nto think.", "Ask a follow-up or change your mind. Apple Intelligence can answer on supported iPhones."),
-        ("Dusk", "See the next\nmove.", "Preview the steps on a web page. You decide when to run them."),
-        ("Night", "Keep what\nworks.", "Hold a request to save it as a skill. Next time, start with a tap.")
+        ("BlinkDive Live", "Begin with\nyour voice.", "No PC required. BlinkDive Live uses on-device Apple AI speech recognition and Apple Intelligence right on iPhone."),
+        ("Dual Mode", "Solo iPhone, or\ncontrol Windows.", "Switch modes anytime in Settings like switching accounts — view your live Windows desktop, tap directly, and speak commands."),
+        ("InstaBox & Models", "Local AI or\ncloud GPU.", "Run privately on Apple Intelligence, or connect your InstaBox RTX 5090 (Qwen3-VL) and OpenAI-compatible models."),
+        ("Pinned LAN", "Direct Wi-Fi.\nZero cloud relay.", "Pair 1 Windows PC at a time with SHA-256 TLS certificate pinning. Your API keys stay encrypted in iOS Keychain.")
     ]
 
     var body: some View {

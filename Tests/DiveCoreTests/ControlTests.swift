@@ -73,6 +73,13 @@ final class ControlTests: XCTestCase {
         XCTAssertNil(control.take(ticket: control.ticket, in: window, labels: [moved], now: 1))
         control.stage(.typeIn(field, "hello", submit: false), in: window, ticket: control.ticket, now: 0)
         XCTAssertNil(control.take(ticket: control.ticket, in: window, labels: [button], now: 1))
+        let ocr = Label("Search", save.rect)
+        control.stage(.typeIn(ocr, "hello", submit: false), in: window, ticket: control.ticket, now: 2)
+        XCTAssertEqual(control.take(ticket: control.ticket, in: window, labels: [ocr], now: 3),
+                       .typeIn(ocr, "hello", submit: false))
+        XCTAssertEqual(LocalGoal.evaluate("Click the search field", in: [ocr]), .found(ocr))
+        XCTAssertEqual(TargetPreview.resolve("Click the search field", in: [ocr]),
+                       .click(ocr, goal: "Click the search field"))
     }
 
     func testAppInformationRequiresAnUnambiguousAboutControl() {

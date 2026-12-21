@@ -64,9 +64,10 @@ internal partial class CodexReview : Window
         Left = area.Right - Width - 24;
         Top = area.Top + 24;
         Description.Text = command.Summary;
+        FrontWindow? trackedTarget = FrontWindow.Current();
         Show();
         var handle = new WindowInteropHelper(this).Handle;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         try
         {
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
@@ -74,18 +75,27 @@ internal partial class CodexReview : Window
             await WaitForPressAsync(Preview, work.Token);
             Preview.Visibility = Visibility.Hidden;
             work.Token.ThrowIfCancellationRequested();
-            var window = FrontWindow.Current() ?? throw new InvalidOperationException("Focus a window first.");
+            // Prefer the live foreground non-BlinkDive window, falling back to the
+            // most recent real window seen before Preview was clicked.
+            Hide();
+            await Task.Delay(30, work.Token);
+            var window = FrontWindow.Current() ?? trackedTarget?.Refresh()
+                ?? throw new InvalidOperationException("Focus a window first.");
+            trackedTarget = window;
             Review? review = null;
             timer.Tick += (_, _) =>
             {
-                if (FrontWindow.Current() != window || (IsVisible && review?.Expired == true)) work.Cancel();
+                if (IsVisible && review?.Expired == true) { work.Cancel(); return; }
+                var live = FrontWindow.Current();
+                if (live != null && !live.SameWindow(window)) work.Cancel();
             };
             timer.Start();
             // Let UI Automation, OCR and the focused editor see the unobscured window.
-            Hide();
             review = await Review.PrepareAsync(command, window, null, work.Token);
             work.Token.ThrowIfCancellationRequested();
-            window.RequireFront();
+            window = window.Refresh() ?? window;
+            if (FrontWindow.Current() is { } current && !current.SameWindow(window))
+                throw new InvalidOperationException("Window changed. Preview again.");
             using var app = Process.GetProcessById((int)window.Pid);
             Instruction.Text = $"MCP request for {app.ProcessName}";
             if (review.Initial != null && review.Initial.Name != command.Text)
@@ -108,6 +118,7 @@ internal partial class CodexReview : Window
             await WaitForPressAsync(Confirm, work.Token);
             work.Token.ThrowIfCancellationRequested();
             Hide();
+            await FrontWindow.ActivateWindowAsync(window.Handle, work.Token);
             return await review.RunAsync(_ => { }, work.Token);
         }
         finally

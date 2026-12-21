@@ -5,15 +5,26 @@
 <h1 align="center">BlinkDive for iPhone</h1>
 
 <p align="center">
-  <strong>Your voice, your iPhone, under your control.</strong><br>
-  On-device speech · reviewed automation · no model subscription required
+  <strong>Dual-mode voice &amp; remote desktop for iPhone — built with iOS 26/27 Liquid Glass.</strong><br>
+  Standalone iPhone (Apple AI + InstaBox GPU) &nbsp;·&nbsp; Remote Windows PC (live screen, direct touch &amp; voice)
 </p>
 
 <p align="center">
   <a href="#install">Install</a> &thinsp;·&thinsp;
   <a href="#what-it-does">Features</a> &thinsp;·&thinsp;
   <a href="#pairing-your-device">Pairing</a> &thinsp;·&thinsp;
-  <a href="../docs/iOS-Performance.md">Performance</a>
+  <a href="../docs/iOS-Performance.md">Performance</a> &thinsp;·&thinsp;
+  <a href="../README.md">macOS</a> &thinsp;·&thinsp;
+  <a href="../Windows/README.md">Windows</a>
+</p>
+
+<p align="center">
+  <a href="https://linux.do/"><img src="../docs/media/linux-do.svg" align="absmiddle" width="90" height="32" alt="LINUX DO community"></a>
+</p>
+
+<p align="center">
+  <sub>Compute sponsored by</sub><br>
+  <a href="https://instabox.sh"><img src="../docs/media/instabox.svg" align="absmiddle" width="96" height="32" alt="InstaBox — Compute Sponsor"></a>
 </p>
 
 > [!WARNING]
@@ -24,16 +35,25 @@
 
 ---
 
+## Dual-Mode Architecture (Switch Like Accounts)
+
+Switch anytime in **Settings → Mode** (or from the top-left Liquid Glass mode pill):
+
+| Mode | What it does |
+| --- | --- |
+| **Standalone iPhone** | **No computer required.** Luminous `BlinkDiveBloom` Liquid Glass voice home + Dynamic Island Live Activity. **BlinkDive Live** defaults to **on-device Apple AI** (Apple Intelligence + on-device Apple Speech), and lets you connect your own **InstaBox GPU** (`Qwen3-VL-8B-FP8` / `32B-AWQ` / `4B`) or any OpenAI-compatible HTTPS model with Keychain-stored keys. Includes voice Talk, built-in Browser control, Skills, and reviewed iPhone tasks. |
+| **Remote Computer (Windows)** | **Live Windows screen & voice control over local Wi-Fi.** Pair **1 Windows PC at a time** via QR code (pinned TLS 1.3 SHA-256 fingerprint; re-pairing replaces the prior PC). View your live Windows desktop on iPhone (`POST /v1/screen`), tap / double-tap / right-click / scroll directly (`POST /v1/touch`), and tap the floating Liquid Glass mic orb to speak commands straight to Windows (`POST /v1/desktop`). |
+
 ## What it does
 
 | Surface | Capability |
 | --- | --- |
-| **Talk** | Continuous on-device voice in English and Chinese. English runs on a predictive streaming engine that recognizes each word as it ends. Spoken replies, interruption by speech, skills you can save and replay. |
+| **BlinkDive Live (Standalone)** | Centered `BlinkDiveBloom` Liquid Glass orb with continuous on-device Apple Speech AI in English and Chinese, Apple Intelligence local replies, optional InstaBox RTX 5090 / custom HTTPS models, interruption by speech, and reusable Skills. |
+| **Remote Windows PC** | Full-bleed live Windows desktop viewer with pinch-to-zoom, aspect Fit/Fill, live latency pill, direct touch ripple clicks (`click`, `doubleClick`, `rightClick`, `scroll`), and floating Speak-to-PC microphone over pinned LAN TLS. |
 | **Browser** | A built-in browser whose pages you control by voice — scroll, go back, read the page, tap reviewed controls. Actions stay inside BlinkDive. |
 | **iPhone tasks** | Literal reviewed automation of your own device through a second, development-signed Runner: open apps, tap exact labels, scroll, type into named fields, verify the result. |
-| **Computer** | Optional pairing with BlinkDive on Windows over Wi-Fi. Every desktop command is reviewed locally on the PC. |
 
-Direct requests are answered on device. Apple Intelligence answers locally where available; an OpenAI-compatible endpoint is optional and uses per-host keys in Keychain.
+Direct requests are answered on device by default using **Apple Intelligence** and **on-device Apple Speech**; connecting an **InstaBox GPU** or custom OpenAI-compatible HTTPS endpoint is optional and uses per-host keys stored exclusively in iOS Keychain.
 
 ## Install
 

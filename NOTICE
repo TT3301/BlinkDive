@@ -25,3 +25,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+BlinkDive iOS standalone Liquid Glass orb and Dynamic Island ergonomics also draw
+inspiration from the Apache-2.0-licensed skydive-ios reference architecture
+(https://github.com/anandx/skydive-ios), re-authored and branded exclusively for
+BlinkDive under Apache License 2.0.

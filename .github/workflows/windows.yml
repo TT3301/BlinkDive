@@ -29,3 +29,6 @@ jobs:
         run: dotnet test Windows/LiveReplay.Tests -c Release
       - name: Build and test WPF app code
         run: dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
+      - name: Publish compressed single-file release and run EXE smoke test
+        shell: pwsh
+        run: ./scripts/publish-windows.ps1 -SkipBaseline -SkipTests

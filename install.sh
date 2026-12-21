@@ -45,8 +45,13 @@ ok "Swift $(swift --version 2>/dev/null | awk 'NR==1{print $4}')"
 # --- Clone or update --------------------------------------------------------
 if [[ -d "$DEST/.git" ]]; then
   say "Updating existing checkout in $DEST"
+  if [[ -n "$(git -C "$DEST" status --porcelain)" ]]; then
+    die "Local changes in $DEST would be overwritten. Commit or stash them, or set BLINKDIVE_HOME to a fresh directory."
+  fi
   git -C "$DEST" fetch --quiet origin
-  git -C "$DEST" reset --hard --quiet origin/main
+  if ! git -C "$DEST" merge --ff-only --quiet origin/main; then
+    die "Could not fast-forward $DEST to origin/main. Resolve the local branch, or set BLINKDIVE_HOME to a fresh directory."
+  fi
   ok "Updated to $(git -C "$DEST" log -1 --format='%h %s')"
 else
   say "Cloning BlinkDive into $DEST"

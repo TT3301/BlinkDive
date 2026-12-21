@@ -21,6 +21,10 @@ targets:
       - path: App
         excludes:
           - Info.plist
+          - Earlybird
+      - path: ../Resources/Earlybird
+        type: folder
+        buildPhase: resources
     settings:
       base:
         INFOPLIST_FILE: App/Info.plist

@@ -1,57 +1,69 @@
 # Connect a model
 
-Open **Settings…** from the menu bar icon or press **⌘,** in the command bar. Under **Models**, select a provider, fill in the fields shown and choose **Apply**. Use the exact model ID from the server, including any provider prefix. Earlier local port settings load as Chat Completions. Select **Test Model** to try a synthetic request for a blank document. This sends three sample labels and reports the selection without reading a window or clicking.
+Open **Settings…** from the menu bar / system tray icon or press **⌘,** (macOS) / **Ctrl+,** (Windows) in the command bar, then open **Models**.
+
+BlinkDive uses **one active model** at a time as the single source of truth for questions, autonomous multi-step planning, and optional visual grounding. Switching models immediately updates routing without hidden overrides.
+
+## Quick connections
+
+| Connection | Platforms | Auth & storage | Best for |
+| --- | --- | --- | --- |
+| **ChatGPT** | macOS & Windows | Direct browser OAuth (or Codex CLI session); tokens stored locally | Zero-API-key setup, conversational Q&A, and desktop task planning |
+| **InstaBox GPU** | Windows (and any client via loopback URL) | InstaBox account + 5-gate device-code pairing (`blinkdive pair - XXXX-XXXX`) + SHA-256 fingerprint audit + DPAPI bearer token | Fast private Vision (`Qwen3-VL-8B-Instruct-FP8` / `32B-AWQ`) + ASR (`Qwen3-ASR-1.7B`) over an encrypted SSH loopback tunnel ([Setup guide](INSTABOX_REMOTE_SETUP.md)) |
+| **300+ Providers** | Windows (models.dev directory) & macOS | Local Keychain (macOS) / Windows DPAPI | OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Qwen/DashScope, Ollama, LM Studio, TypeSafe Jev, and custom endpoints |
+
+## Supported protocols
 
 | Protocol | Example endpoint | Key header |
 | --- | --- | --- |
-| Chat Completions | `http://127.0.0.1:11434/v1/chat/completions` | Bearer |
-| OpenAI Responses | `https://api.openai.com/v1/responses` | Bearer |
-| Anthropic Messages | `https://api.anthropic.com/v1/messages` | x-api-key |
-| Gemini generateContent | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | x-goog-api-key |
-| Ollama Chat | `http://127.0.0.1:11434/api/chat` | Bearer |
-| TypeSafe Jev (one control) | `https://api.typesafe.ai/v1/systemone` | Bearer (required) |
-| Custom JSON adapter | `http://127.0.0.1:8080/plan` | Bearer |
+| Chat Completions (OpenAI-compatible) | `http://127.0.0.1:11434/v1/chat/completions` | `Authorization: Bearer` |
+| OpenAI Responses | `https://api.openai.com/v1/responses` | `Authorization: Bearer` |
+| Anthropic Messages | `https://api.anthropic.com/v1/messages` | `x-api-key` |
+| Gemini `generateContent` | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | `x-goog-api-key` |
+| Ollama Chat | `http://127.0.0.1:11434/api/chat` | `Authorization: Bearer` (optional) |
+| TypeSafe Jev (one control) | `https://api.typesafe.ai/v1/systemone` | `Authorization: Bearer` (required) |
+| Custom JSON adapter | `http://127.0.0.1:8080/plan` | `Authorization: Bearer` |
 
-For a hosted Chat Completions endpoint, use a full URL such as `https://api.commandcode.ai/provider/v1/chat/completions`. Use HTTPS for remote servers. HTTP is available on loopback. Enter the Gemini model ID without the `models/` prefix and keep the literal `{model}` in the endpoint. The endpoint is saved in preferences and must omit credentials, queries and fragments. Enter the key separately each time you launch or reapply settings. **Disconnect** clears the configuration. Changing the protocol or editing the endpoint clears the key field and turns off automatic planning.
+Use **HTTPS** for remote servers; **HTTP** is permitted on loopback (`127.0.0.1` / `localhost`). API keys are encrypted locally in the macOS Keychain or Windows DPAPI and never written to plain-text config or logs. **Disconnect** clears the active model connection (and tears down any active InstaBox SSH tunnel).
 
-## Live voice
+## Live voice engines
 
-Settings → General → Live offers two choices.
+Open **Settings → General → Live** (macOS) or **Settings → Voice** (Windows):
 
-**BlinkDive Live** listens with the on-device recognizer. Speech can stop the next desktop action. Microphone audio stays on the computer.
+- **BlinkDive Live (Local)**: On-device speech recognition — Earlybird-29M predictive streaming on macOS & iOS; offline Whisper (`Small`, `Large-v3-Turbo`, `Base`, `Tiny`) or an optional connected ASR endpoint on Windows. Microphone audio stays local by default.
+- **Codex Live (ChatGPT Voice)** *(Windows)*: Routes BlinkDive's full-duplex open-mic streaming loop through your authenticated ChatGPT voice session for low-latency bilingual transcription. Supports continuous hands-free conversation so you can speak, interrupt, or steer mid-task.
+- **Gemini Live**: Stores your Gemini API key locally (Keychain / DPAPI) and streams audio to Gemini while listening. Desktop actions still pass local window, target-visibility, secure-field, and confirmation policy checks before executing.
 
-**Gemini Live** is optional. Enter a Gemini API key in that section, then start dictation. The key stays in memory until you quit. While Gemini Live is listening, microphone audio and text typed into the command bar are sent to Google. Spoken output plays locally with live captions. Screen context is off by default; enabling **Share screen context with Gemini** can send compressed window frames and concise visible text/control metadata to Google. Desktop actions are model tool calls, but BlinkDive still validates the active window, target visibility, secure text fields and confirmation policy locally before sending input. Speaking or interrupting stops pending output locally. If the session drops, BlinkDive tries to resume it before reporting an error.
+## Visual grounding & anti-loop guardrails
+
+When a Vision-capable model (such as InstaBox `Qwen3-VL` or an explicitly opted-in Vision provider) drives multi-step desktop control on Windows:
+
+- BlinkDive supplies a pure-English grounding prompt ([`skills/blinkdive-grounding/SKILL.md`](../skills/blinkdive-grounding/SKILL.md)), Set-of-Mark overlays aligned with per-monitor DPI coordinates, and UI Automation `[SELECTED]` state indicators.
+- Programmatic circuit breakers stop repeat clicks on the same coordinate/control bucket, halt on scroll boundaries or consecutive no-change frames, and refuse "promise without action" replies.
 
 ## TypeSafe Jev
 
-On macOS, open **Settings… → Models**, select **TypeSafe Jev (one control)**, enter a TypeSafe API key and choose **Apply**. The default model is `jev-1.14.0`. Select **Test Model** to check the connection with a synthetic goal. On Windows, follow the [Jev setup instructions](../Windows/README.md#typesafe-jev).
+- **macOS**: Open **Settings… → Models**, select **TypeSafe Jev (one control)**, enter your TypeSafe API key, and choose **Apply**. Default model: `jev-1.14.0`.
+- **Windows**: Open **Settings… → Models**, search **TypeSafe Jev**, enter your key (or set `TYPESAFE_API_KEY`), and choose **Use TypeSafe Jev**.
 
-Try `Task Start a blank document` in a window containing **New Document**. If local matching needs help, BlinkDive sends the goal as `state` and visible control names as options in one [System One Choice question](https://docs.typesafe.ai/primitives/choice). The endpoint is fixed. Screenshots and microphone audio stay out of the request.
+Try `Task Start a blank document` in a window containing **New Document**. When local matching needs help, BlinkDive sends the goal as `state` and visible control names as options in one [System One Choice](https://docs.typesafe.ai/primitives/choice) request. Screenshots and microphone audio stay out of the request. A `"none"` result or probability ≤ 50% stops the task.
 
-Jev can propose one control for review. A “none” selection or a selected probability of 50% or less stops the task. BlinkDive maps the option ID back to the original label and applies local checks before preview. The threshold is a client policy. Use a conversational model for **Ask**, follow-ups or multi-step planning.
+## Desktop planning (label-only mode)
 
-## Desktop planning
-
-By default only unmatched `Task` goals, such as `Task change the theme to dark`, send your request and current window text labels to the configured server. Explicit find commands stay local. The server's data handling policy applies. A workflow response has this form.
+When using a text/chat model without Vision screenshots, unmatched `Task` goals (such as `Task change the theme to dark`) send your goal and current window control labels to the configured provider. A workflow response has this form:
 
 ```json
 {"clicks":["Settings","Appearance","Dark"],"evidence":"Dark mode enabled"}
 ```
 
-The planner may also return `{"question":"Which document?"}`. The first target must match one visible label exactly. Review every proposed label. A plan contains at most six distinct clicks. The app checks each transition locally without another model call.
+The planner may also return `{"question":"Which document?"}`. The first target must match one visible label exactly. A plan contains at most six distinct clicks and every transition is re-verified locally.
 
-Enable **Plan unmatched requests without “Task”** for single-control selection. BlinkDive first checks whether any control could pass local validation. If none can, it asks for a more specific label locally. Otherwise the server receives the goal and eligible control labels, including alternatives for context. Return `{"target":"New Document"}` or a clarification question. A JSON string containing only the exact label also works.
+## Custom JSON adapter
 
-Duplicate labels, checkboxes and generic dialog actions such as Cancel are excluded from model-selected single clicks. BlinkDive checks the proposed label against the request for supporting words, known aliases and conflicting actions. This can reject valid paraphrases. On confirmation, BlinkDive repeats the check against the current controls. For example, if a more specific Add Folder button appears, an earlier suggestion to click Add for that folder expires.
-
-## Custom adapter
-
-Choose **Custom JSON adapter** for models with other APIs, local inference libraries or a human operator. Implement one POST endpoint accepting the following shape. Pass the supplied instructions and observation to your runtime, translate its answer into the requested JSON object and return it directly as a 2xx JSON response. The adapter handles its own upstream authentication and protocol.
+Choose **Custom JSON adapter** for local inference libraries or custom orchestrators. Implement one `POST` endpoint accepting:
 
 ```json
 {"model":"my-model","instructions":"…","observation":{"goal":"Start a blank document","labels":["New Document","Open","Export"]}}
 ```
 
-For questions, the observation contains `question` and optionally `previous` with the last `question` and `answer`. Return `{"answer":"Use File > Export."}` with up to 400 characters on one line.
-
-The response can include an optional `usage` object with `prompt_tokens`, `completion_tokens` and `prompt_tokens_details.cached_tokens`. Omit unavailable counts. Model support depends on the runtime returning a valid decision for the requested mode.
+For questions, `observation` contains `question` and optionally `previous` (`question` and `answer`). Return `{"answer":"Use File > Export."}` (up to 400 characters on one line), plus an optional `usage` object (`prompt_tokens`, `completion_tokens`, `prompt_tokens_details.cached_tokens`).

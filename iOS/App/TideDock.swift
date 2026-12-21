@@ -23,7 +23,7 @@ struct TideDock: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scene
     @Environment(\.layoutDirection) private var direction
-    private let tabs: [AppTab] = [.talk, .browser, .skills, .phone, .desktop]
+    private let tabs: [AppTab] = [.talk, .browser, .skills, .phone]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -49,9 +49,7 @@ struct TideDock: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 9)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
+        .blinkGlass(Capsule(), interactive: true)
         .overlay {
             if let pulse, scene == .active, !reduceMotion {
                 GeometryReader { proxy in

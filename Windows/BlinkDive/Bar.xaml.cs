@@ -12,15 +12,63 @@ namespace BlinkDive;
 public partial class Bar : Window
 {
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
-        if (args is ["--mcp", ..]) { CodexTools.Run(); return; }
-        using var single = new Mutex(true, @"Local\BlinkDive.Windows", out bool first);
-        if (!first) return;
-        var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        app.MainWindow = new Bar();
-        app.Run(app.MainWindow);
+        if (args is ["--mcp", ..]) { CodexTools.Run(); return 0; }
+        if (args.Length > 0 && args[0].StartsWith("--smoke-test", StringComparison.OrdinalIgnoreCase))
+        {
+            string? reportPath = null;
+            int eq = args[0].IndexOf('=');
+            if (eq >= 0 && eq + 1 < args[0].Length) reportPath = args[0][(eq + 1)..];
+            else if (args.Length > 1) reportPath = args[1];
+            return SmokeTest.Run(reportPath);
+        }
+        if (args.Length > 0 && args[0].StartsWith("--ui-preview", StringComparison.OrdinalIgnoreCase))
+        {
+            string? dir = args.Length > 1 ? args[1] : null;
+            return OverlayPreview.Run(dir);
+        }
+        if (args.Length > 0 && args[0].StartsWith("--settings-audit", StringComparison.OrdinalIgnoreCase))
+        {
+            string? dir = args.Length > 1 ? args[1] : null;
+            return OverlayPreview.RunSettingsAudit(dir);
+        }
+        if (args.Length > 0 && args[0].StartsWith("--setup-preview", StringComparison.OrdinalIgnoreCase))
+        {
+            var setupApp = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+            var setup = new StartSetup(previewOnly: true);
+            setupApp.MainWindow = setup;
+            setupApp.Run(setup);
+            return 0;
+        }
+        if (args.Length > 0 && args[0].StartsWith("--voice-probe", StringComparison.OrdinalIgnoreCase))
+        {
+            string? dir = args.Length > 1 ? args[1] : null;
+            return VoiceProbe.Run(dir);
+        }
+        StartupLog.RecordEnvironment("desktop");
+        StartupLog.InstallHandlers(null, interactive: true);
+        try
+        {
+            using var single = new Mutex(true, @"Local\BlinkDive.Windows", out bool first);
+            if (!first) return 0;
+            var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+            StartupLog.InstallHandlers(app, interactive: true);
+            app.MainWindow = new Bar();
+            app.Run(app.MainWindow);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            StartupLog.Write("Bar.Main", error);
+            StartupLog.ShowFatalDialog(error);
+            return error.HResult != 0 ? error.HResult : 1;
+        }
     }
+
+    internal nint? TrayIconHandle => tray.Icon?.Handle;
+    internal bool TrayVisible => tray.Visible;
+    internal bool SkipFirstRunSetup { get; set; }
 
     private readonly Forms.NotifyIcon tray;
     private readonly DispatcherTimer watch = new() { Interval = TimeSpan.FromMilliseconds(150) };
@@ -31,15 +79,29 @@ public partial class Bar : Window
         Content = new System.Windows.Controls.Border
         {
             BorderThickness = new Thickness(3), CornerRadius = new CornerRadius(6),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(15, 201, 153))
+            BorderBrush = new SolidColorBrush(Color.FromRgb(255, 255, 255))
         }
     };
+    private readonly AgentOverlay agentOverlay = new();
+    private readonly DesktopHud desktopHud = new();
+    private long lastEscapeTimestamp;
     private FrontWindow? target;
     private CancellationTokenSource? running;
     private Review? review;
     private LocalTiming.Round? activeTiming;
     private SpeechRecognitionEngine? listener;
+    private WinRtSpeech? winRtSpeech;
+    private RemoteVoiceRecorder? remoteRecorder;
+    private CancellationTokenSource? voiceWork;
+    private string? earlyStartedText;
+    private string earlyStableText = "";
+    private int earlyStableCount;
+    private object? voiceSender;
+    private RoutedEventArgs? voiceArgs;
+    private LocalTiming.Round? spokenTiming;
+    private bool voiceFromRemote;
     private SpeechSynthesizer? speaker;
+    private bool showConnectModelAction;
     private readonly LiveGate barge = new();
     private GeminiEar? gemini;
     private readonly Stopwatch correction = new();
@@ -51,8 +113,21 @@ public partial class Bar : Window
     private Rect? lastPositionAvoid;
     private bool dpiRepositionQueued;
     private bool executing;
+    private bool autonomousRunning;
     private bool filling;
     private bool requireInputReview;
+    private bool handsFreeLoop;
+    private int handsFreeEmptyCount;
+    private CancellationTokenSource? handsFreeCts;
+    private readonly Queue<string> streamingClauseQueue = new();
+    private readonly List<string> dispatchedClauseCores = [];
+    private bool streamingWorkerRunning;
+    private CancellationTokenSource? streamingWorkerCts;
+    private readonly ConversationMemory conversationMemory = new();
+    private LiveMicStream? liveMic;
+    private int liveMicPartialBusy;
+    private string liveLastPartialText = "";
+    private string liveLastCorrectionText = "";
     private readonly LocalVoiceIntent localVoice = new();
     private string shortcut = "Ctrl+Alt+Space";
 
@@ -66,8 +141,24 @@ public partial class Bar : Window
             ContextMenuStrip = new Forms.ContextMenuStrip()
         };
         SetupPreferences();
+        Loaded += (_, _) =>
+        {
+            if (!SkipFirstRunSetup && StartSetup.ShouldShow())
+            {
+                var setup = new StartSetup { Owner = this };
+                setup.ShowDialog();
+                settings.ContinuousVoice.IsChecked = Preferences.Read("ContinuousVoice", 1) == 1;
+                settings.LiveVoice.SelectedIndex = Math.Clamp(Preferences.Read("LiveVoice", 0), 0, 2);
+            }
+        };
         Live.StopButton.Click += Stop;
         Live.StopButton.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            Cancel("Stopped.");
+        };
+        desktopHud.Live.StopButton.Click += Stop;
+        desktopHud.Live.StopButton.PreviewMouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
             Cancel("Stopped.");
@@ -80,9 +171,13 @@ public partial class Bar : Window
         watch.Tick += (_, _) =>
         {
             if (phone?.Expired == true) StopPhone();
-            if (!settings.IsVisible && (running != null || review != null || listener != null ||
-                gemini != null || previous != null || speaker != null) && target != null && !target.CurrentOrPanel(handle))
-                ResetForTargetChange("Window changed. Preview again.");
+            // Only dismiss an actively staged manual confirmation preview if the user switches away.
+            // Silently refresh target instead of flashing an annoying "Window changed" error!
+            if (!settings.IsVisible && !autonomousRunning && review != null && target != null && !target.CurrentOrPanel(handle))
+            {
+                target = FrontWindow.TopExternal();
+                ResetForTargetChange();
+            }
             else if (review?.Expired == true) Cancel("Preview expired.");
             else if (review != null) UpdateRemaining(review);
             else if (correction.IsRunning && correction.Elapsed >= TimeSpan.FromSeconds(5))
@@ -128,12 +223,16 @@ public partial class Bar : Window
         executing = false;
         Native.UnregisterHotKey(handle, 2);
         Cancel();
-        Disconnect();
+        StopInstaBoxTunnel();
+        Disconnect(clearSavedKey: false);
         Native.UnregisterHotKey(handle, 1);
         settings.Shutdown();
         var icon = tray.Icon;
         tray.Dispose();
         icon?.Dispose();
+        LocalWhisperAsr.Shutdown();
+        agentOverlay.Close();
+        desktopHud.Close();
         ring.Close();
         base.OnClosed(e);
     }
@@ -184,7 +283,7 @@ public partial class Bar : Window
         lastPositionAvoid = avoid;
         var screen = Forms.Screen.FromHandle(target?.Handle ?? handle).WorkingArea;
         var dpi = VisualTreeHelper.GetDpi(this);
-        Width = Math.Min(464, screen.Width / dpi.DpiScaleX);
+        Width = Math.Min(520, screen.Width / dpi.DpiScaleX);
         if (avoid != null) UpdateLayout();
         var area = new Rect(screen.Left, screen.Top, screen.Width, screen.Height);
         var size = new Size(Math.Ceiling(Width * dpi.DpiScaleX),
@@ -196,23 +295,24 @@ public partial class Bar : Window
         Native.SetWindowPos(handle, 0, (int)point.X, (int)point.Y, 0, 0, 0x15);
     }
 
-    private void Highlight(Target? label)
+    private void Highlight(Target? label, string? caption = null, bool guide = false)
     {
         if (label == null)
         {
             highlighted = null;
             ring.Hide();
+            agentOverlay.HideAll();
             return;
         }
-        if (highlighted == label.Box) return;
+        if (highlighted == label.Box && caption == null) return;
         highlighted = label.Box;
-        // UI Automation reports physical screen pixels, even across mixed-DPI monitors.
-        var box = label.Box;
-        ring.Show();
-        settings.Reveal(ring);
-        Native.SetWindowPos(new WindowInteropHelper(ring).Handle, -1,
-            (int)box.Left - 5, (int)box.Top - 5, (int)Math.Ceiling(box.Width) + 10,
-            (int)Math.Ceiling(box.Height) + 10, 0x10);
+        ring.Hide();
+        agentOverlay.ShowTarget(
+            label.Box,
+            caption ?? (guide ? $"Guide · {label.Name}" : label.Name),
+            guideMode: guide,
+            animate: settings.Animate,
+            hideAfterMs: 0);
     }
 
     private void Toggle()
@@ -232,7 +332,7 @@ public partial class Bar : Window
     {
         ResetForTargetChange();
         CloseSettings();
-        if (Native.GetForegroundWindow() != handle) target = FrontWindow.Current();
+        if (Native.GetForegroundWindow() != handle) target = FrontWindow.TopExternal();
         Show();
         settings.Reveal(Surface);
         Position();
@@ -261,7 +361,16 @@ public partial class Bar : Window
         }
         if (e.Key == Key.Escape)
         {
-            if (running != null || review != null || listener != null || speaker != null || gemini != null) Cancel("Stopped.");
+            long now = Stopwatch.GetTimestamp();
+            bool doubleTap = lastEscapeTimestamp != 0 &&
+                Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromMilliseconds(900);
+            lastEscapeTimestamp = now;
+            if (doubleTap || running != null || review != null || listener != null || speaker != null || gemini != null
+                || remoteRecorder != null || winRtSpeech != null || voiceWork != null)
+            {
+                Cancel("Stopped.");
+                if (doubleTap) Hide();
+            }
             else Dismiss();
         }
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.OemComma) OpenSettings();
@@ -300,8 +409,50 @@ public partial class Bar : Window
     private void ForgetAnswer()
     {
         previous = null;
+        showConnectModelAction = false;
         AnswerCard.Visibility = Visibility.Collapsed;
+        ConnectModelFromAnswer.Visibility = Visibility.Collapsed;
+        FollowUpButton.Visibility = Visibility.Visible;
         AnswerText.Clear();
+    }
+
+    private void OpenModelsSettings(object sender, RoutedEventArgs e) => OpenSettings(tabIndex: 2);
+
+    private void ShowAssistantReply(string userInput, string reply, bool offlinePrompt = false, bool fromVoice = false)
+    {
+        // When replying to a spoken turn OR while the always-open live mic is running, show the reply
+        // cleanly inside the dedicated floating card underneath the pill (never mixing in a separate Bar window!).
+        if (fromVoice || liveMic != null)
+        {
+            if (IsVisible) Hide();
+            desktopHud.ShowListening(liveMic != null ? "Listening…" : "BlinkDive", settings.Animate, subtitle: reply, streamSubtitle: true);
+            if (settings.Speak.IsChecked == true && !offlinePrompt)
+                SpeakAnswer(reply, resumeVoiceAfter: fromVoice && (handsFreeLoop || liveMic != null));
+            else if (fromVoice && handsFreeLoop && liveMic == null)
+                ScheduleNextVoiceTurn(sender: voiceSender ?? this, e: voiceArgs ?? new RoutedEventArgs());
+            return;
+        }
+        AnswerHeading.Text = offlinePrompt ? "BlinkDive" : (model != null ? model.Name : "BlinkDive");
+        previous = new Exchange(userInput, reply);
+        conversationMemory.Add("user", userInput);
+        conversationMemory.Add("assistant", reply);
+        showConnectModelAction = offlinePrompt;
+        FollowUpButton.Visibility = offlinePrompt ? Visibility.Collapsed : Visibility.Visible;
+        ConnectModelFromAnswer.Visibility = offlinePrompt ? Visibility.Visible : Visibility.Collapsed;
+        Fill("");
+        Report("");
+        if (!IsVisible) Show();
+        UpdateLayout();
+        Position();
+        Activate();
+        settings.Reveal(AnswerCard);
+        Announce(AnswerText);
+        if (settings.Speak.IsChecked == true && (!offlinePrompt || fromVoice))
+            SpeakAnswer(reply, resumeVoiceAfter: fromVoice && (handsFreeLoop || liveMic != null));
+        else if (fromVoice && liveMic != null)
+            desktopHud.ShowListening("Listening…", settings.Animate);
+        else if (fromVoice && handsFreeLoop)
+            ScheduleNextVoiceTurn(sender: voiceSender ?? this, e: voiceArgs ?? new RoutedEventArgs());
     }
 
     private void FollowAnswer(object sender, RoutedEventArgs e)
@@ -345,10 +496,24 @@ public partial class Bar : Window
             settings.ShowFeedback(message);
             return;
         }
-        if (Live.Visibility == Visibility.Visible)
+        if (Live.Visibility == Visibility.Visible || desktopHud.IsVisible)
         {
+            // During hands-free continuous voice or an always-open live mic, NEVER flash the white
+            // CommandBar open between steps or when switching back to Listening!
+            bool stayInPill = (handsFreeLoop || liveMic != null) && message != "Stopped." && review == null && previous == null && !showConnectModelAction;
+            if (stayInPill)
+            {
+                Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Collapsed;
+                if (message.Length > 0)
+                    desktopHud.ShowActing(message.Length > 34 ? message[..34] + "…" : message, settings.Animate);
+                UpdateActions();
+                return;
+            }
             Live.Reset();
             Live.Visibility = Visibility.Collapsed;
+            if (message == "Stopped.") desktopHud.ShowStopped(settings.Animate);
+            else desktopHud.HideHud();
+            agentOverlay.HideAll();
             Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Visible;
             if (IsActive) Input.Focus();
         }
@@ -381,6 +546,8 @@ public partial class Bar : Window
         InlineConfirm.Visibility = inline ? Visibility.Visible : Visibility.Collapsed;
         Details.Visibility = message.Length == 0 || inline ? Visibility.Collapsed : Visibility.Visible;
         Confirm.Visibility = review != null && !inline ? Visibility.Visible : Visibility.Collapsed;
+        ConnectModelBtn.Visibility = !showAnswer && showConnectModelAction && review == null && !inline && message.Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         UpdateActions();
         if (inline) Announce(PreviewTarget);
         else if (message.Length != 0) Announce(Status);
@@ -388,7 +555,7 @@ public partial class Bar : Window
 
     private void UpdateActions()
     {
-        bool active = running != null || review != null || listener != null || speaker != null || gemini != null;
+        bool active = running != null || review != null || listener != null || winRtSpeech != null || remoteRecorder != null || liveMic != null || streamingWorkerRunning || speaker != null || gemini != null || voiceWork != null;
         bool empty = string.IsNullOrWhiteSpace(Input.Text);
         Voice.Visibility = !active && empty ? Visibility.Visible : Visibility.Collapsed;
         Submit.Visibility = !active && !empty ? Visibility.Visible : Visibility.Collapsed;
@@ -400,10 +567,12 @@ public partial class Bar : Window
     {
         AnswerCard.Visibility = Visibility.Collapsed;
         Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Collapsed;
-        Live.Visibility = Visibility.Visible;
-        Live.Start(text, microphone, settings.Animate);
-        Announce(Live.Label);
-        if (IsActive) Live.StopButton.Focus();
+        Live.Visibility = Visibility.Collapsed;
+        if (microphone) desktopHud.ShowListening(text, settings.Animate);
+        else desktopHud.ShowActing(text, settings.Animate);
+        Announce(desktopHud.Live.Label);
+        if (desktopHud.IsVisible && desktopHud.Live.StopButton.IsVisible)
+            desktopHud.Live.StopButton.Focus();
     }
 
     // A status overlay must never hide duplicate labels from UIA or OCR.
@@ -435,6 +604,12 @@ public partial class Bar : Window
     {
         correction.Reset();
         backgroundEar = false;
+        var oldRemote = remoteRecorder;
+        remoteRecorder = null;
+        oldRemote?.Dispose();
+        var oldWinRt = winRtSpeech;
+        winRtSpeech = null;
+        oldWinRt?.Dispose();
         var old = listener;
         listener = null; // Queued speech events must see the old session as retired.
         if (old == null) return;
@@ -450,11 +625,13 @@ public partial class Bar : Window
         old?.Dispose();
     }
 
-    private void Cancel(string message = "", CommandStatus? outcome = CommandStatus.Cancelled)
+    private void Cancel(string message = "", CommandStatus? outcome = CommandStatus.Cancelled, bool keepVoice = false)
     {
+        if (!keepVoice && (message == "Stopped." || outcome == CommandStatus.Cancelled))
+            StopHandsFreeLoop();
         if (outcome == CommandStatus.Cancelled && (running != null || review != null))
             LocalTiming.Set(activeTiming ?? review?.Timing, TimingStage.Stopped);
-        activeTiming = null;
+        if (!keepVoice) activeTiming = null;
         localVoice.Replace(false);
         if (outcome.HasValue && phoneReceipt != null)
         {
@@ -462,18 +639,28 @@ public partial class Bar : Window
             Fill("");
         }
         bool reposition = executing || highlighted != null;
+        autonomousRunning = false;
         var work = running;
         running = null;
         work?.Cancel();
+        if (!keepVoice)
+        {
+            var voice = voiceWork;
+            voiceWork = null;
+            voice?.Cancel();
+            earlyStartedText = null;
+            earlyStableText = "";
+            earlyStableCount = 0;
+        }
         review = null;
         Highlight(null);
-        StopRecognizer();
+        if (!keepVoice) StopRecognizer();
         barge.Reset();
-        StopGemini();
-        var voice = speaker;
+        if (!keepVoice) StopGemini();
+        var spoken = speaker;
         speaker = null;
-        voice?.SpeakAsyncCancelAll();
-        voice?.Dispose();
+        spoken?.SpeakAsyncCancelAll();
+        spoken?.Dispose();
         if (executing)
         {
             executing = false;
@@ -486,29 +673,920 @@ public partial class Bar : Window
             }
             else if (target?.CurrentOrPanel(handle) == false) Hide();
         }
-        Report(message);
+        if (!keepVoice) Report(message);
+        else if (message.Length > 0) Report(message);
         if (reposition && IsVisible) Position();
+    }
+
+    private string? SelectedAsrLanguageCode() => settings.SpeechLanguage.SelectedIndex switch
+    {
+        1 => "en",
+        2 => "zh",
+        _ => null
+    };
+
+    private System.Globalization.CultureInfo ResolveSapiCulture()
+    {
+        var installed = SpeechRecognitionEngine.InstalledRecognizers();
+        int pref = settings.SpeechLanguage.SelectedIndex;
+        if (pref == 2)
+        {
+            var zh = installed.FirstOrDefault(r => r.Culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase));
+            if (zh != null) return zh.Culture;
+        }
+        else if (pref == 0)
+        {
+            string ui = System.Globalization.CultureInfo.CurrentUICulture.Name;
+            var exact = installed.FirstOrDefault(r => r.Culture.Name.Equals(ui, StringComparison.OrdinalIgnoreCase))
+                ?? installed.FirstOrDefault(r => r.Culture.TwoLetterISOLanguageName.Equals(System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, StringComparison.OrdinalIgnoreCase));
+            if (exact != null) return exact.Culture;
+        }
+        return installed.FirstOrDefault(r => r.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))?.Culture
+            ?? System.Globalization.CultureInfo.GetCultureInfo("en-US");
+    }
+
+    private void StopHandsFreeLoop()
+    {
+        handsFreeLoop = false;
+        handsFreeEmptyCount = 0;
+        var cts = handsFreeCts;
+        handsFreeCts = null;
+        cts?.Cancel();
+        cts?.Dispose();
+        StopLiveMic();
+        StopStreamingQueue();
+    }
+
+    private void StopLiveMic()
+    {
+        var mic = liveMic;
+        liveMic = null;
+        liveVoiceConfig = null;
+        liveMicPartialBusy = 0;
+        liveMicFinalBusy = 0;
+        liveLastPartialText = "";
+        liveLastCorrectionText = "";
+        mic?.Dispose();
+    }
+
+    private void CancelInFlightStepOnly()
+    {
+        streamingClauseQueue.Clear();
+        var scts = streamingWorkerCts;
+        streamingWorkerCts = null;
+        scts?.Cancel();
+        scts?.Dispose();
+        streamingWorkerRunning = false;
+
+        var activeRun = running;
+        running = null;
+        activeRun?.Cancel();
+        autonomousRunning = false;
+        if (executing)
+        {
+            executing = false;
+            Native.UnregisterHotKey(handle, 2);
+        }
+    }
+
+    private void StopStreamingQueue()
+    {
+        streamingClauseQueue.Clear();
+        dispatchedClauseCores.Clear();
+        var scts = streamingWorkerCts;
+        streamingWorkerCts = null;
+        scts?.Cancel();
+        scts?.Dispose();
+        streamingWorkerRunning = false;
+    }
+
+    private void ScheduleNextVoiceTurn(object sender, RoutedEventArgs e, bool afterEmpty = false)
+    {
+        if (!handsFreeLoop || settings.ContinuousVoice.IsChecked != true || !IsLoaded || settings.IsVisible || review != null)
+            return;
+        if (afterEmpty)
+        {
+            handsFreeEmptyCount++;
+            if (handsFreeEmptyCount >= 2)
+            {
+                StopHandsFreeLoop();
+                Report("Listening paused. Press Ctrl+D to continue talking.");
+                return;
+            }
+        }
+        else
+        {
+            handsFreeEmptyCount = 0;
+        }
+        var oldCts = handsFreeCts;
+        handsFreeCts = null;
+        oldCts?.Cancel();
+        oldCts?.Dispose();
+        var nextCts = new CancellationTokenSource();
+        var delayToken = nextCts.Token;
+        handsFreeCts = nextCts;
+        int delayMs = afterEmpty ? 550 : 380;
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(delayMs, delayToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            await Dispatcher.InvokeAsync(async () =>
+            {
+                if (handsFreeCts != nextCts || delayToken.IsCancellationRequested || !handsFreeLoop ||
+                    settings.ContinuousVoice.IsChecked != true || !IsLoaded || settings.IsVisible ||
+                    streamingWorkerRunning || running != null || review != null || remoteRecorder != null || winRtSpeech != null || listener != null || gemini != null || speaker != null)
+                    return;
+                await StartSingleVoiceTurnAsync(sender, e);
+            });
+        });
     }
 
     private async void Dictate(object sender, RoutedEventArgs e)
     {
         if (settings.LiveVoice.SelectedIndex == 1)
         {
-            if (gemini != null) { Cancel("Stopped."); return; }
+            if (gemini != null) { StopHandsFreeLoop(); Cancel("Stopped."); return; }
             await StartGemini();
+            return;
+        }
+        if (liveMic != null)
+        {
+            StopHandsFreeLoop();
+            Cancel("Stopped.");
+            return;
+        }
+        if (remoteRecorder != null)
+        {
+            remoteRecorder.StopAndSubmit();
+            return;
+        }
+        if (winRtSpeech != null)
+        {
+            StopHandsFreeLoop();
+            winRtSpeech.Stop();
             return;
         }
         if (listener != null && !backgroundEar)
         {
+            StopHandsFreeLoop();
             listener.RecognizeAsyncStop();
             return;
         }
+        handsFreeLoop = settings.ContinuousVoice.IsChecked == true;
+        handsFreeEmptyCount = 0;
+        if (handsFreeLoop && CanUseAlwaysOpenMic())
+        {
+            StartAlwaysOpenMicSession(sender, e);
+            return;
+        }
+        await StartSingleVoiceTurnAsync(sender, e);
+    }
+
+    private bool CanUseAlwaysOpenMic() =>
+        settings.LiveVoice.SelectedIndex == 2 ||
+        RemoteAsr.ResolveCustomAsr(ResolveAsrUrl()) != null ||
+        LocalWhisperAsr.HasReadyModel();
+
+    private void StartAlwaysOpenMicSession(object sender, RoutedEventArgs e)
+    {
+        CloseSettings();
+        CancelInFlightStepOnly();
+        StopLiveMic();
+        voiceSender = sender;
+        voiceArgs = e;
+        voiceFromRemote = true;
+        dispatchedClauseCores.Clear();
+        streamingClauseQueue.Clear();
+        earlyStartedText = null;
+        earlyStableText = "";
+        earlyStableCount = 0;
+
+        LiveMicStream? mic = null;
+        mic = new LiveMicStream(
+            onLevel: level => Dispatcher.InvokeAsync(() =>
+            {
+                if (liveMic == mic) desktopHud.Sample(level);
+            }),
+            onPartialPcm: pcm => _ = HandleLivePartialPcmAsync(mic!, pcm),
+            onSegmentFinalized: pcm => _ = HandleLiveFinalPcmAsync(mic!, pcm, sender, e),
+            onError: msg => Dispatcher.InvokeAsync(() =>
+            {
+                if (liveMic != mic) return;
+                StopLiveMic();
+                Report(msg);
+            }));
+        liveVoiceConfig = new VoiceRuntimeConfig(
+            settings.LiveVoice.SelectedIndex,
+            Math.Clamp(settings.WhisperModelTier.SelectedIndex, 0, LocalWhisperAsr.Models.Length - 1),
+            settings.SpeechLanguage.SelectedIndex,
+            ResolveAsrUrl(),
+            SelectedAsrLanguageCode());
+        liveMic = mic;
+        mic.Start();
+        ShowActivity("Listening…", microphone: true);
+    }
+
+    private sealed record VoiceRuntimeConfig(int LiveVoiceMode, int WhisperTier, int SpeechLanguageIndex, string? CustomAsrUrl, string? AsrLanguageCode);
+    private volatile VoiceRuntimeConfig? liveVoiceConfig;
+    private int liveMicFinalBusy;
+
+    private async Task<string> TranscribeLiveSegmentAsync(byte[] pcm, bool isPartial, CancellationToken token)
+    {
+        var cfg = liveVoiceConfig ?? new VoiceRuntimeConfig(0, 0, 0, null, null);
+        // Fast partial pass ALWAYS uses local tiny/base Whisper if present so live steering never stalls the network.
+        if (isPartial)
+        {
+            if (!LocalWhisperAsr.HasReadyModel()) return "";
+            int fastTier = LocalWhisperAsr.FastPartialTier();
+            if (!LocalWhisperAsr.IsModelDownloaded(fastTier))
+                fastTier = LocalWhisperAsr.FindAnyDownloadedModel()?.Index ?? 0;
+            return await LocalWhisperAsr.TranscribePcm16Async(
+                pcm, fastTier, cfg.SpeechLanguageIndex, null, token);
+        }
+
+        // Final pass uses the user's selected engine with seamless local Whisper fallback.
+        if (cfg.LiveVoiceMode == 2)
+        {
+            var gpt = (model as ChatGPTAccount) ?? ChatGPTAccount.TryRestoreSaved();
+            if (gpt != null)
+            {
+                try
+                {
+                    byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
+                    string text = await gpt.TranscribeWavAsync(wav, token);
+                    StartupLog.Write("voice", $"codex_transcribe len={text.Length} preview={(text.Length > 40 ? text[..40] : text)}");
+                    if (!string.IsNullOrWhiteSpace(text)) return text;
+                }
+                catch (Exception err)
+                {
+                    StartupLog.Write("voice", $"codex_transcribe_err={err.GetType().Name}: {err.Message}");
+                }
+                finally { if (gpt != model) gpt.Dispose(); }
+            }
+            else
+            {
+                StartupLog.Write("voice", "codex_transcribe_no_session");
+            }
+        }
+        if (RemoteAsr.ResolveCustomAsr(cfg.CustomAsrUrl) is { } custom)
+        {
+            try
+            {
+                byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
+                var asr = new RemoteAsr(custom.Url, model: custom.Model, apiKey: custom.ApiKey, kind: custom.Kind, fallbackModel: custom.FallbackModel);
+                string text = await asr.TranscribeWavAsync(wav, language: cfg.AsrLanguageCode, token);
+                StartupLog.Write("voice", $"custom_asr len={text.Length}");
+                if (!string.IsNullOrWhiteSpace(text)) return text;
+            }
+            catch (Exception err)
+            {
+                StartupLog.Write("voice", $"custom_asr_err={err.GetType().Name}: {err.Message}");
+            }
+        }
+        if (LocalWhisperAsr.HasReadyModel())
+        {
+            int tier = cfg.WhisperTier;
+            if (!LocalWhisperAsr.IsModelDownloaded(tier))
+                tier = LocalWhisperAsr.FindAnyDownloadedModel()?.Index ?? 0;
+            string text = await LocalWhisperAsr.TranscribePcm16Async(
+                pcm, tier, cfg.SpeechLanguageIndex, null, token);
+            StartupLog.Write("voice", $"local_whisper tier={tier} len={text.Length} preview={(text.Length > 40 ? text[..40] : text)}");
+            return text;
+        }
+        return "";
+    }
+
+    private async Task HandleLivePartialPcmAsync(LiveMicStream mic, byte[] pcm)
+    {
+        if (liveMic != mic) return;
+        // Skip partial pass while silence returned OR while finalizing a segment (prevents stealing EngineLock!).
+        if (!mic.IsSpeechActive || Volatile.Read(ref liveMicFinalBusy) != 0) return;
+        if (Interlocked.CompareExchange(ref liveMicPartialBusy, 1, 0) != 0) return;
+        try
+        {
+            string partial = await TranscribeLiveSegmentAsync(pcm, isPartial: true, CancellationToken.None);
+            if (string.IsNullOrWhiteSpace(partial) || liveMic != mic || Volatile.Read(ref liveMicFinalBusy) != 0) return;
+            liveLastPartialText = partial;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (liveMic != mic) return;
+                HandleLivePartialSpeech(partial);
+            });
+        }
+        catch (Exception err)
+        {
+            StartupLog.Write("voice", $"partial_err={err.GetType().Name}: {err.Message}");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref liveMicPartialBusy, 0);
+        }
+    }
+
+    private void HandleLivePartialSpeech(string partial)
+    {
+        string trimmed = partial.Trim();
+        if (trimmed.Length == 0) return;
+        desktopHud.ClearSubtitle();
+        if (!streamingWorkerRunning)
+        {
+            string shown = trimmed.Length > 36 ? "…" + trimmed[^35..] : trimmed;
+            desktopHud.ShowListening(shown, settings.Animate);
+        }
+
+        // 1. Immediate stop / interrupt at ANY time — even mid-action!
+        if (EarlyIntent.IsStop(trimmed))
+        {
+            Fill("");
+            Cancel("Stopped.");
+            return;
+        }
+
+        // 2. Human-like mid-flight CORRECTION: cancel ONLY the in-flight step, keep mic OPEN, pivot immediately!
+        if (EarlyIntent.TryExtractCorrection(trimmed, out string replacement) &&
+            !EarlyIntent.SameCommand(replacement, liveLastCorrectionText))
+        {
+            liveLastCorrectionText = replacement;
+            conversationMemory.Add("user", $"[correction] {trimmed}");
+            CancelInFlightStepOnly();
+            dispatchedClauseCores.Clear();
+            EnqueueStreamingClause(replacement, replacement);
+            return;
+        }
+
+        // 3. Streaming speak-while-acting clauses — append to FIFO queue WITHOUT cancelling running step!
+        var readyClauses = EarlyIntent.ExtractReadyClauses(trimmed, isFinal: false, dispatchedClauseCores, out string? tail);
+        foreach (string exec in readyClauses)
+            EnqueueStreamingClause(exec, exec);
+
+        if (string.IsNullOrWhiteSpace(tail))
+        {
+            earlyStableCount = 0;
+            return;
+        }
+        if (!EarlyIntent.IsActionableClause(tail, out string tailExec) ||
+            EarlyIntent.IsClauseAlreadyDispatched(tail, dispatchedClauseCores))
+        {
+            earlyStableCount = 0;
+            return;
+        }
+        if (EarlyIntent.SameCommand(tailExec, earlyStableText)) earlyStableCount++;
+        else
+        {
+            earlyStableText = tailExec;
+            earlyStableCount = 1;
+        }
+        int needed = EarlyIntent.TryBrowserShortcut(tail, out _, out _) ? 1 : 2;
+        if (earlyStableCount < needed) return;
+        EnqueueStreamingClause(tail, tailExec);
+        earlyStableText = "";
+        earlyStableCount = 0;
+    }
+
+    private async Task HandleLiveFinalPcmAsync(LiveMicStream mic, byte[] pcm, object sender, RoutedEventArgs e)
+    {
+        if (liveMic != mic) return;
+        Interlocked.Increment(ref liveMicFinalBusy);
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (liveMic == mic && !streamingWorkerRunning)
+                desktopHud.ShowActing("Transcribing…", settings.Animate);
+        });
+        try
+        {
+            string transcript = await TranscribeLiveSegmentAsync(pcm, isPartial: false, CancellationToken.None);
+            // Rescue live partial transcript if final pass returned empty (never silently drop user speech!).
+            if (string.IsNullOrWhiteSpace(transcript) && !string.IsNullOrWhiteSpace(liveLastPartialText))
+            {
+                StartupLog.Write("voice", $"rescued_partial={liveLastPartialText}");
+                transcript = liveLastPartialText;
+            }
+            if (liveMic != mic) return;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (liveMic != mic) return;
+                HandleLiveFinalSpeech(transcript, sender, e);
+            });
+        }
+        catch (Exception err)
+        {
+            StartupLog.Write("voice", $"final_err={err.GetType().Name}: {err.Message}");
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (liveMic == mic)
+                    desktopHud.ShowListening("Listening…", settings.Animate, subtitle: $"Voice error: {err.Message}");
+            });
+        }
+        finally
+        {
+            Interlocked.Decrement(ref liveMicFinalBusy);
+        }
+    }
+
+    private void HandleLiveFinalSpeech(string transcript, object sender, RoutedEventArgs e)
+    {
+        string spoken = (transcript ?? "").Trim();
+        liveLastPartialText = "";
+        liveLastCorrectionText = "";
+        StartupLog.Write("voice", $"handle_final spoken=\"{(spoken.Length > 80 ? spoken[..80] : spoken)}\" model={model?.Name ?? "null"} dispatched={dispatchedClauseCores.Count}");
+        if (spoken.Length == 0)
+        {
+            dispatchedClauseCores.Clear();
+            if (!streamingWorkerRunning && liveMic != null)
+                desktopHud.ShowListening("Listening…", settings.Animate);
+            return;
+        }
+        if (EarlyIntent.IsStop(spoken))
+        {
+            Fill("");
+            Cancel("Stopped.");
+            return;
+        }
+
+        // If the agent just asked a clarifying question (e.g. "Product A or B?"),
+        // seamlessly combine the user's answer with the original goal and RESUME the task!
+        if (conversationMemory.PendingQuestion is { } pending)
+        {
+            conversationMemory.PendingQuestion = null;
+            conversationMemory.Add("user", spoken);
+            string resumedGoal = $"{pending.OriginalGoal}\n[Clarification — Assistant asked: {pending.Question} | User answered: {spoken}]";
+            dispatchedClauseCores.Clear();
+            EnqueueStreamingClause(resumedGoal, resumedGoal);
+            return;
+        }
+
+        // Mid-flight correction arriving in the finalized segment
+        if (EarlyIntent.TryExtractCorrection(spoken, out string replacement))
+        {
+            conversationMemory.Add("user", spoken);
+            CancelInFlightStepOnly();
+            dispatchedClauseCores.Clear();
+            EnqueueStreamingClause(replacement, replacement);
+            return;
+        }
+
+        conversationMemory.Add("user", spoken);
+
+        // If clauses already started streaming while the user was speaking, enqueue ONLY remaining tail clauses!
+        if (dispatchedClauseCores.Count > 0)
+        {
+            var remaining = EarlyIntent.ExtractReadyClauses(spoken, isFinal: true, dispatchedClauseCores, out _);
+            foreach (string exec in remaining)
+                EnqueueStreamingClause(exec, exec);
+            dispatchedClauseCores.Clear();
+            return;
+        }
+
+        // Multi-clause or instant browser shortcut -> FIFO queue directly (never closes mic!)
+        var clauses = EarlyIntent.ExtractReadyClauses(spoken, isFinal: true, dispatchedClauseCores, out _);
+        if (clauses.Count >= 2 || (clauses.Count == 1 && EarlyIntent.TryBrowserShortcut(clauses[0], out _, out _)))
+        {
+            foreach (string exec in clauses)
+                EnqueueStreamingClause(exec, exec);
+            dispatchedClauseCores.Clear();
+            return;
+        }
+
+        // Route according to the ACTUAL active model (never silently hijack ChatGPT with a stale VisionUrl).
+        if (TryResolveActiveVision(out string visionUrl, out string visionModel))
+        {
+            CancelInFlightStepOnly();
+            _ = RunVisionGoalWithOpenMicAsync(spoken, visionUrl, visionModel);
+            return;
+        }
+        if (model is TextModel tm)
+        {
+            CancelInFlightStepOnly();
+            _ = RunConversationalGoalWithOpenMicAsync(spoken, tm);
+            return;
+        }
+        Fill(spoken, requireReview: false, dictatedLocally: true);
+        StartPreview(sender, e, LocalTiming.Begin(), fromRemoteVoice: true, keepVoice: true);
+    }
+
+    private async Task RunVisionGoalWithOpenMicAsync(string goal, string visionUrl, string visionModel)
+    {
+        var cts = new CancellationTokenSource();
+        streamingWorkerCts = cts;
+        streamingWorkerRunning = true;
+        desktopHud.ClearSubtitle();
+        desktopHud.ShowActing("Cooking…", settings.Animate);
+        try
+        {
+            var planner = new VisionPlanner(visionUrl, visionModel, ResolveVisionApiKey());
+            var prior = conversationMemory.Snapshot().TakeLast(10).Select(t => $"{t.Role}: {t.Text}").ToArray();
+            var result = await VisionAgentLoop.RunAsync(
+                goal, planner, agentOverlay,
+                guideMode: settings.GuideMode.IsChecked == true,
+                getTargetWindow: () => target,
+                setTargetWindow: w => target = w,
+                progress: msg => Dispatcher.InvokeAsync(() =>
+                {
+                    if (streamingWorkerCts == cts) desktopHud.ShowActing(msg, settings.Animate);
+                }),
+                token: cts.Token,
+                priorHistory: prior);
+            if (cts.IsCancellationRequested) return;
+
+            if (result.IsQuestion)
+            {
+                conversationMemory.PendingQuestion = new PendingQuestionState(goal, result.Message, result.Trace.ToArray());
+                conversationMemory.Add("assistant", result.Message);
+                desktopHud.ShowListening("Waiting for your answer…", settings.Animate, subtitle: result.Message, streamSubtitle: true);
+                if (settings.Speak.IsChecked == true)
+                    SpeakAnswer(result.Message, resumeVoiceAfter: true);
+                return;
+            }
+            if (result.IsReply)
+            {
+                ShowAssistantReply(goal, result.Message, offlinePrompt: false, fromVoice: true);
+                return;
+            }
+            conversationMemory.Add("action", result.Message);
+            if (liveMic != null)
+                desktopHud.ShowListening("Listening…", settings.Animate, subtitle: result.Message);
+            else
+                Report(result.Message);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception err)
+        {
+            string msg = Describe(err);
+            conversationMemory.Add("action", $"Error: {msg}");
+            if (liveMic != null)
+                desktopHud.ShowListening("Listening…", settings.Animate, subtitle: msg);
+            else
+                Report(msg);
+        }
+        finally
+        {
+            if (streamingWorkerCts == cts)
+            {
+                streamingWorkerCts = null;
+                streamingWorkerRunning = false;
+            }
+            cts.Dispose();
+        }
+    }
+
+    private async Task RunConversationalGoalWithOpenMicAsync(string goal, TextModel agentModel)
+    {
+        var cts = new CancellationTokenSource();
+        streamingWorkerCts = cts;
+        streamingWorkerRunning = true;
+        desktopHud.ClearSubtitle();
+        desktopHud.ShowActing("Cooking…", settings.Animate);
+        try
+        {
+            var result = await DesktopAgent.RunAutonomousAsync(
+                goal, agentModel, agentOverlay,
+                guideMode: settings.GuideMode.IsChecked == true,
+                getTargetWindow: () => target,
+                setTargetWindow: w => target = w,
+                progress: msg => Dispatcher.InvokeAsync(() =>
+                {
+                    if (streamingWorkerCts == cts) desktopHud.ShowActing(msg, settings.Animate);
+                }),
+                token: cts.Token,
+                previousExchange: conversationMemory.LastExchange() ?? previous,
+                conversationHistory: conversationMemory.Snapshot());
+            if (cts.IsCancellationRequested) return;
+
+            if (result.IsQuestion)
+            {
+                conversationMemory.PendingQuestion = new PendingQuestionState(goal, result.Message, result.Trace.ToArray());
+                conversationMemory.Add("assistant", result.Message);
+                desktopHud.ShowListening("Waiting for your answer…", settings.Animate, subtitle: result.Message, streamSubtitle: true);
+                if (settings.Speak.IsChecked == true)
+                    SpeakAnswer(result.Message, resumeVoiceAfter: true);
+                return;
+            }
+
+            if (result.IsReply)
+            {
+                ShowAssistantReply(goal, result.Message, offlinePrompt: false, fromVoice: true);
+                return;
+            }
+
+            conversationMemory.Add("action", result.Message);
+            if (liveMic != null)
+                desktopHud.ShowListening(result.Message.Length > 30 ? result.Message[..30] + "…" : result.Message, settings.Animate);
+            else
+                Report(result.Message);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception err)
+        {
+            string msg = Describe(err);
+            conversationMemory.Add("action", $"Error: {msg}");
+            if (liveMic != null)
+                desktopHud.ShowListening(msg.Length > 30 ? msg[..30] + "…" : msg, settings.Animate);
+            else
+                Report(msg);
+        }
+        finally
+        {
+            if (streamingWorkerCts == cts)
+            {
+                streamingWorkerCts = null;
+                streamingWorkerRunning = false;
+            }
+            cts.Dispose();
+        }
+    }
+
+    private async Task StartSingleVoiceTurnAsync(object sender, RoutedEventArgs e)
+    {
+        // 0. Codex / ChatGPT Native Voice (reuses signed-in ChatGPT OAuth or ~/.codex/auth.json)
+        if (settings.LiveVoice.SelectedIndex == 2)
+        {
+            if (await DictateCodexVoiceAsync(sender, e)) return;
+        }
+        // 1. Honor an explicitly configured Vision/ASR server endpoint (e.g. BLINKDIVE_ASR_URL / Settings).
+        if (RemoteAsr.ResolveCustomAsr(ResolveAsrUrl()) is { } customAsr)
+        {
+            if (await DictateNeuralAsrAsync(sender, e, customAsr)) return;
+        }
+        // 2. In BlinkDive Live (local-only), use the offline local Whisper model on disk
+        //    and NEVER silently upload mic audio to unrelated cloud API keys.
+        if (LocalWhisperAsr.HasReadyModel())
+        {
+            if (await DictateLocalWhisperAsync(sender, e)) return;
+        }
+        if (WinRtSpeech.GetInstalledLanguages().Length > 0)
+        {
+            bool fellBackToSapi = await DictateWinRtAsync(sender, e);
+            if (!fellBackToSapi) return;
+        }
+        await DictateSapiFallbackAsync(sender, e);
+    }
+
+    private async Task<bool> DictateCodexVoiceAsync(object sender, RoutedEventArgs e)
+    {
+        var gpt = (model as ChatGPTAccount) ?? ChatGPTAccount.TryRestoreSaved();
+        if (gpt == null)
+        {
+            StopHandsFreeLoop();
+            Report("Sign in with ChatGPT (or run codex login) to use Codex / ChatGPT Voice.");
+            return true;
+        }
+        Cancel(keepVoice: true);
+        CloseSettings();
+        using var work = new CancellationTokenSource();
+        voiceWork = work;
+        BeginVoiceTurn(sender, e, fromRemote: true);
+        var micTiming = LocalTiming.Begin();
+        activeTiming = micTiming;
+        spokenTiming = micTiming;
+        LocalTiming.Set(micTiming, TimingStage.MicrophoneStart);
+        RemoteVoiceRecorder? recorder = null;
+        recorder = new RemoteVoiceRecorder(level => Dispatcher.InvokeAsync(() =>
+        {
+            if (remoteRecorder == recorder) desktopHud.Sample(level);
+        }));
+        remoteRecorder = recorder;
+        using var partialCts = CancellationTokenSource.CreateLinkedTokenSource(work.Token);
+        int partialTier = LocalWhisperAsr.FastPartialTier();
+        var watch = LocalWhisperAsr.HasReadyModel()
+            ? WatchRecorderPartialsAsync(recorder, partialTier, partialCts.Token)
+            : Task.CompletedTask;
+        try
+        {
+            ShowActivity("Listening · Codex Voice", microphone: true);
+            LocalTiming.Set(micTiming, TimingStage.MicrophoneReady);
+            byte[]? pcm = await recorder.RecordUtteranceAsync(work.Token);
+            partialCts.Cancel();
+            try { await watch; } catch (OperationCanceledException) { }
+            if (remoteRecorder == recorder) remoteRecorder = null;
+            work.Token.ThrowIfCancellationRequested();
+            if (pcm == null || pcm.Length < 3200)
+            {
+                if (earlyStartedText != null) return true;
+                if (voiceWork == work) voiceWork = null;
+                if (handsFreeLoop) { ScheduleNextVoiceTurn(sender, e, afterEmpty: true); return true; }
+                Cancel("No speech detected. Try again.");
+                return true;
+            }
+            ShowActivity("Transcribing · Codex Voice");
+            string transcript;
+            try
+            {
+                byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
+                transcript = await gpt.TranscribeWavAsync(wav, work.Token);
+            }
+            catch (Exception) when (LocalWhisperAsr.HasReadyModel())
+            {
+                int tier = LocalWhisperAsr.FindAnyDownloadedModel()?.Index ?? 0;
+                transcript = await LocalWhisperAsr.TranscribePcm16Async(
+                    pcm, tier, settings.SpeechLanguage.SelectedIndex, null, work.Token);
+            }
+            work.Token.ThrowIfCancellationRequested();
+            LocalTiming.Set(micTiming, TimingStage.TranscriptReady);
+            if (voiceWork == work) voiceWork = null;
+            FinishSpokenTranscript(transcript, sender, e, micTiming, fromRemoteVoice: true);
+            return true;
+        }
+        catch (OperationCanceledException) when (work.IsCancellationRequested) { return true; }
+        catch (Exception err)
+        {
+            if (remoteRecorder == recorder) remoteRecorder = null;
+            if (voiceWork == work) voiceWork = null;
+            if (earlyStartedText != null) return true;
+            StopHandsFreeLoop();
+            Report($"Codex Voice failed: {err.Message}");
+            return true;
+        }
+        finally
+        {
+            if (remoteRecorder == recorder) remoteRecorder = null;
+            recorder.Dispose();
+            if (gpt != model) gpt.Dispose();
+        }
+    }
+
+    private async Task<bool> DictateLocalWhisperAsync(object sender, RoutedEventArgs e)
+    {
+        Cancel(keepVoice: true);
+        CloseSettings();
+        using var work = new CancellationTokenSource();
+        voiceWork = work;
+        BeginVoiceTurn(sender, e, fromRemote: true);
+        var micTiming = LocalTiming.Begin();
+        activeTiming = micTiming;
+        spokenTiming = micTiming;
+        LocalTiming.Set(micTiming, TimingStage.MicrophoneStart);
+        int tier = Math.Clamp(settings.WhisperModelTier.SelectedIndex, 0, LocalWhisperAsr.Models.Length - 1);
+
+        // If the local Whisper model isn't downloaded yet, fetch it once with live progress in the floating pill!
+        if (!LocalWhisperAsr.IsModelDownloaded(tier))
+        {
+            var existing = LocalWhisperAsr.FindAnyDownloadedModel();
+            if (existing != null)
+            {
+                tier = existing.Index;
+            }
+            else
+            {
+                try
+                {
+                    var spec = LocalWhisperAsr.GetSpec(tier);
+                    ShowActivity($"Downloading Whisper {spec.Key}…");
+                    await LocalWhisperAsr.EnsureModelDownloadedAsync(
+                        tier,
+                        pct => Dispatcher.InvokeAsync(() =>
+                        {
+                            if (voiceWork == work) ShowActivity($"Downloading Whisper {spec.Key} ({pct}%)…");
+                        }),
+                        work.Token);
+                    settings.RefreshWhisperStatus();
+                    RefreshDiagnostics();
+                }
+                catch (OperationCanceledException) when (work.IsCancellationRequested)
+                {
+                    return true;
+                }
+                catch (Exception)
+                {
+                    // Offline with no model downloaded yet -> seamlessly try WinRT/SAPI fallback.
+                    if (voiceWork == work) voiceWork = null;
+                    return false;
+                }
+            }
+        }
+
+        RemoteVoiceRecorder? recorder = null;
+        recorder = new RemoteVoiceRecorder(level => Dispatcher.InvokeAsync(() =>
+        {
+            if (remoteRecorder == recorder) desktopHud.Sample(level);
+        }));
+        remoteRecorder = recorder;
+        using var partialCts = CancellationTokenSource.CreateLinkedTokenSource(work.Token);
+        var watch = WatchRecorderPartialsAsync(recorder, tier, partialCts.Token);
+        try
+        {
+            ShowActivity("Listening…", microphone: true);
+            LocalTiming.Set(micTiming, TimingStage.MicrophoneReady);
+            byte[]? pcm = await recorder.RecordUtteranceAsync(work.Token);
+            partialCts.Cancel();
+            try { await watch; } catch (OperationCanceledException) { }
+            if (remoteRecorder == recorder) remoteRecorder = null;
+            work.Token.ThrowIfCancellationRequested();
+            if (pcm == null || pcm.Length < 3200)
+            {
+                if (earlyStartedText != null) return true;
+                if (voiceWork == work) voiceWork = null;
+                if (handsFreeLoop) { ScheduleNextVoiceTurn(sender, e, afterEmpty: true); return true; }
+                Cancel("No speech detected. Try again.");
+                return true;
+            }
+            string transcript;
+            try
+            {
+                transcript = await LocalWhisperAsr.TranscribePcm16Async(
+                    pcm,
+                    tier,
+                    settings.SpeechLanguage.SelectedIndex,
+                    status => Dispatcher.InvokeAsync(() => { if (voiceWork == work) ShowActivity(status); }),
+                    work.Token);
+            }
+            catch (Exception) when (RemoteAsr.ResolveCustomAsr(ResolveAsrUrl()) is { })
+            {
+                transcript = await TranscribeWithCloudAsync(pcm, work.Token);
+            }
+            work.Token.ThrowIfCancellationRequested();
+            LocalTiming.Set(micTiming, TimingStage.TranscriptReady);
+            if (voiceWork == work) voiceWork = null;
+            FinishSpokenTranscript(transcript, sender, e, micTiming, fromRemoteVoice: true);
+            return true;
+        }
+        catch (OperationCanceledException) when (work.IsCancellationRequested)
+        {
+            return true;
+        }
+        catch (Exception)
+        {
+            if (remoteRecorder == recorder) remoteRecorder = null;
+            if (voiceWork == work) voiceWork = null;
+            return earlyStartedText != null;
+        }
+        finally
+        {
+            if (remoteRecorder == recorder) remoteRecorder = null;
+            recorder.Dispose();
+        }
+    }
+
+    private async Task<bool> DictateWinRtAsync(object sender, RoutedEventArgs e)
+    {
         Cancel();
         CloseSettings();
         using var work = new CancellationTokenSource();
-        running = work;
+        voiceWork = work;
+        BeginVoiceTurn(sender, e, fromRemote: false);
         var micTiming = LocalTiming.Begin();
         activeTiming = micTiming;
+        spokenTiming = micTiming;
+        LocalTiming.Set(micTiming, TimingStage.MicrophoneStart);
+        var speech = new WinRtSpeech();
+        winRtSpeech = speech;
+        try
+        {
+            ShowActivity("Listening…", microphone: true);
+            LocalTiming.Set(micTiming, TimingStage.MicrophoneReady);
+            var res = await speech.RecognizeOnceAsync(
+                settings.SpeechLanguage.SelectedIndex,
+                partial => Dispatcher.InvokeAsync(() =>
+                {
+                    if (winRtSpeech != speech) return;
+                    ConsiderPartialSpeech(partial);
+                }),
+                work.Token);
+            if (winRtSpeech == speech) winRtSpeech = null;
+            work.Token.ThrowIfCancellationRequested();
+            if (res.PrivacyBlocked)
+            {
+                if (voiceWork == work) voiceWork = null;
+                return true; // Seamlessly fall back to offline SAPI without scaring the user
+            }
+            if (!res.Succeeded || string.IsNullOrWhiteSpace(res.Text))
+            {
+                if (voiceWork == work) voiceWork = null;
+                if (earlyStartedText != null) return false;
+                Cancel("No speech recognized. Try again.");
+                return false;
+            }
+            LocalTiming.Set(micTiming, TimingStage.TranscriptReady);
+            if (voiceWork == work) voiceWork = null;
+            FinishSpokenTranscript(res.Text.Trim(), sender, e, micTiming, fromRemoteVoice: false);
+            return false;
+        }
+        catch (OperationCanceledException) when (work.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception)
+        {
+            if (winRtSpeech == speech) winRtSpeech = null;
+            if (voiceWork == work) voiceWork = null;
+            return true;
+        }
+        finally
+        {
+            if (winRtSpeech == speech) winRtSpeech = null;
+            speech.Dispose();
+        }
+    }
+
+    private async Task DictateSapiFallbackAsync(object sender, RoutedEventArgs e)
+    {
+        Cancel();
+        CloseSettings();
+        using var work = new CancellationTokenSource();
+        voiceWork = work;
+        BeginVoiceTurn(sender, e, fromRemote: false);
+        var micTiming = LocalTiming.Begin();
+        activeTiming = micTiming;
+        spokenTiming = micTiming;
         LocalTiming.Set(micTiming, TimingStage.MicrophoneStart);
         bool hasHypothesis = false;
         ShowActivity("Starting microphone");
@@ -516,15 +1594,23 @@ public partial class Bar : Window
         try
         {
             var token = work.Token;
-            var window = target?.CurrentOrPanel(handle) == true ? target : null;
+            var sapiCulture = ResolveSapiCulture();
+            var window = target?.CurrentOrPanel(handle) == true ? target : FrontWindow.TopExternal();
             var labelAge = Stopwatch.StartNew();
             var read = window?.SpeechLabelsAsync(token) ?? Task.FromResult<List<Target>>([]);
             var labels = await Task.Run(async () =>
             {
-                preparing = new SpeechRecognitionEngine(System.Globalization.CultureInfo.GetCultureInfo("en-US"));
+                preparing = new SpeechRecognitionEngine(sapiCulture);
                 var initial = await read;
                 token.ThrowIfCancellationRequested();
-                SpeechTurn.Configure(preparing, initial.Where(t => t.Role != "Edit").Select(t => t.Name));
+                if (sapiCulture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+                    SpeechTurn.Configure(preparing, initial.Where(t => t.Role != "Edit").Select(t => t.Name));
+                else
+                {
+                    preparing.EndSilenceTimeout = TimeSpan.FromMilliseconds(700);
+                    preparing.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(1000);
+                    preparing.LoadGrammar(new DictationGrammar());
+                }
                 return initial;
             }, token);
             token.ThrowIfCancellationRequested();
@@ -538,7 +1624,7 @@ public partial class Bar : Window
             });
             recognizer.AudioLevelUpdated += (_, args) => Dispatcher.InvokeAsync(() =>
             {
-                if (listener == recognizer) Live.Sample(args.AudioLevel);
+                if (listener == recognizer) desktopHud.Sample(args.AudioLevel);
             });
             recognizer.SpeechHypothesized += (_, args) => Dispatcher.InvokeAsync(() =>
             {
@@ -548,7 +1634,7 @@ public partial class Bar : Window
                     hasHypothesis = true;
                     LocalTiming.Set(micTiming, TimingStage.FirstHypothesis);
                 }
-                Fill(args.Result.Text, requireReview: true);
+                Fill(args.Result.Text, requireReview: false);
                 Surface.Visibility = Visibility.Visible;
                 if (IsActive) Input.Focus();
                 try
@@ -557,6 +1643,7 @@ public partial class Bar : Window
                     if (command?.Kind == Operation.Stop) { Fill(""); Cancel("Stopped."); return; }
                 }
                 catch (InvalidOperationException) { /* Wait for the next hypothesis. */ }
+                ConsiderPartialSpeech(args.Result.Text);
                 var match = labelAge.Elapsed < SpeechTurn.RefreshInterval && window?.CurrentOrPanel(handle) == true
                     ? turn.Preview(labels) : null;
                 Highlight(match);
@@ -572,12 +1659,13 @@ public partial class Bar : Window
                 if (result != null) LocalTiming.Set(micTiming, TimingStage.TranscriptReady);
                 else LocalTiming.Set(micTiming, completed ? TimingStage.Failed : TimingStage.Stopped);
                 activeTiming = null;
-                Cancel();
-                Fill("");
+                if (voiceWork == work) voiceWork = null;
+                StopRecognizer();
                 try
                 {
                     if (result == null)
                     {
+                        if (earlyStartedText != null) return;
                         var suggestion = completed && window?.CurrentOrPanel(handle) == true
                             ? turn.ReviewSuggestion(rejected, lastPartial, labels) : null;
                         if (suggestion == null) { Report("No speech recognized. Try again."); return; }
@@ -585,24 +1673,7 @@ public partial class Bar : Window
                         Report("Possible match. Check the words, then press Enter to preview.");
                         return;
                     }
-                    var command = turn.Receive(result.Text);
-                    if (command == null) { Report("Please repeat the corrected command."); return; }
-                    if (command.Kind == Operation.Stop) { Report("Stopped."); return; }
-                    if (!VoiceWindowScope.Allows(command.Kind, window?.CurrentOrPanel(handle) == true))
-                    {
-                        Report("Focus the intended window and speak the command again.");
-                        return;
-                    }
-                    var needsReview = SpeechTurn.RequiresReview(result.Confidence,
-                        result.Words.Select(word => word.Confidence), result.Text,
-                        result.Alternates.Select(other => other.Text));
-                    Fill(result.Text, requireReview: needsReview, dictatedLocally: true);
-                    if (requireInputReview)
-                    {
-                        Report("Check the transcript, then press Enter to preview.");
-                        return;
-                    }
-                    StartPreview(sender, e, micTiming);
+                    FinishSpokenTranscript(result.Text.Trim(), sender, e, micTiming, fromRemoteVoice: false);
                 }
                 catch (InvalidOperationException error) { Report(error.Message); }
             });
@@ -613,12 +1684,16 @@ public partial class Bar : Window
             ShowActivity("Listening", microphone: true);
             if (window == null)
             {
-                running = null;
+                if (voiceWork == work) voiceWork = null;
                 return;
             }
             await turn.TrackAsync(window.SpeechLabelsAsync, (fresh, match) =>
             {
-                if (!window.CurrentOrPanel(handle)) { Cancel("Window changed. Preview again."); return; }
+                if (!window.CurrentOrPanel(handle))
+                {
+                    if (FrontWindow.TopExternal() is { } next) target = next;
+                    return;
+                }
                 labels = fresh;
                 labelAge.Restart();
                 if (match?.Box == highlighted) return;
@@ -629,19 +1704,94 @@ public partial class Bar : Window
         catch (OperationCanceledException) when (work.IsCancellationRequested) { }
         catch (Exception)
         {
-            if (running == work) Cancel("Check your microphone and Windows English (US) speech pack.");
+            if (voiceWork == work) Cancel("Check your microphone in Settings → Diagnostics, or try local Whisper.");
         }
         finally { preparing?.Dispose(); }
     }
 
+    private async Task<bool> DictateNeuralAsrAsync(object sender, RoutedEventArgs e, NeuralAsrConfig config)
+    {
+        Cancel(keepVoice: true);
+        CloseSettings();
+        using var work = new CancellationTokenSource();
+        voiceWork = work;
+        BeginVoiceTurn(sender, e, fromRemote: true);
+        var micTiming = LocalTiming.Begin();
+        activeTiming = micTiming;
+        spokenTiming = micTiming;
+        LocalTiming.Set(micTiming, TimingStage.MicrophoneStart);
+        RemoteVoiceRecorder? recorder = null;
+        recorder = new RemoteVoiceRecorder(level => Dispatcher.InvokeAsync(() =>
+        {
+            if (remoteRecorder == recorder) desktopHud.Sample(level);
+        }));
+        remoteRecorder = recorder;
+        using var partialCts = CancellationTokenSource.CreateLinkedTokenSource(work.Token);
+        int partialTier = LocalWhisperAsr.FastPartialTier();
+        var watch = LocalWhisperAsr.HasReadyModel()
+            ? WatchRecorderPartialsAsync(recorder, partialTier, partialCts.Token)
+            : Task.CompletedTask;
+        try
+        {
+            ShowActivity("Listening…", microphone: true);
+            LocalTiming.Set(micTiming, TimingStage.MicrophoneReady);
+            byte[]? pcm = await recorder.RecordUtteranceAsync(work.Token);
+            partialCts.Cancel();
+            try { await watch; } catch (OperationCanceledException) { }
+            if (remoteRecorder == recorder) remoteRecorder = null;
+            work.Token.ThrowIfCancellationRequested();
+            if (pcm == null || pcm.Length < 3200)
+            {
+                if (earlyStartedText != null) return true;
+                if (voiceWork == work) voiceWork = null;
+                if (handsFreeLoop) { ScheduleNextVoiceTurn(sender, e, afterEmpty: true); return true; }
+                Cancel("No speech detected. Try again.");
+                return true;
+            }
+            ShowActivity("Transcribing…");
+            string transcript;
+            try
+            {
+                byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
+                var asr = new RemoteAsr(config.Url, model: config.Model, apiKey: config.ApiKey, kind: config.Kind, fallbackModel: config.FallbackModel);
+                transcript = await asr.TranscribeWavAsync(wav, language: SelectedAsrLanguageCode(), work.Token);
+            }
+            catch (Exception) when (LocalWhisperAsr.HasReadyModel())
+            {
+                int tier = LocalWhisperAsr.FindAnyDownloadedModel()?.Index ?? 0;
+                transcript = await LocalWhisperAsr.TranscribePcm16Async(
+                    pcm, tier, settings.SpeechLanguage.SelectedIndex, null, work.Token);
+            }
+            work.Token.ThrowIfCancellationRequested();
+            LocalTiming.Set(micTiming, TimingStage.TranscriptReady);
+            if (voiceWork == work) voiceWork = null;
+            FinishSpokenTranscript(transcript, sender, e, micTiming, fromRemoteVoice: true);
+            return true;
+        }
+        catch (OperationCanceledException) when (work.IsCancellationRequested) { return true; }
+        catch (Exception)
+        {
+            if (remoteRecorder == recorder) remoteRecorder = null;
+            if (voiceWork == work) voiceWork = null;
+            return earlyStartedText != null;
+        }
+        finally
+        {
+            if (remoteRecorder == recorder) remoteRecorder = null;
+            recorder.Dispose();
+        }
+    }
+
     private void Preview(object sender, RoutedEventArgs e) => StartPreview(sender, e, null);
 
-    private async void StartPreview(object sender, RoutedEventArgs e, LocalTiming.Round? voiceTiming)
+    private async void StartPreview(object sender, RoutedEventArgs e, LocalTiming.Round? voiceTiming, bool fromRemoteVoice = false, bool keepVoice = false)
     {
-        if (executing || review != null || running != null || string.IsNullOrWhiteSpace(Input.Text)) return;
-        if ((listener != null && !backgroundEar) || gemini != null) return;
+        if (string.IsNullOrWhiteSpace(Input.Text)) return;
+        if (!keepVoice && (executing || review != null || running != null)) return;
+        if (keepVoice && (executing || running != null)) return;
+        if (!keepVoice && ((listener != null && !backgroundEar) || gemini != null)) return;
         var listenForCorrection = localVoice.Take(phoneReceipt != null);
-        Cancel(outcome: null);
+        Cancel(outcome: null, keepVoice: keepVoice);
         CloseSettings();
         using var work = new CancellationTokenSource();
         var token = work.Token;
@@ -652,58 +1802,253 @@ public partial class Bar : Window
         LocalTiming.Mark(TimingStage.PreviewStart);
         try
         {
-            var command = Command.Parse(Input.Text);
-            if (command.Kind == Operation.Stop) { Cancel("Stopped."); return; }
-            if (command.Kind is Operation.Ask or Operation.FollowUp)
+            showConnectModelAction = false;
+            string rawInput = Input.Text.Trim();
+            bool hasVision = TryResolveActiveVision(out string visionUrl, out string visionModel);
+
+            // 1. General compositional multi-clause commands involving apps/URLs (works even offline!)
+            //    e.g. "go to chrome and open chatgpt.com", "open notepad and type hello", "用 Chrome 打开 baidu.com"
+            if (DesktopAgent.TryParseCompositionalPlan(rawInput) is { } localPlan)
             {
-                if (model == null) throw new InvalidOperationException("Open Settings (Ctrl+,) and connect a model first.");
-                if (command.Kind == Operation.Ask) ForgetAnswer();
-                else if (previous == null) throw new InvalidOperationException("Ask a question first.");
-                if (phoneReceipt != null) phoneReceipt.Status = CommandStatus.Running;
-                ShowActivity("Thinking");
-                string answer = await model.AskAsync(command.Text, previous, token);
-                token.ThrowIfCancellationRequested();
-                AnswerHeading.Text = "Answer";
-                previous = new(command.Text, answer);
-                FinishPhoneCommand(CommandStatus.Completed);
+                await RunCompositionalPlanAsync(localPlan, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
+
+            Command command;
+            try
+            {
+                command = Command.Parse(rawInput);
+            }
+            catch (InvalidOperationException) when (hasVision || model is TextModel)
+            {
+                command = new Command(Operation.Task, rawInput);
+            }
+            if (command.Kind == Operation.Stop) { Cancel("Stopped."); return; }
+
+            // 2. Unified Conversational + Computer-Use Router!
+            //    Free-form natural input (e.g. "hello", "你好", "what's on my screen?", "help me ...")
+            //    is NEVER misrouted as a literal UI button click or blocked with "No app window is open yet"!
+            bool isFreeFormNatural = command.Kind == Operation.Find && !Command.StartsWithGuidance(rawInput);
+            if (isFreeFormNatural)
+            {
+                if (Command.NormalizeUrl(rawInput) is { } bareUrl)
+                {
+                    ForgetAnswer();
+                    AppLauncher.OpenUrlDefault(bareUrl);
+                    running = null;
+                    LocalTiming.Mark(TimingStage.Completed);
+                    activeTiming = null;
+                    Fill("");
+                    Report($"Opened {bareUrl}.");
+                    return;
+                }
+                if (!DesktopAgent.IsGreetingOrIdentityQuery(rawInput) &&
+                    !DesktopAgent.IsNaturalQuestionOrSentence(rawInput) &&
+                    AppLauncher.Resolve(rawInput) != null)
+                {
+                    await LaunchAppDirectAsync(rawInput, sender, e, work, token, fromRemoteVoice);
+                    return;
+                }
+                if (hasVision)
+                {
+                    await RunVisionAgentAsync(rawInput, visionUrl!, visionModel!, sender, e, work, token, fromRemoteVoice);
+                    return;
+                }
+                if (model is TextModel unifiedAgent)
+                {
+                    await RunTextDesktopAgentAsync(rawInput, unifiedAgent, sender, e, work, token, fromRemoteVoice);
+                    return;
+                }
+                if (DesktopAgent.IsGreetingOrIdentityQuery(rawInput) ||
+                    DesktopAgent.IsNaturalQuestionOrSentence(rawInput) ||
+                    FrontWindow.TopExternal() == null)
+                {
+                    running = null;
+                    LocalTiming.Mark(TimingStage.Completed);
+                    activeTiming = null;
+                    ShowAssistantReply(rawInput, DesktopAgent.BuildOfflineAssistantReply(rawInput), offlinePrompt: true, fromVoice: fromRemoteVoice);
+                    return;
+                }
+            }
+
+            // 3. Autonomous OS-wide agent (Vision VLM or ANY of the 316 connected TextModels / ChatGPT)
+            bool isMultiClauseNatural = DesktopAgent.SplitClauses(rawInput).Count >= 2 && command.Steps == null &&
+                command.Kind is Operation.Click or Operation.Find or Operation.Task;
+            if ((command.Kind == Operation.Task || isMultiClauseNatural) && hasVision)
+            {
+                await RunVisionAgentAsync(command.Kind == Operation.Task ? command.Text : rawInput, visionUrl!, visionModel!, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
+            if ((command.Kind == Operation.Task || isMultiClauseNatural) && model is TextModel agentModel)
+            {
+                await RunTextDesktopAgentAsync(command.Kind == Operation.Task ? command.Text : rawInput, agentModel, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
+
+            if (command.Kind == Operation.Open)
+            {
+                ForgetAnswer();
+                autonomousRunning = true;
+                ShowActivity($"Opening {command.Text}");
+                AppLauncher.OpenUrlDefault(command.Text);
+                autonomousRunning = false;
                 running = null;
                 LocalTiming.Mark(TimingStage.Completed);
                 activeTiming = null;
                 Fill("");
-                Report("");
-                settings.Reveal(AnswerCard);
-                Announce(AnswerText);
-                if (settings.Speak.IsChecked == true)
+                Report($"Opened {command.Text}.");
+                await ContinueListeningIfEnabledAsync(sender, e, token);
+                return;
+            }
+            if (command.Kind == Operation.Launch)
+            {
+                await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
+            if (command.Kind == Operation.Click &&
+                command.Steps == null &&
+                LooksLikeOpenAppRequest(rawInput) &&
+                IsUnambiguousAppLaunch(command.Text) &&
+                DesktopAgent.SplitClauses(rawInput).Count == 1 &&
+                !AppLauncher.CanResolveOrRunning(command.Text))
+            {
+                running = null;
+                LocalTiming.Mark(TimingStage.Completed);
+                activeTiming = null;
+                Fill("");
+                Report($"Could not find an app named “{command.Text}”.");
+                return;
+            }
+            if (command.Kind is Operation.Ask or Operation.FollowUp)
+            {
+                if (model == null)
                 {
-                    SpeakAnswer(answer);
+                    running = null;
+                    LocalTiming.Mark(TimingStage.Completed);
+                    activeTiming = null;
+                    ShowAssistantReply(rawInput, DesktopAgent.BuildOfflineAssistantReply(rawInput), offlinePrompt: true, fromVoice: fromRemoteVoice);
+                    return;
                 }
+                if (command.Kind == Operation.Ask) ForgetAnswer();
+                else if (previous == null) throw new InvalidOperationException("Ask a question first.");
+                if (phoneReceipt != null) phoneReceipt.Status = CommandStatus.Running;
+                autonomousRunning = true;
+                ShowActivity("Thinking");
+                string answer = await model.AskAsync(command.Text, previous, token);
+                token.ThrowIfCancellationRequested();
+                autonomousRunning = false;
+                FinishPhoneCommand(CommandStatus.Completed);
+                running = null;
+                LocalTiming.Mark(TimingStage.Completed);
+                activeTiming = null;
+                ShowAssistantReply(command.Text, answer, offlinePrompt: false, fromVoice: fromRemoteVoice);
                 return;
             }
 
             ForgetAnswer();
-            target ??= FrontWindow.Current();
-            if (target == null || !target.CurrentOrPanel(handle))
-                throw new InvalidOperationException($"Focus a window, then use {shortcut}.");
-            var window = target;
+            // Always refresh the live topmost external window on a fresh submission (even when BlinkDive Bar
+            // or the taskbar currently has focus) so switching apps never causes "Window changed."
+            var liveFront = FrontWindow.TopExternal();
+            if (liveFront != null) target = liveFront;
+            else if (target != null) target = target.Refresh();
+            bool hasTargetWindow = target != null && Native.IsWindow(target.Handle);
+            if (!hasTargetWindow)
+            {
+                if (command.Kind is Operation.Click or Operation.Find)
+                {
+                    if (AppLauncher.CanResolveOrRunning(command.Text))
+                    {
+                        await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
+                        return;
+                    }
+                    if (Command.NormalizeUrl(command.Text) is { } bareUrl)
+                    {
+                        AppLauncher.OpenUrlDefault(bareUrl);
+                        running = null;
+                        LocalTiming.Mark(TimingStage.Completed);
+                        activeTiming = null;
+                        Fill("");
+                        Report($"Opened {bareUrl}.");
+                        return;
+                    }
+                }
+                if (hasVision)
+                {
+                    await RunVisionAgentAsync(rawInput, visionUrl!, visionModel!, sender, e, work, token, fromRemoteVoice);
+                    return;
+                }
+                if (model is TextModel fallbackAgent)
+                {
+                    await RunTextDesktopAgentAsync(rawInput, fallbackAgent, sender, e, work, token, fromRemoteVoice);
+                    return;
+                }
+                showConnectModelAction = true;
+                running = null;
+                LocalTiming.Mark(TimingStage.Completed);
+                activeTiming = null;
+                ShowAssistantReply(rawInput, DesktopAgent.BuildOfflineAssistantReply(rawInput), offlinePrompt: true, fromVoice: fromRemoteVoice);
+                return;
+            }
+            var window = target!;
+            // Even when another app IS open, unambiguous "Open <installed app>" launches immediately.
+            if (command.Kind == Operation.Click &&
+                command.Steps == null &&
+                LooksLikeOpenAppRequest(rawInput) &&
+                IsUnambiguousAppLaunch(command.Text) &&
+                AppLauncher.Resolve(command.Text) is { } resolvedApp &&
+                !window.ProcessName.Equals(resolvedApp.ProcessName, StringComparison.OrdinalIgnoreCase))
+            {
+                await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
             executing = true;
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
                 throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
-            await RestoreTargetAsync(window, token);
+            window = await RestoreTargetAsync(window, token);
             ShowBeside(window, command.Kind == Operation.Task ? "Preparing preview" : "Checking window");
 
-            var proposal = await Review.PrepareAsync(command, window, model, token);
+            Review proposal;
+            try
+            {
+                proposal = await Review.PrepareAsync(command, window, model, token);
+            }
+            catch (InvalidOperationException) when (
+                command.Kind == Operation.Click &&
+                command.Steps == null &&
+                LooksLikeOpenAppRequest(rawInput) &&
+                AppLauncher.CanResolveOrRunning(command.Text))
+            {
+                executing = false;
+                Native.UnregisterHotKey(handle, 2);
+                await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
+            catch (InvalidOperationException) when (hasVision || model is TextModel)
+            {
+                // Unmatched in current window -> seamlessly hand off to the Autonomous OS-wide Agent!
+                executing = false;
+                Native.UnregisterHotKey(handle, 2);
+                if (hasVision)
+                    await RunVisionAgentAsync(rawInput, visionUrl!, visionModel!, sender, e, work, token, fromRemoteVoice);
+                else if (model is TextModel fallbackModel)
+                    await RunTextDesktopAgentAsync(rawInput, fallbackModel, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
             token.ThrowIfCancellationRequested();
             window.RequireFront();
             proposal.ListenForCorrection = listenForCorrection;
             proposal.Timing = timing;
             LocalTiming.Mark(TimingStage.PreviewReady);
-            if (command.CanRunDirectly(settings.ConfirmBeforeRunning.IsChecked != false, requireInputReview,
-                proposal.Initial?.Name))
+            if (settings.GuideMode.IsChecked != true &&
+                command.CanRunDirectly(settings.ConfirmBeforeRunning.IsChecked != false, requireInputReview,
+                    proposal.Initial?.Name))
             {
                 await RunProposalAsync(proposal, work);
                 return;
             }
-            Highlight(proposal.Initial ?? proposal.Editor);
+            Highlight(proposal.Initial ?? proposal.Editor,
+                caption: settings.GuideMode.IsChecked == true ? $"Guide · {proposal.Command.Summary}" : proposal.Command.Summary,
+                guide: settings.GuideMode.IsChecked == true || command.Kind == Operation.Find);
             if (command.Kind != Operation.Find) review = proposal;
             if (review != null)
             {
@@ -711,7 +2056,12 @@ public partial class Bar : Window
                 executing = false;
                 Native.UnregisterHotKey(handle, 2);
             }
-            Report(review != null ? review.Command.Summary : $"Found “{proposal.Initial!.Name}”");
+            string statusMessage = review == null
+                ? $"Found “{proposal.Initial!.Name}”"
+                : settings.GuideMode.IsChecked == true
+                    ? $"Guide mode · {review.Command.Summary}"
+                    : review.Command.Summary;
+            Report(statusMessage);
             if (!IsVisible) Show();
             UpdateLayout();
             Position(proposal.TargetBounds);
@@ -734,18 +2084,373 @@ public partial class Bar : Window
         catch (Exception error) { EndRun(work, error); }
     }
 
-    private void SpeakAnswer(string answer)
+    private async Task RunVisionAgentAsync(
+        string goal,
+        string visionUrl,
+        string visionModel,
+        object sender,
+        RoutedEventArgs e,
+        CancellationTokenSource work,
+        CancellationToken token,
+        bool fromRemoteVoice)
+    {
+        ForgetAnswer();
+        desktopHud.ClearSubtitle();
+        var planner = new VisionPlanner(visionUrl, visionModel, ResolveVisionApiKey());
+        executing = true;
+        autonomousRunning = true;
+        Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
+        ShowActivity("Cooking…");
+        try
+        {
+            var loopResult = await VisionAgentLoop.RunAsync(
+                goal,
+                planner,
+                agentOverlay,
+                guideMode: settings.GuideMode.IsChecked == true,
+                getTargetWindow: () => target,
+                setTargetWindow: win => target = win,
+                progress: msg => Dispatcher.InvokeAsync(() => { if (running == work) ShowActivity(msg); }),
+                token: token,
+                priorHistory: conversationMemory.Snapshot().TakeLast(6).Select(t => $"{t.Role}: {t.Text}").ToArray());
+            token.ThrowIfCancellationRequested();
+            running = null;
+            executing = false;
+            autonomousRunning = false;
+            Native.UnregisterHotKey(handle, 2);
+            LocalTiming.Mark(loopResult.Succeeded ? TimingStage.Completed : TimingStage.Failed);
+            activeTiming = null;
+            if (loopResult.IsReply)
+            {
+                ShowAssistantReply(goal, loopResult.Message, offlinePrompt: false, fromVoice: fromRemoteVoice);
+            }
+            else
+            {
+                if (loopResult.Succeeded) Fill("");
+                Report(loopResult.Message);
+            }
+            if (fromRemoteVoice && loopResult.Succeeded)
+                await ContinueListeningIfEnabledAsync(sender, e, token);
+        }
+        finally
+        {
+            if (running == work)
+            {
+                autonomousRunning = false;
+                if (executing)
+                {
+                    executing = false;
+                    Native.UnregisterHotKey(handle, 2);
+                }
+            }
+        }
+    }
+
+    private async Task RunTextDesktopAgentAsync(
+        string goal,
+        TextModel agentModel,
+        object sender,
+        RoutedEventArgs e,
+        CancellationTokenSource work,
+        CancellationToken token,
+        bool fromRemoteVoice)
+    {
+        var priorExchange = previous;
+        ForgetAnswer();
+        desktopHud.ClearSubtitle();
+        executing = true;
+        autonomousRunning = true;
+        Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
+        ShowActivity("Cooking…");
+        try
+        {
+            var loopResult = await DesktopAgent.RunAutonomousAsync(
+                goal,
+                agentModel,
+                agentOverlay,
+                guideMode: settings.GuideMode.IsChecked == true,
+                getTargetWindow: () => target,
+                setTargetWindow: win => target = win,
+                progress: msg => Dispatcher.InvokeAsync(() => { if (running == work) ShowActivity(msg); }),
+                token: token,
+                previousExchange: priorExchange,
+                conversationHistory: conversationMemory.Snapshot());
+            token.ThrowIfCancellationRequested();
+            running = null;
+            executing = false;
+            autonomousRunning = false;
+            Native.UnregisterHotKey(handle, 2);
+            LocalTiming.Mark(loopResult.Succeeded ? TimingStage.Completed : TimingStage.Failed);
+            activeTiming = null;
+            if (loopResult.IsReply)
+            {
+                ShowAssistantReply(goal, loopResult.Message, offlinePrompt: false, fromVoice: fromRemoteVoice);
+            }
+            else
+            {
+                if (loopResult.Succeeded) Fill("");
+                Report(loopResult.Message);
+            }
+            if (fromRemoteVoice && loopResult.Succeeded)
+                await ContinueListeningIfEnabledAsync(sender, e, token);
+        }
+        finally
+        {
+            if (running == work)
+            {
+                autonomousRunning = false;
+                if (executing)
+                {
+                    executing = false;
+                    Native.UnregisterHotKey(handle, 2);
+                }
+            }
+        }
+    }
+
+    private async Task RunCompositionalPlanAsync(
+        List<LocalCompositionalStep> steps,
+        object sender,
+        RoutedEventArgs e,
+        CancellationTokenSource work,
+        CancellationToken token,
+        bool fromRemoteVoice)
+    {
+        ForgetAnswer();
+        executing = true;
+        autonomousRunning = true;
+        Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
+        string lastMessage = "Done.";
+        try
+        {
+            for (int i = 0; i < steps.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var step = steps[i];
+                if (step.Kind == LocalStepKind.LaunchApp)
+                {
+                    ShowActivity(step.Url != null ? $"Opening {step.Value}…" : $"Opening {step.Value}…");
+                    var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
+                        step.Value, step.Url, newWindow: false, TimeSpan.FromSeconds(10), token);
+                    target = opened;
+                    lastMessage = step.Url != null
+                        ? $"Opened {step.Url} in {opened.ProcessName}."
+                        : (launched ? $"Opened {opened.ProcessName}." : $"Switched to {opened.ProcessName}.");
+                    await Task.Delay(350, token);
+                }
+                else if (step.Kind == LocalStepKind.OpenUrl)
+                {
+                    ShowActivity($"Opening {step.Value}…");
+                    AppLauncher.OpenUrlDefault(step.Value);
+                    lastMessage = $"Opened {step.Value}.";
+                    await Task.Delay(500, token);
+                    if (FrontWindow.Current() is { } win) target = win;
+                }
+                else if (DesktopAgent.TrySearchQuery(step.Value) is { } searchQuery)
+                {
+                    ShowActivity($"Searching {searchQuery}…");
+                    lastMessage = await SearchInFrontAppAsync(searchQuery, token);
+                    await Task.Delay(500, token);
+                    if (FrontWindow.Current() is { } searched) target = searched;
+                }
+                else
+                {
+                    // Hand remaining non-launch clause(s) to autonomous agent if connected, or local execution on the new window!
+                    string remainder = string.Join(", then ", steps.Skip(i).Select(s => s.Value));
+                    if (model is TextModel agentModel)
+                    {
+                        await RunTextDesktopAgentAsync(remainder, agentModel, sender, e, work, token, fromRemoteVoice);
+                        return;
+                    }
+                    var cmd = Command.Parse(step.Value);
+                    var activeWin = target?.Refresh() ?? FrontWindow.Current();
+                    if (activeWin != null)
+                    {
+                        activeWin = await FrontWindow.ActivateWindowAsync(activeWin.Handle, token);
+                        target = activeWin;
+                        var proposal = await Review.PrepareAsync(cmd, activeWin, model, token);
+                        if (settings.GuideMode.IsChecked != true &&
+                            cmd.CanRunDirectly(settings.ConfirmBeforeRunning.IsChecked != false, requireInputReview, proposal.Initial?.Name))
+                        {
+                            lastMessage = await proposal.RunAsync(_ => { }, token);
+                        }
+                        else
+                        {
+                            autonomousRunning = false;
+                            running = null;
+                            review = proposal;
+                            Highlight(proposal.Initial ?? proposal.Editor, proposal.Command.Summary, settings.GuideMode.IsChecked == true);
+                            Report(proposal.Command.Summary);
+                            return;
+                        }
+                    }
+                }
+            }
+            token.ThrowIfCancellationRequested();
+            autonomousRunning = false;
+            executing = false;
+            Native.UnregisterHotKey(handle, 2);
+            running = null;
+            LocalTiming.Mark(TimingStage.Completed);
+            activeTiming = null;
+            Fill("");
+            Report(lastMessage);
+            if (target != null) Native.SetForegroundWindow(target.Handle);
+            if (fromRemoteVoice)
+                await ContinueListeningIfEnabledAsync(sender, e, token);
+        }
+        finally
+        {
+            if (running == work)
+            {
+                autonomousRunning = false;
+                if (executing)
+                {
+                    executing = false;
+                    Native.UnregisterHotKey(handle, 2);
+                }
+            }
+        }
+    }
+
+    private async Task<string> SearchInFrontAppAsync(string query, CancellationToken token)
+    {
+        var window = target?.Refresh() ?? FrontWindow.Current();
+        if (window == null) throw new InvalidOperationException("No window is open to search.");
+        window = await FrontWindow.ActivateWindowAsync(window.Handle, token);
+        target = window;
+        Native.SetForegroundWindow(window.Handle);
+        await Task.Delay(120, token);
+        window.RequireReady();
+        if (await window.FocusedIsPasswordAsync(token))
+            throw new InvalidOperationException("Stopped before typing into a password field.");
+        System.Windows.Forms.SendKeys.SendWait("^f");
+        await Task.Delay(120, token);
+        window.RequireReady();
+        if (await window.FocusedIsPasswordAsync(token))
+            throw new InvalidOperationException("Stopped before typing into a password field.");
+        System.Windows.Forms.SendKeys.SendWait(EscapeSendKeys(query));
+        await Task.Delay(80, token);
+        System.Windows.Forms.SendKeys.SendWait("{ENTER}");
+        return $"Searched for {query}.";
+    }
+
+    private static string EscapeSendKeys(string text)
+    {
+        var escaped = new System.Text.StringBuilder(text.Length);
+        foreach (char c in text)
+        {
+            if (c is '+' or '^' or '%' or '~' or '(' or ')' or '{' or '}' or '[' or ']')
+                escaped.Append('{').Append(c).Append('}');
+            else
+                escaped.Append(c);
+        }
+        return escaped.ToString();
+    }
+
+    private async Task LaunchAppDirectAsync(
+        string appQuery,
+        object sender,
+        RoutedEventArgs e,
+        CancellationTokenSource work,
+        CancellationToken token,
+        bool fromRemoteVoice)
+    {
+        ForgetAnswer();
+        executing = true;
+        autonomousRunning = true;
+        Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
+        ShowActivity($"Opening {appQuery}");
+        try
+        {
+            var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
+                appQuery, url: null, newWindow: false, TimeSpan.FromSeconds(10), token);
+            token.ThrowIfCancellationRequested();
+            target = opened;
+            autonomousRunning = false;
+            executing = false;
+            Native.UnregisterHotKey(handle, 2);
+            running = null;
+            LocalTiming.Mark(TimingStage.Completed);
+            activeTiming = null;
+            Fill("");
+            string name = opened.ProcessName;
+            Report(launched ? $"Opened {name}." : $"Switched to {name}.");
+            Native.SetForegroundWindow(opened.Handle);
+            if (fromRemoteVoice)
+                await ContinueListeningIfEnabledAsync(sender, e, token);
+        }
+        finally
+        {
+            if (running == work)
+            {
+                autonomousRunning = false;
+                if (executing)
+                {
+                    executing = false;
+                    Native.UnregisterHotKey(handle, 2);
+                }
+            }
+        }
+    }
+
+    private async Task ContinueListeningIfEnabledAsync(object sender, RoutedEventArgs e, CancellationToken token)
+    {
+        if (!handsFreeLoop || settings.ContinuousVoice.IsChecked != true || token.IsCancellationRequested) return;
+        ScheduleNextVoiceTurn(sender, e);
+        await Task.CompletedTask;
+    }
+
+    internal static bool LooksLikeOpenAppRequest(string rawInput)
+    {
+        string s = rawInput.Trim();
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            s,
+            @"^(?:please[,\s]+)?(?:(?:open|launch|start|run|switch to|go to|focus)\s+|(?:打开|打開|启动|啟動|切换到|切換到|开启|開啟))",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    }
+
+    internal static bool IsUnambiguousAppLaunch(string appQuery)
+    {
+        string key = appQuery.Trim().ToLowerInvariant();
+        return key is not ("settings" or "setting" or "preferences" or "设置" or "設定" or "files" or "file" or "store" or "code");
+    }
+
+    internal static bool TrySplitLeadingLaunch(string rawInput, out string appQuery, out string remainder)
+    {
+        appQuery = "";
+        remainder = "";
+        var match = System.Text.RegularExpressions.Regex.Match(
+            rawInput.Trim(),
+            @"^(?:please[,\s]+)?(?:open|launch|start|switch to|打开|打開|启动|啟動|切换到|切換到)\s*(.+?)\s*(?:,?\s+(?:and\s+)?then\s+|，?\s*(?:然后|然後|接着|接著|并|並)\s*)(.+)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        if (!match.Success) return false;
+        string candidate = match.Groups[1].Value.Trim().TrimEnd(',', '，', '.', '。');
+        string rest = match.Groups[2].Value.Trim();
+        if (candidate.Length is 0 or > 80 || rest.Length == 0) return false;
+        appQuery = candidate;
+        remainder = rest;
+        return true;
+    }
+
+    private void SpeakAnswer(string answer, bool resumeVoiceAfter = false)
     {
         try
         {
+            liveMic?.SetEchoMuted(true);
             var voice = new SpeechSynthesizer();
             speaker = voice;
-            voice.SpeakCompleted += (_, _) => Dispatcher.InvokeAsync(() =>
+            voice.SpeakCompleted += (_, args) => Dispatcher.InvokeAsync(() =>
             {
                 if (speaker != voice) return;
                 speaker = null;
                 voice.Dispose();
+                liveMic?.SetEchoMuted(false);
                 UpdateActions();
+                if (resumeVoiceAfter && !args.Cancelled && liveMic != null)
+                    desktopHud.ShowListening("Listening…", settings.Animate);
+                else if (resumeVoiceAfter && !args.Cancelled && handsFreeLoop)
+                    ScheduleNextVoiceTurn(voiceSender ?? this, voiceArgs ?? new RoutedEventArgs());
             });
             voice.SpeakAsync(answer);
             UpdateActions();
@@ -754,8 +2459,11 @@ public partial class Bar : Window
         {
             speaker?.Dispose();
             speaker = null;
+            liveMic?.SetEchoMuted(false);
             Report("");
             AnswerHeading.Text = "Answer · Voice playback unavailable";
+            if (resumeVoiceAfter && handsFreeLoop && liveMic == null)
+                ScheduleNextVoiceTurn(voiceSender ?? this, voiceArgs ?? new RoutedEventArgs());
         }
     }
 
@@ -763,6 +2471,18 @@ public partial class Bar : Window
     {
         if (review == null || running != null) return;
         var proposal = review;
+        if (settings.GuideMode.IsChecked == true)
+        {
+            Cancel(outcome: null);
+            Highlight(proposal.Initial ?? proposal.Editor, caption: $"Guide · {proposal.Command.Summary}", guide: true);
+            FinishPhoneCommand(CommandStatus.Completed);
+            LocalTiming.Mark(TimingStage.Completed);
+            activeTiming = null;
+            Report("Guide mode: preview only. Nothing was clicked or typed.");
+            if (!IsVisible) Show();
+            Position(proposal.TargetBounds);
+            return;
+        }
         Cancel(outcome: null);
         activeTiming = proposal.Timing;
         using var timingScope = LocalTiming.Enter(proposal.Timing);
@@ -772,7 +2492,7 @@ public partial class Bar : Window
         executing = true;
         try
         {
-            if (!proposal.Window.CurrentOrPanel(handle)) throw new InvalidOperationException("Window changed. Preview again.");
+            if (!Native.IsWindow(proposal.Window.Handle)) throw new InvalidOperationException("Target window was closed.");
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B)) throw new InvalidOperationException("Escape is unavailable.");
             await RestoreTargetAsync(proposal.Window, work.Token);
             await RunProposalAsync(proposal, work);
@@ -794,9 +2514,7 @@ public partial class Bar : Window
             FinishPhoneCommand(CommandStatus.Cancelled);
             if (target?.CurrentOrPanel(handle) != true)
             {
-                Cancel("Window changed. Preview again.");
-                Hide();
-                return;
+                target = FrontWindow.TopExternal();
             }
             // Keep at most the current local utterance, never the old command.
             if (backgroundEar) correction.Restart();
@@ -828,23 +2546,25 @@ public partial class Bar : Window
                 Operation.Follow => "Following",
                 _ => "Clicking"
             };
-            if (Live.IsVisible) Live.Label.Text = activity;
-            else ShowBeside(proposal.Window, activity);
+            desktopHud.ShowActing(activity, settings.Animate);
             string result = await proposal.RunAsync(message =>
             {
                 string text = "BlinkDive   ·   " + message;
                 if (running != work) return;
-                Live.Label.Text = message;
+                desktopHud.ShowActing(message, settings.Animate);
                 tray.Text = text[..Math.Min(60, text.Length)];
             }, work.Token);
             work.Token.ThrowIfCancellationRequested();
             if (running == work)
             {
+                bool resumeHandsFree = handsFreeLoop && proposal.ListenForCorrection;
                 Fill("");
                 // Return through the same teardown as Stop, including the microphone,
                 // global Escape binding and a bar hidden by a full-screen target.
                 LocalTiming.Mark(TimingStage.Completed);
-                Cancel(result, CommandStatus.Completed);
+                Cancel(result, CommandStatus.Completed, keepVoice: resumeHandsFree);
+                if (resumeHandsFree)
+                    ScheduleNextVoiceTurn(voiceSender ?? this, voiceArgs ?? new RoutedEventArgs());
             }
         }
         finally { if (running == null || running == work) tray.Text = $"BlinkDive   ·   {shortcut}"; }
@@ -927,10 +2647,13 @@ public partial class Bar : Window
                             Cancel("Stopped.");
                             return;
                         }
-                        if (!VoiceWindowScope.Allows(command.Kind, original?.CurrentOrPanel(handle) == true))
+                        bool canLaunchWithoutWindow = command.Kind is Operation.Click or Operation.Find &&
+                            LooksLikeOpenAppRequest(transcript) &&
+                            AppLauncher.CanResolveOrRunning(command.Text);
+                        if (!canLaunchWithoutWindow && !VoiceWindowScope.Allows(command.Kind, original?.CurrentOrPanel(handle) == true))
                         {
                             Fill("");
-                            Cancel("Focus the intended window and speak the command again.");
+                            Cancel("No app window is open yet. Say “Open Settings” or “Open Chrome” first.");
                             return;
                         }
                         Report("Check the transcript, then press Enter to preview.");
@@ -1025,21 +2748,328 @@ public partial class Bar : Window
         catch (InvalidOperationException) { /* Incomplete corrections cannot revive a prior action. */ }
     }
 
-    private async Task RestoreTargetAsync(FrontWindow window, CancellationToken token)
+    private async Task<FrontWindow> RestoreTargetAsync(FrontWindow window, CancellationToken token)
     {
-        if (Native.GetForegroundWindow() == handle) Native.SetForegroundWindow(window.Handle);
         Hide();
-        // Windows can dispatch foreground activation on the target's UI thread.
-        // Wait only during the handoff, never reclaim focus from a different app.
-        for (int attempt = 0; attempt < 10; attempt++)
-        {
-            nint active = Native.GetForegroundWindow();
-            if (active != 0 && active != handle) break;
-            await Task.Delay(15, token);
-        }
+        var activated = await FrontWindow.ActivateWindowAsync(window.Handle, token);
         token.ThrowIfCancellationRequested();
-        window.RequireFront();
+        target = activated;
         LocalTiming.Mark(TimingStage.ForegroundReady);
+        return activated;
+    }
+
+    private void BeginVoiceTurn(object sender, RoutedEventArgs e, bool fromRemote)
+    {
+        voiceSender = sender;
+        voiceArgs = e;
+        voiceFromRemote = fromRemote;
+        earlyStartedText = null;
+        earlyStableText = "";
+        earlyStableCount = 0;
+        dispatchedClauseCores.Clear();
+        streamingClauseQueue.Clear();
+    }
+
+    private async Task WatchRecorderPartialsAsync(RemoteVoiceRecorder recorder, int finalTier, CancellationToken token)
+    {
+        int partialTier = LocalWhisperAsr.FastPartialTier();
+        if (!LocalWhisperAsr.IsModelDownloaded(partialTier) && !LocalWhisperAsr.IsModelDownloaded(finalTier))
+            return;
+        if (!LocalWhisperAsr.IsModelDownloaded(partialTier)) partialTier = finalTier;
+        while (!token.IsCancellationRequested && remoteRecorder == recorder)
+        {
+            try { await Task.Delay(450, token); }
+            catch (OperationCanceledException) { return; }
+            if (!recorder.HeardSpeech) continue;
+            byte[]? snap = recorder.SnapshotCaptured();
+            if (snap == null || snap.Length < 8000) continue;
+            string partial;
+            try
+            {
+                partial = await LocalWhisperAsr.TranscribePcm16Async(
+                    snap, partialTier, settings.SpeechLanguage.SelectedIndex, null, token);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception) { continue; }
+            if (string.IsNullOrWhiteSpace(partial) || remoteRecorder != recorder) continue;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (remoteRecorder != recorder) return;
+                ConsiderPartialSpeech(partial);
+            });
+        }
+    }
+
+    private void EnqueueStreamingClause(string clauseRaw, string executable)
+    {
+        string core = EarlyIntent.ClauseCoreKey(clauseRaw);
+        if (core.Length == 0 || EarlyIntent.IsClauseAlreadyDispatched(clauseRaw, dispatchedClauseCores))
+            return;
+        dispatchedClauseCores.Add(core);
+        streamingClauseQueue.Enqueue(executable);
+        earlyStartedText = executable;
+        remoteRecorder?.KeepOpenForRemainder();
+        if (!streamingWorkerRunning)
+            _ = DrainStreamingClauseQueueAsync();
+    }
+
+    private async Task DrainStreamingClauseQueueAsync()
+    {
+        streamingWorkerRunning = true;
+        var cts = new CancellationTokenSource();
+        streamingWorkerCts = cts;
+        var token = cts.Token;
+        string lastLabel = "Done.";
+        try
+        {
+            while (streamingClauseQueue.Count > 0 && !token.IsCancellationRequested)
+            {
+                string stepCmd = streamingClauseQueue.Dequeue();
+                lastLabel = await ExecuteStreamingStepAsync(stepCmd, token);
+                if (remoteRecorder != null)
+                    desktopHud.ShowListening(lastLabel.Length > 28 ? lastLabel[..28] + "…" : lastLabel, settings.Animate);
+                else
+                    desktopHud.ShowActing(lastLabel.Length > 28 ? lastLabel[..28] + "…" : lastLabel, settings.Animate);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception err)
+        {
+            if (remoteRecorder == null && !handsFreeLoop)
+                Report(Describe(err));
+            else
+                desktopHud.ShowActing(Describe(err), settings.Animate);
+        }
+        finally
+        {
+            if (streamingWorkerCts == cts)
+            {
+                streamingWorkerCts = null;
+                streamingWorkerRunning = false;
+            }
+            cts.Dispose();
+            // Once all spoken clauses finish, keep listening seamlessly!
+            if (liveMic != null && !token.IsCancellationRequested)
+                desktopHud.ShowListening(lastLabel.Length > 28 ? lastLabel[..28] + "…" : lastLabel, settings.Animate);
+            else if (remoteRecorder == null && voiceWork == null && handsFreeLoop && !token.IsCancellationRequested)
+                ScheduleNextVoiceTurn(voiceSender ?? this, voiceArgs ?? new RoutedEventArgs());
+        }
+    }
+
+    private async Task<string> ExecuteStreamingStepAsync(string stepCmd, CancellationToken token)
+    {
+        conversationMemory.Add("action", $"Started: {stepCmd}");
+        // 1. Instant native browser/tab shortcuts (10 ms, zero LLM delay)
+        if (EarlyIntent.TryBrowserShortcut(stepCmd, out string scCmd, out string scLabel))
+        {
+            desktopHud.ClearSubtitle();
+            var sc = Command.Parse(scCmd);
+            var win = target?.Refresh() ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
+            if (win != null && sc.Shortcut != null)
+            {
+                desktopHud.ShowActing($"{scLabel}…", settings.Animate);
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    try
+                    {
+                        win = await FrontWindow.ActivateWindowAsync(win.Handle, token);
+                        target = win;
+                        await win.SendShortcutAsync(sc.Shortcut, () => token.ThrowIfCancellationRequested(), token);
+                        break;
+                    }
+                    catch (InvalidOperationException) when (attempt == 0)
+                    {
+                        // Wait briefly for newly launched app focus to settle instead of failing the step.
+                        await Task.Delay(280, token);
+                        win = FrontWindow.Current() ?? FrontWindow.TopExternal() ?? win;
+                    }
+                }
+                await Task.Delay(220, token);
+                if (FrontWindow.Current() is { } afterWin) target = afterWin;
+                return scLabel;
+            }
+        }
+
+        Command parsed;
+        try { parsed = Command.Parse(stepCmd); }
+        catch (InvalidOperationException)
+        {
+            if (model is TextModel tm)
+            {
+                desktopHud.ShowActing("Thinking…", settings.Animate);
+                var res = await DesktopAgent.RunAutonomousAsync(
+                    stepCmd, tm, agentOverlay,
+                    guideMode: settings.GuideMode.IsChecked == true,
+                    getTargetWindow: () => target,
+                    setTargetWindow: w => target = w,
+                    progress: msg => Dispatcher.InvokeAsync(() => desktopHud.ShowActing(msg, settings.Animate)),
+                    token: token, previousExchange: conversationMemory.LastExchange() ?? previous,
+                    conversationHistory: conversationMemory.Snapshot());
+                if (res.IsQuestion)
+                {
+                    conversationMemory.PendingQuestion = new PendingQuestionState(stepCmd, res.Message, res.Trace.ToArray());
+                    conversationMemory.Add("assistant", res.Message);
+                    if (settings.Speak.IsChecked == true)
+                        SpeakAnswer(res.Message, resumeVoiceAfter: true);
+                    return res.Message;
+                }
+                conversationMemory.Add(res.IsReply ? "assistant" : "action", res.Message);
+                return res.Message;
+            }
+            return stepCmd;
+        }
+
+        // 2. App Launch / Open URL
+        if (parsed.Kind == Operation.Open)
+        {
+            desktopHud.ShowActing($"Opening {parsed.Text}…", settings.Animate);
+            AppLauncher.OpenUrlDefault(parsed.Text);
+            await Task.Delay(450, token);
+            if (FrontWindow.Current() is { } win) target = win;
+            return $"Opened {parsed.Text}";
+        }
+        if (parsed.Kind == Operation.Launch ||
+            (parsed.Kind == Operation.Click && LooksLikeOpenAppRequest(stepCmd) && IsUnambiguousAppLaunch(parsed.Text)))
+        {
+            string appName = parsed.Text;
+            desktopHud.ShowActing($"Opening {appName}…", settings.Animate);
+            var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
+                appName, url: null, newWindow: false, TimeSpan.FromSeconds(18), token);
+            target = opened;
+            await Task.Delay(280, token);
+            return launched ? $"Opened {opened.ProcessName}" : $"Switched to {opened.ProcessName}";
+        }
+
+        // 3. Direct search query in current app
+        if (DesktopAgent.TrySearchQuery(stepCmd) is { } searchQ)
+        {
+            desktopHud.ShowActing($"Searching {searchQ}…", settings.Animate);
+            return await SearchInFrontAppAsync(searchQ, token);
+        }
+
+        // 4. Direct UI action (Click / Type / Press / Scroll)
+        var activeWin = target?.Refresh() ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
+        if (activeWin != null)
+        {
+            activeWin = await FrontWindow.ActivateWindowAsync(activeWin.Handle, token);
+            target = activeWin;
+            if (parsed.Kind == Operation.Press && parsed.Shortcut != null)
+            {
+                desktopHud.ShowActing($"Pressing {parsed.Shortcut.Label}…", settings.Animate);
+                await activeWin.SendShortcutAsync(parsed.Shortcut, () => token.ThrowIfCancellationRequested(), token);
+                await Task.Delay(180, token);
+                return $"Pressed {parsed.Shortcut.Label}";
+            }
+            if (parsed.Kind == Operation.Type && !string.IsNullOrWhiteSpace(parsed.Text))
+            {
+                desktopHud.ShowActing($"Typing…", settings.Animate);
+                await activeWin.TypeDirectAsync(parsed.Text, () => token.ThrowIfCancellationRequested(), token);
+                return "Typed text";
+            }
+            var proposal = await Review.PrepareAsync(parsed, activeWin, model, token);
+            desktopHud.ShowActing(parsed.Summary, settings.Animate);
+            return await proposal.RunAsync(_ => { }, token);
+        }
+
+        return "No window open.";
+    }
+
+    private void ConsiderPartialSpeech(string partial)
+    {
+        if (string.IsNullOrWhiteSpace(partial)) return;
+        Fill(partial, requireReview: false);
+        if (desktopHud.IsVisible)
+        {
+            string shown = partial.Length > 30 ? "…" + partial[^29..] : partial;
+            desktopHud.ShowListening(shown, settings.Animate);
+        }
+        if (EarlyIntent.IsStop(partial))
+        {
+            Fill("");
+            Cancel("Stopped.");
+            return;
+        }
+        // Only abort active queue on explicit user stop words — NEVER abort just because
+        // Whisper slightly reworded the beginning or the user added "然后..."!
+        var readyClauses = EarlyIntent.ExtractReadyClauses(partial, isFinal: false, dispatchedClauseCores, out string? tail);
+        foreach (string clauseExec in readyClauses)
+            EnqueueStreamingClause(clauseExec, clauseExec);
+
+        if (string.IsNullOrWhiteSpace(tail))
+        {
+            earlyStableCount = 0;
+            return;
+        }
+        if (!EarlyIntent.IsActionableClause(tail, out string tailExec) ||
+            EarlyIntent.IsClauseAlreadyDispatched(tail, dispatchedClauseCores))
+        {
+            earlyStableCount = 0;
+            return;
+        }
+        if (EarlyIntent.SameCommand(tailExec, earlyStableText)) earlyStableCount++;
+        else
+        {
+            earlyStableText = tailExec;
+            earlyStableCount = 1;
+        }
+        // Browser shortcuts trigger after just 1 clear read; other actions after 2 steady reads (~900ms)
+        int needed = EarlyIntent.TryBrowserShortcut(tail, out _, out _) ? 1 : 2;
+        if (earlyStableCount < needed) return;
+        EnqueueStreamingClause(tail, tailExec);
+        earlyStableText = "";
+        earlyStableCount = 0;
+    }
+
+    private void FinishSpokenTranscript(string transcript, object sender, RoutedEventArgs e, LocalTiming.Round? micTiming, bool fromRemoteVoice)
+    {
+        if (string.IsNullOrWhiteSpace(transcript))
+        {
+            if (dispatchedClauseCores.Count > 0) return;
+            if (handsFreeLoop) { ScheduleNextVoiceTurn(sender, e, afterEmpty: true); return; }
+            Cancel("No speech recognized. Try again.");
+            return;
+        }
+        handsFreeEmptyCount = 0;
+        string spoken = transcript.Trim();
+        if (EarlyIntent.IsStop(spoken))
+        {
+            Fill("");
+            Cancel("Stopped.");
+            return;
+        }
+
+        // If we already began executing clauses incrementally while speaking, enqueue ONLY
+        // the remaining undispatched tail clauses — NEVER cancel or restart from scratch!
+        if (dispatchedClauseCores.Count > 0)
+        {
+            var remaining = EarlyIntent.ExtractReadyClauses(spoken, isFinal: true, dispatchedClauseCores, out _);
+            foreach (string clauseExec in remaining)
+                EnqueueStreamingClause(clauseExec, clauseExec);
+            if (!streamingWorkerRunning && handsFreeLoop)
+                ScheduleNextVoiceTurn(sender, e);
+            return;
+        }
+
+        // Single-clause final transcript: instant browser shortcut or standard full router!
+        var clauses = EarlyIntent.ExtractReadyClauses(spoken, isFinal: true, dispatchedClauseCores, out _);
+        if (clauses.Count >= 2 || (clauses.Count == 1 && EarlyIntent.TryBrowserShortcut(clauses[0], out _, out _)))
+        {
+            foreach (string clauseExec in clauses)
+                EnqueueStreamingClause(clauseExec, clauseExec);
+            return;
+        }
+
+        Fill(spoken, requireReview: false, dictatedLocally: true);
+        StartPreview(sender, e, micTiming, fromRemoteVoice);
+    }
+
+    private async Task<string> TranscribeWithCloudAsync(byte[] pcm, CancellationToken token)
+    {
+        var config = RemoteAsr.ResolveBestNeuralAsr(ResolveAsrUrl(), activeProviderId)
+            ?? throw new InvalidOperationException("No speech recognized. Try again.");
+        byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
+        var asr = new RemoteAsr(config.Url, model: config.Model, apiKey: config.ApiKey, kind: config.Kind, fallbackModel: config.FallbackModel);
+        return await asr.TranscribeWavAsync(wav, language: SelectedAsrLanguageCode(), token);
     }
 
     private static string Describe(Exception error) => error switch

@@ -89,10 +89,11 @@ public enum Intent: Equatable {
     /// English: the labels they carry are matched against the on-screen text
     /// downstream, which is language-agnostic. Speech recognition in Chinese
     /// reaches this parser through the system-locale Apple Speech fallback.
+    /// Command markers may ignore spaces, but labels and typed payloads keep
+    /// the original spacing so "Save As" and "hello world" stay intact.
     private static func parseChinese(_ text: String) -> Intent? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let flat = trimmed.replacingOccurrences(of: " ", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
+        let flat = compactChinese(trimmed)
         if ["停止", "取消", "停", "停下来", "停下"].contains(flat) { return .stop }
         if ["继续", "再来一次", "再来", "继续滚动"].contains(flat) { return .repeatScroll(scale: 1) }
         if ["再来一点", "再来一点儿"].contains(flat) { return .repeatScroll(scale: 0.5) }
@@ -105,6 +106,31 @@ public enum Intent: Equatable {
         if flat == "向左箭头" || flat == "左箭头" { return .key(.left) }
         if flat == "向右箭头" || flat == "右箭头" { return .key(.right) }
 
+        if let corrected = correctedChinese(trimmed) { return parse(corrected) }
+        if let sequence = parseChineseSequence(trimmed) { return sequence }
+        if let typed = parseChineseTypeIn(trimmed) { return typed }
+
+        for marker in ["输入", "打字"] {
+            if let value = chineseRemainder(after: marker, in: trimmed) {
+                let payload = unquoted(value)
+                if !payload.isEmpty { return .type(payload) }
+            }
+        }
+        for marker in ["点击", "点一下", "按下", "选择", "按", "点"] {
+            if let label = chineseRemainder(after: marker, in: trimmed), !label.isEmpty {
+                return .click(label)
+            }
+        }
+        if let label = chineseRemainder(after: "打开", in: trimmed), !label.isEmpty {
+            // Same contract as English "open": resolve as an on-screen label
+            // first and fall back to launching the application of that name.
+            return .click(label)
+        }
+        if flat == "打印" { return .click("打印") }
+        if let label = chineseRemainder(after: "打印", in: trimmed), !label.isEmpty {
+            return .click(label)
+        }
+
         if flat.contains("滚") || flat.contains("翻页") || flat.contains("滑动") {
             if flat.contains("上一页") || flat.contains("往回翻") { return .scroll(up: true, amount: .pages(1)) }
             if flat.contains("下一页") || flat.contains("翻页") { return .scroll(up: false, amount: .pages(1)) }
@@ -114,29 +140,94 @@ public enum Intent: Equatable {
         }
         if flat == "上一页" { return .scroll(up: true, amount: .pages(1)) }
         if flat == "下一页" { return .scroll(up: false, amount: .pages(1)) }
+        return nil
+    }
 
-        for marker in ["点击", "点一下", "按下", "选择", "按", "点"] {
-            if flat.hasPrefix(marker) {
-                let label = String(flat.dropFirst(marker.count))
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
-                if !label.isEmpty { return .click(label) }
+    private static let chinesePunctuation = CharacterSet(charactersIn: "。！？，,.!?")
+
+    private static func compactChinese(_ text: String) -> String {
+        text.replacingOccurrences(of: " ", with: "")
+            .trimmingCharacters(in: chinesePunctuation)
+    }
+
+    /// Consume a Chinese command marker, allowing spaces between its characters,
+    /// then return the untouched remainder so Latin labels keep their spaces.
+    private static func chineseRemainder(after marker: String, in text: String) -> String? {
+        var index = text.startIndex
+        for character in marker {
+            while index < text.endIndex, text[index].isWhitespace {
+                index = text.index(after: index)
             }
+            guard index < text.endIndex, text[index] == character else { return nil }
+            index = text.index(after: index)
         }
-        if flat.hasPrefix("打开") {
-            let label = String(flat.dropFirst(2)).trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
-            // Same contract as English "open": resolve as an on-screen label
-            // first and fall back to launching the application of that name.
-            if !label.isEmpty { return .click(label) }
-        }
-        for marker in ["输入", "打字", "打"] {
-            if flat.hasPrefix(marker) {
-                var value = String(flat.dropFirst(marker.count))
-                value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\u{201C}\u{201D}\u{2018}\u{2019}\"'"))
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,.!?"))
-                if !value.isEmpty { return .type(value) }
-            }
+        let rest = String(text[index...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: chinesePunctuation)
+        return rest
+    }
+
+    private static func parseChineseTypeIn(_ text: String) -> Intent? {
+        let patterns = [
+            #"^在\s*(.+?)\s*(?:里|中)?\s*输入\s*(.+)$"#,
+            #"^输入\s*(.+)\s*到\s*(.+)$"#
+        ]
+        for (offset, pattern) in patterns.enumerated() {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  match.numberOfRanges == 3,
+                  let first = Range(match.range(at: 1), in: text),
+                  let second = Range(match.range(at: 2), in: text)
+            else { continue }
+            let target = String(text[offset == 0 ? first : second])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: chinesePunctuation)
+            let value = unquoted(String(text[offset == 0 ? second : first])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: chinesePunctuation))
+            guard !value.isEmpty, value.utf16.count <= 128,
+                  value.rangeOfCharacter(from: .controlCharacters) == nil,
+                  !target.isEmpty, target.utf16.count <= 80,
+                  target.rangeOfCharacter(from: .controlCharacters) == nil
+            else { return nil }
+            return .typeIn(value, target: target, submit: false)
         }
         return nil
+    }
+
+    private static func parseChineseSequence(_ text: String) -> Intent? {
+        let separators = ["然后", "接着", "之后"]
+        guard separators.contains(where: { text.contains($0) }) else { return nil }
+        var parts = [text]
+        for separator in separators {
+            parts = parts.flatMap { $0.components(separatedBy: separator) }
+        }
+        let commands = parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard commands.count >= 2 else { return nil }
+        let clicks = commands.compactMap { part -> String? in
+            switch parse(part) {
+            case .click(let label): return label
+            default: return nil
+            }
+        }
+        guard clicks.count == commands.count else { return nil }
+        return .sequence(clicks.map { "Click \($0)" }.joined(separator: " then "))
+    }
+
+    private static func correctedChinese(_ text: String) -> String? {
+        let markers = ["其实", "不对", "不是", "改成", "应该"]
+        guard let marker = markers.compactMap({ text.range(of: $0, options: .backwards) }).max(by: {
+            $0.lowerBound < $1.lowerBound
+        }) else { return nil }
+        let replacement = String(text[marker.upperBound...])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: chinesePunctuation)
+        guard !replacement.isEmpty else { return nil }
+        if parseChinese(replacement) != nil || parseScroll(replacement) != nil { return replacement }
+        let prefix = String(text[..<marker.lowerBound])
+        if case .click = parseChinese(prefix) { return "点击" + replacement }
+        if case .type = parseChinese(prefix) { return "输入" + replacement }
+        return replacement
     }
 
     private static func parseScroll(_ text: String) -> Intent? {
@@ -491,6 +582,15 @@ public struct Label: Equatable, Sendable {
 
     public var isEditableTarget: Bool {
         ["AXTextField", "AXTextArea", "AXComboBox"].contains(semanticRole ?? actionRole)
+    }
+
+    /// Browser pages often hide the AX tree, so OCR labels arrive without a
+    /// role. Those labels can still name a field; execution later requires a
+    /// focused editable control overlapping the clicked rect.
+    public var canAcceptTypedInput: Bool {
+        if isEditableTarget { return true }
+        guard actionRole == nil else { return false }
+        return semanticRole != "AXSecureTextField"
     }
 
     func sameLocation(as other: Label) -> Bool {

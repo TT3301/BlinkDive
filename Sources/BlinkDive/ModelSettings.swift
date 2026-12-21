@@ -32,11 +32,27 @@ enum ModelSettings {
     static func restored() -> Planner? {
         let defaults = UserDefaults.standard
         importPreviousSettings(into: defaults)
-        guard !defaults.bool(forKey: "PlannerRequiresKey"),
-              let name = defaults.string(forKey: "PlannerModel"),
+        if defaults.string(forKey: "PlannerAPI") == "chatgpt-oauth" ||
+            (defaults.string(forKey: "PlannerModel") == nil && KeychainStore.loadChatGPTSession() != nil) {
+            if let data = KeychainStore.loadChatGPTSession(),
+               let session = try? JSONDecoder().decode(ChatGPTSession.self, from: data) {
+                let model = defaults.string(forKey: "ChatGPTModel") ?? ChatGPTClient.defaultModels[0]
+                let client = ChatGPTClient(session: session) { updated in
+                    if let encoded = try? JSONEncoder().encode(updated) {
+                        KeychainStore.saveChatGPTSession(encoded)
+                    }
+                }
+                return Planner(chatGPT: client, model: model)
+            }
+        }
+        guard let name = defaults.string(forKey: "PlannerModel"),
               let api = ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? ModelAPI.chat.rawValue)
         else { return nil }
-        return try? Planner(model: name, api: api, endpoint: savedEndpoint(defaults),
+        let endpoint = savedEndpoint(defaults)
+        let requiresKey = defaults.bool(forKey: "PlannerRequiresKey")
+        let apiKey = requiresKey ? KeychainStore.loadPlannerKey(endpoint: endpoint) : ""
+        if requiresKey && apiKey.isEmpty { return nil }
+        return try? Planner(model: name, api: api, endpoint: endpoint, apiKey: apiKey,
                             onTiming: Timings.network)
     }
 }

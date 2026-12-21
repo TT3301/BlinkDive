@@ -100,9 +100,11 @@ internal sealed class Codex(string executable) : TextModel
             {
                 case "item.completed":
                     var item = evt.GetProperty("item");
-                    if (item.GetProperty("type").GetString() == "agent_message") answer = item.GetProperty("text").GetString();
-                    else if (item.GetProperty("type").GetString() != "reasoning")
-                        throw new InvalidOperationException("Unexpected Codex tool response.");
+                    if (item.TryGetProperty("type", out var typeProp) && typeProp.GetString() == "agent_message" &&
+                        item.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+                    {
+                        answer = textProp.GetString();
+                    }
                     break;
                 case "turn.failed": throw new InvalidOperationException("Codex could not complete the request.");
                 case "turn.completed":

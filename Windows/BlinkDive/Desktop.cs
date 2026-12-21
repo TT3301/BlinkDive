@@ -1,36 +1,249 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Automation;
 
 namespace BlinkDive;
 
+internal sealed record WindowSummary(
+    long Hwnd,
+    uint Pid,
+    string Process,
+    string Title,
+    Rect Bounds,
+    bool Minimized,
+    bool Active);
+
 internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
 {
     private static readonly NativeObservationLane Reads = new();
+    private const int DwmwaCloaked = 14;
+    private const int GwlExStyle = -20;
+    private const long WsExToolWindow = 0x00000080;
+    private const int SwRestore = 9;
+
+    internal static bool IsBlinkDiveProcess(uint pid)
+    {
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return true;
+        try
+        {
+            using var proc = Process.GetProcessById((int)pid);
+            return proc.ProcessName.Equals("BlinkDive", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    internal static string ReadTitle(nint handle)
+    {
+        if (handle == 0) return "";
+        int length = Native.GetWindowTextLengthW(handle);
+        if (length <= 0) return "";
+        var buffer = new StringBuilder(Math.Min(length + 1, 512));
+        int copied = Native.GetWindowTextW(handle, buffer, buffer.Capacity);
+        return copied > 0 ? buffer.ToString(0, copied).Trim() : "";
+    }
+
+    internal static string ReadProcessName(uint pid)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById((int)pid);
+            return proc.ProcessName;
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
+    internal static bool IsCloaked(nint handle)
+    {
+        try
+        {
+            int cloaked = 0;
+            return Native.DwmGetWindowAttribute(handle, DwmwaCloaked, out cloaked, sizeof(int)) == 0 && cloaked != 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    public string Title => ReadTitle(Handle);
+    public string ProcessName => ReadProcessName(Pid);
+
+    public bool SameWindow(FrontWindow? other) =>
+        other != null && Handle != 0 && Handle == other.Handle && Pid == other.Pid;
+
+    public FrontWindow? Refresh() => Read(Handle);
+
     public static FrontWindow? Read(nint handle)
     {
-        if (handle == 0 || !Native.IsWindowVisible(handle) || Native.IsIconic(handle) ||
-            !Native.GetWindowRect(handle, out var r) || r.Right <= r.Left || r.Bottom <= r.Top) return null;
+        if (handle == 0 || !Native.IsWindow(handle) || !Native.IsWindowVisible(handle) || Native.IsIconic(handle) ||
+            IsCloaked(handle) || !Native.GetWindowRect(handle, out var r) || r.Right <= r.Left || r.Bottom <= r.Top)
+            return null;
         Native.GetWindowThreadProcessId(handle, out uint pid);
-        if (pid == Environment.ProcessId || pid == 0 || handle == Native.GetShellWindow()) return null;
+        if (pid == 0 || handle == Native.GetShellWindow() || IsBlinkDiveProcess(pid)) return null;
         return new(handle, pid, new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
+    }
+
+    public static FrontWindow? ReadAllowMinimized(nint handle)
+    {
+        if (handle == 0 || !Native.IsWindow(handle) || !Native.IsWindowVisible(handle) || IsCloaked(handle))
+            return null;
+        Native.GetWindowThreadProcessId(handle, out uint pid);
+        if (pid == 0 || handle == Native.GetShellWindow() || IsBlinkDiveProcess(pid)) return null;
+        Native.GetWindowRect(handle, out var r);
+        var bounds = r.Right > r.Left && r.Bottom > r.Top
+            ? new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top)
+            : Rect.Empty;
+        return new(handle, pid, bounds);
+    }
+
+    public static List<WindowSummary> ListWindows(string? filter = null)
+    {
+        var results = new List<WindowSummary>();
+        nint foreground = Native.GetForegroundWindow();
+        nint shell = Native.GetShellWindow();
+        Native.EnumWindows((hwnd, _) =>
+        {
+            if (hwnd == 0 || hwnd == shell || !Native.IsWindowVisible(hwnd) || IsCloaked(hwnd)) return true;
+            long exStyle = Native.GetWindowLongPtrW(hwnd, GwlExStyle).ToInt64();
+            if ((exStyle & WsExToolWindow) != 0) return true;
+            Native.GetWindowThreadProcessId(hwnd, out uint pid);
+            string process = ReadProcessName(pid);
+            if (process.Equals("BlinkDive", StringComparison.OrdinalIgnoreCase)) return true;
+            string title = ReadTitle(hwnd);
+            if (title.Length == 0) return true;
+            bool minimized = Native.IsIconic(hwnd);
+            if (!minimized && (!Native.GetWindowRect(hwnd, out var r) || r.Right - r.Left < 40 || r.Bottom - r.Top < 40))
+                return true;
+            if (!string.IsNullOrWhiteSpace(filter) &&
+                !title.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                !process.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                return true;
+            Native.GetWindowRect(hwnd, out var rect);
+            var bounds = rect.Right > rect.Left && rect.Bottom > rect.Top
+                ? new Rect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top)
+                : Rect.Empty;
+            results.Add(new WindowSummary(hwnd.ToInt64(), pid, process, title, bounds, minimized, hwnd == foreground));
+            return true;
+        }, 0);
+        return results;
+    }
+
+    public static WindowSummary? FindWindow(long? hwnd, string? match)
+    {
+        var windows = ListWindows();
+        if (hwnd is > 0)
+            return windows.FirstOrDefault(w => w.Hwnd == hwnd.Value);
+        if (string.IsNullOrWhiteSpace(match)) return null;
+        string needle = match.Trim();
+        return windows.FirstOrDefault(w => w.Title.Equals(needle, StringComparison.OrdinalIgnoreCase))
+            ?? windows.FirstOrDefault(w => w.Process.Equals(needle, StringComparison.OrdinalIgnoreCase))
+            ?? windows.FirstOrDefault(w => w.Title.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                                           w.Process.Contains(needle, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static async Task<FrontWindow> ActivateWindowAsync(nint handle, CancellationToken token)
+    {
+        if (handle == 0 || !Native.IsWindow(handle))
+            throw new InvalidOperationException("Target window no longer exists.");
+        Native.GetWindowThreadProcessId(handle, out uint pid);
+        if (IsBlinkDiveProcess(pid))
+            throw new InvalidOperationException("BlinkDive cannot target its own window.");
+        if (Native.IsIconic(handle))
+        {
+            Native.ShowWindow(handle, SwRestore);
+            await Task.Delay(80, token);
+        }
+        TryForceForeground(handle);
+        for (int attempt = 0; attempt < 15; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Native.GetForegroundWindow() == handle && Read(handle) is { } ready)
+                return ready;
+            if (attempt is 3 or 7 or 11) TryForceForeground(handle);
+            await Task.Delay(25, token);
+        }
+        var current = Read(handle);
+        if (current != null && Native.GetForegroundWindow() == handle) return current;
+        throw new InvalidOperationException($"Could not bring window “{ReadTitle(handle)}” to the foreground.");
+    }
+
+    private static void TryForceForeground(nint target)
+    {
+        nint front = Native.GetForegroundWindow();
+        uint currentThread = Native.GetCurrentThreadId();
+        uint frontThread = front != 0 ? Native.GetWindowThreadProcessId(front, out _) : 0;
+        uint targetThread = Native.GetWindowThreadProcessId(target, out _);
+        bool attachedFront = false;
+        bool attachedTarget = false;
+        try
+        {
+            if (frontThread != 0 && frontThread != currentThread)
+                attachedFront = Native.AttachThreadInput(currentThread, frontThread, true);
+            if (targetThread != 0 && targetThread != currentThread && targetThread != frontThread)
+                attachedTarget = Native.AttachThreadInput(currentThread, targetThread, true);
+            Native.BringWindowToTop(target);
+            Native.SetForegroundWindow(target);
+        }
+        finally
+        {
+            if (attachedTarget) Native.AttachThreadInput(currentThread, targetThread, false);
+            if (attachedFront) Native.AttachThreadInput(currentThread, frontThread, false);
+        }
     }
 
     public static FrontWindow? Current() => Read(Native.GetForegroundWindow());
 
+    /// Returns the topmost visible external application window, even when BlinkDive's own Bar
+    /// or the Windows taskbar/tray currently holds foreground focus.
+    public static FrontWindow? TopExternal()
+    {
+        var current = Current();
+        if (current != null && current.Title.Length > 0) return current;
+        foreach (var summary in ListWindows())
+        {
+            if (summary.Minimized) continue;
+            if (Read((nint)summary.Hwnd) is { } live) return live;
+        }
+        return current;
+    }
+
     public bool CurrentOrPanel(nint panel)
     {
         nint front = Native.GetForegroundWindow();
-        return (front == Handle || front == panel) && this == Read(Handle);
+        var live = Read(Handle);
+        if (live == null) return false;
+        return SameWindow(Read(front)) || front == panel;
     }
 
     public void RequireFront()
     {
-        if (Current() != this) throw new InvalidOperationException("Window changed. Preview again.");
+        if (SameWindow(Current())) return;
+        // If BlinkDive's own floating Bar or transient overlay momentarily has focus,
+        // politely restore the target window instead of failing with "Window changed."
+        nint front = Native.GetForegroundWindow();
+        uint frontPid = 0;
+        if (front != 0) Native.GetWindowThreadProcessId(front, out frontPid);
+        if ((front == 0 || IsBlinkDiveProcess(frontPid)) && Read(Handle) != null)
+        {
+            TryForceForeground(Handle);
+            if (SameWindow(Current())) return;
+        }
+        if (Read(Handle) == null)
+            throw new InvalidOperationException("Target window is no longer visible.");
+        TryForceForeground(Handle);
+        if (!SameWindow(Current()))
+            throw new InvalidOperationException("Could not focus the target window. Try clicking it once.");
     }
 
     public bool Visible(Point center)
     {
-        var point = new Native.Pixel((int)center.X, (int)center.Y);
+        var point = new Native.Pixel((int)Math.Round(center.X), (int)Math.Round(center.Y));
         return Bounds.Contains(center) && Native.GetAncestor(Native.WindowFromPoint(point), 2) == Handle;
     }
 
@@ -95,17 +308,18 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     private List<Target> Controls(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (this != Read(Handle)) throw new InvalidOperationException("Window changed. Preview again.");
+        if (!SameWindow(Read(Handle))) throw new InvalidOperationException("Target window is no longer visible.");
         var pairs = new List<(AutomationElement, Target)>();
         var root = AutomationElement.FromHandle(Handle);
         var cache = new CacheRequest();
         foreach (var property in new[] { AutomationElement.NameProperty, AutomationElement.BoundingRectangleProperty,
             AutomationElement.IsEnabledProperty, AutomationElement.IsOffscreenProperty, AutomationElement.IsPasswordProperty,
-            AutomationElement.ControlTypeProperty, AutomationElement.AutomationIdProperty, TogglePattern.ToggleStateProperty })
+            AutomationElement.ControlTypeProperty, AutomationElement.AutomationIdProperty,
+            TogglePattern.ToggleStateProperty, SelectionItemPattern.IsSelectedProperty })
             cache.Add(property);
         var types = new[] { ControlType.Button, ControlType.Hyperlink, ControlType.TabItem, ControlType.CheckBox,
             ControlType.RadioButton, ControlType.Edit, ControlType.MenuItem, ControlType.ListItem, ControlType.Text,
-            ControlType.ComboBox, ControlType.TreeItem, ControlType.SplitButton };
+            ControlType.ComboBox, ControlType.TreeItem, ControlType.SplitButton, ControlType.Image };
         var condition = new OrCondition(types.Select(t => new PropertyCondition(AutomationElement.ControlTypeProperty, t)).ToArray());
         AutomationElementCollection all;
         using (cache.Activate()) all = root.FindAll(TreeScope.Descendants, condition);
@@ -116,15 +330,21 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         {
             token.ThrowIfCancellationRequested();
             var info = item.Cached;
-            if (info.IsOffscreen || info.IsPassword || !info.IsEnabled || string.IsNullOrWhiteSpace(info.Name) || info.Name.Length > 120)
+            if (info.IsOffscreen || info.IsPassword || !info.IsEnabled || string.IsNullOrWhiteSpace(info.Name) || info.Name.Length > 240)
                 continue;
+            string role = info.ControlType.ProgrammaticName.Split('.').Last();
+            string cleanName = System.Text.RegularExpressions.Regex.Replace(info.Name.Trim(), @"\s+", " ");
+            if (cleanName.Length > 110) cleanName = cleanName[..110] + "…";
+            if (role == "Image" && cleanName.Length < 2) continue;
             var box = Rect.Intersect(info.BoundingRectangle, Bounds);
             if (box.Width < 2 || box.Height < 2) continue;
             bool? check = item.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true) switch
             {
                 ToggleState.On => true, ToggleState.Off => false, _ => null
             };
-            var target = new Target(info.Name.Trim(), box, info.ControlType.ProgrammaticName.Split('.').Last(), check, info.AutomationId);
+            if (check == null && item.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true) is bool selected)
+                check = selected;
+            var target = new Target(cleanName, box, role, check, info.AutomationId);
             if (!Visible(target.Center)) continue;
             if (target.Role == "Text" && targets.Any(t => t.Box.Contains(target.Center) && Target.Key(t.Name) == Target.Key(target.Name)))
                 continue;
@@ -147,7 +367,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             if (target.Role is "ListItem" or "TreeItem") rows[item] = target;
             targets.Add(target);
             pairs.Add((item, target));
-            if (targets.Count == 700) throw new InvalidOperationException("Too many controls. Narrow the window first.");
+            if (targets.Count >= 700) break;
         }
         elements = pairs;
         return targets;
@@ -235,6 +455,80 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         return new Target("", box, "Edit", Id: id);
     }
 
+    public Task<List<Target>> ReadControlsSnapshotAsync(CancellationToken token) =>
+        Reads.ReadAsync(Pid, Controls, TimeSpan.FromSeconds(4), token);
+
+    public async Task<bool> FocusedIsPasswordAsync(CancellationToken token)
+    {
+        try
+        {
+            return await Reads.ReadAsync(Pid, ct =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var element = AutomationElement.FocusedElement;
+                return element != null && element.Current.IsPassword;
+            }, TimeSpan.FromSeconds(1), token);
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    public async Task SendShortcutAsync(KeyShortcut shortcut, Action admit, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        RequireReady();
+        if (await FocusedIsPasswordAsync(token))
+            throw new InvalidOperationException("Keyboard shortcuts are blocked in password fields.");
+        token.ThrowIfCancellationRequested();
+        RequireReady();
+        admit();
+        var downModifiers = new List<ushort>();
+        try
+        {
+            foreach (ushort mod in shortcut.Modifiers)
+            {
+                Native.Send(Native.Input.VirtualKey(mod, up: false));
+                downModifiers.Add(mod);
+            }
+            Native.Send(Native.Input.VirtualKey(shortcut.VirtualKey, up: false, shortcut.Extended));
+            await Task.Delay(12, token);
+            Native.Send(Native.Input.VirtualKey(shortcut.VirtualKey, up: true, shortcut.Extended));
+            LocalTiming.Mark(TimingStage.InputSent);
+        }
+        finally
+        {
+            for (int i = downModifiers.Count - 1; i >= 0; i--)
+            {
+                try { Native.Send(Native.Input.VirtualKey(downModifiers[i], up: true)); }
+                catch (InvalidOperationException) { /* Best-effort modifier release. */ }
+            }
+        }
+    }
+
+    public async Task ClickPointDirectAsync(Point point, Action admit, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        RequireReady();
+        int px = (int)Math.Round(point.X);
+        int py = (int)Math.Round(point.Y);
+        if (!Visible(point) || !Native.SetCursorPos(px, py))
+            throw new InvalidOperationException("The target point is covered or outside the window.");
+        LocalTiming.Mark(TimingStage.PointerPlaced);
+        await Task.Delay(16, token);
+        token.ThrowIfCancellationRequested();
+        RequireReady();
+        if (!Visible(point) || !Native.GetCursorPos(out var cursor) ||
+            Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
+            throw new InvalidOperationException("Pointer moved. Stopped.");
+        admit();
+        Native.Send(Native.Input.Mouse(2));
+        LocalTiming.Mark(TimingStage.InputSent);
+        try { await Task.Delay(10, token); }
+        finally { Native.Send(Native.Input.Mouse(4)); }
+    }
+
     public async Task TypeAsync(string text, Target editor, Action checkPreview, CancellationToken token)
     {
         bool started = false;
@@ -251,7 +545,30 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
     }
 
-    private void RequireReady()
+    public async Task TypeDirectAsync(string text, Action admit, CancellationToken token)
+    {
+        if (await FocusedIsPasswordAsync(token))
+            throw new InvalidOperationException("Typing into password fields is blocked.");
+        bool started = false;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            token.ThrowIfCancellationRequested();
+            RequireReady();
+            if (await FocusedIsPasswordAsync(token))
+                throw new InvalidOperationException("Typing into password fields is blocked.");
+            if (!started)
+            {
+                admit();
+                started = true;
+            }
+            string seq = rune.ToString();
+            foreach (char c in seq)
+                Native.Send(Native.Input.Unicode(c, false), Native.Input.Unicode(c, true));
+            await Task.Delay(6, token);
+        }
+    }
+
+    internal void RequireReady()
     {
         RequireFront();
         if (new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 1, 2 }.Any(key => Native.GetAsyncKeyState(key) < 0))
@@ -259,22 +576,25 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     }
 
     public async Task PointAsync(Point point, string? scroll, CancellationToken token,
-                                 Func<Task> validateAfterHover)
+                                 Func<Task> validateAfterHover, int wheelDelta = 600)
     {
         token.ThrowIfCancellationRequested();
         RequireReady();
-        if (!Visible(point) || !Native.SetCursorPos((int)point.X, (int)point.Y))
+        int px = (int)Math.Round(point.X);
+        int py = (int)Math.Round(point.Y);
+        if (!Visible(point) || !Native.SetCursorPos(px, py))
             throw new InvalidOperationException("The target is covered.");
         LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);
         await validateAfterHover();
         token.ThrowIfCancellationRequested();
         RequireReady();
-        if (!Visible(point) || !Native.GetCursorPos(out var cursor) || cursor.X != (int)point.X || cursor.Y != (int)point.Y)
+        if (!Visible(point) || !Native.GetCursorPos(out var cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
             throw new InvalidOperationException("Pointer moved. Stopped.");
         if (scroll != null)
         {
-            Native.Send(Native.Input.Mouse(0x800, scroll == "up" ? 600 : -600));
+            int magnitude = Math.Clamp(Math.Abs(wheelDelta), 120, 1800);
+            Native.Send(Native.Input.Mouse(0x800, scroll == "up" ? magnitude : -magnitude));
             LocalTiming.Mark(TimingStage.InputSent);
         }
         else
@@ -311,6 +631,7 @@ internal static class Native
             [FieldOffset(12)] public uint mouseFlags;
             [FieldOffset(16)] public uint time;
             [FieldOffset(24)] public nint extra;
+            [FieldOffset(0)] public ushort virtualKey;
             [FieldOffset(2)] public ushort scanCode;
             [FieldOffset(4)] public uint keyboardFlags;
         }
@@ -319,6 +640,17 @@ internal static class Native
             new() { data = new Payload { mouseFlags = flags, mouseData = amount } };
         public static Input Unicode(char c, bool up) =>
             new() { kind = 1, data = new Payload { scanCode = c, keyboardFlags = up ? 6u : 4u } };
+        public static Input VirtualKey(ushort vk, bool up, bool extended = false) =>
+            new()
+            {
+                kind = 1,
+                data = new Payload
+                {
+                    virtualKey = vk,
+                    scanCode = (ushort)Native.MapVirtualKeyW(vk, 0),
+                    keyboardFlags = (up ? 2u : 0u) | (extended ? 1u : 0u)
+                }
+            };
     }
 
     public static void Send(params Input[] events)
@@ -327,6 +659,8 @@ internal static class Native
             throw new InvalidOperationException("Windows could not deliver the input.");
     }
 
+    internal delegate bool EnumWindowsProc(nint hwnd, nint lParam);
+
     [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] events, int size);
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
@@ -334,6 +668,16 @@ internal static class Native
     [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] public static extern nint GetShellWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint handle);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(nint handle);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(nint handle, int cmdShow);
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, nint lParam);
+    [DllImport("user32.dll")] public static extern bool IsWindow(nint handle);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(nint handle, StringBuilder text, int maxCount);
+    [DllImport("user32.dll")] public static extern int GetWindowTextLengthW(nint handle);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint code, uint mapType);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(nint handle, out Bounds bounds);
     [DllImport("user32.dll")] public static extern bool IsIconic(nint handle);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint handle);

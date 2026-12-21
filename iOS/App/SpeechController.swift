@@ -59,6 +59,9 @@ final class SpeechController: NSObject, ObservableObject {
     var onListening: (() -> Void)?
 
     var liveEnabled = true
+    /// Defaults to on-device Apple Speech (`SpeechTranscriber` / on-device `SFSpeechRecognizer`)
+    /// so BlinkDive Live runs natively on Apple AI without requiring third-party speech downloads.
+    var preferAppleSpeech = true
     var onBargeIn: (() -> Void)?
     // Compile the same gate and acoustic pause estimator as BlinkDive on macOS.
     private var liveGate = LiveGate()
@@ -142,10 +145,9 @@ final class SpeechController: NSObject, ObservableObject {
             }
             guard id == sessionID else { return }
             do {
-                // English voice runs on the Neural Engine through Parakeet EOU
-                // once the streaming model is resident. Other languages and the
-                // first run before the download finishes keep the Apple path.
-                if locale.language.languageCode?.identifier.hasPrefix("en") == true {
+                // When preferAppleSpeech is off, English voice can opt into Earlybird / Parakeet EOU.
+                // By default BlinkDive Live prioritizes on-device Apple Speech AI first.
+                if !preferAppleSpeech && locale.language.languageCode?.identifier.hasPrefix("en") == true {
                     if EarlybirdLocalSTT.isAvailableOnDisk() {
                         do {
                             try await transcribeEarlybird(id: id)

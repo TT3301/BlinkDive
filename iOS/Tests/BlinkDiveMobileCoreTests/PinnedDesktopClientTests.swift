@@ -107,6 +107,16 @@ final class PinnedDesktopClientTests: XCTestCase {
                     self._send_json(200, {"answer": "Sent to BlinkDive. Preview and confirm on the computer."})
                 elif self.path == "/v1/desktop/status" and body.get("receiptId", "").lower() == "623c9574-f413-4c73-894c-4533fa9042f4":
                     self._send_json(200, {"answer": "completed"})
+                elif self.path == "/v1/screen":
+                    self._send_json(200, {
+                        "imageBase64": "dGVzdA==",
+                        "width": 1280,
+                        "height": 720,
+                        "windowTitle": "Chrome",
+                        "machineName": "WIN-WORKSTATION"
+                    })
+                elif self.path == "/v1/touch":
+                    self._send_json(200, {"answer": f"Touch {body.get('action')} ok"})
                 else:
                     self._send_json(404, {"error": "Not found"})
 
@@ -317,5 +327,24 @@ final class PinnedDesktopClientTests: XCTestCase {
         } catch let error as PairingError {
             XCTAssertEqual(error, .sessionExpired)
         }
+    }
+
+    func testScreenFrameAndDirectTouchRoundTrip() async throws {
+        let server = try startMockTLSServer(expectedToken: validToken)
+        defer { server.stop() }
+
+        let payload = PairingPayload(v: 1, host: "127.0.0.1", port: server.port, sha256: server.sha256, token: validToken)
+        let client = try PinnedDesktopClient(payload: payload, allowLoopbackForTesting: true)
+
+        let frame = try await client.fetchScreenFrame()
+        XCTAssertEqual(frame.width, 1280)
+        XCTAssertEqual(frame.height, 720)
+        XCTAssertEqual(frame.windowTitle, "Chrome")
+        XCTAssertEqual(frame.machineName, "WIN-WORKSTATION")
+        XCTAssertEqual(frame.imageData, Data("test".utf8))
+
+        let click = try DesktopTouchRequest(action: .click, nx: 0.4, ny: 0.6)
+        let touchReply = try await client.sendTouch(click)
+        XCTAssertEqual(touchReply, "Touch click ok")
     }
 }

@@ -7,7 +7,12 @@ var targets: [Target] = [
     .testTarget(name: "DiveCoreTests", dependencies: ["DiveCore"])
 ]
 #if os(macOS)
-targets.append(.executableTarget(name: "BlinkDive", dependencies: ["DiveCore", .product(name: "FluidAudio", package: "FluidAudio")]))
+targets.append(.executableTarget(
+    name: "BlinkDive",
+    dependencies: ["DiveCore", .product(name: "FluidAudio", package: "FluidAudio")],
+    cSettings: [.define("ACCELERATE_NEW_LAPACK")],
+    swiftSettings: [.unsafeFlags(["-Xcc", "-DACCELERATE_NEW_LAPACK"])]
+))
 #endif
 
 let package = Package(

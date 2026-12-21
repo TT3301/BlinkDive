@@ -45,12 +45,11 @@ owed.
 1. **Multilingual depth.** freefall covers Spanish instant commands and any
    language through the planner. BlinkDive parses English and Chinese locally
    on both macOS and iOS, and relies on a connected model otherwise.
-2. **First-run experience.** freefall offers a zero-permission dry-run demo
-   and a scripted no-key model. BlinkDive asks for permissions before showing
-   anything.
-3. **Guide/dry-run modes.** freefall can explain and point without acting.
-   BlinkDive's preview highlight is close in spirit but there is no explicit
-   non-acting mode.
+2. **First-run experience.** The command bar now opens before any permission
+   prompt, and a first-run hint explains Accessibility, Screen Recording and
+   Guide mode. A fully permission-free sample window is still missing.
+3. **Guide/dry-run modes.** Settings → Guide mode highlights the reviewed
+   target and refuses to click, type or scroll after confirmation.
 4. **Real-world validation.** Every BlinkDive number here is synthetic-speech
    or component-level. freefall's independent review (5/5 everyday tasks in
    5–20 s, Claude Haiku) is real but small.
@@ -222,20 +221,11 @@ validation script now asserts on.
 
 ## Known gaps (honest)
 
-- Web-content editable-target resolution is shallow: "type hello in the
-  search field" on a plain HTML page failed label resolution. The typing
-  mechanism itself is sound (key synthesis physically verified). Measured
-  probe findings: Chrome exposes only 17 AX nodes for the whole window (the
-  page content is absent entirely; setting AXEnhancedUserInterface on the
-  application element fails with error -25208), and Safari exposes 35 nodes
-  with the address bar but not the page input. Both browsers gate web
-  content behind activation signals. Note clicks already work in browsers
-  through the OCR fallback path (Click Settings verified physically in an
-  earlier pass) — the typeIn gap is specifically editable-target detection,
-  which is AX-only today. The promising local design: OCR-locate the field
-  label in browsers, click to focus, verify the focused element is editable
-  via the focused-UI-element AX read, then type. freefall covers this with
-  cloud vision instead. Root cause in one line: OCR produces labels with
-  rects but no roles, so `isEditableTarget` is never true for OCR-sourced
-  labels — the web input may already be visible to the pipeline yet can
-  never qualify as a typeIn target.
+- Web-content editable-target resolution used to be AX-only: "type hello in
+  the search field" on a plain HTML page failed label resolution. Chrome
+  exposes only 17 AX nodes for the whole window and Safari exposes 35 nodes
+  with the address bar but not the page input. Clicks already worked through
+  OCR; typeIn now accepts a unique roleless OCR field label, clicks it, and
+  still requires the focused UI element to be an editable control overlapping
+  that rect before any text is typed. Physical browser verification of this
+  path is still needed.

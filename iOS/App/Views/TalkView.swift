@@ -149,11 +149,11 @@ struct TalkView: View {
             .navigationTitle("BlinkDive")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { ConnectionStatusPill() }
+                ToolbarItem(placement: .topBarLeading) { ModeAccountPill() }
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 5) {
                         Image("Bird").renderingMode(.template)
-                            .resizable().scaledToFit().frame(width: 24)
+                            .resizable().scaledToFit().frame(width: 22)
                         Text("BlinkDive").font(.headline)
                     }
                     .foregroundStyle(.primary)
@@ -166,6 +166,7 @@ struct TalkView: View {
                         }
                     }
                     Button("Skills", systemImage: "bookmark") { showSkills = true }
+                    ConnectionStatusPill()
                 }
             }
             .onChange(of: typing) { _, focused in
@@ -262,8 +263,6 @@ struct TalkView: View {
         VStack(spacing: 10) {
             if app.voiceEngine.phase != .idle {
                 VoiceStatus(speech: app.speechController, engine: app.voiceEngine, atShore: atShore)
-                    .padding(.horizontal, 16)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
             }
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("Ask BlinkDive", text: $app.draft, axis: .vertical)
@@ -297,7 +296,7 @@ struct TalkView: View {
                 }
             }
             .padding(4)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 27))
+            .blinkGlass(RoundedRectangle(cornerRadius: 27, style: .continuous), interactive: true)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -324,38 +323,31 @@ private struct VoiceStatus: View {
     @ObservedObject var speech: SpeechController
     let engine: VoiceTurnEngine
     let atShore: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var label: String {
+        if engine.phase == .listening {
+            if atShore { return "Listening…" }
+            if let preparation = speech.preparation { return app.localized(preparation) }
+            return engine.liveTranscript.isEmpty ? app.localized("Listening…") : engine.liveTranscript
+        }
+        if engine.phase == .running {
+            return app.liveStep.isEmpty ? app.localized("Working…") : app.liveStep
+        }
+        if !app.partialAnswer.isEmpty {
+            return app.localized("Streaming reply…")
+        }
+        return app.localized(engine.phase == .speaking ? "Speaking…" : "Thinking…")
+    }
 
     var body: some View {
-        HStack {
-            if engine.phase == .listening {
-                Image(systemName: "waveform")
-                    .foregroundStyle(.red)
-                    .scaleEffect(reduceMotion ? 1 : 1 + speech.normalizedAudioLevel * 0.4)
-                if atShore {
-                    Text("Voice task")
-                } else if let preparation = speech.preparation {
-                    Text(LocalizedStringKey(preparation))
-                } else if engine.liveTranscript.isEmpty {
-                    Text("Listening…")
-                } else {
-                    Text(engine.liveTranscript).lineLimit(3)
-                }
-            } else {
-                if engine.phase == .running {
-                    Label(app.liveStep, systemImage: "iphone.gen3").accessibilityIdentifier("live.step")
-                } else if app.partialAnswer.isEmpty {
-                    Text(engine.phase == .speaking ? "Speaking…" : "Thinking…")
-                } else {
-                    Label("Receiving reply…", systemImage: "text.alignleft")
-                }
-            }
-            Spacer()
-            Button("Stop") { app.stopAllVoiceAndActions() }
-                .frame(minWidth: 44, minHeight: 44)
-                .accessibilityIdentifier("talk.stop")
+        ObsidianVoiceCapsule(
+            statusText: label,
+            audioLevel: speech.normalizedAudioLevel,
+            isListening: engine.phase == .listening
+        ) {
+            app.stopAllVoiceAndActions()
         }
-        .font(.subheadline)
+        .accessibilityIdentifier(engine.phase == .running ? "live.step" : "talk.stop")
     }
 }
 

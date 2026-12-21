@@ -49,7 +49,7 @@ enum Desktop {
             case .windowUnavailable:
                 return "The target window is no longer visible."
             case .screenPermission:
-                return "Allow BlinkDive to record this screen in System Settings, then try again."
+                return Desktop.screenPermissionMessage()
             case .accessibilityPermission:
                 return "Allow BlinkDive to control this Mac in Accessibility settings, then try again."
             case .captureFailed:
@@ -70,7 +70,7 @@ enum Desktop {
         }
     }
 
-    private static var requestedScreenPermission = false
+    nonisolated(unsafe) private static var requestedScreenPermission = false
     private static var requestedAccessibilityPermission = false
 
     static func current(streamBadge: DiveCore.Window? = nil) throws -> DiveCore.Window {
@@ -116,20 +116,23 @@ enum Desktop {
         async let accessible = Task.detached(priority: .userInitiated) {
             axLabels(in: window)
         }.value
+        let accessibleLabels = await accessible
+        if !accessibleLabels.isEmpty, let onAccessibility {
+            onAccessibility(DiveCore.Label.merge([], accessibleLabels))
+        }
+        // Accessibility can already see the controls. Do not re-prompt for
+        // Screen Recording, and do not fail the command, just because OCR is unavailable.
         guard CGPreflightScreenCaptureAccess() else {
-            requestScreenPermissionOnce()
-            let fallback = await accessible
-            guard !fallback.isEmpty else { throw Failure.screenPermission }
-            return DiveCore.Label.merge([], fallback)
+            if accessibleLabels.isEmpty {
+                requestScreenPermissionOnce()
+                throw Failure.screenPermission
+            }
+            return DiveCore.Label.merge([], accessibleLabels)
         }
         async let recognized = recognition.read(try await capture(window), in: window, mode: mode)
-        let labels = await accessible
         timing.record("accessibility")
         try Task.checkCancellation()
-        if !labels.isEmpty, let onAccessibility {
-            onAccessibility(DiveCore.Label.merge([], labels))
-        }
-        let merged = DiveCore.Label.merge(try await recognized, labels)
+        let merged = DiveCore.Label.merge(try await recognized, accessibleLabels)
         try Task.checkCancellation()
         timing.record("labels")
         return merged
@@ -150,6 +153,7 @@ enum Desktop {
         try ensureAccessibility()
         switch action {
         case .click(let label):
+            try validate(window, requireExactBounds: true, streamBadge: streamBadge)
             try await click(label, in: window, streamBadge: streamBadge)
         case .scroll(let up, let lines):
             try scroll(up: up, lines: lines, in: window)
@@ -181,10 +185,10 @@ enum Desktop {
         }
     }
 
-    private static func validate(_ window: DiveCore.Window, streamBadge: DiveCore.Window? = nil) throws {
-        // Enumerating every on-screen window before each click is needlessly slow
-        // in a tracking loop. Query the pinned target directly; the final AX
-        // hit-test still proves that another window is not covering the point.
+    private static func validate(_ window: DiveCore.Window, requireExactBounds: Bool = false,
+                                 streamBadge: DiveCore.Window? = nil) throws {
+        // Query the target window directly. Only require exact pixel bounds right before
+        // dispatching a manually previewed click; normal window resizes/scrolls must not abort.
         _ = streamBadge
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid else {
             throw Failure.windowChanged
@@ -196,23 +200,135 @@ enum Desktop {
               number(entry[kCGWindowLayer as String])?.int32Value == 0,
               (number(entry[kCGWindowAlpha as String])?.doubleValue ?? 1) > 0,
               let boundsDictionary = entry[kCGWindowBounds as String] as? NSDictionary,
-              let bounds = CGRect(dictionaryRepresentation: boundsDictionary),
-              bounds == window.bounds
+              let bounds = CGRect(dictionaryRepresentation: boundsDictionary)
         else { throw Failure.windowChanged }
+        if requireExactBounds, bounds != window.bounds {
+            throw Failure.windowChanged
+        }
+    }
+
+    static func installedAppNames() -> [String] {
+        installedApplications().map(\.name)
+    }
+
+    static func sendShortcutString(_ rawKeys: String, in window: DiveCore.Window) async throws {
+        let lower = rawKeys.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: " ", with: "")
+        switch lower {
+        case "enter", "return": try await perform(.key(.return), in: window)
+        case "tab": try await perform(.key(.tab), in: window)
+        case "esc", "escape": try await perform(.key(.escape), in: window)
+        case "space": try await perform(.key(.space), in: window)
+        case "up", "arrowup": try await perform(.key(.up), in: window)
+        case "down", "arrowdown": try await perform(.key(.down), in: window)
+        case "left", "arrowleft": try await perform(.key(.left), in: window)
+        case "right", "arrowright": try await perform(.key(.right), in: window)
+        case "cmd+a", "command+a": try await perform(.shortcut(.commandA), in: window)
+        case "cmd+c", "command+c": try await perform(.shortcut(.commandC), in: window)
+        case "cmd+v", "command+v": try await perform(.shortcut(.commandV), in: window)
+        case "cmd+x", "command+x": try await perform(.shortcut(.commandX), in: window)
+        case "cmd+z", "command+z": try await perform(.shortcut(.commandZ), in: window)
+        case "cmd+shift+z", "command+shift+z": try await perform(.shortcut(.commandShiftZ), in: window)
+        case "cmd+f", "command+f": try await perform(.shortcut(.commandF), in: window)
+        case "cmd+s", "command+s": try await perform(.shortcut(.commandS), in: window)
+        case "cmd+n", "command+n": try await perform(.shortcut(.commandN), in: window)
+        case "cmd+o", "command+o": try await perform(.shortcut(.commandO), in: window)
+        case "cmd+t", "command+t": try await perform(.shortcut(.commandT), in: window)
+        case "cmd+r", "command+r": try await perform(.shortcut(.commandR), in: window)
+        case "cmd+[", "command+[": try await perform(.shortcut(.commandLeftBracket), in: window)
+        case "cmd+]", "command+]": try await perform(.shortcut(.commandRightBracket), in: window)
+        case "cmd+l", "command+l":
+            try validate(window)
+            try ensureAccessibility()
+            guard !secureInputFocused(in: window.pid) else { throw Failure.secureInputFocused }
+            let source = CGEventSource(stateID: .combinedSessionState)
+            if let down = CGEvent(keyboardEventSource: source, virtualKey: 37, keyDown: true),
+               let up = CGEvent(keyboardEventSource: source, virtualKey: 37, keyDown: false) {
+                down.flags = .maskCommand
+                up.flags = .maskCommand
+                down.postTagged(tap: .cghidEventTap)
+                await pause(8)
+                up.postTagged(tap: .cghidEventTap)
+            }
+        case "cmd+w", "command+w":
+            try validate(window)
+            try ensureAccessibility()
+            guard !secureInputFocused(in: window.pid) else { throw Failure.secureInputFocused }
+            let source = CGEventSource(stateID: .combinedSessionState)
+            if let down = CGEvent(keyboardEventSource: source, virtualKey: 13, keyDown: true),
+               let up = CGEvent(keyboardEventSource: source, virtualKey: 13, keyDown: false) {
+                down.flags = .maskCommand
+                up.flags = .maskCommand
+                down.postTagged(tap: .cghidEventTap)
+                await pause(8)
+                up.postTagged(tap: .cghidEventTap)
+            }
+        default:
+            throw Failure.invalidText
+        }
     }
 
     private static func number(_ value: Any?) -> NSNumber? {
         value as? NSNumber
     }
 
-    private static func requestScreenPermissionOnce() {
+    nonisolated static func screenPermissionMessage() -> String {
+        if requestedScreenPermission || UserDefaults.standard.bool(forKey: screenRequestKey) {
+            return "Screen Recording is already listed in System Settings, but this BlinkDive build cannot use it. Quit BlinkDive, remove and re-add this BlinkDive.app in Screen Recording, then open it again."
+        }
+        return "Allow BlinkDive to record this screen in System Settings, then quit and reopen BlinkDive."
+    }
+
+    nonisolated private static let screenRequestKey = "BlinkDiveDidRequestScreenCapture"
+
+    static func requestScreenPermissionOnce() {
         guard !requestedScreenPermission else { return }
         requestedScreenPermission = true
+        guard !CGPreflightScreenCaptureAccess() else { return }
+        // A previous launch already asked. Asking again only repeats the system
+        // sheet when an ad-hoc rebuild changed the code signature.
+        if UserDefaults.standard.bool(forKey: screenRequestKey) { return }
+        UserDefaults.standard.set(true, forKey: screenRequestKey)
         _ = CGRequestScreenCaptureAccess()
     }
 
+    /// Authoritative Accessibility trust check that avoids stale process-level false negatives:
+    /// checks the unprompted TCC flag first, then falls back to a live read-only AX probe.
+    nonisolated static func isAccessibilityTrusted() -> Bool {
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
+        if AXIsProcessTrustedWithOptions([promptKey: false] as CFDictionary) {
+            return true
+        }
+        var focusedApp: CFTypeRef?
+        let systemWide = AXUIElementCreateSystemWide()
+        let err = AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &focusedApp)
+        if err == .success, focusedApp != nil {
+            return true
+        }
+        return false
+    }
+
+    nonisolated static func isScreenRecordingTrusted() -> Bool {
+        CGPreflightScreenCaptureAccess()
+    }
+
+    static func revealAppInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+    }
+
+    static func relaunchApp() {
+        let appURL = Bundle.main.bundleURL
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = ["-n", appURL.path]
+        try? proc.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            NSApp.terminate(nil)
+        }
+    }
+
     private static func ensureAccessibility() throws {
-        guard !AXIsProcessTrusted() else { return }
+        guard !isAccessibilityTrusted() else { return }
         if !requestedAccessibilityPermission {
             requestedAccessibilityPermission = true
             let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
@@ -331,13 +447,30 @@ enum Desktop {
         }
     }
 
+    /// Vision OCR defaults to the request language list. English-only
+    /// recognition drops Chinese labels on web, Electron and custom-drawn UI.
+    nonisolated static func ocrRecognitionLanguages(preferred: [String] = Locale.preferredLanguages) -> [String] {
+        var languages = ["en-US"]
+        let wantsTraditional = preferred.contains {
+            $0.hasPrefix("zh-Hant") || $0.hasPrefix("zh-TW") || $0.hasPrefix("zh-HK") || $0.hasPrefix("zh-MO")
+        }
+        if wantsTraditional {
+            languages.insert("zh-Hant", at: 0)
+            languages.append("zh-Hans")
+        } else {
+            languages.insert("zh-Hans", at: 0)
+            languages.append("zh-Hant")
+        }
+        return languages
+    }
+
     private static func recognize(_ image: CGImage, windowSize: CGSize,
                                   mode: RecognitionMode) async throws -> [DiveCore.Label] {
         do {
             return try await Task.detached(priority: .userInitiated) {
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = mode == .fast ? .fast : .accurate
-                request.recognitionLanguages = ["en-US"]
+                request.recognitionLanguages = Self.ocrRecognitionLanguages()
                 request.usesLanguageCorrection = true
                 request.minimumTextHeight = 0.008
                 let handler = VNImageRequestHandler(cgImage: image, options: [:])
@@ -366,7 +499,7 @@ enum Desktop {
 
     nonisolated private static func axLabels(in window: DiveCore.Window,
                                              controlsOnly: Bool = false) -> [DiveCore.Label] {
-        guard AXIsProcessTrusted(), let target = axWindow(for: window) else { return [] }
+        guard isAccessibilityTrusted(), let target = axWindow(for: window) else { return [] }
         var labels = [DiveCore.Label]()
         var budget = 1600
         collectAXLabels(target, window: window, controlsOnly: controlsOnly,
@@ -674,26 +807,72 @@ enum Desktop {
         return ApplicationMatch.exactMatch(name, in: installedApplications().map(\.name))
     }
 
-    private static func openAddress(_ address: String, in window: DiveCore.Window) throws {
-        try validate(window)
+    /// Resolves an app name, common alias (EN/ZH-CN/ZH-TW, singular/plural like "Setting" -> "System Settings"),
+    /// installed app bundle, or running app. Works with zero open windows.
+    static func resolveApplication(named rawName: String) -> (name: String, url: URL)? {
+        var cleaned = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?。！？"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.lowercased().hasPrefix("the ") {
+            cleaned = String(cleaned.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        for suffix in [" application", " app", "应用", "應用", "软件", "軟體", "程序", "程式"] {
+            if cleaned.lowercased().hasSuffix(suffix), cleaned.count > suffix.count {
+                cleaned = String(cleaned.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        guard !cleaned.isEmpty, ApplicationMatch.validRequest(cleaned) else { return nil }
+        let lower = cleaned.lowercased()
+        guard lower != "blinkdive" else { return nil }
+
+        let installed = installedApplications()
+        let names = installed.map(\.name)
+
+        var candidates = [String]()
+        if let mapped = appAliases[lower] { candidates.append(mapped) }
+        candidates.append(cleaned)
+        if lower == "setting" || lower == "settings" || lower == "system settings" || lower == "preferences" ||
+            lower == "设置" || lower == "設定" || lower == "系统设置" || lower == "系統設定" {
+            candidates.append("System Settings")
+            candidates.append("System Preferences")
+        }
+        if !lower.hasSuffix("s") { candidates.append(cleaned + "s") }
+        else if cleaned.count > 2 { candidates.append(String(cleaned.dropLast())) }
+
+        for candidate in candidates {
+            if let match = ApplicationMatch.match(candidate, in: names),
+               let entry = installed.first(where: { $0.name == match }) {
+                return entry
+            }
+        }
+
+        // Fallback: match any currently running regular app by localizedName
+        for running in NSWorkspace.shared.runningApplications where running.activationPolicy == .regular {
+            guard let locName = running.localizedName, let bundleURL = running.bundleURL else { continue }
+            if locName.lowercased() == lower ||
+                candidates.contains(where: { locName.lowercased() == $0.lowercased() }) {
+                return (locName, bundleURL)
+            }
+        }
+        return nil
+    }
+
+    static func openAddressDirect(_ address: String) throws -> String {
         guard let components = URLComponents(string: address),
               ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
               components.host?.isEmpty == false, components.user == nil, components.password == nil,
               let url = components.url, address.utf16.count <= 2048
         else { throw Failure.invalidText }
         guard NSWorkspace.shared.open(url) else { throw Failure.targetNotVisible }
+        return "Opened \(url.absoluteString)."
+    }
+
+    private static func openAddress(_ address: String, in window: DiveCore.Window) throws {
+        _ = try openAddressDirect(address)
     }
 
     private static func openApplication(named name: String, in window: DiveCore.Window) async throws {
-        try validate(window)
-        guard ApplicationMatch.validRequest(name) else { throw Failure.invalidText }
-        let installed = installedApplications()
-        guard let match = ApplicationMatch.match(name, in: installed.map(\.name)),
-              let application = installed.first(where: { $0.name == match })?.url
-        else { throw Failure.targetNotVisible }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        _ = try await NSWorkspace.shared.openApplication(at: application, configuration: configuration)
+        _ = try await launchApplication(named: name, url: nil)
     }
 
     private static func installedApplications() -> [(name: String, url: URL)] {
@@ -704,6 +883,8 @@ enum Desktop {
             URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Applications", isDirectory: true)
         ]
         var found = [String: URL]()
+        let finderURL = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+        if manager.fileExists(atPath: finderURL.path) { found["Finder"] = finderURL }
         for root in roots {
             let directories = [root, root.appendingPathComponent("Utilities", isDirectory: true)]
             for directory in directories {
@@ -902,5 +1083,404 @@ enum Desktop {
                                 height: screen.frame.height)
             return quartz.contains(point)
         }
+    }
+
+    // MARK: - MCP Multi-Window, Launch, Set-of-Mark & Verification Helpers
+
+    struct WindowInfo: Sendable {
+        let windowId: UInt32
+        let pid: Int32
+        let app: String
+        let title: String
+        let bounds: CGRect
+        let isFrontmost: Bool
+        var window: DiveCore.Window { DiveCore.Window(pid: pid, id: windowId, bounds: bounds) }
+
+        func toJSON() -> [String: Any] {
+            [
+                "windowId": Int(windowId),
+                "pid": Int(pid),
+                "app": app,
+                "title": title,
+                "isFrontmost": isFrontmost,
+                "bounds": [
+                    "x": Int(bounds.origin.x.rounded()),
+                    "y": Int(bounds.origin.y.rounded()),
+                    "width": Int(bounds.size.width.rounded()),
+                    "height": Int(bounds.size.height.rounded())
+                ]
+            ]
+        }
+    }
+
+    private static let appAliases: [String: String] = [
+        "chrome": "Google Chrome",
+        "google chrome": "Google Chrome",
+        "谷歌浏览器": "Google Chrome",
+        "谷歌瀏覽器": "Google Chrome",
+        "浏览器": "Safari",
+        "瀏覽器": "Safari",
+        "safari": "Safari",
+        "map": "Maps",
+        "maps": "Maps",
+        "apple maps": "Maps",
+        "地图": "Maps",
+        "地圖": "Maps",
+        "edge": "Microsoft Edge",
+        "microsoft edge": "Microsoft Edge",
+        "firefox": "Firefox",
+        "火狐": "Firefox",
+        "arc": "Arc",
+        "brave": "Brave Browser",
+        "notes": "Notes",
+        "note": "Notes",
+        "备忘录": "Notes",
+        "備忘錄": "Notes",
+        "记事本": "TextEdit",
+        "記事本": "TextEdit",
+        "textedit": "TextEdit",
+        "terminal": "Terminal",
+        "终端": "Terminal",
+        "終端機": "Terminal",
+        "iterm": "iTerm",
+        "iterm2": "iTerm",
+        "finder": "Finder",
+        "访达": "Finder",
+        "訪達": "Finder",
+        "文件": "Finder",
+        "setting": "System Settings",
+        "settings": "System Settings",
+        "system setting": "System Settings",
+        "system settings": "System Settings",
+        "system preferences": "System Settings",
+        "preferences": "System Settings",
+        "设置": "System Settings",
+        "設定": "System Settings",
+        "系统设置": "System Settings",
+        "系統設定": "System Settings",
+        "偏好设置": "System Settings",
+        "偏好設定": "System Settings",
+        "calc": "Calculator",
+        "calculator": "Calculator",
+        "计算器": "Calculator",
+        "計算機": "Calculator",
+        "calendar": "Calendar",
+        "日历": "Calendar",
+        "日曆": "Calendar",
+        "mail": "Mail",
+        "邮件": "Mail",
+        "郵件": "Mail",
+        "messages": "Messages",
+        "message": "Messages",
+        "信息": "Messages",
+        "訊息": "Messages",
+        "music": "Music",
+        "音乐": "Music",
+        "音樂": "Music",
+        "photos": "Photos",
+        "photo": "Photos",
+        "照片": "Photos",
+        "app store": "App Store",
+        "store": "App Store",
+        "应用商店": "App Store",
+        "商店": "App Store",
+        "activity monitor": "Activity Monitor",
+        "活动监视器": "Activity Monitor",
+        "活動監視器": "Activity Monitor",
+        "preview": "Preview",
+        "预览": "Preview",
+        "預覽程式": "Preview",
+        "vscode": "Visual Studio Code",
+        "vs code": "Visual Studio Code",
+        "code": "Visual Studio Code",
+        "cursor": "Cursor",
+        "xcode": "Xcode",
+        "wechat": "WeChat",
+        "微信": "WeChat",
+        "qq": "QQ",
+        "feishu": "Lark",
+        "飞书": "Lark",
+        "dingtalk": "DingTalk",
+        "钉钉": "DingTalk",
+        "telegram": "Telegram",
+        "discord": "Discord",
+        "slack": "Slack",
+        "spotify": "Spotify",
+        "notion": "Notion",
+        "obsidian": "Obsidian",
+        "zoom": "zoom.us"
+    ]
+
+    /// Search in the front app after a launch. Maps uses its URL scheme so the
+    /// query still runs when Accessibility is unavailable; other apps type into
+    /// a search field when one can be focused.
+    static func searchInFrontApp(query rawQuery: String, window: DiveCore.Window?) async throws -> String {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, query.utf16.count <= 200,
+              query.rangeOfCharacter(from: .controlCharacters) == nil
+        else { throw Failure.invalidText }
+
+        let owner = window.flatMap { NSRunningApplication(processIdentifier: $0.pid) }
+            ?? NSWorkspace.shared.frontmostApplication
+        let bundle = owner?.bundleIdentifier ?? ""
+        let appName = (owner?.localizedName ?? "").lowercased()
+        if bundle == "com.apple.Maps" || appName == "maps" {
+            var components = URLComponents()
+            components.scheme = "maps"
+            components.queryItems = [URLQueryItem(name: "q", value: query)]
+            guard let url = components.url, NSWorkspace.shared.open(url) else {
+                throw Failure.targetNotVisible
+            }
+            await pause(900)
+            return "Searched Maps for \(query)."
+        }
+
+        guard isAccessibilityTrusted() else { throw Failure.accessibilityPermission }
+        guard let target = window ?? (try? current()) else { throw Failure.noWindow }
+        if let app = NSRunningApplication(processIdentifier: target.pid) {
+            app.activate(options: [.activateAllWindows])
+            await pause(180)
+        }
+        let labels = try await controls(in: target)
+        let searchField = labels.first(where: { label in
+            let text = label.text.lowercased()
+            return label.isEditableTarget && (text.contains("search") || text == "search")
+        }) ?? labels.first(where: { $0.isEditableTarget && $0.text.lowercased().contains("search") })
+        if let searchField {
+            try await perform(.click(searchField), in: target)
+            await pause(80)
+            try await perform(.type(query), in: target)
+            try await perform(.key(.return), in: target)
+            return "Searched for \(query)."
+        }
+        try await perform(.shortcut(.commandF), in: target)
+        await pause(120)
+        try await perform(.type(query), in: target)
+        try await perform(.key(.return), in: target)
+        return "Searched for \(query)."
+    }
+
+    static func listExternalWindows() -> [WindowInfo] {
+        let ownPID = Int32(ProcessInfo.processInfo.processIdentifier)
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let entries = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        var result = [WindowInfo]()
+        for entry in entries {
+            guard let pid = number(entry[kCGWindowOwnerPID as String])?.int32Value,
+                  pid != ownPID,
+                  let id = number(entry[kCGWindowNumber as String])?.uint32Value,
+                  number(entry[kCGWindowLayer as String])?.int32Value == 0,
+                  (number(entry[kCGWindowAlpha as String])?.doubleValue ?? 1) > 0,
+                  let boundsDictionary = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDictionary),
+                  bounds.width >= 40, bounds.height >= 40
+            else { continue }
+            let ownerName = (entry[kCGWindowOwnerName as String] as? String)
+                ?? NSRunningApplication(processIdentifier: pid)?.localizedName
+                ?? "Unknown"
+            if ownerName.lowercased().contains("blinkdive") { continue }
+            let title = (entry[kCGWindowName as String] as? String) ?? ""
+            result.append(WindowInfo(
+                windowId: id,
+                pid: pid,
+                app: ownerName,
+                title: title,
+                bounds: bounds,
+                isFrontmost: pid == frontPID
+            ))
+        }
+        return result
+    }
+
+    static func resolveWindow(windowId: UInt32) -> WindowInfo? {
+        listExternalWindows().first(where: { $0.windowId == windowId })
+    }
+
+    static func activateWindow(windowId: UInt32) async throws -> WindowInfo {
+        guard let target = resolveWindow(windowId: windowId) else {
+            throw Failure.windowUnavailable
+        }
+        if let app = NSRunningApplication(processIdentifier: target.pid) {
+            app.activate(options: [.activateAllWindows])
+            await pause(180)
+        }
+        return resolveWindow(windowId: windowId) ?? target
+    }
+
+    static func launchApplication(named rawName: String, url rawURL: String? = nil) async throws -> String {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let rawURL, !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let urlText = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let components = URLComponents(string: urlText),
+                  ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
+                  components.host?.isEmpty == false,
+                  components.user == nil, components.password == nil,
+                  let url = components.url else {
+                throw Failure.invalidText
+            }
+            if !trimmed.isEmpty, let resolved = resolveApplication(named: trimmed) {
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                _ = try await NSWorkspace.shared.open([url], withApplicationAt: resolved.url, configuration: config)
+                return "Opened \(url.absoluteString) in \(resolved.name)."
+            }
+            guard NSWorkspace.shared.open(url) else { throw Failure.targetNotVisible }
+            return "Opened \(url.absoluteString)."
+        }
+
+        if let resolved = resolveApplication(named: trimmed) {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            _ = try await NSWorkspace.shared.openApplication(at: resolved.url, configuration: config)
+            await pause(320)
+            return "Opened \(resolved.name)."
+        }
+
+        // Fallback URL scheme for System Settings if .app bundle lookup didn't find it
+        let lower = trimmed.lowercased()
+        if ["setting", "settings", "system settings", "system preferences", "设置", "設定"].contains(lower),
+           let prefsURL = URL(string: "x-apple.systempreferences:"),
+           NSWorkspace.shared.open(prefsURL) {
+            await pause(320)
+            return "Opened System Settings."
+        }
+        throw Failure.targetNotVisible
+    }
+
+    static func launchAndWaitForWindow(named rawName: String, timeoutSeconds: Double = 4.5) async throws -> (message: String, window: DiveCore.Window?) {
+        let message = try await launchApplication(named: rawName, url: nil)
+        let resolvedName = resolveApplication(named: rawName)?.name.lowercased()
+            ?? rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let deadline = ProcessInfo.processInfo.systemUptime + timeoutSeconds
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if let current = try? Desktop.current() {
+                let owner = NSRunningApplication(processIdentifier: current.pid)?.localizedName?.lowercased() ?? ""
+                if !owner.isEmpty && (owner.contains(resolvedName) || resolvedName.contains(owner)) {
+                    return (message, current)
+                }
+            }
+            if let matching = listExternalWindows().first(where: {
+                let a = $0.app.lowercased()
+                return a == resolvedName || a.contains(resolvedName) || resolvedName.contains(a)
+            }) {
+                let active = try? await activateWindow(windowId: matching.windowId)
+                return (message, active?.window ?? matching.window)
+            }
+            await pause(150)
+        }
+        return (message, try? Desktop.current())
+    }
+
+    static func frameSignature(_ image: CGImage) -> (grid: [UInt8], hash: String) {
+        let width = 64
+        let height = 36
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        pixels.withUnsafeMutableBytes { ptr in
+            guard let ctx = CGContext(
+                data: ptr.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
+            ctx.interpolationQuality = .low
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        let digest = SHA256.hash(data: Data(pixels)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return (pixels, digest)
+    }
+
+    static func compareFrames(before: CGImage?, after: CGImage?) -> (changed: Bool, diffPercent: Double, beforeHash: String, afterHash: String) {
+        guard let before, let after else {
+            return (false, 0, before.map { frameSignature($0).hash } ?? "", after.map { frameSignature($0).hash } ?? "")
+        }
+        let sigA = frameSignature(before)
+        let sigB = frameSignature(after)
+        var changedCount = 0
+        let total = 64 * 36
+        for i in 0..<total {
+            let base = i * 4
+            let dr = abs(Int(sigA.grid[base]) - Int(sigB.grid[base]))
+            let dg = abs(Int(sigA.grid[base + 1]) - Int(sigB.grid[base + 1]))
+            let db = abs(Int(sigA.grid[base + 2]) - Int(sigB.grid[base + 2]))
+            if (dr + dg + db) > 36 { changedCount += 1 }
+        }
+        let pct = (Double(changedCount) / Double(total)) * 100.0
+        return (changedCount >= 3 || sigA.hash != sigB.hash, (pct * 100).rounded() / 100, sigA.hash, sigB.hash)
+    }
+
+    static func captureAnnotatedPNGBase64(in window: DiveCore.Window, labels: [DiveCore.Label], annotated: Bool) async throws -> (base64: String, width: Int, height: Int) {
+        let image = try await captureFrame(in: window)
+        let width = image.width
+        let height = image.height
+        let scaleX = window.bounds.width > 0 ? CGFloat(width) / window.bounds.width : 1
+        let scaleY = window.bounds.height > 0 ? CGFloat(height) / window.bounds.height : 1
+
+        let finalImage: CGImage
+        if annotated && !labels.isEmpty,
+           let ctx = CGContext(
+               data: nil,
+               width: width,
+               height: height,
+               bitsPerComponent: 8,
+               bytesPerRow: 0,
+               space: CGColorSpaceCreateDeviceRGB(),
+               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+           ) {
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = nsCtx
+            ctx.translateBy(x: 0, y: CGFloat(height))
+            ctx.scaleBy(x: 1, y: -1)
+
+            let badgeFont = NSFont.boldSystemFont(ofSize: max(11, min(14, CGFloat(height) * 0.018)))
+            let accent = NSColor(srgbRed: 0.08, green: 0.89, blue: 0.71, alpha: 0.92)
+            let darkBg = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.14, alpha: 0.88)
+
+            for (index, label) in labels.prefix(80).enumerated() {
+                let rect = CGRect(
+                    x: label.rect.origin.x * scaleX,
+                    y: label.rect.origin.y * scaleY,
+                    width: max(8, label.rect.width * scaleX),
+                    height: max(8, label.rect.height * scaleY)
+                )
+                ctx.setStrokeColor(accent.cgColor)
+                ctx.setLineWidth(1.6)
+                ctx.stroke(rect)
+
+                let text = "#\(index + 1)" as NSString
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: badgeFont,
+                    .foregroundColor: NSColor.white
+                ]
+                let size = text.size(withAttributes: attrs)
+                let tagRect = CGRect(
+                    x: max(0, min(CGFloat(width) - size.width - 8, rect.origin.x)),
+                    y: max(0, rect.origin.y - size.height - 2),
+                    width: size.width + 6,
+                    height: size.height + 2
+                )
+                ctx.setFillColor(darkBg.cgColor)
+                ctx.fill(tagRect)
+                text.draw(at: CGPoint(x: tagRect.origin.x + 3, y: tagRect.origin.y + 1), withAttributes: attrs)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            finalImage = ctx.makeImage() ?? image
+        } else {
+            finalImage = image
+        }
+
+        let bitmap = NSBitmapImageRep(cgImage: finalImage)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw Failure.captureFailed
+        }
+        return (png.base64EncodedString(), width, height)
     }
 }

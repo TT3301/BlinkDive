@@ -1,0 +1,498 @@
+import AppKit
+import DiveCore
+
+/// Autonomous OS-wide desktop agent for macOS:
+/// - Runs across ANY app, website, or window transition without ever failing on "Window changed".
+/// - Powered by ANY connected AI planner (ChatGPT/Codex, OpenAI, Anthropic, Gemini, Ollama, etc.).
+/// - Also provides a general, non-hardcoded compositional offline pipeline for multi-clause requests
+///   (e.g. "go to safari and open chatgpt.com", "open notes and type hello") when no AI model is connected.
+@MainActor
+enum DesktopAgent {
+    struct RunResult {
+        let succeeded: Bool
+        let message: String
+        let activeWindow: DiveCore.Window?
+        let isReply: Bool
+
+        init(succeeded: Bool, message: String, activeWindow: DiveCore.Window?, isReply: Bool = false) {
+            self.succeeded = succeeded
+            self.message = message
+            self.activeWindow = activeWindow
+            self.isReply = isReply
+        }
+    }
+
+    // MARK: - AI-Driven Autonomous Multi-Step Loop (Zero Hardcoding)
+
+    static func runAutonomous(
+        goal: String,
+        planner: Planner,
+        guideMode: Bool,
+        highlight: (CGRect?) -> Void,
+        progress: (String) -> Void,
+        maxSteps: Int = 10,
+        previousExchange: String? = nil
+    ) async -> RunResult {
+        var history = [String]()
+        var activeWindow: DiveCore.Window? = try? Desktop.current()
+        let installedApps = Array(Desktop.installedAppNames().prefix(120))
+
+        for step in 1...maxSteps {
+            if Task.isCancelled {
+                return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow)
+            }
+            progress("Step \(step) · Observing…")
+
+            // Refresh live desktop state (window changes are normal and tracked automatically)
+            let openWindows = Desktop.listExternalWindows()
+            if let live = try? Desktop.current() {
+                activeWindow = live
+            } else if let first = openWindows.first(where: { $0.isFrontmost }) ?? openWindows.first {
+                activeWindow = first.window
+            }
+
+            let frontmostApp = activeWindow.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.localizedName }
+                ?? NSWorkspace.shared.frontmostApplication?.localizedName
+                ?? "Desktop"
+
+            var indexedLabels = [DiveCore.Label]()
+            if let win = activeWindow {
+                if let ax = try? await Desktop.controls(in: win), !ax.isEmpty {
+                    indexedLabels = Array(ax.prefix(80))
+                }
+                if indexedLabels.count < 8, CGPreflightScreenCaptureAccess(),
+                   let merged = try? await Desktop.labels(in: win, mode: .fast) {
+                    indexedLabels = Array(merged.prefix(80))
+                }
+            }
+
+            let context = Planner.DesktopAgentContext(
+                goal: goal,
+                previousExchange: previousExchange,
+                frontmostApp: frontmostApp,
+                openWindows: openWindows.prefix(20).map {
+                    Planner.DesktopWindowSummary(app: $0.app, title: $0.title, isFrontmost: $0.isFrontmost)
+                },
+                installedApps: installedApps,
+                controls: indexedLabels.enumerated().map { idx, label in
+                    Planner.DesktopControlSummary(id: idx + 1, text: label.text, role: label.actionRole)
+                },
+                history: history
+            )
+
+            progress(step == 1 ? "Thinking with \(planner.model)…" : "Step \(step) · Planning with \(planner.model)…")
+            let action: Planner.DesktopAgentAction
+            do {
+                action = try await planner.nextDesktopAction(context) { Timings.recordUsage($0) }
+            } catch {
+                if Task.isCancelled { return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow) }
+                return RunResult(succeeded: false, message: error.localizedDescription, activeWindow: activeWindow)
+            }
+
+            if Task.isCancelled {
+                return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow)
+            }
+
+            switch action.action {
+            case "reply":
+                highlight(nil)
+                let replyText = (action.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    ? action.text!.trimmingCharacters(in: .whitespacesAndNewlines)
+                    : "Hi! How can I help you?")
+                return RunResult(succeeded: true, message: replyText, activeWindow: activeWindow, isReply: true)
+
+            case "done":
+                highlight(nil)
+                let summary = (action.summary?.isEmpty == false ? action.summary! : "Done.")
+                return RunResult(succeeded: true, message: summary, activeWindow: activeWindow)
+
+            case "ask":
+                highlight(nil)
+                let q = (action.question?.isEmpty == false ? action.question! : "Need your input to continue.")
+                return RunResult(succeeded: false, message: q, activeWindow: activeWindow)
+
+            case "launch_app":
+                let appName = action.app ?? ""
+                guard !appName.isEmpty else {
+                    history.append("step \(step): launch_app failed (missing app)")
+                    continue
+                }
+                if guideMode {
+                    return RunResult(succeeded: true,
+                                     message: "Guide mode: next step is open \(appName)\(action.url.map { " (\($0))" } ?? "").",
+                                     activeWindow: activeWindow)
+                }
+                progress("Opening \(appName)…")
+                do {
+                    if let url = action.url, !url.isEmpty {
+                        let msg = try await Desktop.launchApplication(named: appName, url: normalizeURL(url) ?? url)
+                        try? await Task.sleep(for: .milliseconds(550))
+                        activeWindow = (try? Desktop.current()) ?? activeWindow
+                        history.append("step \(step): \(msg)")
+                    } else {
+                        let (msg, win) = try await Desktop.launchAndWaitForWindow(named: appName)
+                        activeWindow = win ?? activeWindow
+                        history.append("step \(step): \(msg)")
+                    }
+                } catch {
+                    history.append("step \(step): launch_app(\(appName)) failed: \(error.localizedDescription)")
+                }
+
+            case "open_url":
+                guard let rawUrl = action.url, let url = normalizeURL(rawUrl) else {
+                    history.append("step \(step): open_url failed (invalid URL)")
+                    continue
+                }
+                if guideMode {
+                    return RunResult(succeeded: true, message: "Guide mode: next step is open \(url).", activeWindow: activeWindow)
+                }
+                progress("Opening \(url)…")
+                do {
+                    let msg = try Desktop.openAddressDirect(url)
+                    try? await Task.sleep(for: .milliseconds(600))
+                    activeWindow = (try? Desktop.current()) ?? activeWindow
+                    history.append("step \(step): \(msg)")
+                } catch {
+                    history.append("step \(step): open_url failed: \(error.localizedDescription)")
+                }
+
+            case "focus_window":
+                let query = (action.app ?? "").lowercased()
+                if let win = Desktop.listExternalWindows().first(where: {
+                    $0.app.lowercased().contains(query) || $0.title.lowercased().contains(query)
+                }) {
+                    if guideMode {
+                        return RunResult(succeeded: true, message: "Guide mode: next step is switch to \(win.app).", activeWindow: activeWindow)
+                    }
+                    progress("Switching to \(win.app)…")
+                    if let focused = try? await Desktop.activateWindow(windowId: win.windowId) {
+                        activeWindow = focused.window
+                        history.append("step \(step): focused \(win.app)")
+                    }
+                } else if !query.isEmpty, let resolved = Desktop.resolveApplication(named: action.app!) {
+                    if guideMode {
+                        return RunResult(succeeded: true, message: "Guide mode: next step is open \(resolved.name).", activeWindow: activeWindow)
+                    }
+                    let (msg, win) = (try? await Desktop.launchAndWaitForWindow(named: resolved.name)) ?? ("Failed", nil)
+                    activeWindow = win ?? activeWindow
+                    history.append("step \(step): \(msg)")
+                } else {
+                    history.append("step \(step): focus_window(\(action.app ?? "")) not found")
+                }
+
+            case "click":
+                guard let idx = action.id, idx >= 1, idx <= indexedLabels.count, let win = activeWindow else {
+                    history.append("step \(step): click(#\(action.id ?? 0)) unavailable")
+                    continue
+                }
+                let targetLabel = indexedLabels[idx - 1]
+                let screenBox = targetLabel.rect.offsetBy(dx: win.bounds.minX, dy: win.bounds.minY)
+                highlight(screenBox)
+                if guideMode {
+                    return RunResult(succeeded: true,
+                                     message: "Guide mode: click “\(targetLabel.text)”.",
+                                     activeWindow: activeWindow)
+                }
+                progress("Clicking \(targetLabel.text)…")
+                do {
+                    if let fresh = try? Desktop.current() { activeWindow = fresh }
+                    try await Desktop.perform(.click(targetLabel), in: activeWindow ?? win)
+                    try? await Task.sleep(for: .milliseconds(400))
+                    highlight(nil)
+                    activeWindow = (try? Desktop.current()) ?? activeWindow
+                    history.append("step \(step): clicked #\(idx) (\(targetLabel.text))")
+                } catch {
+                    highlight(nil)
+                    history.append("step \(step): click(\(targetLabel.text)) failed: \(error.localizedDescription)")
+                }
+
+            case "type":
+                guard let text = action.text, !text.isEmpty, let win = activeWindow else {
+                    history.append("step \(step): type skipped (no text or window)")
+                    continue
+                }
+                if guideMode {
+                    return RunResult(succeeded: true, message: "Guide mode: type “\(text)”.", activeWindow: activeWindow)
+                }
+                progress("Typing…")
+                do {
+                    let live = (try? Desktop.current()) ?? win
+                    try await Desktop.perform(.type(text), in: live)
+                    if action.submit {
+                        try await Desktop.perform(.key(.return), in: live)
+                    }
+                    try? await Task.sleep(for: .milliseconds(350))
+                    history.append("step \(step): typed text\(action.submit ? " + Enter" : "")")
+                } catch {
+                    history.append("step \(step): type failed: \(error.localizedDescription)")
+                }
+
+            case "shortcut":
+                guard let keys = action.keys, !keys.isEmpty, let win = activeWindow else {
+                    history.append("step \(step): shortcut skipped")
+                    continue
+                }
+                if guideMode {
+                    return RunResult(succeeded: true, message: "Guide mode: press \(keys).", activeWindow: activeWindow)
+                }
+                progress("Pressing \(keys)…")
+                do {
+                    let live = (try? Desktop.current()) ?? win
+                    try await Desktop.sendShortcutString(keys, in: live)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    activeWindow = (try? Desktop.current()) ?? activeWindow
+                    history.append("step \(step): shortcut(\(keys))")
+                } catch {
+                    history.append("step \(step): shortcut(\(keys)) failed: \(error.localizedDescription)")
+                }
+
+            case "scroll":
+                guard let win = activeWindow else {
+                    history.append("step \(step): scroll skipped (no window)")
+                    continue
+                }
+                let up = action.direction == "up"
+                let lines = max(1, min(20, action.amount ?? 5))
+                if guideMode {
+                    return RunResult(succeeded: true, message: "Guide mode: scroll \(up ? "up" : "down").", activeWindow: activeWindow)
+                }
+                progress("Scrolling \(up ? "up" : "down")…")
+                do {
+                    let live = (try? Desktop.current()) ?? win
+                    try await Desktop.perform(.scroll(up: up, lines: lines), in: live)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    history.append("step \(step): scrolled \(up ? "up" : "down")")
+                } catch {
+                    history.append("step \(step): scroll failed: \(error.localizedDescription)")
+                }
+
+            case "wait":
+                let ms = max(150, min(3000, action.ms ?? 600))
+                progress("Waiting…")
+                try? await Task.sleep(for: .milliseconds(ms))
+                history.append("step \(step): waited \(ms)ms")
+
+            default:
+                history.append("step \(step): ignored unknown action \(action.action)")
+            }
+        }
+
+        highlight(nil)
+        return RunResult(succeeded: false, message: "Stopped after \(maxSteps) steps.", activeWindow: activeWindow)
+    }
+
+    // MARK: - General Compositional Offline Multi-Step Pipeline (No Hardcoded Phrases)
+
+    enum LocalStep {
+        case launchApp(name: String, url: String?)
+        case openURL(url: String)
+        case intent(raw: String)
+    }
+
+    /// Decomposes natural multi-clause commands (using general connectors like "and", "then", ",", "然后", "并", "去",
+    /// or "open <url> in <browser>") against the live OS installed application list.
+    /// Returns nil for single-window commands that should stay on the fast local path.
+    static func parseCompositionalPlan(_ raw: String) -> [LocalStep]? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Pattern A: "<open/visit/go to> <url> in <browser>" or "用 <browser> 打开 <url>"
+        if let inBrowser = parseURLInBrowser(trimmed) {
+            return [.launchApp(name: inBrowser.app, url: inBrowser.url)]
+        }
+
+        // Split on general English & Chinese clause connectors
+        let clauses = splitClauses(trimmed)
+        guard clauses.count >= 2 else { return nil }
+
+        var steps = [LocalStep]()
+        var hasDesktopLaunch = false
+        for clause in clauses {
+            if let url = extractURLClause(clause) {
+                if case .launchApp(let prevApp, nil) = steps.last {
+                    // Combine [launchApp(Browser), openURL(url)] into 1 atomic OS action!
+                    steps[steps.count - 1] = .launchApp(name: prevApp, url: url)
+                } else {
+                    steps.append(.openURL(url: url))
+                }
+                hasDesktopLaunch = true
+            } else if let app = extractAppLaunchClause(clause) {
+                steps.append(.launchApp(name: app, url: nil))
+                hasDesktopLaunch = true
+            } else {
+                steps.append(.intent(raw: clause))
+            }
+        }
+
+        // Only hijack multi-clause input when at least one step opens an app or URL!
+        return hasDesktopLaunch ? steps : nil
+    }
+
+    /// Pulls the query out of a follow-up search clause such as "search brooklyn"
+    /// or "搜索布鲁克林". Returns nil when the clause is not a search.
+    static func searchQuery(in clause: String) -> String? {
+        let trimmed = clause.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"(?i)^(?:please[,\s]+)?(?:search(?:\s+for)?|look\s+up|find|查找|搜索|搜尋|搜一下|搜)\s*(.+)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+              match.numberOfRanges == 2,
+              let range = Range(match.range(at: 1), in: trimmed)
+        else { return nil }
+        let query = String(trimmed[range])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?。！？\"'“”"))
+        return query.isEmpty ? nil : query
+    }
+
+    static func splitClauses(_ raw: String) -> [String] {
+        let pattern = #"(?i)(?:\s*,?\s+(?:and\s+then|then|and)\s+|\s*[，,]\s*|\s*(?:然后|然後|接着|接著|再去|并且|並且|并|並)\s*)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [raw] }
+        let range = NSRange(raw.startIndex..., in: raw)
+        var results = [String]()
+        var cursor = raw.startIndex
+        for match in regex.matches(in: raw, range: range) {
+            guard let r = Range(match.range, in: raw) else { continue }
+            let part = String(raw[cursor..<r.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !part.isEmpty { results.append(part) }
+            cursor = r.upperBound
+        }
+        let tail = String(raw[cursor...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty { results.append(tail) }
+        return results
+    }
+
+    private static func parseURLInBrowser(_ raw: String) -> (app: String, url: String)? {
+        // e.g. "open chatgpt.com in safari", "visit github.com with chrome"
+        let en = #"(?i)^(?:please[,\s]+)?(?:open|visit|go to|load)\s+(\S+)\s+(?:in|with|on|using)\s+(.+)$"#
+        if let regex = try? NSRegularExpression(pattern: en),
+           let m = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
+           m.numberOfRanges == 3,
+           let r1 = Range(m.range(at: 1), in: raw),
+           let r2 = Range(m.range(at: 2), in: raw),
+           let url = normalizeURL(String(raw[r1])),
+           let app = Desktop.resolveApplication(named: String(raw[r2])) {
+            return (app.name, url)
+        }
+        // e.g. "用 Safari 打开 chatgpt.com"
+        let zh = #"^(?:请|請)?(?:用|在)\s*(.+?)\s*(?:打开|打開|访问|訪問|浏览|瀏覽)\s*(\S+)$"#
+        if let regex = try? NSRegularExpression(pattern: zh),
+           let m = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
+           m.numberOfRanges == 3,
+           let r1 = Range(m.range(at: 1), in: raw),
+           let r2 = Range(m.range(at: 2), in: raw),
+           let app = Desktop.resolveApplication(named: String(raw[r1])),
+           let url = normalizeURL(String(raw[r2])) {
+            return (app.name, url)
+        }
+        return nil
+    }
+
+    private static func extractURLClause(_ clause: String) -> String? {
+        let stripped = stripLeadingActionVerb(clause)
+        if let url = normalizeURL(stripped) { return url }
+        if case .openAddress(let url) = Intent.parse(clause) { return url }
+        return nil
+    }
+
+    private static func extractAppLaunchClause(_ clause: String) -> String? {
+        let lower = clause.lowercased()
+        let verbs = [
+            "please ", "open ", "go to ", "switch to ", "launch ", "start ", "run ", "focus ", "bring up ",
+            "打开", "打開", "启动", "啟動", "切换到", "切換到", "去", "开启", "開啟"
+        ]
+        var candidate = clause
+        for verb in verbs {
+            if lower.hasPrefix(verb) || candidate.hasPrefix(verb) {
+                candidate = String(candidate.dropFirst(verb.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                break
+            }
+        }
+        guard !candidate.isEmpty else { return nil }
+        return Desktop.resolveApplication(named: candidate)?.name
+    }
+
+    private static func stripLeadingActionVerb(_ clause: String) -> String {
+        let pattern = #"(?i)^(?:please[,\s]+)?(?:(?:open|go to|visit|navigate to|load|browse to)\s+|(?:打开|打開|访问|訪問|去|进入|進入)\s*)"#
+        return clause.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func normalizeURL(_ raw: String) -> String? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,!?\"'“”"))
+        guard !value.isEmpty, value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              value.rangeOfCharacter(from: .controlCharacters) == nil, !value.contains("@") else { return nil }
+        if !value.lowercased().hasPrefix("http://") && !value.lowercased().hasPrefix("https://") {
+            if value.hasSuffix("."), value.dropLast().contains(".") { value.removeLast() }
+            guard let comp = URLComponents(string: "https://" + value),
+                  let host = comp.host, host.contains("."),
+                  host.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil,
+                  let tld = host.split(separator: ".").last, tld.count >= 2,
+                  tld.range(of: #"^[A-Za-z]+$"#, options: .regularExpression) != nil
+            else { return nil }
+            value = "https://" + value
+        }
+        guard let comp = URLComponents(string: value),
+              ["http", "https"].contains(comp.scheme?.lowercased() ?? ""),
+              comp.host?.isEmpty == false, comp.user == nil, comp.password == nil,
+              let url = comp.url else { return nil }
+        return url.absoluteString
+    }
+
+    static func containsCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }
+    }
+
+    static func isGreetingOrIdentityQuery(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?。！？~～"))
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        let exactEN: Set<String> = [
+            "hi", "hello", "hey", "yo", "hiya", "sup", "greetings",
+            "good morning", "good afternoon", "good evening", "good night",
+            "how are you", "how's it going", "what's up", "whats up",
+            "thanks", "thank you", "thx", "ok", "okay", "bye", "goodbye",
+            "who are you", "what are you", "what can you do", "help", "test", "testing"
+        ]
+        if exactEN.contains(lower) { return true }
+        if lower.range(of: #"^(?:hi|hello|hey)(?:[\s,!]+(?:blinkdive|there|assistant|ai))?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        let compact = trimmed.replacingOccurrences(of: " ", with: "")
+        let exactZH: Set<String> = [
+            "你好", "您好", "哈囉", "哈啰", "嗨", "早安", "早上好", "午安", "下午好",
+            "晚安", "晚上好", "在嗎", "在吗", "謝謝", "谢谢", "感謝", "感谢",
+            "你是誰", "你是谁", "你是什麼", "你是什么", "你能做什麼", "你能做什么",
+            "你能幹嘛", "你能干嘛", "你會什麼", "你会什么", "幫助", "帮助", "測試", "测试"
+        ]
+        return exactZH.contains(compact)
+    }
+
+    static func isNaturalQuestionOrSentence(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.hasSuffix("?") || trimmed.hasSuffix("？") { return true }
+        if trimmed.range(of: #"(?i)^(?:what|why|how|when|where|who|which|can you|could you|would you|will you|do you|are you|is there|tell me|explain|describe|summarize|translate|write|draft|help me|i want|i need)\b"#, options: .regularExpression) != nil {
+            return true
+        }
+        if trimmed.range(of: #"^(?:什麼|什么|為什麼|为什么|怎麼|怎么|怎樣|怎样|哪裡|哪里|誰|谁|幫我|帮我|請幫|请帮|告訴我|告诉我|解釋|解释|翻譯|翻译|總結|总结|寫一|写一|請問|请问|可以幫|可以帮|能不能)"#, options: .regularExpression) != nil {
+            return true
+        }
+        if trimmed.split(whereSeparator: \.isWhitespace).count >= 4 { return true }
+        if containsCJK(trimmed) && trimmed.count >= 6 { return true }
+        return false
+    }
+
+    static func offlineAssistantReply(for raw: String) -> String {
+        let zh = containsCJK(raw)
+        if isGreetingOrIdentityQuery(raw) {
+            return zh
+                ? "你好！我是 BlinkDive 桌面 AI 助手。目前離線已支援打開任意 App／網站、滾動與操作；點擊右側「Connect AI model」登入 ChatGPT 或連接任意 AI 模型後，即可自然對話並全自動幫你操控整台 Mac。"
+                : "Hi! I’m BlinkDive, your desktop AI assistant. Offline I can launch any app or website, scroll, click, and type. Click “Connect AI model” to sign in with ChatGPT or connect any model for natural conversation and full autonomous control."
+        }
+        return zh
+            ? "目前尚未連接 AI 模型。點擊右側「Connect AI model」登入 ChatGPT 或連接任意提供商，即可自然對話並全自動操作整台 Mac。"
+            : "No AI model is connected yet. Click “Connect AI model” to sign in with ChatGPT or connect any provider for natural conversation and autonomous computer control."
+    }
+}

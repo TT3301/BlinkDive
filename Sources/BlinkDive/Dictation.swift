@@ -178,7 +178,7 @@ final class Dictation {
         if earlybird {
             earlybirdForwarded = ""
             let controller = EarlybirdLocalSTT.shared
-            Task { await controller.resetStream() }
+            Task { controller.resetStream() }
         }
         if let fluid {
             fluidPartial = ""
@@ -200,7 +200,7 @@ final class Dictation {
         guard earlybird else { return }
         earlybirdForwarded = ""
         let controller = EarlybirdLocalSTT.shared
-        Task { await controller.resetStream() }
+        Task { controller.resetStream() }
     }
 
     func renew(update: @escaping (String, Bool, Bool) -> Void, failure: @escaping (String) -> Void) throws {
@@ -238,23 +238,29 @@ final class Dictation {
         guard allowed, status == .authorized else { throw Failure.permission }
         FluidEngine.shared.warm()
         let resident = FluidEngine.shared.resident()
-        // The predictive and chunked Neural Engine streams are English-only.
-        // Other languages go straight to Apple Speech in the system locale:
-        // their transcripts still parse locally where they can, dictate into
-        // Type, and reach a connected model for everything else.
-        let systemEnglish = Locale.current.language.languageCode?.identifier.hasPrefix("en") ?? true
-        let speechRecognizer = SFSpeechRecognizer(locale: systemEnglish ? Locale(identifier: "en-US") : Locale.current)
-        // Predictive streaming recognition is the primary English path
-        // whenever its bundled weights are present: words land in the
-        // transcript as they end rather than a chunk later, which is what the
-        // speculative preview pipeline downstream is built on.
-        earlybird = systemEnglish && EarlybirdLocalSTT.isAvailableOnDisk()
-        fluid = earlybird || !systemEnglish ? nil : resident
+        // Honor explicit SpeechLanguage preference ("auto", "en-US", "zh-Hant-TW", "zh-Hans-CN").
+        // English-only predictive/Parakeet engines only run when English is active.
+        let langPref = UserDefaults.standard.string(forKey: "SpeechLanguage") ?? "auto"
+        let chosenLocale: Locale
+        let useEnglishStreaming: Bool
+        switch langPref {
+        case "en-US":
+            chosenLocale = Locale(identifier: "en-US")
+            useEnglishStreaming = true
+        case "zh-Hant-TW", "zh-Hans-CN":
+            chosenLocale = Locale(identifier: langPref)
+            useEnglishStreaming = false
+        default:
+            let sysEn = Locale.current.language.languageCode?.identifier.hasPrefix("en") ?? true
+            chosenLocale = sysEn ? Locale(identifier: "en-US") : Locale.current
+            useEnglishStreaming = sysEn
+        }
+        let speechRecognizer = SFSpeechRecognizer(locale: chosenLocale)
+        earlybird = useEnglishStreaming && EarlybirdLocalSTT.isAvailableOnDisk()
+        fluid = earlybird || !useEnglishStreaming ? nil : resident
         Timings.event(earlybird ? "backend_earlybird" : (fluid != nil ? "backend_fluid" : "backend_apple"))
         if fluid == nil, !earlybird {
-            guard let speechRecognizer,
-                  speechRecognizer.isAvailable,
-                  speechRecognizer.supportsOnDeviceRecognition else { throw Failure.offline }
+            guard let speechRecognizer, speechRecognizer.isAvailable else { throw Failure.offline }
         }
         guard AudioInput.hasAvailableDevice else { throw Failure.input }
 
@@ -284,7 +290,7 @@ final class Dictation {
         do {
             try listen(update: update, failure: failure)
             let earlybirdTap = self.earlybirdTap
-            try capture.start { buffer in
+            try capture.start { [weak self] buffer in
                 ear.lock.lock()
                 let request = ear.request
                 ear.lock.unlock()
@@ -315,7 +321,7 @@ final class Dictation {
         fluidProcessing = false
         if earlybird {
             let controller = EarlybirdLocalSTT.shared
-            Task { await controller.setCommandActive(false) }
+            Task { controller.setCommandActive(false) }
         }
         earlybird = false
         earlybirdTap.active = false
@@ -429,7 +435,7 @@ final class Dictation {
                 Task { @MainActor in
                     tapRef.active = true
                 }
-                await controller.setCommandActive(true)
+                controller.setCommandActive(true)
             }
             return
         }
@@ -484,8 +490,9 @@ final class Dictation {
 
         guard let recognizer else { throw Failure.input }
         let stream = SFSpeechAudioBufferRecognitionRequest()
-        stream.requiresOnDeviceRecognition = true
+        stream.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         stream.shouldReportPartialResults = true
+        stream.addsPunctuation = true
         stream.contextualStrings = ["Ask", "Follow up", "Point to", "Click", "Scroll down", "Scroll up"]
         tap.lock.lock()
         tap.request = stream

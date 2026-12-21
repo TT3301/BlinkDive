@@ -27,6 +27,8 @@ final class ChineseIntentTests: XCTestCase {
     func testClickCarriesChineseLabel() {
         XCTAssertEqual(Intent.parse("点击设置"), .click("设置"))
         XCTAssertEqual(Intent.parse("点一下保存"), .click("保存"))
+        XCTAssertEqual(Intent.parse("点击 Save As"), .click("Save As"))
+        XCTAssertEqual(Intent.parse("打印"), .click("打印"))
     }
 
     func testOpenResolvesThroughClickFallback() {
@@ -35,6 +37,29 @@ final class ChineseIntentTests: XCTestCase {
 
     func testTypeCarriesChineseText() {
         XCTAssertEqual(Intent.parse("输入你好"), .type("你好"))
+        XCTAssertEqual(Intent.parse("输入 hello world"), .type("hello world"))
+        XCTAssertEqual(Intent.parse("打字 Draft 1"), .type("Draft 1"))
+    }
+
+    func testPrintIsNotParsedAsTyping() {
+        XCTAssertEqual(Intent.parse("打印"), .click("打印"))
+        if case .type = Intent.parse("打印") {
+            XCTFail("打印 should click the Print control, not type 印")
+        }
+    }
+
+    func testChineseTypeInKeepsPayloadSpaces() {
+        XCTAssertEqual(Intent.parse("在搜索框输入 hello world"),
+                       .typeIn("hello world", target: "搜索框", submit: false))
+        XCTAssertEqual(Intent.parse("在 search field 里输入 Draft 1"),
+                       .typeIn("Draft 1", target: "search field", submit: false))
+    }
+
+    func testChineseSequenceAndCorrection() {
+        XCTAssertEqual(Intent.parse("点击保存然后点击打印"),
+                       .sequence("Click 保存 then Click 打印"))
+        XCTAssertEqual(Intent.parse("点击保存，其实点击打印"), .click("打印"))
+        XCTAssertEqual(Intent.parse("点击保存 不对 打印"), .click("打印"))
     }
 
     func testUnmatchedChineseFallsBackToModel() {

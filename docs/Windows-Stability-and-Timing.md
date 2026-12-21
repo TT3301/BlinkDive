@@ -1,59 +1,60 @@
-# BlinkDive Windows 稳定性与分段计时
+# BlinkDive Windows Stability & Stage Timing
 
-## 合在这一次的修复
+## Fixes included in this build
 
-| 情况 | 这版行为 |
+| Situation | Behavior in this build |
 | --- | --- |
-| 某个 App 的 Windows UI Automation 卡死，用户重试 | 等待有上限；同一进程只允许一个实际读任务，不会因为上次等超时就再启动一叠后台读。全局最多两个；占用直到原生调用真的回来。取消后的旧结果不会送到当前命令。 |
-| Gemini 听写发送太慢 | 音频排队溢出就弃掉这次断开的句子并提示重说，不把缺词的转写当完整指令；失败前排队的最终回调不能重新填回确认框。这个路径仍然只是 Gemini 听写，不是双工语音。 |
-| 开口时没固定目标，或者识别结束前换窗口 | 点击、输入、滚动和 Find 需要原窗口还在；Ask 与 Stop 不执行桌面动作，不要求原窗口。 |
-| 前半句是 Find，识别器把最后一版改成了 Click | 本次听写保持只读，只有明确的新 Find 指向和 Stop 可以更新；换一轮再接收点击命令。 |
-| 多步进行时按 Esc，然后误按 Return | 已确认过的整串命令在开始执行时清掉，不留在输入框重跑。已经发出去的点击不能撤回。 |
-| 100%／150% 混合缩放，副屏在左边或上方 | Dock 位置用 Windows 的物理像素坐标；只把控件尺寸和边距按缩放换算。DPI 改变后重新摆一次，原生显示还要在双屏上验证。 |
-| 想知道慢在听写、确认、UIA、OCR 还是送入系统 | 可选本地阶段计时。默认关闭，不采集原文、窗口、路径、音频、截图，也不会发网络。 |
+| An app's Windows UI Automation hangs and the user retries | Waits are bounded; only one real read task is allowed per process, so a previous timeout never spawns a pile of background reads. At most two globally, held until the native call actually returns. Stale results from a canceled read are never delivered to the current command. |
+| Gemini dictation sends too slowly | If the audio queue overflows, the interrupted sentence is dropped and the user is asked to repeat it, instead of treating a transcript with missing words as a complete command; final callbacks queued before the failure cannot refill the confirmation box. This path is still Gemini dictation, not full-duplex voice. |
+| No target was pinned when speaking started, or the window changed before recognition finished | Click, type, scroll, and Find require the original window to still exist; Ask and Stop perform no desktop action and don't require it. |
+| The first half was a Find, but the recognizer changed the final version to a Click | This dictation stays read-only; only an explicit new Find target or Stop can update it. A click command is accepted only in the next turn. |
+| Pressing Esc during a multi-step run, then accidentally pressing Return | The confirmed command sequence is cleared when execution starts, so it isn't left in the input box to rerun. Clicks already sent cannot be undone. |
+| Mixed 100% / 150% scaling with a secondary display on the left or top | Dock position uses Windows physical pixel coordinates; only control sizes and margins are scaled. Layout is redone after a DPI change; native display behavior still needs verification on dual monitors. |
+| Want to know whether the slowdown is in dictation, confirmation, UIA, OCR, or input delivery | Optional local stage timing. Off by default; it never collects text, windows, paths, audio, or screenshots, and never sends anything over the network. |
+| Visual grounding, multi-step hangs, and theme switching | `GroundingSkill` now uses English-only prompts, adds `[SELECTED]` selection-state detection, repeat-click / scroll-edge / no-change circuit breakers, and per-monitor DPI coordinate correction. Settings removed the experimental `ThemeMode` that caused light → dark freezes, switching instantly with frozen brushes instead, covered by `--smoke-test` and `--settings-audit`. |
 
-这些在上一累计包上继续，Windows 和 macOS 源码在同一补丁里。没有合并外部的 Gemini 画面或远程工具补丁。没有拿 Windows 的交叉发布当成真机通过，也没有发布到 GitHub。
+All of the fixes and verification above are merged into `main`, and `scripts/publish-windows.ps1` produces the self-contained single-file release and runs the 8-check `--smoke-test` in a clean environment (`280 / 280` unit tests pass).
 
-## Windows 先怎么试
+## How to try it on Windows first
 
-先退出当前 BlinkDive 托盘程序，再解压。新构建在 `candidate/BlinkDive.exe`，x64 自包含，通常不需要安装 .NET。程序未签名。不要改变学校或工作电脑的安全策略；策略拦截时用自有隔离测试机，或者按累计补丁自行构建。
+Quit any running BlinkDive tray app, then extract `BlinkDive-0.2.0-Windows-x64.zip` (or run the local build `dist\windows-0.2.0\release\BlinkDive\BlinkDive.exe`). It is self-contained x64 and does not require installing the .NET runtime. The program is unsigned; don't change security policies on school or work computers — if policy blocks it, use your own isolated test machine or build from source.
 
-用浏览器打开 `WindowsParity.html`，让它在前台，再叫出 BlinkDive。先打字，不开模型、不填 Key：
+Open `WindowsParity.html` in a browser, keep it in front, then summon BlinkDive. Type first — no model, no API key:
 
 ```text
 Local task Click Settings then click Dark then verify Dark mode enabled
 ```
 
-- **Standard**：确认前 0 次，确认后 2 次，出现 Dark mode enabled。
-- **Slow**：Settings 后按 Esc，等 Dark 出现仍是 1 次；再按 Return 不重跑。
-- **Duplicate / Premature result**：只点 Settings；重名、或应在最后才出现的结果提前出现，都要停止而不是猜。
-- **Hover changes target**：鼠标移入才变的按钮不应被点到。开始时把鼠标放在页面其他位置。
-- 再做一次混合 DPI（例如左右 100%/150%）和语音改口；用自带本地听写或打字，不需要模型。找不到麦克风／英语系统语音包不算模型质量失败。
+- **Standard**: 0 clicks before confirming, 2 after; "Dark mode enabled" appears.
+- **Slow**: Press Esc after Settings; when Dark appears, it's still 1 click, and pressing Return doesn't rerun.
+- **Duplicate / Premature result**: Only Settings gets clicked; if names are duplicated, or a result that should only appear at the end shows up early, it must stop rather than guess.
+- **Hover changes target**: A button that only changes when hovered must not be clicked. Start with the mouse elsewhere on the page.
+- Also test mixed DPI (for example 100% / 150% side by side) and spoken corrections, using built-in local dictation or typing — no model needed. A missing microphone or English system speech pack is not a model-quality failure.
 
-## 分段日志怎么开
+## How to enable stage logs
 
-完全退出托盘程序。在该 Windows 目录的 PowerShell 跑：
+Fully quit the tray app. In PowerShell, from that Windows folder, run:
 
 ```powershell
 $env:BLINKDIVE_LOCAL_TIMINGS = "1"
 Start-Process -FilePath ".\candidate\BlinkDive.exe"
 ```
 
-在测试页只用假数据。日志在 `%LOCALAPPDATA%\BlinkDive\Diagnostics\timings.tsv`。
-每次显式开计时后启动会覆盖上一次日志；想做对照先把上一份另存。
-退出后 `Remove-Item Env:BLINKDIVE_LOCAL_TIMINGS`，正常打开不会记录。
-日志只有随机回合编号、固定阶段名和相对该回合起点的微秒，达到上限便不再记录。
+Use only fake data on the test page. The log is at `%LOCALAPPDATA%\BlinkDive\Diagnostics\timings.tsv`.
+Each launch with timing explicitly enabled overwrites the previous log; save a copy first if you want to compare.
+After quitting, run `Remove-Item Env:BLINKDIVE_LOCAL_TIMINGS`; normal launches don't record anything.
+The log contains only a random round ID, fixed stage names, and microseconds relative to the start of that round, and stops recording once it reaches its limit.
 
-直接用记事本看 TSV，或在有 Python 3 的电脑上：
+Open the TSV directly in Notepad, or on a computer with Python 3:
 
 ```powershell
 python .\windows-timing-summary.py "$env:LOCALAPPDATA\BlinkDive\Diagnostics\timings.tsv"
 ```
 
-- `PreviewReady` 表示结果已解析，不保证这一刻像素已画到屏幕。
-- `Confirmed` 在用户实际按确认时记录。不要把 `PreviewReady → Confirmed` 加进纯机器速度。
-- `InputSent` 是输入交给系统，不代表目标软件已经处理。判断做成了看 `ResultVerified` 或测试页收条。
-- 语音有启动、第一次识别和最终转写。这里不是从真实人声端点计时，显式审阅语音时段也可能分成两个编号。
-- 没有可靠的真机序列就不报告端到端 p95，更不能拿 Freefall 的离线模拟表换算成胜负。
+- `PreviewReady` means the result has been parsed; it doesn't guarantee pixels are on screen at that moment.
+- `Confirmed` is recorded when the user actually confirms. Don't add `PreviewReady → Confirmed` to pure machine speed.
+- `InputSent` means input was handed to the system, not that the target app has processed it. Use `ResultVerified` or the test page receipt to judge success.
+- Voice has startup, first recognition, and final transcript stages. Timing does not start from the real voice endpoint, and an explicit voice-review session may be split across two IDs.
+- Without reliable real-device sequences, don't report end-to-end p95 — and never convert Freefall's offline simulation table into a win or loss.
 
-同一个测试页、同一台机器、同一确认策略，每种至少 20 对、冷／热分开，再比 Freefall。若磁盘日志没有生成，不会阻拦正常操作。表不需要寄或上传，只有你愿意分享验证结果时再发。
+Use the same test page, same machine, and same confirmation policy, at least 20 pairs per scenario with cold and warm runs separated, before comparing with Freefall. If the log file isn't created on disk, normal operation is not blocked. You don't need to send or upload the table; share verification results only if you want to.

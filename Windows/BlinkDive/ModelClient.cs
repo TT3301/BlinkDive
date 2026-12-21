@@ -39,7 +39,8 @@ internal abstract class ModelClient : IDisposable
     protected async Task<string> CompleteAsync(Func<CancellationToken, Task<ModelReply>> send, CancellationToken token)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, Lifetime);
-        if (!await slot.WaitAsync(0, linked.Token)) throw new InvalidOperationException($"{Name} is busy.");
+        if (!await slot.WaitAsync(TimeSpan.FromSeconds(10), linked.Token))
+            throw new InvalidOperationException($"{Name} is busy. Try again in a moment.");
         ModelReply? reply = null;
         try
         {
@@ -97,4 +98,7 @@ internal abstract class TextModel : ModelClient
 
     protected Task<string> CompleteAsync(string system, string prompt, CancellationToken token) =>
         CompleteAsync(linked => SendAsync(system, prompt, linked), token);
+
+    internal Task<string> CompleteAgentAsync(string system, string prompt, CancellationToken token) =>
+        CompleteAsync(system, prompt, token);
 }

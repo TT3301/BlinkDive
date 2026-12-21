@@ -18,12 +18,18 @@ final class PreferencesTests: XCTestCase {
         XCTAssertTrue(store.repliesEnabled)
         XCTAssertEqual(store.liveVoice, .blinkdive)
         XCTAssertFalse(store.geminiScreenVideo)
+        XCTAssertFalse(store.guideMode)
+        XCTAssertFalse(store.sawFirstRunHint)
+        XCTAssertFalse(store.sawStartSetup)
 
         store.appearance = .dark
         store.menuBarIcon = .monochrome
         store.repliesEnabled = false
         store.liveVoice = .gemini
         store.geminiScreenVideo = true
+        store.guideMode = true
+        store.sawFirstRunHint = true
+        store.sawStartSetup = true
 
         let reloaded = AppPreferencesStore(defaults: defaults)
         XCTAssertEqual(reloaded.appearance, .dark)
@@ -31,6 +37,9 @@ final class PreferencesTests: XCTestCase {
         XCTAssertFalse(reloaded.repliesEnabled)
         XCTAssertEqual(reloaded.liveVoice, .gemini)
         XCTAssertTrue(reloaded.geminiScreenVideo)
+        XCTAssertTrue(reloaded.guideMode)
+        XCTAssertTrue(reloaded.sawFirstRunHint)
+        XCTAssertTrue(reloaded.sawStartSetup)
 
         reloaded.appearance = .light
         reloaded.menuBarIcon = .scope
@@ -39,6 +48,8 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(store.appearance, .light)
         XCTAssertEqual(store.menuBarIcon, .scope)
         XCTAssertTrue(store.repliesEnabled)
+        XCTAssertTrue(store.guideMode)
+        XCTAssertTrue(store.sawFirstRunHint)
     }
 
     func testOnlyCompleteDirectCommandsCanSkipConfirmationAfterOptIn() {
@@ -49,6 +60,9 @@ final class PreferencesTests: XCTestCase {
         store.confirmBeforeRunning = false
         let reloaded = AppPreferencesStore(defaults: defaults)
         XCTAssertTrue(reloaded.canRunDirectly(click, complete: true, resolvedLocally: true))
+        reloaded.guideMode = true
+        XCTAssertFalse(reloaded.canRunDirectly(click, complete: true, resolvedLocally: true))
+        reloaded.guideMode = false
         XCTAssertFalse(reloaded.canRunDirectly(.click("Delete"), complete: true, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(.click("Send"), complete: true, resolvedLocally: true))
         XCTAssertFalse(reloaded.canRunDirectly(Intent.parse("Click Save then click Delete"),
