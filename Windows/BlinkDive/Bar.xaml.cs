@@ -415,6 +415,7 @@ public partial class Bar : Window
             throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
         executing = true;
         autonomousRunning = true;
+        holdEscapePrompt = false;
         UserTakeover.Begin();
     }
 
@@ -423,6 +424,7 @@ public partial class Bar : Window
         if (!executing) return;
         executing = false;
         autonomousRunning = false;
+        holdEscapePrompt = false;
         UserTakeover.End();
         Native.UnregisterHotKey(handle, 2);
     }
@@ -693,7 +695,8 @@ public partial class Bar : Window
     private void ShowActivity(string text, bool microphone = false)
     {
         AnswerCard.Visibility = Visibility.Collapsed;
-        Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Collapsed;
+        if (!barPinnedDuringRun)
+            Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Collapsed;
         Live.Visibility = Visibility.Collapsed;
         if (microphone) desktopHud.ShowListening(text, settings.Animate);
         else ShowHudActing(text, settings.Animate);
@@ -867,6 +870,7 @@ public partial class Bar : Window
         scts?.Cancel();
         scts?.Dispose();
         streamingWorkerRunning = false;
+        holdEscapePrompt = false;
 
         var activeRun = running;
         running = null;

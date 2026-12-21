@@ -1,3 +1,5 @@
+using System.Linq;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Whisper.net;
@@ -122,6 +124,26 @@ internal static class LocalWhisperAsr
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool SetDllDirectory(string lpPathName);
 
+    private static readonly string[] NativeNames =
+        ["whisper.dll", "ggml-whisper.dll", "ggml-base-whisper.dll", "ggml-cpu-whisper.dll"];
+
+    private static bool SameNativeFile(string from, string to)
+    {
+        if (!File.Exists(to)) return false;
+        var left = new FileInfo(from);
+        var right = new FileInfo(to);
+        if (left.Length != right.Length) return false;
+        return File.ReadAllBytes(from).AsSpan().SequenceEqual(File.ReadAllBytes(to));
+    }
+
+    private static bool NativeMirrorMatches(string source, string local) =>
+        NativeNames.All(name =>
+        {
+            string from = Path.Combine(source, name);
+            string to = Path.Combine(local, name);
+            return File.Exists(from) && SameNativeFile(from, to);
+        });
+
     internal static string EnsureNativeRuntimeConfigured()
     {
         if (resolvedNativeDir != null && File.Exists(Path.Combine(resolvedNativeDir, "whisper.dll")))
@@ -161,10 +183,10 @@ internal static class LocalWhisperAsr
                         {
                             string from = Path.Combine(dir, name);
                             string to = Path.Combine(local, name);
-                            if (File.Exists(from) && (!File.Exists(to) || new FileInfo(to).Length != new FileInfo(from).Length))
+                            if (File.Exists(from) && !SameNativeFile(from, to))
                                 File.Copy(from, to, overwrite: true);
                         }
-                        if (File.Exists(Path.Combine(local, "whisper.dll"))) dir = local;
+                        if (NativeMirrorMatches(dir, local)) dir = local;
                     }
                     catch (Exception) { }
                 }

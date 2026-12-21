@@ -247,6 +247,19 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         return Bounds.Contains(center) && Native.GetAncestor(Native.WindowFromPoint(point), 2) == Handle;
     }
 
+    private static string? ElementKeyAt(Point center)
+    {
+        try
+        {
+            var element = AutomationElement.FromPoint(new System.Windows.Point(center.X, center.Y));
+            return element == null ? null : string.Join(".", element.GetRuntimeId());
+        }
+        catch (ElementNotAvailableException)
+        {
+            return null;
+        }
+    }
+
     public bool VisibleOrUncover(Point center)
     {
         if (Visible(center)) return true;
@@ -500,6 +513,8 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         token.ThrowIfCancellationRequested();
         await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
+        if (await FocusedIsPasswordAsync(token))
+            throw new InvalidOperationException("Keyboard shortcuts are blocked in password fields.");
         admit();
         var downModifiers = new List<ushort>();
         try
@@ -533,6 +548,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         int py = (int)Math.Round(point.Y);
         if (!VisibleOrUncover(point) || !await PlacePointerAsync(px, py, token))
             throw new InvalidOperationException("The target point is covered or outside the window.");
+        string? targetKey = ElementKeyAt(point);
         LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);
         token.ThrowIfCancellationRequested();
@@ -547,6 +563,8 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
                 throw new InvalidOperationException("The target point is covered or outside the window.");
             if (!Native.GetCursorPos(out cursor) || Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
                 throw new InvalidOperationException("Pointer moved. Stopped.");
+            if (targetKey == null || ElementKeyAt(point) != targetKey)
+                throw new InvalidOperationException("Target changed. Preview again.");
         }
         admit();
         UserTakeover.AgentClicking = true;
@@ -670,6 +688,18 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         // on the target. Recheck identity and deadlines before the click.
         await validateAfterHover();
         token.ThrowIfCancellationRequested();
+        if (UserTakeover.Paused || UserTakeover.ButtonHeld ||
+            !VisibleOrUncover(point) || !Native.GetCursorPos(out cursor) ||
+            Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
+        {
+            await UserTakeover.WaitWhilePausedAsync(token);
+            token.ThrowIfCancellationRequested();
+            await validateAfterHover();
+            token.ThrowIfCancellationRequested();
+            if (!VisibleOrUncover(point) || !Native.GetCursorPos(out cursor) ||
+                Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
+                throw new InvalidOperationException("Paused. Re-check the target.");
+        }
         RequireReady();
         if (scroll != null)
         {
