@@ -347,7 +347,7 @@ private struct VoiceStatus: View {
         ) {
             app.stopAllVoiceAndActions()
         }
-        .accessibilityIdentifier("talk.stop")
+        .accessibilityIdentifier(engine.phase == .running ? "live.step" : "talk.stop")
     }
 }
 

@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - iOS 26/27 Liquid Glass Primitives
 
-struct LiquidGlassSurface<S: Shape>: ViewModifier {
+struct LiquidGlassSurface<S: InsettableShape>: ViewModifier {
     let shape: S
     let interactive: Bool
     let tint: Color?
@@ -62,7 +62,7 @@ struct LiquidGlassSurface<S: Shape>: ViewModifier {
 }
 
 extension View {
-    func blinkGlass<S: Shape>(_ shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
+    func blinkGlass<S: InsettableShape>(_ shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
         modifier(LiquidGlassSurface(shape: shape, interactive: interactive, tint: tint))
     }
 }
