@@ -510,10 +510,11 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     public async Task ClickPointDirectAsync(Point point, Action admit, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
         int px = (int)Math.Round(point.X);
         int py = (int)Math.Round(point.Y);
-        if (!Visible(point) || !Native.SetCursorPos(px, py))
+        if (!Visible(point) || !await PlacePointerAsync(px, py, token))
             throw new InvalidOperationException("The target point is covered or outside the window.");
         LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);
@@ -521,7 +522,13 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         RequireReady();
         if (!Visible(point) || !Native.GetCursorPos(out var cursor) ||
             Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
-            throw new InvalidOperationException("Pointer moved. Stopped.");
+        {
+            await UserTakeover.PauseIfUserMovedAsync(new Native.Pixel(px, py), token);
+            if (!Visible(point) || !await PlacePointerAsync(px, py, token))
+                throw new InvalidOperationException("The target point is covered or outside the window.");
+            if (!Native.GetCursorPos(out cursor) || Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
+                throw new InvalidOperationException("Pointer moved. Stopped.");
+        }
         admit();
         Native.Send(Native.Input.Mouse(2));
         LocalTiming.Mark(TimingStage.InputSent);
@@ -535,6 +542,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         foreach (char c in text)
         {
             token.ThrowIfCancellationRequested();
+            await UserTakeover.WaitWhilePausedAsync(token);
             if (editor != await FocusedEditorAsync(token)) throw new InvalidOperationException("The input field changed.");
             token.ThrowIfCancellationRequested();
             RequireReady();
@@ -568,6 +576,24 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
     }
 
+    static async Task<bool> PlacePointerAsync(int px, int py, CancellationToken token)
+    {
+        if (Preferences.Read("SlowPointer", 0) != 1)
+            return Native.SetCursorPos(px, py);
+        if (!Native.GetCursorPos(out var start)) return Native.SetCursorPos(px, py);
+        const int steps = 10;
+        for (int step = 1; step <= steps; step++)
+        {
+            token.ThrowIfCancellationRequested();
+            await UserTakeover.WaitWhilePausedAsync(token);
+            int x = start.X + (px - start.X) * step / steps;
+            int y = start.Y + (py - start.Y) * step / steps;
+            if (!Native.SetCursorPos(x, y)) return false;
+            await Task.Delay(12, token);
+        }
+        return true;
+    }
+
     internal void RequireReady()
     {
         RequireFront();
@@ -579,10 +605,11 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
                                  Func<Task> validateAfterHover, int wheelDelta = 600)
     {
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
         int px = (int)Math.Round(point.X);
         int py = (int)Math.Round(point.Y);
-        if (!Visible(point) || !Native.SetCursorPos(px, py))
+        if (!Visible(point) || !await PlacePointerAsync(px, py, token))
             throw new InvalidOperationException("The target is covered.");
         LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);

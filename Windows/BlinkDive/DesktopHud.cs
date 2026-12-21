@@ -49,7 +49,7 @@ internal sealed class DesktopHud : Window
     internal void ClearSubtitle()
     {
         Live.ShowSubtitle(null);
-        PlaceTopCenter();
+        PlaceTopRight();
     }
 
     private int showGeneration;
@@ -88,7 +88,7 @@ internal sealed class DesktopHud : Window
         Live.RootStack.BeginAnimation(OpacityProperty, null);
         Live.RootStack.Opacity = 1;
         if (!wasVisible) Show();
-        PlaceTopCenter();
+        PlaceTopRight();
         if (handle == 0) handle = new WindowInteropHelper(this).EnsureHandle();
         // Only play the entrance drop when newly appearing; never bounce while already visible.
         if (animate && !wasVisible)
@@ -102,14 +102,14 @@ internal sealed class DesktopHud : Window
         }
     }
 
-    private void PlaceTopCenter()
+    private void PlaceTopRight()
     {
         UpdateLayout();
         var screen = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
             ?? new System.Drawing.Rectangle(0, 0, 1280, 720);
         var dpi = VisualTreeHelper.GetDpi(this);
         int width = Math.Max(1, (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX));
-        int x = screen.Left + Math.Max(0, (screen.Width - width) / 2);
+        int x = screen.Right - width - (int)Math.Round(16 * dpi.DpiScaleX);
         int y = screen.Top + (int)Math.Round(12 * dpi.DpiScaleY);
         if (handle == 0) handle = new WindowInteropHelper(this).EnsureHandle();
         Native.SetWindowPos(handle, -1, x, y, 0, 0, 0x0051);

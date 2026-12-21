@@ -51,7 +51,7 @@ Try a two-click task in a browser. Clone the repository and open [Benchmarks/App
 
 3. Choose **Confirm** or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> within 12 seconds. BlinkDive clicks Settings, waits for Dark to appear and settle, then clicks it and checks the result. Look for **2 received · Settings → Dark** on the page.
 
-The preview shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> to stop. Editing the command or switching windows cancels the preview.
+The preview shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> twice to stop. Editing the command or switching windows cancels the preview.
 
 ## Commands
 
@@ -76,7 +76,7 @@ Visual hints only draw a ring. Use exact visible labels for direct clicks, or co
 | <kbd>Enter</kbd> | Submit the command for preview |
 | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Confirm a preview |
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Open Settings |
-| <kbd>Esc</kbd> | Stop the agent immediately |
+| <kbd>Esc</kbd> twice | Stop the agent |
 
 ## Settings UI, Language & Christmas DIY
 
@@ -108,7 +108,7 @@ Open **Settings → Voice** to choose your voice engine:
 | **Codex Live (ChatGPT Voice)** | Connects BlinkDive's full-duplex open-mic pipeline to your ChatGPT voice session for low-latency, high-accuracy bilingual transcription. Includes one-click Codex CLI installation if missing. |
 | **Gemini Live** | Stores your Gemini API key with Windows DPAPI and streams voice to Gemini for fast transcription and review. |
 
-- **Continuous conversation**: Keeps the microphone open across replies and actions so you can interrupt, answer questions mid-task, refine targets while the agent works, or say `stop` / `停止` (or press <kbd>Esc</kbd>) to halt immediately.
+- **Continuous conversation**: Keeps the microphone open across replies and actions so you can interrupt, answer questions mid-task, refine targets while the agent works, or say `stop` / `停止` (or press <kbd>Esc</kbd> twice) to halt.
 - **Offline Whisper**: Choose `Small` (recommended), `Large-v3-Turbo`, `Base`, or `Tiny` under **Settings → Voice → Offline Whisper** and download once for offline English + Chinese speech recognition.
 
 ## Models and InstaBox GPU

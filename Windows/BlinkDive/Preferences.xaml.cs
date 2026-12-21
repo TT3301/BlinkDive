@@ -112,6 +112,7 @@ public partial class Preferences : Window
         Speak.IsChecked = Read("Speak", 0) == 1;
         ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 1) != 1;
         GuideMode.IsChecked = Read("GuideMode", 0) == 1;
+        SlowPointer.IsChecked = Read("SlowPointer", 0) == 1;
         ContinuousVoice.IsChecked = Read("ContinuousVoice", 1) == 1;
         SingleButton.IsChecked = Read("SingleButton", 0) == 1;
         VisionUrl.Text = ReadString("VisionUrl");
@@ -135,6 +136,7 @@ public partial class Preferences : Window
             UpdateDirectHint();
         };
         GuideMode.Click += (_, _) => Save("GuideMode", GuideMode.IsChecked == true ? 1 : 0);
+        SlowPointer.Click += (_, _) => Save("SlowPointer", SlowPointer.IsChecked == true ? 1 : 0);
         ContinuousVoice.Click += (_, _) => Save("ContinuousVoice", ContinuousVoice.IsChecked == true ? 1 : 0);
         SingleButton.Click += (_, _) => Save("SingleButton", SingleButton.IsChecked == true ? 1 : 0);
         VisionUrl.TextChanged += (_, _) => SaveString("VisionUrl", VisionUrl.Text.Trim());
@@ -821,7 +823,7 @@ public partial class Preferences : Window
         {
             CodexInstallPanel.Visibility = Visibility.Collapsed;
             if (!gemini)
-                BlinkDiveLiveHint.Text = "Local dictation stays on this PC. Press Esc to stop.";
+                BlinkDiveLiveHint.Text = "Local dictation stays on this PC. Press Esc twice to stop.";
         }
     }
 

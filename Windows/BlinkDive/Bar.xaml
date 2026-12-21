@@ -101,7 +101,7 @@
                         </Button>
                     </StackPanel>
                     <Grid Margin="10,0,8,0">
-                        <TextBlock x:Name="Hint" Text="Ask BlinkDive or type a command…" Foreground="{DynamicResource TextTertiary}" FontSize="14.5"
+                        <TextBlock x:Name="Hint" Text="Control computer" Foreground="{DynamicResource TextTertiary}" FontSize="14.5"
                                    Margin="2,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
                         <TextBox x:Name="Input" Background="Transparent" Foreground="{DynamicResource Ink}" BorderThickness="0"
                                  FontSize="14.5" Padding="0" CaretBrush="{DynamicResource Ink}" AutomationProperties.Name="Command"

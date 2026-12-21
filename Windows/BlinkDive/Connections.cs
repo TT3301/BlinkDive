@@ -180,7 +180,7 @@ public partial class Bar
         Live.ApplyCustomization(iconColor, topperStyle);
         desktopHud.Live.ApplyCustomization(iconColor, topperStyle);
 
-        Hint.Text = AppUiLocale.T(lang, "Ask BlinkDive or type a command…", "向 BlinkDive 提問或輸入指令…", "向 BlinkDive 提问或输入指令…");
+        Hint.Text = AppUiLocale.T(lang, "Control computer", "控制電腦", "控制电脑");
         Confirm.Content = AppUiLocale.T(lang, "Confirm", "確認", "确认");
         InlineConfirm.Content = Confirm.Content;
         UpdateTrayIcon();

@@ -713,8 +713,8 @@
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,10">
-                                        <TextBlock DockPanel.Dock="Right" Text="Esc" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Stop agent immediately" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="Esc Esc" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Stop agent" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                 </StackPanel>
                             </Border>
@@ -745,6 +745,14 @@
                                     </StackPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="SlowPointer" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Slow pointer"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Slow pointer" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Move the pointer gradually so each click is easier to follow." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
                                         <CheckBox x:Name="GuideMode" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Guide mode"/>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="Guide mode" Style="{StaticResource RowTitle}"/>
@@ -767,7 +775,7 @@
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="Voice engine" Style="{StaticResource RowTitle}"/>
                                                 <TextBlock x:Name="BlinkDiveLiveHint" Style="{StaticResource RowDesc}"
-                                                           Text="Local dictation stays on this PC. Press Esc to stop."/>
+                                                           Text="Local dictation stays on this PC. Press Esc twice to stop."/>
                                             </StackPanel>
                                         </DockPanel>
                                         <StackPanel x:Name="GeminiKeyPanel" Visibility="Collapsed" Margin="0,10,0,0">

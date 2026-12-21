@@ -207,7 +207,7 @@ public partial class Bar : Window
         if (!Native.RegisterHotKey(handle, 1, 0x4003, 0x20))
             shortcut = Native.RegisterHotKey(handle, 1, 0x4003, 0x42) ? "Ctrl+Alt+B" : "Tray icon";
         tray.Text = $"BlinkDive   ·   {shortcut}";
-        settings.ShortcutHint.Text = settings.Shortcut = $"{shortcut} to show   ·   Esc to stop   ·   F11 full screen";
+        settings.ShortcutHint.Text = settings.Shortcut = $"{shortcut} to show   ·   Esc twice to stop   ·   F11 full screen";
         CloseButton.ToolTip = $"Hide ({shortcut})";
         var overlay = new WindowInteropHelper(ring).EnsureHandle();
         Native.SetWindowLongPtrW(overlay, -20, Native.GetWindowLongPtrW(overlay, -20) | 0x08000020);
@@ -243,6 +243,14 @@ public partial class Bar : Window
         {
             handled = true;
             if (id == 1 && !executing) Toggle();
+            else if (id == 2)
+            {
+                long now = Stopwatch.GetTimestamp();
+                bool doubleTap = lastEscapeTimestamp != 0 &&
+                    Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromSeconds(1);
+                lastEscapeTimestamp = now;
+                if (doubleTap) Cancel("Stopped.");
+            }
             else Cancel("Stopped.");
         }
         return 0;
@@ -365,11 +373,15 @@ public partial class Bar : Window
             bool doubleTap = lastEscapeTimestamp != 0 &&
                 Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromMilliseconds(900);
             lastEscapeTimestamp = now;
-            if (doubleTap || running != null || review != null || listener != null || speaker != null || gemini != null
-                || remoteRecorder != null || winRtSpeech != null || voiceWork != null)
+            if (doubleTap)
             {
                 Cancel("Stopped.");
-                if (doubleTap) Hide();
+                Hide();
+            }
+            else if (running != null || review != null || listener != null || speaker != null || gemini != null
+                || remoteRecorder != null || winRtSpeech != null || voiceWork != null)
+            {
+                Report("Press Esc again to stop.");
             }
             else Dismiss();
         }
