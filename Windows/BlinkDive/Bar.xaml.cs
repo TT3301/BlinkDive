@@ -246,7 +246,7 @@ public partial class Bar : Window
             if (id == 1 && !executing) Toggle();
             else if (id == 2)
             {
-                if (!ConsumeEscape(out bool doubleTap)) return;
+                if (!ConsumeEscape(out bool doubleTap)) return 0;
                 if (doubleTap) Cancel("Stopped.");
                 else if (executing) Report("Press Esc again to stop.");
             }
