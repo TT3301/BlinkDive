@@ -118,6 +118,7 @@ final class Session: ObservableObject {
     private var journal = ActionJournal()
     private var journalWindows: [DiveCore.Window?] = []
     private var utteranceGeneration = 0
+    private var rollbackGeneration = 0
     private var rollbackWork: Task<Void, Never>?
     private var rollbackConsumed = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -332,6 +333,8 @@ final class Session: ObservableObject {
         control.interrupt()
         work?.cancel()
         work = nil
+        rollbackWork?.cancel()
+        rollbackWork = nil
         timeout?.cancel()
         timeout = nil
         review = nil
@@ -2444,12 +2447,18 @@ final class Session: ObservableObject {
         let last = journal.last
         let recorded = journalWindows.last ?? nil
         rollbackWork?.cancel()
+        rollbackGeneration += 1
+        let generation = rollbackGeneration
         rollbackWork = Task { [weak self] in
             guard let self else { return }
             defer {
-                self.busy = false
-                self.autonomousRunning = false
+                if self.rollbackGeneration == generation {
+                    self.busy = false
+                    self.autonomousRunning = false
+                    self.rollbackWork = nil
+                }
             }
+            guard !Task.isCancelled else { return }
             guard let last else {
                 self.status = "Stopped. Nothing to undo."
                 if self.liveAudio { self.status = "Listening…" }
@@ -2479,12 +2488,15 @@ final class Session: ObservableObject {
                     if self.liveAudio { self.status = "Listening…" }
                     return
                 }
+                guard !Task.isCancelled, self.rollbackGeneration == generation else { return }
                 _ = self.journal.pop()
                 if !self.journalWindows.isEmpty { self.journalWindows.removeLast() }
                 self.status = "Undid the last step."
             } catch {
+                guard !Task.isCancelled else { return }
                 self.status = error.localizedDescription
             }
+            guard !Task.isCancelled, self.rollbackGeneration == generation else { return }
             if self.liveAudio { self.status = "Listening…" }
         }
     }
