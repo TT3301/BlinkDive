@@ -114,6 +114,7 @@ final class Session: ObservableObject {
     private var dispatchedClauseCores: [String] = []
     private var streamingQueue: [String] = []
     private var streamingWork: Task<Void, Never>?
+    private var tailLead: Task<Void, Never>?
     private var journal = ActionJournal()
     private var rollbackWork: Task<Void, Never>?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -340,6 +341,8 @@ final class Session: ObservableObject {
         silence = nil
         leading?.cancel()
         leading = nil
+        tailLead?.cancel()
+        tailLead = nil
         awaitingFinal?.cancel()
         awaitingFinal = nil
         if tearDownAudio {
@@ -558,6 +561,8 @@ final class Session: ObservableObject {
         if final {
             awaitingFinal?.cancel()
             awaitingFinal = nil
+            silence?.cancel()
+            silence = nil
         }
         let received = Timings()
         if !final, heard.isEmpty { Timings.event("recog_first") }
@@ -574,6 +579,8 @@ final class Session: ObservableObject {
             silence = nil
             leading?.cancel()
             leading = nil
+            tailLead?.cancel()
+            tailLead = nil
         }
         // When quiet is established the same anti-starvation rule covers the
         // leading task: recognition keep-alive and rotation updates during
@@ -587,10 +594,19 @@ final class Session: ObservableObject {
         }
         // Speech during a run invalidates the action that was already authorized.
         // Dual-path streaming keeps the microphone live so the next clause can
-        // queue while the first clause is still opening.
-        if liveAudio, (busy && !streamingActive) || tracking || live.held {
+        // queue while the first clause is still opening. A new spoken command
+        // steers the run immediately instead of waiting for Return.
+        if liveAudio, live.held {
             holdSpoken(update)
             return
+        }
+        if liveAudio, (busy && !streamingActive) || tracking {
+            if case .command(let command) = update {
+                steerSpoken(command)
+            } else {
+                holdSpoken(update)
+                return
+            }
         }
         // An early confirmation authorizes only this transcript. Keep listening
         // during the fresh read, but never transfer approval to a revision.
@@ -650,7 +666,11 @@ final class Session: ObservableObject {
                         speech.resetCapturedAudio()
                         status = "Listening…"
                     }
+                    return
                 }
+                // The first clause is already running, but the recognizer still
+                // needs an endpoint flush before the rest of the sentence can close.
+                scheduleStreamingEndpoint(command)
                 return
             }
             if final {
@@ -691,7 +711,14 @@ final class Session: ObservableObject {
             // measurably stranded noise-floor commands with no submission at
             // all. In clean speech the leading fire simply wins the race and
             // the submission cancels this task.
-            if !AppPreferencesStore().confirmBeforeRunning {
+            let prefs = AppPreferencesStore()
+            // Speak-while-acting owns early execution so a leading submit cannot
+            // close the microphone while the rest of the sentence is still coming.
+            if prefs.actWhileSpeaking {
+                scheduleStreamingEndpoint(command)
+                return
+            }
+            if !prefs.confirmBeforeRunning || Self.isLowRegretLeading(command) {
                 scheduleLeadingAction()
             }
             let ticket = control.ticket
@@ -700,7 +727,9 @@ final class Session: ObservableObject {
             // as soon as the microphone confirms quiet; one that trails off or
             // still awaits its target keeps the conservative stall, because a
             // mid-thought pause must not cut it short.
-            let resolved = spokenClick != nil || Endpointing.isSelfContained(Intent.parse(command))
+            let resolved = spokenClick != nil
+                || Endpointing.isSelfContained(Intent.parse(command))
+                || Self.looksLikeOpenAppRequest(command)
             // When the level gate already proves the room quiet, the quiet
             // window itself is the mid-thought protection: any further text
             // the recognizer produces is a noise artifact, and re-arming the
@@ -732,19 +761,18 @@ final class Session: ObservableObject {
 
     private func scheduleLeadingAction() {
         guard !speechUncertain else { Timings.event("leading_skip_uncertain"); return }
-        // Two low-regret categories may fire while the speaker is finishing:
-        // a resolved click whose target is already verified, and simple
-        // self-contained commands whose worst mishearing outcome is a scroll
-        // or keystroke the user can undo with the reverse command. Anything
-        // that types text, opens things or chains steps still waits.
+        // Low-regret commands may fire while the speaker is finishing: a
+        // resolved click, a scroll or keystroke, or opening an app or address.
+        // Typing and chained steps still wait.
         let leadingSimple: Bool
         switch Intent.parse(text) {
-        case .scroll, .repeatScroll, .key, .shortcut:
+        case .scroll, .repeatScroll, .key, .shortcut, .openApplication, .openAddress:
             leadingSimple = true
         default:
-            leadingSimple = false
+            leadingSimple = Session.looksLikeOpenAppRequest(text)
         }
-        let leadingClick = spokenClick != nil && !AppPreferencesStore.holdsForReview(spokenClick!.label.text)
+        let leadingClick = !AppPreferencesStore().confirmBeforeRunning
+            && spokenClick != nil && !AppPreferencesStore.holdsForReview(spokenClick!.label.text)
         guard leadingClick || leadingSimple else { Timings.event("leading_skip_kind"); return }
         Timings.event("leading_sched")
         let ticket = control.ticket
@@ -754,7 +782,8 @@ final class Session: ObservableObject {
         leading = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(220))
             guard let self, !Task.isCancelled, self.control.ticket == ticket,
-                  self.voiceTicket == voice, self.text == command, !self.busy else {
+                  self.voiceTicket == voice, self.text == command, !self.busy,
+                  self.dispatchedClauseCores.isEmpty, !self.streamingActive else {
                 Timings.event("leading_drop_guard")
                 return
             }
@@ -885,6 +914,10 @@ final class Session: ObservableObject {
     }
 
     private func submit(final: Bool) {
+        if liveAudio, AppPreferencesStore().actWhileSpeaking,
+           streamingActive || !dispatchedClauseCores.isEmpty {
+            return
+        }
         Timings.event(final ? "voice_submit" : "manual_submit")
         let preferences = AppPreferencesStore()
         if typedGeminiInput, !final, liveAudio, preferences.liveVoice == .gemini {
@@ -2065,15 +2098,98 @@ final class Session: ObservableObject {
         showPanel(true)
     }
 
+    private func scheduleStreamingEndpoint(_ command: String) {
+        let ticket = control.ticket
+        let currentVoiceTicket = voiceTicket
+        guard silence == nil else { return }
+        let resolved = Endpointing.isSelfContained(Intent.parse(command))
+            || Self.looksLikeOpenAppRequest(command)
+            || StreamingClauses.readyTail(command) != nil
+        let stall = Endpointing.stallMilliseconds(for: command, resolved: resolved)
+        silence = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(stall))
+            while !Task.isCancelled, let self, self.control.ticket == ticket,
+                  self.voiceTicket == currentVoiceTicket {
+                if self.speech.pause.isQuiet(at: self.now) {
+                    Timings.event("endpoint_quiet")
+                    self.speech.finishAudio()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
     private func considerStreamingClauses(_ transcript: String, final: Bool) {
         let extracted = StreamingClauses.extractReady(
             transcript, isFinal: final, dispatchedCores: dispatchedClauseCores)
         for clause in extracted.ready {
             enqueueStreamingClause(clause)
         }
-        if !final, let tail = extracted.pendingTail, StreamingClauses.isActionable(tail),
-           StreamingClauses.split(transcript).count == 1 {
-            // Single-clause tails still wait for the existing leading/endpoint path.
+        if !final, extracted.ready.isEmpty, let tail = StreamingClauses.readyTail(transcript),
+           Self.isLowRegretLeading(tail) {
+            scheduleStableTail(tail)
+        }
+    }
+
+    private func scheduleStableTail(_ clause: String) {
+        let ticket = control.ticket
+        let voice = voiceTicket
+        tailLead?.cancel()
+        tailLead = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard let self, !Task.isCancelled, self.control.ticket == ticket,
+                  self.voiceTicket == voice, !self.speechUncertain else { return }
+            guard StreamingClauses.readyTail(self.text) == clause else { return }
+            // A settled phrase such as "scroll down" can still grow a qualifier.
+            // Wait until speech has actually stopped before starting a single clause.
+            var speechWait = 0
+            var unvoicedRun = 0
+            while speechWait < 1200 {
+                if self.speech.pause.voicedNow {
+                    unvoicedRun = 0
+                } else {
+                    unvoicedRun += 40
+                    if unvoicedRun >= 250 { break }
+                }
+                try? await Task.sleep(for: .milliseconds(40))
+                speechWait += 40
+                guard !Task.isCancelled, StreamingClauses.readyTail(self.text) == clause else { return }
+            }
+            guard unvoicedRun >= 250 else { return }
+            self.enqueueStreamingClause(clause)
+        }
+    }
+
+    private func steerSpoken(_ command: String) {
+        streamingWork?.cancel()
+        streamingWork = nil
+        streamingQueue.removeAll()
+        dispatchedClauseCores.removeAll()
+        streamingActive = false
+        tailLead?.cancel()
+        tailLead = nil
+        work?.cancel()
+        work = nil
+        control.interrupt()
+        visualTarget?.stop()
+        visualTarget = nil
+        tracking = false
+        busy = false
+        autonomousRunning = false
+        proposal = nil
+        setHighlight(nil, force: true)
+        text = command
+        status = "Listening…"
+        previewSpeech()
+    }
+
+    private static func isLowRegretLeading(_ command: String) -> Bool {
+        switch Intent.parse(command) {
+        case .scroll, .repeatScroll, .key, .shortcut, .openApplication, .openAddress:
+            return true
+        default:
+            return looksLikeOpenAppRequest(command)
         }
     }
 
@@ -2082,6 +2198,10 @@ final class Session: ObservableObject {
         guard !core.isEmpty, !StreamingClauses.alreadyDispatched(clause, in: dispatchedClauseCores) else { return }
         dispatchedClauseCores.append(core)
         streamingQueue.append(clause)
+        leading?.cancel()
+        leading = nil
+        tailLead?.cancel()
+        tailLead = nil
         Timings.event("stream_clause")
         drainStreamingQueue()
     }
@@ -2259,6 +2379,8 @@ final class Session: ObservableObject {
         streamingWork = nil
         streamingQueue.removeAll()
         streamingActive = false
+        tailLead?.cancel()
+        tailLead = nil
         work?.cancel()
         work = nil
         proposal = nil

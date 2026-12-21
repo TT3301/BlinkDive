@@ -29,6 +29,25 @@ final class StreamingClausesTests: XCTestCase {
         XCTAssertEqual(StreamingClauses.split("Type hello then goodbye"), ["Type hello then goodbye"])
     }
 
+    func testSingleFinishedClauseCanStartBeforeSpeechEnds() {
+        XCTAssertEqual(StreamingClauses.readyTail("打开chrome"), "打开chrome")
+        XCTAssertEqual(StreamingClauses.readyTail("Open Chrome"), "Open Chrome")
+        XCTAssertNil(StreamingClauses.readyTail("打开"))
+        XCTAssertNil(StreamingClauses.readyTail("Open Chrome then"))
+        XCTAssertNil(StreamingClauses.readyTail("打开chrome然后打开apple.com"))
+    }
+
+    func testLongerRevisionOfTheSameClauseIsAlreadyDispatched() {
+        XCTAssertTrue(StreamingClauses.alreadyDispatched(
+            "scroll down three times",
+            in: [StreamingClauses.coreKey("scroll down")]
+        ))
+        XCTAssertFalse(StreamingClauses.alreadyDispatched(
+            "open apple.com",
+            in: [StreamingClauses.coreKey("open chrome")]
+        ))
+    }
+
     func testOpenEndingWaits() {
         XCTAssertTrue(StreamingClauses.endsOpen("Open Chrome then"))
         XCTAssertFalse(StreamingClauses.isActionable("打开"))

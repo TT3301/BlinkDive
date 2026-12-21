@@ -1202,7 +1202,7 @@ private struct SettingsView: View {
                 rowDivider
                 rowToggle(
                     title: s.t("Act while speaking", "邊說邊做", "边说边做"),
-                    desc: s.t("Start the first finished step while you are still saying the rest, for example opening Chrome before you finish “then open apple.com”.", "說完前半句就開始做，例如聽到「打開 Chrome」就先打開，不必等整句結束。", "说完前半句就开始做，例如听到“打开 Chrome”就先打开，不必等整句结束。"),
+                    desc: s.t("Start a finished command while you are still talking, for example opening Chrome as soon as “Open Chrome” is clear, or before you finish “then open apple.com”. Speaking again steers the current action.", "指令一清楚就開始做，例如聽到「打開 Chrome」就先打開，不必等整句結束。中途再說一句會立刻改做新指令。", "指令一清楚就开始做，例如听到“打开 Chrome”就先打开，不必等整句结束。中途再说一句会立刻改做新指令。"),
                     isOn: $preferences.actWhileSpeaking
                 )
             }

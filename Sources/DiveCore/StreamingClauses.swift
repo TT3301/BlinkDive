@@ -99,8 +99,9 @@ public enum StreamingClauses {
         for existing in dispatched {
             if existing == key { return true }
             if existing.count >= 4, key.count >= 4,
-               (key.contains(existing) || existing.contains(key)),
-               abs(key.count - existing.count) <= 4 {
+               (key.hasPrefix(existing) || existing.hasPrefix(key)
+                || ((key.contains(existing) || existing.contains(key))
+                    && abs(key.count - existing.count) <= 4)) {
                 return true
             }
         }
@@ -128,6 +129,14 @@ public enum StreamingClauses {
         }
         let tail = isFinal ? nil : clauses.last
         return (ready, tail)
+    }
+
+    /// A single finished clause can start before the speaker stops, once the
+    /// words already name a complete action.
+    public static func readyTail(_ transcript: String) -> String? {
+        let clauses = split(transcript)
+        guard clauses.count == 1, isActionable(clauses[0]) else { return nil }
+        return clauses[0]
     }
 
     public static func stripFiller(_ text: String) -> String {
