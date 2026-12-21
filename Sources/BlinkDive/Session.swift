@@ -117,6 +117,7 @@ final class Session: ObservableObject {
     private var tailLead: Task<Void, Never>?
     private var journal = ActionJournal()
     private var rollbackWork: Task<Void, Never>?
+    private var rollbackConsumed = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func noteKeyboardWindow(_ window: DiveCore.Window?) {
@@ -549,9 +550,14 @@ final class Session: ObservableObject {
     private func receiveSpeech(_ words: String, final: Bool, needsReview: Bool) {
         speechUncertain = needsReview
         if RollbackPhrase.matches(words) {
-            rollbackLastStep(spoken: true)
+            if !rollbackConsumed {
+                rollbackConsumed = true
+                rollbackLastStep(spoken: true)
+            }
+            if final { rollbackConsumed = false }
             return
         }
+        if final { rollbackConsumed = false }
         if replyEcho.isEcho(words) {
             if final { reopenEar() }
             return
@@ -666,6 +672,7 @@ final class Session: ObservableObject {
                         speech.resetCapturedAudio()
                         status = "Listening…"
                     }
+                    reopenEar()
                     return
                 }
                 // The first clause is already running, but the recognizer still
@@ -2276,10 +2283,12 @@ final class Session: ObservableObject {
         case .scroll(let up, let amount):
             if let window = target ?? (try? Desktop.current()) {
                 try? await Desktop.perform(.scroll(up: up, lines: amount.lines(in: window)), in: window, streamBadge: streamBadge)
+                journal.record(.scroll(up: up, lines: amount.lines(in: window)))
             }
         case .key(let key) where [.escape, .up, .down, .left, .right].contains(key):
             if let window = target ?? (try? Desktop.current()) {
                 try? await Desktop.perform(.key(key), in: window, streamBadge: streamBadge)
+                journal.record(.other(key.rawValue))
             }
         default:
             // Higher-regret clauses wait for the normal confirmation path.
@@ -2381,6 +2390,13 @@ final class Session: ObservableObject {
         streamingActive = false
         tailLead?.cancel()
         tailLead = nil
+        leading?.cancel()
+        leading = nil
+        silence?.cancel()
+        silence = nil
+        awaitingFinal?.cancel()
+        awaitingFinal = nil
+        control.interrupt()
         work?.cancel()
         work = nil
         proposal = nil

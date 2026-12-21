@@ -78,7 +78,13 @@ enum InstaBoxRuntime {
             throw RuntimeError.message("Creating a machine needs the InstaBox CLI or an API key.")
         }
         var body: [String: Any] = ["name": safeName]
-        if !template.isEmpty { body["template"] = template }
+        let selector = template.trimmingCharacters(in: .whitespacesAndNewlines)
+        if selector.lowercased().contains("5090") || selector.lowercased().hasPrefix("rtx")
+            || ["l4", "t4", "h100", "a100", "4090", "pro6000"].contains(where: { selector.lowercased().contains($0) }) {
+            body["gpu"] = selector
+        } else if !selector.isEmpty {
+            body["templateId"] = selector
+        }
         let data = try await apiPOST(path: "machines", apiKey: apiKey, body: body)
         if let machine = InstaBoxJSON.machines(from: data).first { return machine }
         throw RuntimeError.message("InstaBox did not return the new machine.")
@@ -136,11 +142,17 @@ enum InstaBoxRuntime {
         }
         _ = try await runCLI(
             cli,
+            arguments: ["exec", machine.displayName, "--", "rm -rf /data/blinkdive-ai/src && mkdir -p /data/blinkdive-ai"],
+            apiKey: apiKey,
+            timeout: 60
+        )
+        _ = try await runCLI(
+            cli,
             arguments: ["push", machine.displayName, source.path, "/data/blinkdive-ai/src", "-p", "--all"],
             apiKey: apiKey,
             timeout: 180
         )
-        let install = "bash /data/blinkdive-ai/src/install-instabox.sh \(tier) \(port)"
+        let install = "if [ -f /data/blinkdive-ai/src/install-instabox.sh ]; then bash /data/blinkdive-ai/src/install-instabox.sh \(tier) \(port); else bash /data/blinkdive-ai/src/gpu-server/install-instabox.sh \(tier) \(port); fi"
         _ = try await runCLI(
             cli,
             arguments: ["exec", machine.displayName, "--", install],

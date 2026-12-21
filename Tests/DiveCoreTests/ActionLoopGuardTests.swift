@@ -20,4 +20,10 @@ final class ActionLoopGuardTests: XCTestCase {
         XCTAssertFalse(guardrail.record(actionKey: "click:blue", changed: true))
         XCTAssertEqual(guardrail.noChange, 0)
     }
+
+    func testSameLabelCanBeClickedAgainAfterThePageChanges() {
+        var guardrail = ActionLoopGuard()
+        XCTAssertFalse(guardrail.record(actionKey: "click:continue", changed: true))
+        XCTAssertFalse(guardrail.shouldSkipRepeat(actionKey: "click:continue", alreadySelected: false))
+    }
 }

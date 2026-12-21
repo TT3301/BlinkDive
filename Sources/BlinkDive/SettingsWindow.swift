@@ -2032,8 +2032,8 @@ private struct SettingsView: View {
             model = "Qwen/Qwen3-VL-32B-Instruct-AWQ"
             api = .chat
         case "asr-only":
-            model = "Qwen/Qwen3-ASR-1.7B"
-            api = .chat
+            instaBoxStatus = s.t("ASR is installed. The current desktop model was left unchanged.", "語音模型已安裝，目前的桌面模型保持不變。", "语音模型已安装，当前桌面模型保持不变。")
+            return
         default:
             model = "Qwen/Qwen3-VL-8B-Instruct-FP8"
             api = .chat

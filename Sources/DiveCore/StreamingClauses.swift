@@ -27,6 +27,12 @@ public enum StreamingClauses {
                          options: .regularExpression) != nil {
             return [trimmed]
         }
+        switch Intent.parse(trimmed) {
+        case .ask, .follow:
+            return [trimmed]
+        default:
+            break
+        }
         let pattern = #"(?:[，,；;。!！?？]+|\s+(?:and\s+then|then|and|also)(?:\s+|$)|(?:然后|然後|接着|接著|并且|並且)|再(?=(?:打开|打開|点击|點擊|搜索|搜尋|查找|输入|輸入|关闭|關閉|刷新|新建|切换|切換|滚动|滾動|按)))"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
             return [trimmed]

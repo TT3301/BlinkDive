@@ -156,7 +156,7 @@ private struct StartSetupView: View {
     private var subtitle: String {
         switch step {
         case 0:
-            return "BlinkDive turns a sentence into a desktop action. You can type or talk. Nothing is uploaded unless you later connect a model."
+            return "BlinkDive turns a sentence into a desktop action. You can type or talk. Local commands stay on this Mac unless Apple Speech needs the network for a language, or you later connect a model."
         case 1:
             return "Grant each permission when you are ready. Typing still works if you skip the microphone."
         case 2:

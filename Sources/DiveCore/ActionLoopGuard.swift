@@ -25,6 +25,8 @@ public struct ActionLoopGuard: Equatable, Sendable {
         }
         if changed {
             noChange = 0
+            lastAction = ""
+            repeats = 0
         } else {
             noChange += 1
         }

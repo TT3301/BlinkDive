@@ -31,7 +31,7 @@ Use **HTTPS** for remote servers; **HTTP** is permitted on loopback (`127.0.0.1`
 
 BlinkDive can read a Codex login already stored on the computer (`~/.codex/auth.json`) so you do not have to sign in twice. That file is read only after you accept the privacy statement in Settings. Access and refresh tokens stay in the local Keychain or Windows DPAPI. BlinkDive never uploads Codex credentials to BlinkDive servers, analytics, or any third party. Tokens are sent only as Authorization headers to OpenAI / ChatGPT endpoints when you use that account.
 
-Codex voice inside BlinkDive Live is a second recognition path: on-device speech still starts local actions while you talk, and ChatGPT transcription can refine the finished phrase after you opt in. Microphone audio for that pass goes only to ChatGPT and is not stored by BlinkDive.
+Codex voice inside BlinkDive Live is a second recognition path: on-device speech still starts local actions while you talk, and ChatGPT transcription can refine the finished phrase after you opt in. Microphone audio for that pass goes to ChatGPT and is not stored by BlinkDive. On Windows, if ChatGPT transcription fails or returns no text, the same audio may be sent to the custom ASR endpoint configured in Settings.
 
 ## Live voice engines
 

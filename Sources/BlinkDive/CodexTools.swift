@@ -257,11 +257,18 @@ final class CodexTools {
             jsonResult(id, ["count": windows.count, "windows": windows])
 
         case "undo_last":
+            guard controlSession.isActive else {
+                textResult(id, "Start a control session with session_manage before undo_last.", failed: true)
+                return
+            }
             let reqWid = (args["windowId"] as? Int).flatMap(UInt32.init(exactly:))
-            let target = reqWid.flatMap { Desktop.resolveWindow(windowId: $0) }
-                ?? Desktop.listExternalWindows().first(where: { $0.isFrontmost })
-            guard let target else {
-                textResult(id, "No target window found to undo.", failed: true)
+            if let reqWid, Desktop.resolveWindow(windowId: reqWid) == nil {
+                textResult(id, "The requested undo window is no longer available.", failed: true)
+                return
+            }
+            guard let target = controlSession.resolveTargetWindow(requestedWindowId: reqWid),
+                  controlSession.allows(target) else {
+                textResult(id, "Requested window is outside the authorized session.", failed: true)
                 return
             }
             Task { @MainActor in

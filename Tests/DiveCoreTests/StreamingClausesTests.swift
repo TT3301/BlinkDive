@@ -29,6 +29,13 @@ final class StreamingClausesTests: XCTestCase {
         XCTAssertEqual(StreamingClauses.split("Type hello then goodbye"), ["Type hello then goodbye"])
     }
 
+    func testAskPayloadIsNotSplitIntoActions() {
+        XCTAssertEqual(
+            StreamingClauses.split("Ask how to open Chrome and then open Safari"),
+            ["Ask how to open Chrome and then open Safari"]
+        )
+    }
+
     func testSingleFinishedClauseCanStartBeforeSpeechEnds() {
         XCTAssertEqual(StreamingClauses.readyTail("打开chrome"), "打开chrome")
         XCTAssertEqual(StreamingClauses.readyTail("Open Chrome"), "Open Chrome")
