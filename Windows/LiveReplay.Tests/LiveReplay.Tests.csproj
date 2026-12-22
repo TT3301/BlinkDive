@@ -20,5 +20,9 @@
     <Compile Include="../BlinkDive/ChineseCommand.cs" />
     <Compile Include="../BlinkDive/ActionReview.cs" />
     <Compile Include="../BlinkDive/GeminiLive.cs" />
+    <Compile Include="../BlinkDive/AppUiLocale.cs" />
+    <Compile Include="../BlinkDive/CodexPrivacy.cs" />
+    <Compile Include="../BlinkDive/ShortcutConfig.cs" />
+    <Compile Include="../BlinkDive/UpdateChecker.cs" />
   </ItemGroup>
 </Project>
