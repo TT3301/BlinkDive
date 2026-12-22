@@ -188,7 +188,11 @@ internal static class DesktopAgent
                 };
 
                 progress("Thinking…");
-                string rawReply = await model.CompleteAgentAsync(SystemPrompt, JsonSerializer.Serialize(payload), token);
+                string custom = Preferences.ReadString("CustomInstructions");
+                string effectivePrompt = string.IsNullOrWhiteSpace(custom)
+                    ? SystemPrompt
+                    : $"{SystemPrompt}\n\nUser custom instructions:\n{custom.Trim()}";
+                string rawReply = await model.CompleteAgentAsync(effectivePrompt, JsonSerializer.Serialize(payload), token);
                 token.ThrowIfCancellationRequested();
                 if (await CheckPointerTakeover(lastAgentCursor, progress, token))
                 {

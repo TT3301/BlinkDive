@@ -1,6 +1,9 @@
+using Microsoft.Win32;
+using System.ComponentModel;
 using System.Speech.Recognition;
 using System.Speech.Synthesis;
 using System.Windows.Automation.Peers;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -11,6 +14,9 @@ namespace BlinkDive;
 
 public partial class Bar : Window
 {
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string ShowEventName = @"Local\BlinkDive.Windows.Show";
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -51,11 +57,24 @@ public partial class Bar : Window
         try
         {
             using var single = new Mutex(true, @"Local\BlinkDive.Windows", out bool first);
-            if (!first) return 0;
-            var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+            if (!first)
+            {
+                // Signal the already-running tray-resident instance to reveal the bar.
+                try
+                {
+                    if (EventWaitHandle.TryOpenExisting(ShowEventName, out var existing))
+                    {
+                        using (existing) existing.Set();
+                    }
+                }
+                catch (Exception) { }
+                return 0;
+            }
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             StartupLog.InstallHandlers(app, interactive: true);
-            app.MainWindow = new Bar();
-            app.Run(app.MainWindow);
+            var bar = new Bar();
+            app.MainWindow = bar;
+            app.Run(bar);
             return 0;
         }
         catch (Exception error)
@@ -71,6 +90,19 @@ public partial class Bar : Window
     internal bool SkipFirstRunSetup { get; set; }
 
     private readonly Forms.NotifyIcon tray;
+    private readonly Forms.ToolStripMenuItem trayShowItem = new();
+    private readonly Forms.ToolStripMenuItem traySettingsItem = new();
+    private readonly Forms.ToolStripMenuItem trayUpdateItem = new();
+    private readonly Forms.ToolStripMenuItem trayStopItem = new();
+    private readonly Forms.ToolStripMenuItem trayQuitItem = new();
+    private EventWaitHandle? showEvent;
+    private RegisteredWaitHandle? showWait;
+    private bool quitting;
+    private bool isRecordingShortcut;
+    private bool updateCheckInFlight;
+    private bool launchUpdateCheckScheduled;
+    private UpdateWindow? updateWindow;
+    private ShortcutBinding activeShortcut = ShortcutBinding.BlinkDiveDefault;
     private readonly DispatcherTimer watch = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly Window ring = new()
     {
@@ -144,19 +176,64 @@ public partial class Bar : Window
         InitializeComponent();
         tray = new Forms.NotifyIcon
         {
-            Text = "BlinkDive   ·   Ctrl+Alt+Space", Visible = true,
+            Text = SafeTrayText("BlinkDive · Ctrl+Alt+Space"), Visible = true,
             ContextMenuStrip = new Forms.ContextMenuStrip()
         };
         DesktopHud.Active = desktopHud;
+        if (!preview)
+        {
+            try
+            {
+                showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+                showWait = ThreadPool.RegisterWaitForSingleObject(
+                    showEvent,
+                    (_, _) => Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!quitting) Present();
+                    }),
+                    null,
+                    Timeout.Infinite,
+                    executeOnlyOnce: false);
+            }
+            catch (Exception) { }
+        }
         SetupPreferences(preview);
+        settings.ShortcutChangeRequested += ApplyShortcutChange;
+        settings.RecordingShortcutChanged += recording => isRecordingShortcut = recording;
+        settings.CheckUpdatesRequested += () => _ = CheckForUpdatesInteractiveAsync();
+        settings.ResetMemoryRequested += () =>
+        {
+            conversationMemory.Clear();
+            previous = null;
+        };
+        settings.LaunchAtLoginChanged += ApplyLaunchAtLogin;
+        settings.QuitRequested += QuitApplication;
+        settings.CodexConsentChanged += () =>
+        {
+            if (ChatGPTAccount.HasCodexCredentialConsent() && model == null)
+            {
+                if (ChatGPTAccount.TryRestoreSaved(Preferences.ReadString("ActiveProviderModel")) is { } restored)
+                    ConnectChatGptClient(restored, persist: false);
+            }
+            RefreshDiagnostics();
+        };
+        settings.SetupGuideCompleted += OnSetupGuideCompleted;
         Loaded += (_, _) =>
         {
-            if (!SkipFirstRunSetup && StartSetup.ShouldShow())
+            if (!SkipFirstRunSetup && !preview && StartSetup.ShouldShow())
             {
-                var setup = new StartSetup { Owner = this };
+                Hide();
+                var setup = new StartSetup(previewOnly: false);
                 setup.ShowDialog();
-                settings.ContinuousVoice.IsChecked = Preferences.Read("ContinuousVoice", 1) == 1;
-                settings.LiveVoice.SelectedIndex = Math.Clamp(Preferences.Read("LiveVoice", 0), 0, 2);
+                OnSetupGuideCompleted();
+                Show();
+                Position();
+                Activate();
+                Input.Focus();
+            }
+            else if (!preview && !SkipFirstRunSetup)
+            {
+                ScheduleLaunchUpdateCheck();
             }
         };
         Live.StopButton.Click += Stop;
@@ -172,10 +249,18 @@ public partial class Bar : Window
             Cancel("Stopped.");
         };
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Toggle(); };
-        tray.ContextMenuStrip.Items.Add("Show BlinkDive", null, (_, _) => Present());
-        tray.ContextMenuStrip.Items.Add("Settings…", null, (_, _) => OpenSettings());
-        tray.ContextMenuStrip.Items.Add("Stop", null, (_, _) => Cancel("Stopped."));
-        tray.ContextMenuStrip.Items.Add("Quit", null, (_, _) => Close());
+        trayShowItem.Click += (_, _) => Present();
+        traySettingsItem.Click += (_, _) => OpenSettings();
+        trayUpdateItem.Click += (_, _) => _ = CheckForUpdatesInteractiveAsync();
+        trayStopItem.Click += (_, _) => Cancel("Stopped.");
+        trayQuitItem.Click += (_, _) => QuitApplication();
+        tray.ContextMenuStrip.Items.Add(trayShowItem);
+        tray.ContextMenuStrip.Items.Add(traySettingsItem);
+        tray.ContextMenuStrip.Items.Add(trayUpdateItem);
+        tray.ContextMenuStrip.Items.Add(trayStopItem);
+        tray.ContextMenuStrip.Items.Add(new Forms.ToolStripSeparator());
+        tray.ContextMenuStrip.Items.Add(trayQuitItem);
+        UpdateTrayLocalization();
         watch.Tick += (_, _) =>
         {
             if (phone?.Expired == true) StopPhone();
@@ -207,16 +292,250 @@ public partial class Bar : Window
         };
     }
 
+    internal static string SafeTrayText(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return "BlinkDive";
+        return raw.Length <= 63 ? raw : raw[..62] + "…";
+    }
+
+    private void UpdateTrayLocalization()
+    {
+        int lang = settings.SelectedAppLanguage;
+        trayShowItem.Text = AppUiLocale.T(lang, $"Show BlinkDive ({shortcut})", $"顯示 BlinkDive（{shortcut}）", $"显示 BlinkDive（{shortcut}）");
+        traySettingsItem.Text = AppUiLocale.T(lang, "Settings…", "設定…", "设置…");
+        trayUpdateItem.Text = AppUiLocale.T(lang, "Check for updates…", "檢查更新…", "检查更新…");
+        trayStopItem.Text = AppUiLocale.T(lang, "Stop", "停止", "停止");
+        trayQuitItem.Text = AppUiLocale.T(lang, "Quit BlinkDive", "結束 BlinkDive", "退出 BlinkDive");
+        tray.Text = SafeTrayText($"BlinkDive · {shortcut}");
+    }
+
+    private void OnSetupGuideCompleted()
+    {
+        settings.ReloadAfterSetupGuide();
+        string savedSpec = Preferences.ReadString("ShortcutBinding");
+        if (ShortcutConfig.TryParse(savedSpec, Preferences.ReadString("ShortcutBindingSource"), out var parsed) && parsed != null)
+        {
+            ApplyShortcutChange(parsed);
+        }
+        else
+        {
+            UpdateTrayLocalization();
+        }
+        RestoreDeferredConnections();
+        ApplyCustomizationToBarAndHud();
+        ScheduleLaunchUpdateCheck();
+    }
+
+    internal void QuitApplication()
+    {
+        quitting = true;
+        try { updateWindow?.Close(); } catch (Exception) { }
+        Close();
+        if (Application.Current != null && Application.Current.ShutdownMode == ShutdownMode.OnExplicitShutdown)
+            Application.Current.Shutdown();
+    }
+
+    internal void ForceClose() => QuitApplication();
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!quitting)
+        {
+            // Like OpenAI Skydive, closing the window minimizes BlinkDive to the system tray.
+            // Only right-clicking the tray icon (or Settings -> Quit) exits.
+            e.Cancel = true;
+            Dismiss();
+            return;
+        }
+        base.OnClosing(e);
+    }
+
+    private ShortcutBinding LoadInitialShortcut()
+    {
+        string saved = Preferences.ReadString("ShortcutBinding");
+        string source = Preferences.ReadString("ShortcutBindingSource");
+        if (ShortcutConfig.TryParse(saved, string.IsNullOrWhiteSpace(source) ? "custom" : source, out var parsed) && parsed != null)
+            return parsed;
+        return ShortcutBinding.BlinkDiveDefault;
+    }
+
+    private bool RegisterBinding(ShortcutBinding binding)
+    {
+        if (handle == nint.Zero || binding.VirtualKey is not { } vk || !binding.IsValid) return false;
+        Native.UnregisterHotKey(handle, 1);
+        return Native.RegisterHotKey(handle, 1, binding.Win32Modifiers, vk);
+    }
+
+    private (bool Ok, string Message) ApplyShortcutChange(ShortcutBinding candidate)
+    {
+        int lang = settings.SelectedAppLanguage;
+        if (!candidate.IsValid)
+        {
+            return (false, AppUiLocale.T(
+                lang,
+                "Choose a modifier (Ctrl/Alt/Shift/Win) plus a valid key.",
+                "請選擇修飾鍵（Ctrl/Alt/Shift/Win）搭配有效按鍵。",
+                "请选择修饰键（Ctrl/Alt/Shift/Win）搭配有效按键。"));
+        }
+
+        if (handle != nint.Zero && !RegisterBinding(candidate))
+        {
+            // Restore previous working binding so the user is never stranded.
+            RegisterBinding(activeShortcut);
+            return (false, AppUiLocale.T(
+                lang,
+                $"{candidate.Format()} is already used by another app (such as ChatGPT). Keeping {shortcut}.",
+                $"{candidate.Format()} 已被其他應用程式（例如 ChatGPT）佔用，仍保留 {shortcut}。",
+                $"{candidate.Format()} 已被其他应用（例如 ChatGPT）占用，仍保留 {shortcut}。"));
+        }
+
+        activeShortcut = candidate;
+        shortcut = candidate.Format(spaced: false);
+        settings.SaveString("ShortcutBinding", candidate.Serialize());
+        settings.SaveString("ShortcutBindingSource", candidate.Source);
+        settings.ShortcutHint.Text = settings.Shortcut = $"{shortcut} to show   ·   Esc twice to stop   ·   F11 full screen";
+        settings.UpdateShortcutDisplay(candidate);
+        CloseButton.ToolTip = AppUiLocale.T(lang, $"Hide to tray ({shortcut})", $"縮小至系統匣（{shortcut}）", $"最小化到托盘（{shortcut}）");
+        UpdateTrayLocalization();
+        RefreshDiagnostics();
+        return (true, AppUiLocale.T(
+            lang,
+            $"Shortcut updated to {candidate.Format()}.",
+            $"已將快捷鍵更新為 {candidate.Format()}。",
+            $"已将快捷键更新为 {candidate.Format()}。"));
+    }
+
+    private static void ApplyLaunchAtLogin(bool enabled)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+            if (key == null) return;
+            if (enabled)
+            {
+                string? exe = Environment.ProcessPath;
+                if (!string.IsNullOrWhiteSpace(exe))
+                    key.SetValue("BlinkDive", $"\"{exe}\"");
+            }
+            else
+            {
+                key.DeleteValue("BlinkDive", throwOnMissingValue: false);
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private void ScheduleLaunchUpdateCheck()
+    {
+        if (launchUpdateCheckScheduled) return;
+        launchUpdateCheckScheduled = true;
+        if (Preferences.Read("CheckUpdatesOnLaunch", 1) == 0) return;
+        Dispatcher.InvokeAsync(async () =>
+        {
+            await Task.Delay(1200);
+            if (!quitting) await CheckForUpdatesAsync(interactive: false);
+        }, DispatcherPriority.Background);
+    }
+
+    private Task CheckForUpdatesInteractiveAsync() => CheckForUpdatesAsync(interactive: true);
+
+    private async Task CheckForUpdatesAsync(bool interactive)
+    {
+        if (updateCheckInFlight) return;
+        updateCheckInFlight = true;
+        int lang = settings.SelectedAppLanguage;
+        if (interactive)
+            settings.SetUpdateStatus(AppUiLocale.T(lang, "Checking GitHub Releases…", "正在檢查 GitHub Releases…", "正在检查 GitHub Releases…"), busy: true);
+        try
+        {
+            string? skipped = interactive ? null : Preferences.ReadString("SkippedUpdateVersion");
+            var result = await UpdateChecker.CheckLatestAsync(skippedTag: skipped, forWindows: true);
+            settings.SaveString("LastUpdateCheck", DateTimeOffset.UtcNow.ToString("O"));
+            if (quitting) return;
+            Dispatcher.Invoke(() =>
+            {
+                switch (result.Status)
+                {
+                    case UpdateCheckStatus.UpdateAvailable when result.Release != null:
+                        settings.SetUpdateStatus(AppUiLocale.T(lang,
+                            $"Update available: {result.Release.TagName}",
+                            $"有可用更新：{result.Release.TagName}",
+                            $"发现新版本：{result.Release.TagName}"));
+                        OpenUpdateWindow(result.Release, result.CurrentVersion);
+                        break;
+                    case UpdateCheckStatus.Skipped when result.Release != null:
+                        settings.SetUpdateStatus(AppUiLocale.T(lang,
+                            $"Skipped {result.Release.TagName} (current v{result.CurrentVersion}).",
+                            $"已略過 {result.Release.TagName}（目前 v{result.CurrentVersion}）。",
+                            $"已跳过 {result.Release.TagName}（当前 v{result.CurrentVersion}）。"));
+                        break;
+                    case UpdateCheckStatus.UpToDate:
+                        settings.SetUpdateStatus(AppUiLocale.T(lang,
+                            $"Up to date (v{result.CurrentVersion}).",
+                            $"已是最新版本（v{result.CurrentVersion}）。",
+                            $"已是最新版本（v{result.CurrentVersion}）。"));
+                        break;
+                    case UpdateCheckStatus.Error:
+                        settings.SetUpdateStatus(AppUiLocale.T(lang,
+                            $"Could not check updates: {result.ErrorMessage}",
+                            $"無法檢查更新：{result.ErrorMessage}",
+                            $"无法检查更新：{result.ErrorMessage}"));
+                        break;
+                }
+            });
+        }
+        finally
+        {
+            updateCheckInFlight = false;
+        }
+    }
+
+    private void OpenUpdateWindow(ReleaseInfo release, SemVer currentVersion)
+    {
+        if (updateWindow != null && updateWindow.IsVisible)
+        {
+            updateWindow.Activate();
+            return;
+        }
+        updateWindow = new UpdateWindow(
+            release,
+            currentVersion,
+            settings.SelectedAppLanguage,
+            onSkipVersion: tag => settings.SaveString("SkippedUpdateVersion", tag),
+            onQuitForInstall: QuitApplication);
+        updateWindow.Closed += (_, _) => updateWindow = null;
+        updateWindow.Show();
+        updateWindow.Activate();
+    }
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
         handle = new WindowInteropHelper(this).Handle;
         HwndSource.FromHwnd(handle).AddHook(Messages);
-        if (!Native.RegisterHotKey(handle, 1, 0x4003, 0x20))
-            shortcut = Native.RegisterHotKey(handle, 1, 0x4003, 0x42) ? "Ctrl+Alt+B" : "Tray icon";
-        tray.Text = $"BlinkDive   ·   {shortcut}";
+        activeShortcut = LoadInitialShortcut();
+        if (RegisterBinding(activeShortcut))
+        {
+            shortcut = activeShortcut.Format(spaced: false);
+        }
+        else if (RegisterBinding(ShortcutBinding.BlinkDiveDefault))
+        {
+            activeShortcut = ShortcutBinding.BlinkDiveDefault;
+            shortcut = activeShortcut.Format(spaced: false);
+        }
+        else if (Native.RegisterHotKey(handle, 1, 0x4003, 0x42))
+        {
+            activeShortcut = new ShortcutBinding(ShortcutModifiers.Ctrl | ShortcutModifiers.Alt, "B", "fallback");
+            shortcut = "Ctrl+Alt+B";
+        }
+        else
+        {
+            shortcut = "Tray icon";
+        }
         settings.ShortcutHint.Text = settings.Shortcut = $"{shortcut} to show   ·   Esc twice to stop   ·   F11 full screen";
-        CloseButton.ToolTip = $"Hide ({shortcut})";
+        settings.UpdateShortcutDisplay(activeShortcut);
+        CloseButton.ToolTip = AppUiLocale.T(settings.SelectedAppLanguage, $"Hide to tray ({shortcut})", $"縮小至系統匣（{shortcut}）", $"最小化到托盘（{shortcut}）");
+        UpdateTrayLocalization();
         var overlay = new WindowInteropHelper(ring).EnsureHandle();
         Native.SetWindowLongPtrW(overlay, -20, Native.GetWindowLongPtrW(overlay, -20) | 0x08000020);
         watch.Start();
@@ -233,6 +552,8 @@ public partial class Bar : Window
     protected override void OnClosed(EventArgs e)
     {
         watch.Stop();
+        try { showWait?.Unregister(null); } catch (Exception) { }
+        try { showEvent?.Dispose(); } catch (Exception) { }
         // Quit can come from the tray while the panel is hidden during a review.
         executing = false;
         UserTakeover.End();
@@ -260,6 +581,7 @@ public partial class Bar : Window
             handled = true;
             if (id == 1)
             {
+                if (isRecordingShortcut) return 0;
                 if (executing || running != null || streamingWorkerRunning || liveMic != null)
                     ShowBarDuringRun();
                 else Toggle();
@@ -304,6 +626,34 @@ public partial class Bar : Window
             area.Top + Math.Floor(Math.Clamp(topInset, 0, maximumOffsetY)));
     }
 
+    private void BarDrag(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+        for (DependencyObject? cur = e.OriginalSource as DependencyObject; cur != null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (cur is TextBoxBase or ButtonBase or System.Windows.Controls.Primitives.Thumb)
+                return;
+        }
+        try
+        {
+            DragMove();
+            var screen = Forms.Screen.FromHandle(handle).WorkingArea;
+            double centerPx;
+            if (Native.GetWindowRect(handle, out var rect))
+                centerPx = (rect.Left + rect.Right) / 2.0;
+            else
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                centerPx = (Left + ActualWidth / 2.0) * dpi.DpiScaleX;
+            }
+            double rel = (centerPx - screen.Left) / Math.Max(1.0, screen.Width);
+            int snap = rel < 0.33 ? 1 : (rel > 0.67 ? 2 : 0); // 1=left, 0=center, 2=right
+            settings.Save("BarSnapPosition", snap);
+            Position();
+        }
+        catch (InvalidOperationException) { }
+    }
+
     private void Position(Rect? avoid = null)
     {
         if (handle == nint.Zero) return;
@@ -316,7 +666,16 @@ public partial class Bar : Window
         var size = new Size(Math.Ceiling(Math.Min(Width, MaxWidth) * dpi.DpiScaleX),
             Math.Ceiling(ActualHeight * dpi.DpiScaleY));
         var preferred = avoid.HasValue ? OverlayPosition(area, size, avoid.Value) : null;
-        var point = preferred ?? DefaultOverlayPosition(area, size, 8 * dpi.DpiScaleY);
+        double topInset = 8 * dpi.DpiScaleY;
+        Point snapped;
+        int snap = Preferences.Read("BarSnapPosition", 0);
+        if (snap == 1)
+            snapped = new Point(area.Left + Math.Floor(12 * dpi.DpiScaleX), area.Top + Math.Floor(topInset));
+        else if (snap == 2)
+            snapped = new Point(area.Right - size.Width - Math.Floor(12 * dpi.DpiScaleX), area.Top + Math.Floor(topInset));
+        else
+            snapped = DefaultOverlayPosition(area, size, topInset);
+        var point = preferred ?? snapped;
         // Global monitor offsets are physical pixels, not WPF DIPs. Only
         // the window's own dimensions and insets use its local DPI scale.
         Native.SetWindowPos(handle, 0, (int)point.X, (int)point.Y, 0, 0, 0x15);
@@ -1046,7 +1405,7 @@ public partial class Bar : Window
         }
 
         // Final pass uses the user's selected engine with seamless local Whisper fallback.
-        if (cfg.LiveVoiceMode == 2)
+        if (cfg.LiveVoiceMode == 2 && ChatGPTAccount.HasCodexVoiceConsent())
         {
             var gpt = (model as ChatGPTAccount) ?? ChatGPTAccount.TryRestoreSaved();
             if (gpt != null)
@@ -1505,11 +1864,22 @@ public partial class Bar : Window
 
     private async Task<bool> DictateCodexVoiceAsync(object sender, RoutedEventArgs e)
     {
+        if (!ChatGPTAccount.HasCodexVoiceConsent())
+        {
+            StopHandsFreeLoop();
+            int lang = settings.SelectedAppLanguage;
+            Report(AppUiLocale.T(
+                lang,
+                "Enable Codex Voice consent in Settings → Voice before sending mic audio to ChatGPT.",
+                "請先在「設定 → 語音與控制」同意授權，再將麥克風音訊送至 ChatGPT 轉寫。",
+                "请先在「设置 → 语音与控制」同意授权，再将麦克风音频送至 ChatGPT 转写。"));
+            return true;
+        }
         var gpt = (model as ChatGPTAccount) ?? ChatGPTAccount.TryRestoreSaved();
         if (gpt == null)
         {
             StopHandsFreeLoop();
-            Report("Sign in with ChatGPT (or run codex login) to use Codex / ChatGPT Voice.");
+            Report("Sign in with ChatGPT (or allow local Codex login in Settings) to use Codex / ChatGPT Voice.");
             return true;
         }
         Cancel(keepVoice: true);

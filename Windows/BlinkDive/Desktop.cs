@@ -622,15 +622,27 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
     }
 
+    internal static int ResolveActionSpeed()
+    {
+        int speed = Preferences.Read("ActionSpeed", -1);
+        if (speed is >= 0 and <= 2) return speed;
+        return Preferences.Read("SlowPointer", 0) == 1 ? 1 : 0;
+    }
+
     static async Task<bool> PlacePointerAsync(int px, int py, CancellationToken token)
     {
-        if (Preferences.Read("SlowPointer", 0) != 1)
+        int speed = ResolveActionSpeed();
+        if (speed == 2)
         {
+            // Fast: jump directly to target
             bool jumped = Native.SetCursorPos(px, py);
             UserTakeover.NoteAgentCursor();
             return jumped;
         }
-        for (int step = 0; step < 24; step++)
+        int maxSteps = speed == 1 ? 28 : 10;
+        double lerp = speed == 1 ? 0.25 : 0.45;
+        int delayMs = speed == 1 ? 15 : 8;
+        for (int step = 0; step < maxSteps; step++)
         {
             token.ThrowIfCancellationRequested();
             await UserTakeover.WaitWhilePausedAsync(token);
@@ -640,13 +652,13 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
                 UserTakeover.NoteAgentCursor();
                 return true;
             }
-            int x = now.X + (int)Math.Round((px - now.X) * 0.35);
-            int y = now.Y + (int)Math.Round((py - now.Y) * 0.35);
+            int x = now.X + (int)Math.Round((px - now.X) * lerp);
+            int y = now.Y + (int)Math.Round((py - now.Y) * lerp);
             if (x == now.X) x = px;
             if (y == now.Y) y = py;
             if (!Native.SetCursorPos(x, y)) return false;
             UserTakeover.NoteAgentCursor();
-            await Task.Delay(12, token);
+            await Task.Delay(delayMs, token);
         }
         bool placed = Native.SetCursorPos(px, py);
         UserTakeover.NoteAgentCursor();

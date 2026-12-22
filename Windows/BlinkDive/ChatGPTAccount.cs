@@ -114,42 +114,77 @@ internal sealed class ChatGPTAccount : TextModel
 
     internal const string TranscribeEndpoint = "https://chatgpt.com/backend-api/transcribe";
 
-    internal static bool HasCodexAuthFile()
+    internal static bool HasCodexAuthFile() => CodexPrivacy.AuthFileExists();
+
+    internal static bool HasSavedOAuthSession()
     {
         try
         {
-            string codexAuth = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "auth.json");
-            return File.Exists(codexAuth);
+            string raw = SecretStore.Load(SecretKeyName);
+            return !string.IsNullOrWhiteSpace(raw);
         }
         catch (Exception) { return false; }
     }
 
     internal static bool HasCodexOrSavedSession()
     {
-        try
-        {
-            string raw = SecretStore.Load(SecretKeyName);
-            if (!string.IsNullOrWhiteSpace(raw)) return true;
-        }
-        catch (Exception) { }
-        try
-        {
-            if (!HasCodexCredentialConsent()) return false;
-            string codexAuth = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "auth.json");
-            return File.Exists(codexAuth);
-        }
-        catch (Exception) { return false; }
+        if (HasSavedOAuthSession()) return true;
+        return HasCodexCredentialConsent() && HasCodexAuthFile();
     }
 
     internal static bool HasCodexCredentialConsent()
     {
-        try { return Preferences.ReadString("CodexCredentialConsent") == "1"; }
+        try { return Preferences.ReadString(CodexPrivacy.ConsentKey) == "1"; }
+        catch (Exception) { return false; }
+    }
+
+    internal static bool HasDeclinedCodexCredentials()
+    {
+        try { return Preferences.ReadString("CodexCredentialDeclined") == "1"; }
         catch (Exception) { return false; }
     }
 
     internal static void GrantCodexCredentialConsent()
     {
-        try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", "CodexCredentialConsent", "1"); }
+        try
+        {
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.ConsentKey, "1");
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", "CodexCredentialDeclined", "0");
+        }
+        catch (Exception) { }
+    }
+
+    internal static void RevokeCodexCredentialConsent()
+    {
+        try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.ConsentKey, "0"); }
+        catch (Exception) { }
+    }
+
+    internal static void DeclineCodexCredentials()
+    {
+        try
+        {
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.ConsentKey, "0");
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", "CodexCredentialDeclined", "1");
+        }
+        catch (Exception) { }
+    }
+
+    internal static bool HasCodexVoiceConsent()
+    {
+        try { return Preferences.ReadString(CodexPrivacy.VoiceConsentKey) == "1"; }
+        catch (Exception) { return false; }
+    }
+
+    internal static void GrantCodexVoiceConsent()
+    {
+        try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.VoiceConsentKey, "1"); }
+        catch (Exception) { }
+    }
+
+    internal static void RevokeCodexVoiceConsent()
+    {
+        try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.VoiceConsentKey, "0"); }
         catch (Exception) { }
     }
 

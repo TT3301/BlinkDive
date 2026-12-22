@@ -489,7 +489,7 @@
                                     <StackPanel>
                                         <Button x:Name="PART_SponsorLink" Content="{DynamicResource SponsorLabel}" Style="{StaticResource LinkButton}"
                                                 HorizontalAlignment="Left" Click="OpenSponsor"/>
-                                        <TextBlock Text="Ctrl+Alt+Space · Ctrl+D" FontFamily="Consolas" FontSize="10.5"
+                                        <TextBlock x:Name="SidebarShortcutText" Text="Ctrl+Alt+Space · Ctrl+D" FontFamily="Consolas" FontSize="10.5"
                                                    Foreground="{DynamicResource TextTertiary}" Margin="2,4,0,0"/>
                                     </StackPanel>
                                 </Border>
@@ -720,10 +720,22 @@
                             <TextBlock x:Name="ShortcutsHeading" Text="Shortcuts" Style="{StaticResource SectionHeading}"/>
                             <Border Style="{StaticResource SettingsGroup}">
                                 <StackPanel>
-                                    <DockPanel Margin="16,10">
-                                        <TextBlock DockPanel.Dock="Right" Text="Ctrl + Alt + Space" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="BarShortcut" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
-                                    </DockPanel>
+                                    <StackPanel Margin="16,12">
+                                        <DockPanel>
+                                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                <TextBlock x:Name="BarShortcutValue" Text="Ctrl + Alt + Space" FontFamily="Consolas" FontSize="12"
+                                                           Foreground="{DynamicResource Ink}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <Button x:Name="RecordShortcutBtn" Content="Record" MinHeight="28" Padding="11,3" FontSize="12"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="BarShortcut" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <WrapPanel Margin="0,10,0,0">
+                                            <Button x:Name="SkydivePresetBtn" Content="Skydive default (Ctrl+Shift+Space)" MinHeight="26" Padding="10,2" FontSize="11.5" Margin="0,4,8,0"/>
+                                            <Button x:Name="BlinkDivePresetBtn" Content="BlinkDive default (Ctrl+Alt+Space)" MinHeight="26" Padding="10,2" FontSize="11.5" Margin="0,4,8,0"/>
+                                            <Button x:Name="ImportChatGPTShortcutBtn" Content="Import from ChatGPT" MinHeight="26" Padding="10,2" FontSize="11.5" Margin="0,4,0,0"/>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="ShortcutStatusText" Visibility="Collapsed" Style="{StaticResource RowDesc}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,10">
                                         <TextBlock DockPanel.Dock="Right" Text="Ctrl + D" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
@@ -738,6 +750,52 @@
                                     <DockPanel Margin="16,10">
                                         <TextBlock DockPanel.Dock="Right" Text="Esc twice" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                                         <TextBlock x:Name="StopShortcut" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="StartupHeading" Text="Behavior &amp; Startup" Style="{StaticResource SectionHeading}"/>
+                            <Border Style="{StaticResource SettingsGroup}">
+                                <StackPanel>
+                                    <DockPanel Margin="20,14">
+                                        <CheckBox x:Name="LaunchAtLogin" DockPanel.Dock="Right" Margin="14,0,0,0" VerticalAlignment="Center"
+                                                  AutomationProperties.Name="Launch at login"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="LaunchAtLoginTitle" Text="Launch at login" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="LaunchAtLoginDesc" Text="Start BlinkDive quietly in the system tray when you sign in to Windows." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="20,14">
+                                        <Button x:Name="QuitAppBtn" Content="Quit BlinkDive" DockPanel.Dock="Right" Margin="14,0,0,0"
+                                                VerticalAlignment="Center" MinWidth="104"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="TrayResidentTitle" Text="Always ready in system tray" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="TrayResidentDesc" Text="Closing the bar hides it instead of quitting. Right-click the tray icon → Quit to exit." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="UpdatesHeading" Text="Software updates" Style="{StaticResource SectionHeading}"/>
+                            <Border Style="{StaticResource SettingsGroup}">
+                                <StackPanel>
+                                    <DockPanel Margin="20,14">
+                                        <Button x:Name="CheckUpdatesBtn" Content="Check for updates" DockPanel.Dock="Right" Margin="14,0,0,0"
+                                                VerticalAlignment="Center" Style="{StaticResource PrimaryButton}"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="UpdateVersionText" Text="BlinkDive v0.2.1" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="UpdateStatusText" Text="Checks official GitHub Releases (never preview tags)." Style="{StaticResource RowDesc}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="20,14">
+                                        <CheckBox x:Name="AutoCheckUpdates" DockPanel.Dock="Right" Margin="14,0,0,0" VerticalAlignment="Center"
+                                                  AutomationProperties.Name="Check for updates automatically"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="AutoCheckUpdatesTitle" Text="Check on launch" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="AutoCheckUpdatesDesc" Text="Notify you when a new stable release is available and offer one-click install." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
                                     </DockPanel>
                                 </StackPanel>
                             </Border>
@@ -768,10 +826,26 @@
                                     </StackPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,12">
-                                        <CheckBox x:Name="SlowPointer" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Slow pointer"/>
+                                        <ComboBox x:Name="ActionSpeed" DockPanel.Dock="Right" Width="176" Margin="14,0,0,0" AutomationProperties.Name="Action speed">
+                                            <ComboBoxItem>Balanced</ComboBoxItem>
+                                            <ComboBoxItem>Deliberate</ComboBoxItem>
+                                            <ComboBoxItem>Fast</ComboBoxItem>
+                                        </ComboBox>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Slow pointer" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Move the pointer gradually so each click is easier to follow." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="ActionSpeedTitle" Text="Mouse &amp; action speed" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="ActionSpeedDesc" Text="Choose how smoothly the pointer glides before clicking." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
+                                        <ComboBox x:Name="KeepFocusMode" DockPanel.Dock="Right" Width="176" Margin="14,0,0,0" AutomationProperties.Name="Keep focus mode">
+                                            <ComboBoxItem>Automatic</ComboBoxItem>
+                                            <ComboBoxItem>Always in bar</ComboBoxItem>
+                                            <ComboBoxItem>Return to app</ComboBoxItem>
+                                        </ComboBox>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="KeepFocusTitle" Text="Keep focus in BlinkDive" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="KeepFocusDesc" Text="Control whether focus stays in the command bar while replying." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
@@ -788,6 +862,29 @@
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock x:Name="SpeakTitle" Style="{StaticResource RowTitle}"/>
                                             <TextBlock x:Name="SpeakDesc" Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="InstructionsHeading" Text="Personalization &amp; memory" Style="{StaticResource SectionHeading}"/>
+                            <Border Style="{StaticResource SettingsGroup}">
+                                <StackPanel>
+                                    <StackPanel Margin="16,12">
+                                        <TextBlock x:Name="CustomInstructionsTitle" Text="Custom instructions" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock x:Name="CustomInstructionsDesc" Text="Extra guidance included when planning desktop actions and answers." Style="{StaticResource RowDesc}" Margin="0,2,0,8"/>
+                                        <TextBox x:Name="CustomInstructions" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="140"
+                                                 VerticalScrollBarVisibility="Auto" Padding="10,8" FontSize="12.5"
+                                                 Background="{DynamicResource FieldFill}" Foreground="{DynamicResource Ink}"
+                                                 BorderBrush="{DynamicResource FieldBorder}" BorderThickness="1"
+                                                 AutomationProperties.Name="Custom instructions"/>
+                                    </StackPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
+                                        <Button x:Name="ResetMemoryBtn" Content="Reset memory" DockPanel.Dock="Right" Margin="14,0,0,0" VerticalAlignment="Center"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="ResetMemoryTitle" Text="Conversation memory" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="ResetMemoryStatus" Text="Clear short-term follow-up context kept locally in memory." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                 </StackPanel>
@@ -827,14 +924,34 @@
                                             <TextBlock Text="Gemini API key (Windows DPAPI)" Style="{StaticResource FieldLabel}"/>
                                             <PasswordBox x:Name="GeminiKey" AutomationProperties.Name="Gemini API key"/>
                                         </StackPanel>
+                                        <!-- Inline privacy-first consent banner replacing Win32 MessageBox -->
+                                        <Border x:Name="CodexConsentBanner" Visibility="Collapsed" Margin="0,12,0,0" CornerRadius="10"
+                                                Background="{DynamicResource WinBg}" BorderBrush="{DynamicResource FieldBorder}" BorderThickness="1" Padding="14,12">
+                                            <StackPanel>
+                                                <TextBlock x:Name="CodexConsentBannerTitle" Text="Allow local Codex credentials?" Style="{StaticResource RowTitle}" FontSize="12.5"/>
+                                                <TextBlock x:Name="CodexConsentBannerDesc" TextWrapping="Wrap" Style="{StaticResource RowDesc}" Margin="0,4,0,10"/>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Button x:Name="CodexConsentAllowBtn" Content="Allow local read" Style="{StaticResource PrimaryButton}" MinHeight="28" Padding="12,3" FontSize="12" Margin="0,0,8,0"/>
+                                                    <Button x:Name="CodexConsentDeclineBtn" Content="Keep off" MinHeight="28" Padding="12,3" FontSize="12"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                        <DockPanel x:Name="CodexVoiceConsentPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                                            <CheckBox x:Name="CodexVoiceConsent" DockPanel.Dock="Right" Margin="14,0,0,0" VerticalAlignment="Center"
+                                                      AutomationProperties.Name="Allow Codex Voice audio transcription"/>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="CodexVoiceConsentTitle" Text="Send mic audio to ChatGPT Voice" Style="{StaticResource RowTitle}" FontSize="12.5"/>
+                                                <TextBlock x:Name="CodexVoiceConsentDesc" Text="Required for Codex Live transcription. Never saved or uploaded to BlinkDive." Style="{StaticResource RowDesc}"/>
+                                            </StackPanel>
+                                        </DockPanel>
                                         <DockPanel x:Name="CodexInstallPanel" Visibility="Collapsed" Margin="0,10,0,0">
                                             <Button x:Name="InstallCodexButton" DockPanel.Dock="Right" Content="Install Codex"
                                                     Style="{StaticResource PrimaryButton}" Click="InstallCodexClicked" Margin="12,0,0,0"
                                                     AutomationProperties.Name="Install Codex"/>
                                             <StackPanel VerticalAlignment="Center">
-                                                <TextBlock x:Name="CodexLiveStatusTitle" Text="Codex CLI not installed" Style="{StaticResource RowTitle}" FontSize="12.5"/>
+                                                <TextBlock x:Name="CodexLiveStatusTitle" Text="Codex CLI optional" Style="{StaticResource RowTitle}" FontSize="12.5"/>
                                                 <TextBlock x:Name="CodexLiveStatusDesc" Style="{StaticResource RowDesc}"
-                                                           Text="Install @openai/codex to sign in once and unlock Codex Live."/>
+                                                           Text="Direct ChatGPT sign-in works without Codex CLI. Install only if you want Codex MCP."/>
                                             </StackPanel>
                                         </DockPanel>
                                     </StackPanel>
@@ -878,6 +995,20 @@
                         <StackPanel x:Name="ModelsPage" MaxWidth="820" Margin="44,36,44,40">
                             <TextBlock x:Name="ModelsTitle" Style="{StaticResource PageTitle}"/>
                             <TextBlock x:Name="ModelsSubtitle" Style="{StaticResource PageSubtitle}"/>
+
+                            <!-- Privacy-first Codex credential consent card -->
+                            <Border x:Name="CodexPrivacyCard" Style="{StaticResource SettingsGroup}" Padding="16,13" Margin="0,0,0,16">
+                                <DockPanel>
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
+                                        <Button x:Name="CodexAllowBtn" Content="Allow local read" Style="{StaticResource PrimaryButton}" MinHeight="28" Padding="11,3" FontSize="12" Margin="0,0,8,0"/>
+                                        <Button x:Name="CodexRevokeBtn" Content="Revoke" MinHeight="28" Padding="11,3" FontSize="12" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="CodexPrivacyTitle" Text="Local Codex credentials (privacy-first)" Style="{StaticResource RowTitle}" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="CodexPrivacyStatus" Text="Never uploaded to BlinkDive. Stored locally with Windows DPAPI only when you opt in." Style="{StaticResource RowDesc}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
 
                             <!-- Active Model (Single Source of Truth) -->
                             <Border Style="{StaticResource SettingsGroup}" Padding="16,13" Margin="0,0,0,16">

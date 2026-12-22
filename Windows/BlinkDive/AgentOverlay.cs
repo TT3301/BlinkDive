@@ -293,8 +293,14 @@ internal sealed class AgentOverlay : Window
         double dx = physicalTarget.X - start.X;
         double dy = physicalTarget.Y - start.Y;
         double distance = Math.Sqrt(dx * dx + dy * dy);
-        int steps = Math.Clamp((int)(distance / 42.0), 8, 22);
-        int stepDelayMs = 16;
+        int speed = Desktop.ResolveActionSpeed();
+        int steps = speed switch
+        {
+            1 => Math.Clamp((int)(distance / 26.0), 12, 34), // Deliberate
+            2 => Math.Clamp((int)(distance / 120.0), 3, 7),  // Fast
+            _ => Math.Clamp((int)(distance / 42.0), 8, 22)   // Balanced
+        };
+        int stepDelayMs = speed switch { 1 => 20, 2 => 8, _ => 16 };
         for (int i = 1; i <= steps; i++)
         {
             token.ThrowIfCancellationRequested();

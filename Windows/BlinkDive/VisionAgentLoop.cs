@@ -115,7 +115,11 @@ internal static class VisionAgentLoop
                 }
 
                 progress(planner is LayaModel ? "Laya…" : "Thinking…");
-                var action = await planner.NextActionAsync(goal, procName, title, snapshot.Elements, pngBase64, trace, token, captureRect, imgWidth, imgHeight);
+                string custom = Preferences.ReadString("CustomInstructions");
+                string plannerGoal = string.IsNullOrWhiteSpace(custom)
+                    ? goal
+                    : $"{goal}\n\n[User preferences: {custom.Trim()}]";
+                var action = await planner.NextActionAsync(plannerGoal, procName, title, snapshot.Elements, pngBase64, trace, token, captureRect, imgWidth, imgHeight);
                 token.ThrowIfCancellationRequested();
                 if (await CheckPointerTakeover(lastAgentCursor, progress, token))
                 {

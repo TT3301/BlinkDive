@@ -142,13 +142,20 @@ internal sealed class DesktopHud : Window
         int width = Math.Max(1, (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX));
         int height = Math.Max(1, (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY));
         int margin = (int)Math.Round(16 * dpi.DpiScaleX);
-        int x = screen.Right - width - margin;
+        int snap = Preferences.Read("BarSnapPosition", 0); // 0=top-center, 1=top-left, 2=top-right
+        int x = snap switch
+        {
+            1 => screen.Left + margin,
+            2 => screen.Right - width - margin,
+            _ => screen.Left + Math.Max(0, (screen.Width - width) / 2)
+        };
         int y = screen.Top + (int)Math.Round(12 * dpi.DpiScaleY);
-        // Stay on the left for the rest of this action. A later status update
-        // must not slide the HUD back over the target before the click lands.
+        // If covering a click target, temporarily tuck to the opposite top corner.
         if (parkedLeft || (avoid is { } point &&
             point.X >= x && point.X < x + width && point.Y >= y && point.Y < y + height))
-            x = screen.Left + margin;
+        {
+            x = snap == 1 ? screen.Right - width - margin : screen.Left + margin;
+        }
         if (handle == 0) handle = new WindowInteropHelper(this).EnsureHandle();
         Native.SetWindowPos(handle, -1, x, y, 0, 0, 0x0051);
     }

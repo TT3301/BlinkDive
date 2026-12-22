@@ -28,6 +28,13 @@ public partial class LiveStatus : UserControl
     private bool acting;
     private int language;
 
+    private static string[] GetActingVerbs(int lang) => AppUiLocale.Resolve(lang) switch
+    {
+        2 => ["思考中…", "查看中…", "處理中…", "定位中…", "執行中…", "整理中…"],
+        3 => ["思考中…", "查看中…", "处理中…", "定位中…", "执行中…", "整理中…"],
+        _ => ActingVerbs
+    };
+
     public LiveStatus()
     {
         InitializeComponent();
@@ -35,8 +42,9 @@ public partial class LiveStatus : UserControl
         verbTimer.Tick += (_, _) =>
         {
             if (!acting) { verbTimer.Stop(); return; }
-            verbIndex = (verbIndex + 1) % ActingVerbs.Length;
-            Label.Text = ActingVerbs[verbIndex];
+            var verbs = GetActingVerbs(language);
+            verbIndex = (verbIndex + 1) % verbs.Length;
+            Label.Text = verbs[verbIndex];
             if (animated)
                 Label.BeginAnimation(OpacityProperty, new DoubleAnimation(0.45, 1.0, TimeSpan.FromMilliseconds(220)));
         };
@@ -214,6 +222,7 @@ public partial class LiveStatus : UserControl
         }
 
         Breathe(1.0, 1.06, 800);
+        PulseAura(Color.FromRgb(56, 189, 248), 0.72, 1.24, 920);
         for (int i = 0; i < Meter.Children.Count && i < WaveDelaysMs.Length; i++)
         {
             var wave = new DoubleAnimation(5, 16, TimeSpan.FromMilliseconds(450))
@@ -237,15 +246,18 @@ public partial class LiveStatus : UserControl
         {
             if (!verbTimer.IsEnabled)
             {
-                verbIndex = (verbIndex + 1) % ActingVerbs.Length;
-                Label.Text = ActingVerbs[verbIndex];
+                var verbs = GetActingVerbs(language);
+                verbIndex = (verbIndex + 1) % verbs.Length;
+                Label.Text = verbs[verbIndex];
                 verbTimer.Start();
             }
         }
         else
         {
             verbTimer.Stop();
-            Label.Text = string.IsNullOrWhiteSpace(message) ? "Working…" : message;
+            Label.Text = string.IsNullOrWhiteSpace(message)
+                ? AppUiLocale.T(language, "Working…", "處理中…", "处理中…")
+                : message;
         }
         Meter.Visibility = Visibility.Collapsed;
         foreach (Border bar in Meter.Children)
@@ -272,6 +284,7 @@ public partial class LiveStatus : UserControl
         }
 
         Breathe(1.0, 1.04, 520);
+        PulseAura(Color.FromRgb(62, 207, 142), 0.55, 1.18, 660);
         var pulse = new DoubleAnimation(0.35, 1.0, TimeSpan.FromMilliseconds(420))
         {
             AutoReverse = true,
@@ -357,6 +370,43 @@ public partial class LiveStatus : UserControl
         Pill.Opacity = 1;
         ActDot.BeginAnimation(OpacityProperty, null);
         ActDot.Opacity = 1;
+        MarkAura.BeginAnimation(OpacityProperty, null);
+        MarkAura.Opacity = 0;
+        if (MarkAura.RenderTransform is ScaleTransform auraScale)
+        {
+            auraScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            auraScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            auraScale.ScaleX = 1;
+            auraScale.ScaleY = 1;
+        }
+    }
+
+    private void PulseAura(Color color, double peakOpacity, double peakScale, int halfMs)
+    {
+        var brush = new RadialGradientBrush();
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(170, color.R, color.G, color.B), 0.15));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(72, color.R, color.G, color.B), 0.62));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1.0));
+        MarkAura.Fill = brush;
+
+        var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
+        MarkAura.BeginAnimation(OpacityProperty, new DoubleAnimation(0.18, peakOpacity, TimeSpan.FromMilliseconds(halfMs))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = ease
+        });
+        if (MarkAura.RenderTransform is ScaleTransform auraScale)
+        {
+            var scaleAnim = new DoubleAnimation(0.96, peakScale, TimeSpan.FromMilliseconds(halfMs))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = ease
+            };
+            auraScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
+            auraScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+        }
     }
 
     private void PlayEntrance(bool animate)

@@ -10,10 +10,20 @@
 
         <ContentControl x:Name="HudTopperHost" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,0,0,-10" Panel.ZIndex="3" IsHitTestVisible="False"/>
 
-        <Grid x:Name="Mark" Width="42" Height="42" Margin="0,0,0,8" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+        <Grid x:Name="Mark" Width="46" Height="46" Margin="0,0,0,8" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
             <Grid.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1"/></Grid.RenderTransform>
-            <Ellipse x:Name="MarkRing" Stroke="#24FFFFFF" StrokeThickness="1.2" Fill="#0B0C10"/>
-            <Rectangle x:Name="MarkGlyph" Width="22" Height="22" Fill="White" RenderOptions.BitmapScalingMode="HighQuality">
+            <Ellipse x:Name="MarkAura" Width="46" Height="46" Opacity="0" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
+                <Ellipse.Fill>
+                    <RadialGradientBrush>
+                        <GradientStop Color="#8838BDF8" Offset="0.2"/>
+                        <GradientStop Color="#4438BDF8" Offset="0.65"/>
+                        <GradientStop Color="#0038BDF8" Offset="1.0"/>
+                    </RadialGradientBrush>
+                </Ellipse.Fill>
+            </Ellipse>
+            <Ellipse x:Name="MarkRing" Width="42" Height="42" Stroke="#2AFFFFFF" StrokeThickness="1.2" Fill="#0B0C10"/>
+            <Rectangle x:Name="MarkGlyph" Width="21" Height="21" Fill="White" RenderOptions.BitmapScalingMode="HighQuality">
                 <Rectangle.OpacityMask><ImageBrush ImageSource="BirdMark.png"/></Rectangle.OpacityMask>
             </Rectangle>
         </Grid>

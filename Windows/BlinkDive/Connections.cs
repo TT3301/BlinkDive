@@ -176,33 +176,51 @@ public partial class Bar
             return;
         }
 
-        // Restore saved Gemini & InstaBox keys safely without triggering persistence writeback
-        string savedGeminiKey = SecretStore.Load("GeminiApiKey");
-        if (savedGeminiKey.Length > 0) settings.LoadSavedGeminiKey(savedGeminiKey);
         settings.GeminiKey.PasswordChanged += (_, _) =>
         {
             if (settings.SuppressKeyPersistence) return;
             SecretStore.Save("GeminiApiKey", settings.GeminiKey.Password);
         };
-        string savedInstaBoxKey = SecretStore.Load("InstaBoxApiKey");
-        if (savedInstaBoxKey.Length > 0) settings.LoadSavedInstaBoxKey(savedInstaBoxKey);
         settings.InstaBoxKey.PasswordChanged += (_, _) =>
         {
             if (settings.SuppressKeyPersistence) return;
             SecretStore.Save("InstaBoxApiKey", settings.InstaBoxKey.Password);
         };
-        string savedInstaBoxToken = SecretStore.Load("InstaBoxServerToken");
-        if (savedInstaBoxToken.Length > 0) settings.LoadSavedInstaBoxServerToken(savedInstaBoxToken);
         settings.InstaBoxServerToken.PasswordChanged += (_, _) =>
         {
             if (settings.SuppressKeyPersistence) return;
             SecretStore.Save("InstaBoxServerToken", settings.InstaBoxServerToken.Password);
         };
 
-        RestoreLastModel();
-        LocalWhisperAsr.WarmLoadInBackground(settings.WhisperModelTier.SelectedIndex);
-        RefreshDiagnostics();
         ApplyCustomizationToBarAndHud();
+        if (SkipFirstRunSetup || !StartSetup.ShouldShow())
+        {
+            RestoreDeferredConnections();
+        }
+    }
+
+    private bool deferredConnectionsRestored;
+
+    internal void RestoreDeferredConnections()
+    {
+        if (deferredConnectionsRestored) return;
+        deferredConnectionsRestored = true;
+        try
+        {
+            string savedGeminiKey = SecretStore.Load("GeminiApiKey");
+            if (savedGeminiKey.Length > 0) settings.LoadSavedGeminiKey(savedGeminiKey);
+            string savedInstaBoxKey = SecretStore.Load("InstaBoxApiKey");
+            if (savedInstaBoxKey.Length > 0) settings.LoadSavedInstaBoxKey(savedInstaBoxKey);
+            string savedInstaBoxToken = SecretStore.Load("InstaBoxServerToken");
+            if (savedInstaBoxToken.Length > 0) settings.LoadSavedInstaBoxServerToken(savedInstaBoxToken);
+            RestoreLastModel();
+            LocalWhisperAsr.WarmLoadInBackground(settings.WhisperModelTier.SelectedIndex);
+            RefreshDiagnostics();
+        }
+        catch (Exception err)
+        {
+            StartupLog.Write("restore_connections", err);
+        }
     }
 
     private void ApplyCustomizationToBarAndHud()
@@ -229,12 +247,13 @@ public partial class Bar
             System.Windows.Automation.AutomationProperties.SetName(button, label);
         }
         SetAction(OptionsButton, AppUiLocale.T(lang, "Settings", "設定", "设置"), "Ctrl+,");
-        SetAction(CloseButton, AppUiLocale.T(lang, "Hide", "隱藏", "隐藏"), "Esc");
+        SetAction(CloseButton, AppUiLocale.T(lang, "Hide to tray", "縮小至系統匣", "最小化到托盘"), shortcut);
         SetAction(Voice, AppUiLocale.T(lang, "Dictate", "聽寫", "听写"), "Ctrl+D");
         SetAction(Submit, AppUiLocale.T(lang, "Submit", "送出", "提交"), "Enter");
         SetAction(Halt, AppUiLocale.T(lang, "Stop", "停止", "停止"), "Esc");
         SetAction(Confirm, (string)Confirm.Content, "Ctrl+Enter");
         SetAction(InlineConfirm, (string)Confirm.Content, "Ctrl+Enter");
+        UpdateTrayLocalization();
         UpdateTrayIcon();
     }
 
@@ -311,7 +330,7 @@ public partial class Bar
         if (shortcut == "Tray icon")
         {
             warns++;
-            items.Add(Make("Global hotkey", "Ctrl+Alt+Space and Ctrl+Alt+B are already claimed by another app. Open BlinkDive from the system tray.", "Conflict", "\uE765", amber));
+            items.Add(Make("Global hotkey", $"{activeShortcut.Format()} and fallback Ctrl+Alt+B are already claimed by another app. Open BlinkDive from the system tray.", "Conflict", "\uE765", amber));
         }
         else
         {
