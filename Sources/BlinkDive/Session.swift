@@ -9,6 +9,13 @@ final class Session: ObservableObject {
     }
     var statusDidChange: () -> Void = {}
     private var statusBeforePause = ""
+    @Published private(set) var controlState: ControlSessionState = .idle {
+        didSet { statusDidChange() }
+    }
+    @Published private(set) var controlHint = "" {
+        didSet { statusDidChange() }
+    }
+    private var hintClearTask: Task<Void, Never>?
     @Published private(set) var heard = ""
     @Published private(set) var replyCaption = ""
     @Published private(set) var showConnectModelAction = false
@@ -364,26 +371,69 @@ final class Session: ObservableObject {
         speechTiming = nil
     }
 
-    func noteUserTakeover() {
-        guard busy || autonomousRunning || tracking else { return }
-        UserTakeover.paused = true
+    func beginActiveControl() {
+        hintClearTask?.cancel()
+        hintClearTask = nil
+        controlHint = ""
+        controlState = .active
+        UserTakeover.begin(isGuideMode: AppPreferencesStore().guideMode)
+    }
+
+    func showMoveControlHint() {
+        guard controlState == .active, UserTakeover.state == .active else { return }
+        let store = AppPreferencesStore()
+        controlHint = store.pauseKey.controllingHint(language: store.appLanguage)
+        hintClearTask?.cancel()
+        hintClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(3200))
+            guard !Task.isCancelled, let self, self.controlState == .active else { return }
+            self.controlHint = ""
+        }
+    }
+
+    func pauseForUserTakeover() {
+        guard busy || autonomousRunning || tracking || controlState == .active else { return }
+        hintClearTask?.cancel()
+        hintClearTask = nil
+        controlHint = ""
+        controlState = .paused
+        UserTakeover.pause()
         if status != "Paused" {
             statusBeforePause = status
             status = "Paused"
         }
     }
 
-    func resumeAfterUserPause() {
-        guard UserTakeover.paused else { return }
-        if UserTakeover.buttonHeld { return }
-        UserTakeover.paused = false
+    func resumeFromUserTakeover() {
+        guard controlState == .paused || UserTakeover.paused else { return }
+        hintClearTask?.cancel()
+        hintClearTask = nil
+        controlHint = ""
+        controlState = .active
+        UserTakeover.resume(isGuideMode: AppPreferencesStore().guideMode)
         if status == "Paused" {
-            status = statusBeforePause.isEmpty && (liveAudio || listening) ? "Listening…" : statusBeforePause
+            status = statusBeforePause.isEmpty && (liveAudio || listening) ? "Listening…" : (statusBeforePause.isEmpty ? "Resuming…" : statusBeforePause)
         }
     }
 
+    func endActiveControl() {
+        hintClearTask?.cancel()
+        hintClearTask = nil
+        controlHint = ""
+        if controlState != .idle { controlState = .idle }
+        UserTakeover.end()
+    }
+
+    func noteUserTakeover() {
+        pauseForUserTakeover()
+    }
+
+    func resumeAfterUserPause() {
+        resumeFromUserTakeover()
+    }
+
     func stop(_ message: String = "Stopped", tearDownAudio: Bool = true) {
-        UserTakeover.paused = false
+        endActiveControl()
         layaClarification = nil
         if liveAudio || listening { Timings.event("stop_now") }
         if tearDownAudio {
@@ -1265,6 +1315,7 @@ final class Session: ObservableObject {
         autonomousRunning = true
         busy = true
         status = "Thinking…"
+        beginActiveControl()
         showPanel(false)
         work = Task { [weak self] in
             guard let self else { return }
@@ -1311,6 +1362,7 @@ final class Session: ObservableObject {
         autonomousRunning = true
         busy = true
         status = "Working…"
+        beginActiveControl()
         showPanel(false)
         work = Task { [weak self] in
             guard let self else { return }
@@ -2474,6 +2526,11 @@ final class Session: ObservableObject {
         try Task.checkCancellation()
         if AppPreferencesStore().guideMode {
             throw WorkflowError.unsupportedTarget
+        }
+        let startedControl = controlState == .idle
+        if startedControl { beginActiveControl() }
+        defer {
+            if startedControl && !autonomousRunning { endActiveControl() }
         }
         if case .click(let label) = action {
             highlight(label, in: window)

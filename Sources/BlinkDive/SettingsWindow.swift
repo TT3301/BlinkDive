@@ -138,6 +138,22 @@ final class AppPreferences: ObservableObject {
         didSet { store.keepFocusMode = keepFocusMode }
     }
 
+    @Published var screenEdgeGlow: Bool {
+        didSet { store.screenEdgeGlow = screenEdgeGlow }
+    }
+
+    @Published var hideUserCursor: Bool {
+        didSet { store.hideUserCursor = hideUserCursor }
+    }
+
+    @Published var pauseKey: PauseKeyOption {
+        didSet { store.pauseKey = pauseKey }
+    }
+
+    @Published var observeWhilePaused: Bool {
+        didSet { store.observeWhilePaused = observeWhilePaused }
+    }
+
     @Published var customInstructions: String {
         didSet { store.customInstructions = customInstructions }
     }
@@ -189,6 +205,10 @@ final class AppPreferences: ObservableObject {
         self.actionSpeed = speed
         self.slowPointer = speed == .deliberate
         self.keepFocusMode = store.keepFocusMode
+        self.screenEdgeGlow = store.screenEdgeGlow
+        self.hideUserCursor = store.hideUserCursor
+        self.pauseKey = store.pauseKey
+        self.observeWhilePaused = store.observeWhilePaused
         self.customInstructions = store.customInstructions
         self.launchAtLogin = store.launchAtLogin
         self.checkUpdatesOnLaunch = store.checkUpdatesOnLaunch
@@ -203,6 +223,10 @@ final class AppPreferences: ObservableObject {
         shortcutBinding = store.shortcutBinding
         actionSpeed = store.actionSpeed
         keepFocusMode = store.keepFocusMode
+        screenEdgeGlow = store.screenEdgeGlow
+        hideUserCursor = store.hideUserCursor
+        pauseKey = store.pauseKey
+        observeWhilePaused = store.observeWhilePaused
         customInstructions = store.customInstructions
         checkUpdatesOnLaunch = store.checkUpdatesOnLaunch
     }
@@ -1553,6 +1577,45 @@ private struct SettingsView: View {
                     .frame(width: 156)
                 }
                 .padding(.horizontal, 20).padding(.vertical, 14)
+            }
+
+            sectionHeading(s.t("Computer Use control", "Computer Use 控制體驗", "Computer Use 控制体验"))
+            SettingsGroup {
+                rowToggle(
+                    title: s.t("Screen-edge sky-blue glow", "螢幕邊框淺藍光", "屏幕边框浅蓝光"),
+                    desc: s.t("Show a soft blue glow around the screen while launching or controlling, and amber when paused.", "啟動或控制時在螢幕邊框顯示柔和淺藍光，暫停接管時轉為琥珀色。", "启动或控制时在屏幕边框显示柔和浅蓝光，暂停接管时转为琥珀色。"),
+                    isOn: $preferences.screenEdgeGlow
+                )
+                rowDivider
+                rowToggle(
+                    title: s.t("Hide real cursor while AI controls", "AI 操作時隱藏實體滑鼠", "AI 操作时隐藏真实鼠标"),
+                    desc: s.t("Temporarily hide your OS cursor and show the rounded AI pointer instead. Always restored on pause or exit.", "AI 操作期間暫時隱藏系統滑鼠，改顯示圓潤專屬小滑鼠；暫停或退出時立即恢復。", "AI 操作期间暂时隐藏系统鼠标，改显示圆润专属小鼠标；暂停或退出时立即恢复。"),
+                    isOn: $preferences.hideUserCursor
+                )
+                rowDivider
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Pause & take over key", "暫停並接管按鍵", "暂停并接管按键"))
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Single press pauses AI and returns your mouse (no chord needed). Press Esc to exit.", "單鍵即可立即暫停並歸還滑鼠（無需組合鍵）；按 Esc 退出。", "单键即可立即暂停并归还鼠标（无需组合键）；按 Esc 退出。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Pause key", selection: $preferences.pauseKey) {
+                        ForEach(PauseKeyOption.allCases) { option in
+                            Text(option.displayLabel).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 156)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+                rowDivider
+                rowToggle(
+                    title: s.t("Watch screen locally while paused", "暫停期間背景辨識畫面", "暂停期间后台识别屏幕"),
+                    desc: s.t("Observe window switches and visible text locally (never passwords) so AI resumes seamlessly without asking.", "在暫停由你操作時於本機辨識視窗切換與可見文字（跳過密碼欄），繼續時無縫銜接。", "在暂停由你操作时于本地识别窗口切换与可见文字（跳过密码框），继续时无缝衔接。"),
+                    isOn: $preferences.observeWhilePaused
+                )
             }
 
             sectionHeading(s.t("Personalization & memory", "個人化與記憶", "个性化与记忆"))

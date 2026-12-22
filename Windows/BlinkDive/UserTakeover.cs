@@ -3,13 +3,20 @@ using System.Runtime.InteropServices;
 namespace BlinkDive;
 
 /// <summary>
-/// Physical mouse movement or a held button pauses the current action.
-/// The action resumes after the user stops, unless Esc cancels it.
-/// Injected agent input is ignored so BlinkDive's own clicks do not pause.
+/// OpenAI Computer Use-style takeover controller for Windows:
+/// - While Active: hides user's real OS cursor (unless guide mode or opted out).
+/// - Moving the physical mouse during Active does NOT abort or steal control;
+///   instead it surfaces a floating hint showing the single-press Pause key and Esc exit.
+/// - Pressing the Pause key (default Space; single key, no chord!) immediately pauses AI,
+///   restores the user's real OS cursor, and starts background screen observation.
+/// - Pressing Resume returns control to AI with the observed activity summary injected
+///   directly into the planner context so it never asks "what did you do?".
+/// - Pressing Esc exits active AI control cleanly and restores the OS cursor.
 /// </summary>
 internal static class UserTakeover
 {
     private const int WhMouseLl = 14;
+    private const int WhKeyboardLl = 13;
     private const int WmMouseMove = 0x0200;
     private const int WmLButtonDown = 0x0201;
     private const int WmLButtonUp = 0x0202;
@@ -17,26 +24,37 @@ internal static class UserTakeover
     private const int WmRButtonUp = 0x0205;
     private const int WmMButtonDown = 0x0207;
     private const int WmMButtonUp = 0x0208;
+    private const int WmKeyDown = 0x0100;
+    private const int WmSysKeyDown = 0x0104;
     private const uint LlmhfInjected = 0x00000001;
+    private const uint LlkhfInjected = 0x00000010;
 
-    private static readonly HookProc Callback = Hook;
-    private static nint hook;
+    private static readonly HookProc MouseCallback = MouseHook;
+    private static readonly HookProc KeyboardCallback = KeyboardHook;
+    private static nint mouseHook;
+    private static nint keyboardHook;
     private static Native.Pixel lastPhysical;
-    private static Native.Pixel lastPoll;
-    private static bool havePoll;
     private static Native.Pixel? agentCursor;
     private static bool havePhysical;
-    private static long quietSince;
+    private static long lastMoveHintTick;
     private static int buttonsDown;
     private static bool resumed;
-    private static CancellationTokenSource? poll;
+    private static bool hideCursorForRun = true;
 
-    internal static bool Paused { get; private set; }
+    internal static PauseActivityLog ActivityLog { get; } = new();
+    internal static ControlSessionState State { get; private set; } = ControlSessionState.Idle;
+    internal static bool Paused => State == ControlSessionState.Paused;
     internal static bool Armed { get; set; }
     internal static bool AgentClicking { get; set; }
-    internal static Action<string>? Progress { get; set; }
-
     internal static bool ButtonHeld => buttonsDown > 0 || PhysicalButtonDown();
+
+    internal static Action<string>? Progress { get; set; }
+    internal static Action<ControlSessionState>? StateChanged { get; set; }
+    internal static Action? UserMovedWhileActive { get; set; }
+    internal static Action? ExitRequested { get; set; }
+
+    internal static PauseKeyOption CurrentPauseKey() =>
+        PauseKeyConfig.Parse(Preferences.Read("PauseControlKey", 0));
 
     internal static void NoteAgentCursor()
     {
@@ -45,45 +63,61 @@ internal static class UserTakeover
 
     internal static void Install()
     {
-        if (hook != 0) return;
-        hook = SetWindowsHookEx(WhMouseLl, Callback, GetModuleHandle(null), 0);
+        nint mod = GetModuleHandle(null);
+        if (mouseHook == 0)
+            mouseHook = SetWindowsHookEx(WhMouseLl, MouseCallback, mod, 0);
+        if (keyboardHook == 0)
+            keyboardHook = SetWindowsHookEx(WhKeyboardLl, KeyboardCallback, mod, 0);
     }
 
     internal static void Uninstall()
     {
-        if (hook == 0) return;
-        UnhookWindowsHookEx(hook);
-        hook = 0;
+        SystemCursorGuard.Restore();
+        TakeoverObserver.Stop();
+        if (mouseHook != 0)
+        {
+            UnhookWindowsHookEx(mouseHook);
+            mouseHook = 0;
+        }
+        if (keyboardHook != 0)
+        {
+            UnhookWindowsHookEx(keyboardHook);
+            keyboardHook = 0;
+        }
         Reset();
     }
 
-    internal static void Begin()
+    internal static void Begin(bool isGuideMode = false)
     {
         Install();
         Reset();
+        ActivityLog.Reset();
         Armed = true;
-        poll = new CancellationTokenSource();
-        _ = PollAsync(poll.Token);
+        State = ControlSessionState.Active;
+        hideCursorForRun = !isGuideMode;
+        if (hideCursorForRun) SystemCursorGuard.Hide();
+        StateChanged?.Invoke(ControlSessionState.Active);
     }
 
     internal static void End()
     {
         Armed = false;
-        poll?.Cancel();
-        poll = null;
+        TakeoverObserver.Stop();
+        SystemCursorGuard.Restore();
+        bool wasActive = State != ControlSessionState.Idle;
         Reset();
+        if (wasActive) StateChanged?.Invoke(ControlSessionState.Idle);
     }
 
     internal static void Reset()
     {
-        Paused = false;
+        State = ControlSessionState.Idle;
         resumed = false;
         buttonsDown = 0;
         havePhysical = false;
-        havePoll = false;
         agentCursor = null;
         AgentClicking = false;
-        quietSince = Environment.TickCount64;
+        lastMoveHintTick = 0;
     }
 
     internal static bool ConsumeResume()
@@ -93,48 +127,52 @@ internal static class UserTakeover
         return value;
     }
 
+    internal static string ConsumePausedContext(out int observedCount) =>
+        ActivityLog.ConsumeForPlannerPrompt(out observedCount);
+
     internal static void BeginPause()
     {
-        if (Paused) return;
-        Paused = true;
+        if (!Armed || State == ControlSessionState.Paused) return;
+        State = ControlSessionState.Paused;
+        SystemCursorGuard.Restore();
+        TakeoverObserver.Start();
+        StateChanged?.Invoke(ControlSessionState.Paused);
         Progress?.Invoke("Paused");
+    }
+
+    internal static void ResumeFromUser()
+    {
+        if (!Armed || State != ControlSessionState.Paused) return;
+        TakeoverObserver.Stop();
+        resumed = true;
+        State = ControlSessionState.Active;
+        lastMoveHintTick = 0;
+        if (hideCursorForRun) SystemCursorGuard.Hide();
+        StateChanged?.Invoke(ControlSessionState.Active);
     }
 
     internal static async Task WaitWhilePausedAsync(CancellationToken token, Action<string>? progress = null)
     {
         progress ??= Progress;
-        if (ButtonHeld) BeginPause();
-        while (Paused || ButtonHeld)
+        while (Paused)
         {
             token.ThrowIfCancellationRequested();
             progress?.Invoke("Paused");
-            await Task.Delay(40, token);
-            if (ButtonHeld)
-            {
-                Paused = true;
-                quietSince = Environment.TickCount64;
-                continue;
-            }
-            if (Environment.TickCount64 - quietSince >= 800)
-            {
-                Paused = false;
-                resumed = true;
-            }
+            await Task.Delay(50, token).ConfigureAwait(false);
         }
     }
 
     internal static async Task<bool> PauseIfUserMovedAsync(Native.Pixel? agentCursor, CancellationToken token, Action<string>? progress = null)
     {
-        bool moved = false;
-        if (agentCursor is { } agent && Native.GetCursorPos(out var now))
-            moved = Math.Abs(now.X - agent.X) + Math.Abs(now.Y - agent.Y) > 80;
-        if (!moved && !ButtonHeld && !Paused) return false;
-        BeginPause();
-        await WaitWhilePausedAsync(token, progress);
+        // Under the new OpenAI Computer Use control model, mouse movement alone only surfaces
+        // the hint banner ("AI is controlling · Press Space to pause · Esc to exit").
+        // Pause happens only when the user presses the Pause key (or clicks Pause on the HUD).
+        if (!Paused) return false;
+        await WaitWhilePausedAsync(token, progress).ConfigureAwait(false);
         return true;
     }
 
-    private static nint Hook(int code, nint wParam, nint lParam)
+    private static nint MouseHook(int code, nint wParam, nint lParam)
     {
         if (code >= 0 && Armed)
         {
@@ -143,62 +181,77 @@ internal static class UserTakeover
             {
                 int msg = (int)wParam;
                 bool ownWindow = OverOwnWindow(info.Point);
-                // A drag can start on another app and end on the HUD or command bar.
-                // Count that release even when the pointer is over BlinkDive, or the
-                // pause stays latched after the user lets go.
                 if (msg is WmLButtonUp or WmRButtonUp or WmMButtonUp)
                 {
-                    if (buttonsDown > 0)
-                    {
-                        buttonsDown--;
-                        quietSince = Environment.TickCount64;
-                    }
-                    if (!ownWindow) NotePhysical(info.Point);
+                    if (buttonsDown > 0) buttonsDown--;
                 }
-                else if (!ownWindow)
+                else if (msg is WmLButtonDown or WmRButtonDown or WmMButtonDown)
                 {
-
-                    if (msg is WmLButtonDown or WmRButtonDown or WmMButtonDown)
+                    if (!ownWindow)
                     {
                         buttonsDown++;
-                        NotePhysical(info.Point);
+                        if (State == ControlSessionState.Active)
+                            EmitMoveHintThrottled();
                     }
-                    else if (msg == WmMouseMove)
+                }
+                else if (msg == WmMouseMove && !ownWindow && State == ControlSessionState.Active)
+                {
+                    if (!havePhysical)
                     {
-                        if (!havePhysical ||
-                            Math.Abs(info.Point.X - lastPhysical.X) > 2 ||
-                            Math.Abs(info.Point.Y - lastPhysical.Y) > 2)
-                            NotePhysical(info.Point);
+                        lastPhysical = info.Point;
+                        havePhysical = true;
+                    }
+                    else
+                    {
+                        int delta = Math.Abs(info.Point.X - lastPhysical.X) + Math.Abs(info.Point.Y - lastPhysical.Y);
+                        if (delta >= 18)
+                        {
+                            lastPhysical = info.Point;
+                            EmitMoveHintThrottled();
+                        }
                     }
                 }
             }
         }
-        return CallNextHookEx(hook, code, wParam, lParam);
+        return CallNextHookEx(mouseHook, code, wParam, lParam);
     }
 
-    private static async Task PollAsync(CancellationToken token)
+    private static nint KeyboardHook(int code, nint wParam, nint lParam)
     {
-        try
+        if (code >= 0 && Armed && State == ControlSessionState.Active)
         {
-            while (!token.IsCancellationRequested && Armed)
+            int msg = (int)wParam;
+            if (msg is WmKeyDown or WmSysKeyDown)
             {
-                if (Native.GetCursorPos(out var now))
+                var info = Marshal.PtrToStructure<KbdLlHook>(lParam);
+                if ((info.Flags & LlkhfInjected) == 0)
                 {
-                    bool jumped = havePoll &&
-                        (Math.Abs(now.X - lastPoll.X) > 2 || Math.Abs(now.Y - lastPoll.Y) > 2);
-                    bool awayFromAgent = agentCursor is not { } agent ||
-                        Math.Abs(now.X - agent.X) > 6 || Math.Abs(now.Y - agent.Y) > 6;
-                    lastPoll = now;
-                    havePoll = true;
-                    // Stay paused only while the user keeps moving or holding a button.
-                    // A cursor left away from the agent position must not block resume.
-                    if (!OverOwnWindow(now) && ((jumped && awayFromAgent) || (PhysicalButtonDown() && !AgentClicking)))
-                        NotePhysical(now);
+                    int vk = (int)info.VkCode;
+                    int pauseVk = PauseKeyConfig.VirtualKey(CurrentPauseKey());
+                    // Single-press Pause key (default Space) immediately pauses and hands back cursor.
+                    if (vk == pauseVk)
+                    {
+                        BeginPause();
+                        return 1; // Swallow key so Space doesn't click a focused button in the target app.
+                    }
+                    // Single-press Esc exits AI control cleanly.
+                    if (vk == PauseKeyConfig.VkEscape)
+                    {
+                        ExitRequested?.Invoke();
+                        return 1;
+                    }
                 }
-                await Task.Delay(30, token);
             }
         }
-        catch (OperationCanceledException) { }
+        return CallNextHookEx(keyboardHook, code, wParam, lParam);
+    }
+
+    private static void EmitMoveHintThrottled()
+    {
+        long now = Environment.TickCount64;
+        if (now - lastMoveHintTick < 450) return;
+        lastMoveHintTick = now;
+        UserMovedWhileActive?.Invoke();
     }
 
     private static bool PhysicalButtonDown() =>
@@ -212,18 +265,6 @@ internal static class UserTakeover
         return pid == (uint)Environment.ProcessId;
     }
 
-    private static void NotePhysical(Native.Pixel point)
-    {
-        lastPhysical = point;
-        havePhysical = true;
-        quietSince = Environment.TickCount64;
-        if (!Paused)
-        {
-            Paused = true;
-            Progress?.Invoke("Paused");
-        }
-    }
-
     private delegate nint HookProc(int code, nint wParam, nint lParam);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -231,6 +272,16 @@ internal static class UserTakeover
     {
         public Native.Pixel Point;
         public uint MouseData;
+        public uint Flags;
+        public uint Time;
+        public nint ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KbdLlHook
+    {
+        public uint VkCode;
+        public uint ScanCode;
         public uint Flags;
         public uint Time;
         public nint ExtraInfo;

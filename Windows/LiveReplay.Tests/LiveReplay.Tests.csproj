@@ -24,5 +24,6 @@
     <Compile Include="../BlinkDive/CodexPrivacy.cs" />
     <Compile Include="../BlinkDive/ShortcutConfig.cs" />
     <Compile Include="../BlinkDive/UpdateChecker.cs" />
+    <Compile Include="../BlinkDive/TakeoverContext.cs" />
   </ItemGroup>
 </Project>

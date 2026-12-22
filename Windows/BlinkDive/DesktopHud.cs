@@ -55,6 +55,18 @@ internal sealed class DesktopHud : Window
         Present(animate);
     }
 
+    internal void ShowControlHint(string text, bool animate)
+    {
+        Live.ShowControlHint(text, animate);
+        Present(animate);
+    }
+
+    internal void ShowPaused(string text, bool animate)
+    {
+        Live.ShowPaused(text, animate);
+        Present(animate);
+    }
+
     internal void ClearSubtitle()
     {
         Live.ShowSubtitle(null);

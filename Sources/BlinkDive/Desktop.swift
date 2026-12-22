@@ -13,17 +13,56 @@ public enum SynthesizedEventTag {
     public static let value: Int64 = 0x626C6E6B
 }
 
-/// Physical mouse or keyboard input pauses the current action. The action
-/// resumes after the user stops, unless Stop cancels it.
+/// Physical mouse movement displays a control hint; the dedicated Pause key
+/// immediately pauses AI and returns the user's cursor. Esc exits.
 enum UserTakeover {
     @MainActor static var paused = false
-
     @MainActor static var buttonHeld = false
+    @MainActor static var state: ControlSessionState = .idle
+
+    @MainActor static func begin(isGuideMode: Bool = false) {
+        paused = false
+        buttonHeld = false
+        state = .active
+        TakeoverObserver.shared.reset()
+        if !isGuideMode { SystemCursorGuard.hide() }
+        ScreenEdgeGlowController.shared.showActive()
+    }
+
+    @MainActor static func pause() {
+        guard state != .paused else { return }
+        paused = true
+        state = .paused
+        SystemCursorGuard.restore()
+        AgentCursorOverlay.shared.hide()
+        ScreenEdgeGlowController.shared.showPaused()
+        TakeoverObserver.shared.start()
+    }
+
+    @MainActor static func resume(isGuideMode: Bool = false) {
+        guard state == .paused else { return }
+        TakeoverObserver.shared.stop()
+        paused = false
+        buttonHeld = false
+        state = .active
+        if !isGuideMode { SystemCursorGuard.hide() }
+        ScreenEdgeGlowController.shared.showActive()
+    }
+
+    @MainActor static func end() {
+        paused = false
+        buttonHeld = false
+        state = .idle
+        TakeoverObserver.shared.stop()
+        SystemCursorGuard.restore()
+        AgentCursorOverlay.shared.hide()
+        ScreenEdgeGlowController.shared.hide()
+    }
 
     static func waitWhilePaused() async throws {
-        while await MainActor.run(body: { paused || buttonHeld }) {
+        while await MainActor.run(body: { paused }) {
             try Task.checkCancellation()
-            try await Task.sleep(for: .milliseconds(40))
+            try await Task.sleep(for: .milliseconds(50))
         }
         try Task.checkCancellation()
     }
@@ -1021,7 +1060,8 @@ enum Desktop {
         try? await Task.sleep(for: .milliseconds(milliseconds))
     }
 
-    /// Moves pointer smoothly according to the 3-tier ActionSpeed (deliberate / balanced / fast).
+    /// Moves pointer smoothly according to the 3-tier ActionSpeed (deliberate / balanced / fast),
+    /// animating the plump rounded AI cursor overlay alongside the real pointer.
     private static func glidePointer(to center: CGPoint, from start: CGPoint?, source: CGEventSource) async throws {
         let origin = start ?? center
         let speed = AppPreferencesStore().actionSpeed
@@ -1037,6 +1077,7 @@ enum Desktop {
                                      mouseCursorPosition: point, mouseButton: .left)
             else { throw Failure.targetNotVisible }
             move.postTagged(tap: .cghidEventTap)
+            AgentCursorOverlay.shared.move(to: point, caption: "BlinkDive", ripple: step == steps)
             if delayMs > 0 { await pause(delayMs) }
         }
     }

@@ -208,4 +208,71 @@ public sealed class SkydiveParityTests
         Assert.Equal("zhHant", AppUiLocale.T(2, "en", "zhHant", "zhHans"));
         Assert.Equal("zhHans", AppUiLocale.T(3, "en", "zhHant", "zhHans"));
     }
+
+    [Fact]
+    public void PauseKeyConfig_DefaultsToSpace_AndLocalizesHints()
+    {
+        Assert.Equal(PauseKeyOption.Space, PauseKeyConfig.Parse(0));
+        Assert.Equal(PauseKeyOption.Space, PauseKeyConfig.Parse(99));
+        Assert.Equal(PauseKeyOption.Pause, PauseKeyConfig.Parse(1));
+        Assert.Equal(PauseKeyOption.F8, PauseKeyConfig.Parse(2));
+        Assert.Equal(PauseKeyOption.F9, PauseKeyConfig.Parse(3));
+        Assert.Equal(PauseKeyOption.F6, PauseKeyConfig.Parse(4));
+
+        Assert.Equal(PauseKeyConfig.VkSpace, PauseKeyConfig.VirtualKey(PauseKeyOption.Space));
+        Assert.Equal(PauseKeyConfig.VkPause, PauseKeyConfig.VirtualKey(PauseKeyOption.Pause));
+        Assert.Equal("Space", PauseKeyConfig.Label(PauseKeyOption.Space));
+
+        Assert.Contains("Space", PauseKeyConfig.ControllingHint(1, PauseKeyOption.Space));
+        Assert.Contains("Esc", PauseKeyConfig.ControllingHint(1, PauseKeyOption.Space));
+        Assert.Contains("暫停", PauseKeyConfig.ControllingHint(2, PauseKeyOption.Space));
+        Assert.Contains("暂停", PauseKeyConfig.ControllingHint(3, PauseKeyOption.Space));
+        Assert.Contains("F8", PauseKeyConfig.ControllingHint(3, PauseKeyOption.F8));
+        Assert.Contains("Paused", PauseKeyConfig.PausedHint(1));
+        Assert.Contains("3", PauseKeyConfig.ResumedStatus(3, 3));
+    }
+
+    [Fact]
+    public void PauseActivityLog_TracksWindowSwitchDiffsTokensDedupCapAndClears()
+    {
+        var log = new PauseActivityLog();
+        log.SeedInitialWindow("Chrome", "Inbox", ["Mail", "Search"]);
+
+        // No change -> not logged
+        Assert.False(log.RecordWindowAndScreen("Chrome", "Inbox", 1.2, ["Mail", "Search"]));
+        Assert.Equal(0, log.Count);
+
+        // Window switch -> logged
+        Assert.True(log.RecordWindowAndScreen("Code", "Program.cs", 0.5, ["Editor", "Run"]));
+        Assert.Equal(1, log.Count);
+
+        // Duplicate note ignored
+        Assert.True(log.RecordNote("Copied snippet"));
+        Assert.False(log.RecordNote("Copied snippet"));
+        Assert.Equal(2, log.Count);
+
+        // Pixel diff >= 6% triggers update entry
+        Assert.True(log.RecordWindowAndScreen("Code", "Program.cs", 14.3, ["Editor", "BuildOK"]));
+        Assert.Equal(3, log.Count);
+
+        // Two or more new visible tokens trigger update even with tiny pixel diff
+        Assert.True(log.RecordWindowAndScreen("Code", "Program.cs", 0.1, ["Editor", "BuildOK", "Tests", "Passed"]));
+        Assert.Equal(4, log.Count);
+
+        // Rolling cap at 12
+        for (int i = 0; i < 15; i++)
+            Assert.True(log.RecordNote($"Step {i}"));
+        Assert.Equal(12, log.Count);
+
+        string prompt = log.ConsumeForPlannerPrompt(out int count);
+        Assert.Equal(12, count);
+        Assert.Equal(0, log.Count);
+        Assert.Contains("Do NOT ask the user what they did", prompt);
+        Assert.Contains("Step 14", prompt);
+        Assert.DoesNotContain("Switched to Code", prompt);
+
+        // Second consume is empty
+        Assert.Equal("", log.ConsumeForPlannerPrompt(out int secondCount));
+        Assert.Equal(0, secondCount);
+    }
 }

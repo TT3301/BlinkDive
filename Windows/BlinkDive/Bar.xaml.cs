@@ -116,6 +116,9 @@ public partial class Bar : Window
     };
     private readonly AgentOverlay agentOverlay = new();
     private readonly DesktopHud desktopHud = new();
+    private readonly ScreenEdgeGlow screenEdgeGlow = new();
+    private readonly DispatcherTimer controlHintTimer = new() { Interval = TimeSpan.FromMilliseconds(3200) };
+    private string lastActingLabel = "";
     private long lastEscapeTimestamp;
     private int escapePress;
     private int escapeWatch;
@@ -247,6 +250,26 @@ public partial class Bar : Window
         {
             e.Handled = true;
             Cancel("Stopped.");
+        };
+        void HandleControlAction(object? senderBtn, RoutedEventArgs _)
+        {
+            if (senderBtn is System.Windows.Controls.Button { Tag: string tag } && tag == "resume")
+                UserTakeover.ResumeFromUser();
+            else
+                UserTakeover.BeginPause();
+        }
+        Live.ControlActionBtn.Click += HandleControlAction;
+        desktopHud.Live.ControlActionBtn.Click += HandleControlAction;
+        desktopHud.Live.ControlActionBtn.PreviewMouseLeftButtonDown += (s, e) =>
+        {
+            e.Handled = true;
+            HandleControlAction(s, e);
+        };
+        controlHintTimer.Tick += (_, _) =>
+        {
+            controlHintTimer.Stop();
+            if (UserTakeover.State == ControlSessionState.Active && desktopHud.IsVisible)
+                desktopHud.ShowActing(lastActingLabel, settings.Animate);
         };
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Toggle(); };
         trayShowItem.Click += (_, _) => Present();
@@ -542,8 +565,44 @@ public partial class Bar : Window
         UserTakeover.Install();
         UserTakeover.Progress = text => Dispatcher.InvokeAsync(() =>
         {
+            if (text == "Paused") return;
+            lastActingLabel = text;
             if (executing || desktopHud.IsVisible)
                 ShowHudActing(text, settings.Animate);
+        });
+        UserTakeover.StateChanged = state => Dispatcher.InvokeAsync(() =>
+        {
+            nint monTarget = target?.Handle ?? handle;
+            switch (state)
+            {
+                case ControlSessionState.Active:
+                    controlHintTimer.Stop();
+                    screenEdgeGlow.ShowActive(monTarget, settings.Animate);
+                    break;
+                case ControlSessionState.Paused:
+                    controlHintTimer.Stop();
+                    agentOverlay.HideCursor();
+                    screenEdgeGlow.ShowPaused(monTarget, settings.Animate);
+                    desktopHud.ShowPaused(PauseKeyConfig.PausedHint(settings.SelectedAppLanguage), settings.Animate);
+                    break;
+                case ControlSessionState.Idle:
+                    controlHintTimer.Stop();
+                    agentOverlay.HideCursor();
+                    screenEdgeGlow.HideGlow(settings.Animate);
+                    break;
+            }
+        });
+        UserTakeover.UserMovedWhileActive = () => Dispatcher.InvokeAsync(() =>
+        {
+            if (UserTakeover.State != ControlSessionState.Active) return;
+            string hint = PauseKeyConfig.ControllingHint(settings.SelectedAppLanguage, UserTakeover.CurrentPauseKey());
+            desktopHud.ShowControlHint(hint, settings.Animate);
+            controlHintTimer.Stop();
+            controlHintTimer.Start();
+        });
+        UserTakeover.ExitRequested = () => Dispatcher.InvokeAsync(() =>
+        {
+            Cancel("Stopped.");
         });
         Position();
         Report("");
@@ -552,12 +611,14 @@ public partial class Bar : Window
     protected override void OnClosed(EventArgs e)
     {
         watch.Stop();
+        controlHintTimer.Stop();
         try { showWait?.Unregister(null); } catch (Exception) { }
         try { showEvent?.Dispose(); } catch (Exception) { }
         // Quit can come from the tray while the panel is hidden during a review.
         executing = false;
         UserTakeover.End();
         UserTakeover.Uninstall();
+        SystemCursorGuard.Restore();
         Native.UnregisterHotKey(handle, 2);
         Cancel();
         StopInstaBoxTunnel();
@@ -569,6 +630,7 @@ public partial class Bar : Window
         icon?.Dispose();
         LocalWhisperAsr.Shutdown();
         agentOverlay.Close();
+        screenEdgeGlow.Close();
         desktopHud.Close();
         ring.Close();
         base.OnClosed(e);
@@ -735,6 +797,7 @@ public partial class Bar : Window
         ResetForTargetChange();
         CloseSettings();
         if (Native.GetForegroundWindow() != handle) target = FrontWindow.TopExternal();
+        screenEdgeGlow.ShowStartupPulse(target?.Handle ?? handle, settings.Animate);
         Show();
         settings.Reveal(Surface);
         Position();
@@ -778,7 +841,7 @@ public partial class Bar : Window
         executing = true;
         autonomousRunning = true;
         holdEscapePrompt = false;
-        UserTakeover.Begin();
+        UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
     }
 
     private void DisarmStreamingControls()
@@ -834,6 +897,7 @@ public partial class Bar : Window
 
     private void ShowHudActing(string text, bool animate)
     {
+        if (UserTakeover.Paused || controlHintTimer.IsEnabled) return;
         if (holdEscapePrompt && text != "Press Esc again to stop." && text != "Stopped.") return;
         desktopHud.ShowActing(text, animate);
     }
@@ -1170,6 +1234,10 @@ public partial class Bar : Window
                 ShowActivated = true;
             }
             else if (target?.CurrentOrPanel(handle) == false) Hide();
+        }
+        else if (UserTakeover.State != ControlSessionState.Idle)
+        {
+            UserTakeover.End();
         }
         if (!keepVoice) Report(message);
         else if (message.Length > 0) Report(message);
@@ -2568,7 +2636,7 @@ public partial class Bar : Window
             ResetEscapePairing();
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
                 throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
-            UserTakeover.Begin();
+            UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
             window = await RestoreTargetAsync(window, token);
             ShowBeside(window, command.Kind == Operation.Task ? "Preparing preview" : "Checking window");
 
@@ -2669,7 +2737,7 @@ public partial class Bar : Window
         autonomousRunning = true;
         ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
-        UserTakeover.Begin();
+        UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
         ShowActivity("Working…");
         try
         {
@@ -2739,7 +2807,7 @@ public partial class Bar : Window
         autonomousRunning = true;
         ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
-        UserTakeover.Begin();
+        UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
         ShowActivity("Working…");
         try
         {
@@ -2802,7 +2870,7 @@ public partial class Bar : Window
         autonomousRunning = true;
         ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
-        UserTakeover.Begin();
+        UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
         string lastMessage = "Done.";
         try
         {
@@ -2946,7 +3014,7 @@ public partial class Bar : Window
         autonomousRunning = true;
         ResetEscapePairing();
         Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
-        UserTakeover.Begin();
+        UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
         ShowActivity($"Opening {appQuery}");
         try
         {
@@ -3084,7 +3152,7 @@ public partial class Bar : Window
             if (!Native.IsWindow(proposal.Window.Handle)) throw new InvalidOperationException("Target window was closed.");
             ResetEscapePairing();
             if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B)) throw new InvalidOperationException("Escape is unavailable.");
-            UserTakeover.Begin();
+            UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
             await RestoreTargetAsync(proposal.Window, work.Token);
             await RunProposalAsync(proposal, work);
         }

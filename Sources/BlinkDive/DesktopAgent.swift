@@ -47,6 +47,16 @@ enum DesktopAgent {
             if Task.isCancelled {
                 return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow)
             }
+            if UserTakeover.paused {
+                progress("Paused")
+                do { try await UserTakeover.waitWhilePaused() }
+                catch { return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow) }
+                let handoff = TakeoverObserver.shared.consumeForPlannerPrompt()
+                if !handoff.summary.isEmpty {
+                    history.append(handoff.summary)
+                    progress(PauseKeyOption.resumedStatus(language: AppPreferencesStore().appLanguage, observedCount: handoff.count))
+                }
+            }
             progress("Step \(step) · Observing…")
 
             // Refresh live desktop state (window changes are normal and tracked automatically)

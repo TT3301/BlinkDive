@@ -124,6 +124,12 @@ internal static class DesktopAgent
                 token.ThrowIfCancellationRequested();
                 if (await CheckPointerTakeover(lastAgentCursor, progress, token))
                 {
+                    string pausedDelta = UserTakeover.ConsumePausedContext(out int observedCount);
+                    if (!string.IsNullOrEmpty(pausedDelta))
+                    {
+                        trace.Add(pausedDelta);
+                        progress(PauseKeyConfig.ResumedStatus(Preferences.Read("AppLanguage", 0), observedCount));
+                    }
                     if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
                     step--;
                     continue;

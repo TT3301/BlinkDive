@@ -54,10 +54,29 @@
                 </StackPanel>
                 <Ellipse x:Name="ActDot" Width="7" Height="7" Fill="#3ECF8E" Margin="0,0,9,0"
                          VerticalAlignment="Center" Visibility="Collapsed"/>
-                <TextBlock x:Name="Label" Foreground="{DynamicResource Ink}" MaxWidth="360" TextTrimming="CharacterEllipsis"
+                <TextBlock x:Name="Label" Foreground="{DynamicResource Ink}" MaxWidth="380" TextTrimming="CharacterEllipsis"
                            FontWeight="Medium" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0"
                            AutomationProperties.LiveSetting="Polite"/>
-                <Button x:Name="StopButton" ToolTip="Stop (Esc twice)" AutomationProperties.Name="Stop"
+                <Button x:Name="ControlActionBtn" Visibility="Collapsed" Content="Resume" Cursor="Hand"
+                        Margin="0,0,6,0" Padding="10,3" MinHeight="24" FontSize="12" FontWeight="SemiBold"
+                        Foreground="White" Background="#0284C7" BorderThickness="0" Style="{x:Null}">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="#0EA5E9"/>
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Bd" Property="Opacity" Value="0.82"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+                <Button x:Name="StopButton" ToolTip="Stop (Esc)" AutomationProperties.Name="Stop"
                         Width="24" Height="24" Cursor="Hand" Style="{x:Null}">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">

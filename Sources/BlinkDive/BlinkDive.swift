@@ -98,17 +98,51 @@ private struct TargetMarker: View {
 
 private struct ActivityHud: View {
     @ObservedObject var session: Session
+    @ObservedObject var preferences: AppPreferences
+    let pause: () -> Void
+    let resume: () -> Void
     let stop: () -> Void
+
+    private func t(_ en: String, _ zhHant: String, _ zhHans: String) -> String {
+        switch preferences.appLanguage.resolved {
+        case .zhHant: return zhHant
+        case .zhHans: return zhHans
+        default: return en
+        }
+    }
 
     var body: some View {
         HStack(spacing: 10) {
             Circle()
-                .fill(Color(red: 62 / 255, green: 207 / 255, blue: 142 / 255))
-                .frame(width: 7, height: 7)
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+                .shadow(color: dotColor.opacity(0.6), radius: 4)
             Text(label)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.white)
                 .lineLimit(1)
+            if session.controlState == .paused {
+                Button(action: resume) {
+                    Text(t("Resume", "繼續", "继续"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color(red: 15 / 255, green: 23 / 255, blue: 42 / 255))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            } else if session.controlState == .active {
+                Button(action: pause) {
+                    Text(t("Pause", "暫停", "暂停"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255).opacity(0.28), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255).opacity(0.65), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
             Button(action: stop) {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(Color.white)
@@ -121,13 +155,38 @@ private struct ActivityHud: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 7)
-        .padding(.vertical, 7)
-        .background(Color(red: 5 / 255, green: 5 / 255, blue: 7 / 255).opacity(0.95), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        .padding(.vertical, 6)
+        .background(Color(red: 9 / 255, green: 12 / 255, blue: 20 / 255).opacity(0.95), in: Capsule())
+        .overlay(Capsule().strokeBorder(borderColor, lineWidth: 1))
+    }
+
+    private var dotColor: Color {
+        if session.controlState == .paused || session.status == "Paused" {
+            return Color(red: 245 / 255, green: 158 / 255, blue: 11 / 255)
+        }
+        if session.controlState == .active || !session.controlHint.isEmpty {
+            return Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255)
+        }
+        return Color(red: 62 / 255, green: 207 / 255, blue: 142 / 255)
+    }
+
+    private var borderColor: Color {
+        if session.controlState == .paused || session.status == "Paused" {
+            return Color(red: 245 / 255, green: 158 / 255, blue: 11 / 255).opacity(0.55)
+        }
+        if !session.controlHint.isEmpty {
+            return Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255).opacity(0.65)
+        }
+        return Color.white.opacity(0.14)
     }
 
     private var label: String {
-        if session.status == "Paused" { return "Paused" }
+        if session.controlState == .paused || session.status == "Paused" {
+            return PauseKeyOption.pausedHint(language: preferences.appLanguage)
+        }
+        if !session.controlHint.isEmpty {
+            return session.controlHint
+        }
         if !session.status.isEmpty, session.status != "Listening…" { return session.status }
         let live = !session.text.isEmpty ? session.text : session.heard
         if !live.isEmpty { return live }
@@ -155,7 +214,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var lastMark: CGRect?
     private var lastEscapeAt: TimeInterval = 0
-    private var resumeWork: DispatchWorkItem?
+    private var lastMoveHintAt: TimeInterval = 0
     private var startSetup: StartSetupController?
     private var updateWindow: UpdateWindowController?
     private var updateCheckInFlight = false
@@ -180,6 +239,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        UserTakeover.end()
         updateWindow?.close()
         settingsWindow?.closeInstaBox()
     }
@@ -273,11 +333,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         markerPanel.contentView = marker
         activityPanel.level = .statusBar
         activityPanel.hasShadow = false
-        activityPanel.contentView = NSHostingView(rootView: ActivityHud(session: session, stop: { [weak self] in self?.stop() }))
+        let activityHost = NSHostingView(rootView: ActivityHud(
+            session: session,
+            preferences: preferences,
+            pause: { [weak self] in self?.session.pauseForUserTakeover() },
+            resume: { [weak self] in self?.session.resumeFromUserTakeover() },
+            stop: { [weak self] in self?.stop() }
+        ))
+        activityPanel.contentView = activityHost
         session.mark = { [weak self] in self?.mark($0) }
         session.statusDidChange = { [weak self] in
-            guard let self, let mark = self.lastMark else { return }
-            self.mark(mark)
+            guard let self else { return }
+            if self.activityPanel.isVisible { self.layoutActivityHud() }
+            if let mark = self.lastMark { self.mark(mark) }
         }
         session.avoid = { [weak self] box in
             guard let primary = NSScreen.screens.first else { return }
@@ -316,6 +384,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.panel.isVisible { self.hide() } else { self.show() }
                 return nil
             }
+            if self.session.controlState == .active, flags.isEmpty {
+                let pauseCode = AppPreferencesStore().pauseKey.carbonKeyCode
+                if event.keyCode == pauseCode {
+                    self.session.pauseForUserTakeover()
+                    return nil
+                }
+                if event.keyCode == 53 {
+                    self.stop()
+                    return nil
+                }
+            }
             guard self.panel.isKeyWindow else { return event }
             if event.keyCode == 53 {
                 if self.session.active {
@@ -338,27 +417,39 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if self.isShortcut(event) {
                 if self.panel.isVisible { self.hide() } else { self.show() }
-            } else if event.type == .keyDown, event.keyCode == 53 {
+                return
+            }
+            if event.type == .keyDown {
+                let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+                if self.session.controlState == .active, flags.isEmpty {
+                    let pauseCode = AppPreferencesStore().pauseKey.carbonKeyCode
+                    if event.keyCode == pauseCode {
+                        self.session.pauseForUserTakeover()
+                        return
+                    }
+                    if event.keyCode == 53 {
+                        self.stop()
+                        return
+                    }
+                }
+                if event.keyCode == 53 {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if now - self.lastEscapeAt <= 1 {
+                        self.stop()
+                    }
+                    self.lastEscapeAt = now
+                }
+                return
+            }
+            // While AI is actively controlling, mouse movement/clicks surface a floating
+            // control hint with the single-press Pause key and Esc exit instead of auto-pausing
+            // or stealing focus back after 800ms.
+            if self.session.controlState == .active {
                 let now = ProcessInfo.processInfo.systemUptime
-                if now - self.lastEscapeAt <= 1 {
-                    self.stop()
+                if now - self.lastMoveHintAt >= 0.45 {
+                    self.lastMoveHintAt = now
+                    self.session.showMoveControlHint()
                 }
-                self.lastEscapeAt = now
-            } else if self.session.active {
-                if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
-                    UserTakeover.buttonHeld = true
-                }
-                if event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp {
-                    UserTakeover.buttonHeld = false
-                }
-                self.session.noteUserTakeover()
-                self.resumeWork?.cancel()
-                guard !UserTakeover.buttonHeld else { return }
-                let work = DispatchWorkItem { [weak self] in
-                    self?.session.resumeAfterUserPause()
-                }
-                self.resumeWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
             }
         }) { monitors.append(monitor) }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -615,6 +706,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         presentPanel()
+        ScreenEdgeGlowController.shared.showStartupPulse(on: activeScreen())
     }
 
     private func presentPanel() {
@@ -760,11 +852,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         if lastMark == nil { markerPanel.orderOut(nil) }
     }
 
-    private func showActivityHud() {
+    private func layoutActivityHud() {
         guard let area = activeScreen()?.visibleFrame else { return }
-        let width: CGFloat = 320
-        let height: CGFloat = 38
+        activityPanel.contentView?.layoutSubtreeIfNeeded()
+        let fitted = activityPanel.contentView?.fittingSize.width ?? 320
+        let width = min(max(fitted + 8, 220), 620)
+        let height: CGFloat = 40
         activityPanel.setFrame(NSRect(x: area.maxX - width - 16, y: area.maxY - 18 - height, width: width, height: height), display: true)
+    }
+
+    private func showActivityHud() {
+        layoutActivityHud()
         activityPanel.orderFrontRegardless()
     }
 

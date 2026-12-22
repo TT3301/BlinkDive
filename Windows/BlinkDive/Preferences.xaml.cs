@@ -141,6 +141,10 @@ public partial class Preferences : Window
         LiveVoice.SelectedIndex = Math.Clamp(Read("LiveVoice", 0), 0, 2);
         ActionSpeed.SelectedIndex = Desktop.ResolveActionSpeed();
         KeepFocusMode.SelectedIndex = Math.Clamp(Read("KeepFocusMode", 0), 0, 2);
+        ScreenEdgeGlow.IsChecked = Read("ScreenEdgeGlow", 1) != 0;
+        HideUserCursor.IsChecked = Read("HideUserCursorWhileControlling", 1) != 0;
+        PauseControlKey.SelectedIndex = Math.Clamp(Read("PauseControlKey", 0), 0, 4);
+        ObserveWhilePaused.IsChecked = Read("ObserveScreenWhilePaused", 1) != 0;
         CustomInstructions.Text = ReadString("CustomInstructions");
         ChristmasSnow.IsChecked = Read("ChristmasSnow", 0) == 1;
         Snow.IsEnabledSnow = ChristmasSnow.IsChecked == true;
@@ -222,6 +226,10 @@ public partial class Preferences : Window
         GuideMode.IsChecked = Read("GuideMode", 0) == 1;
         ActionSpeed.SelectedIndex = Desktop.ResolveActionSpeed();
         KeepFocusMode.SelectedIndex = Math.Clamp(Read("KeepFocusMode", 0), 0, 2);
+        ScreenEdgeGlow.IsChecked = Read("ScreenEdgeGlow", 1) != 0;
+        HideUserCursor.IsChecked = Read("HideUserCursorWhileControlling", 1) != 0;
+        PauseControlKey.SelectedIndex = Math.Clamp(Read("PauseControlKey", 0), 0, 4);
+        ObserveWhilePaused.IsChecked = Read("ObserveScreenWhilePaused", 1) != 0;
         CustomInstructions.Text = ReadString("CustomInstructions");
         LaunchAtLogin.IsChecked = Read("LaunchAtLogin", 0) == 1;
         AutoCheckUpdates.IsChecked = Read("CheckUpdatesOnLaunch", 1) != 0;
@@ -260,6 +268,10 @@ public partial class Preferences : Window
             Save("SlowPointer", idx == 1 ? 1 : 0); // Keep legacy key synced
         };
         KeepFocusMode.SelectionChanged += (_, _) => Save("KeepFocusMode", Math.Clamp(KeepFocusMode.SelectedIndex, 0, 2));
+        ScreenEdgeGlow.Click += (_, _) => Save("ScreenEdgeGlow", ScreenEdgeGlow.IsChecked == true ? 1 : 0);
+        HideUserCursor.Click += (_, _) => Save("HideUserCursorWhileControlling", HideUserCursor.IsChecked == true ? 1 : 0);
+        PauseControlKey.SelectionChanged += (_, _) => Save("PauseControlKey", Math.Clamp(PauseControlKey.SelectedIndex, 0, 4));
+        ObserveWhilePaused.Click += (_, _) => Save("ObserveScreenWhilePaused", ObserveWhilePaused.IsChecked == true ? 1 : 0);
         CustomInstructions.TextChanged += (_, _) => SaveString("CustomInstructions", CustomInstructions.Text);
         ResetMemoryBtn.Click += (_, _) =>
         {
@@ -741,6 +753,19 @@ public partial class Preferences : Window
         ((ComboBoxItem)KeepFocusMode.Items[0]).Content = T("Automatic", "自動", "自动");
         ((ComboBoxItem)KeepFocusMode.Items[1]).Content = T("Always in bar", "留在輸入列", "留在输入栏");
         ((ComboBoxItem)KeepFocusMode.Items[2]).Content = T("Return to app", "回到原應用程式", "返回原应用");
+        ScreenEdgeGlowTitle.Text = T("Screen-edge sky-blue glow", "螢幕邊框淺藍光", "屏幕边框浅蓝光");
+        ScreenEdgeGlowDesc.Text = T("Show a soft blue glow around the screen while launching or controlling, and amber when paused.", "啟動或控制時在螢幕邊框顯示柔和淺藍光，暫停接管時轉為琥珀色。", "启动或控制时在屏幕边框显示柔和浅蓝光，暂停接管时转为琥珀色。");
+        HideUserCursorTitle.Text = T("Hide real cursor while AI controls", "AI 操作時隱藏實體滑鼠", "AI 操作时隐藏真实鼠标");
+        HideUserCursorDesc.Text = T("Temporarily hide your OS cursor and show the rounded AI pointer instead. Always restored on pause or exit.", "AI 操作期間暫時隱藏系統滑鼠，改顯示圓潤專屬小滑鼠；暫停或退出時立即恢復。", "AI 操作期间暂时隐藏系统鼠标，改显示圆润专属小鼠标；暂停或退出时立即恢复。");
+        PauseControlKeyTitle.Text = T("Pause & take over key", "暫停並接管按鍵", "暂停并接管按键");
+        PauseControlKeyDesc.Text = T("Single press pauses AI and returns your mouse (no chord needed). Press Esc to exit.", "單鍵即可立即暫停並歸還滑鼠（無需組合鍵）；按 Esc 退出。", "单键即可立即暂停并归还鼠标（无需组合键）；按 Esc 退出。");
+        ((ComboBoxItem)PauseControlKey.Items[0]).Content = T("Space (Recommended)", "Space 空白鍵（推薦）", "Space 空格键（推荐）");
+        ((ComboBoxItem)PauseControlKey.Items[1]).Content = T("Pause", "Pause 鍵", "Pause 键");
+        ((ComboBoxItem)PauseControlKey.Items[2]).Content = "F8";
+        ((ComboBoxItem)PauseControlKey.Items[3]).Content = "F9";
+        ((ComboBoxItem)PauseControlKey.Items[4]).Content = "F6";
+        ObserveWhilePausedTitle.Text = T("Watch screen locally while paused", "暫停期間背景辨識畫面", "暂停期间后台识别屏幕");
+        ObserveWhilePausedDesc.Text = T("Observe window switches and visible text locally (never passwords) so AI resumes seamlessly without asking.", "在暫停由你操作時於本機辨識視窗切換與可見文字（跳過密碼欄），繼續時無縫銜接。", "在暂停由你操作时于本地识别窗口切换与可见文字（跳过密码框），继续时无缝衔接。");
         InstructionsHeading.Text = T("Personalization & memory", "個人化與記憶", "个性化与记忆");
         CustomInstructionsTitle.Text = T("Custom instructions", "自訂指令", "自定义指令");
         CustomInstructionsDesc.Text = T("Extra guidance included when planning desktop actions and answers.", "規劃桌面操作與回答時會附加的個人偏好說明。", "规划桌面操作与回答时会附加的个人偏好说明。");

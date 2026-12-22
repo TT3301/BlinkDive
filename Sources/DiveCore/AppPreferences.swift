@@ -206,6 +206,10 @@ public struct AppPreferencesStore {
     public static let lastUpdateCheckKey = "LastUpdateCheck"
     public static let allowChatGPTShortcutImportKey = "AllowChatGPTShortcutImport"
     public static let shortcutBindingKey = "ShortcutBinding"
+    public static let screenEdgeGlowKey = "ScreenEdgeGlow"
+    public static let hideUserCursorKey = "HideUserCursorWhileControlling"
+    public static let pauseKeyKey = "PauseControlKey"
+    public static let observeWhilePausedKey = "ObserveScreenWhilePaused"
     public static let codexVoiceAssistKey = "CodexVoiceAssist"
     public static let guideModeKey = "GuideMode"
     public static let sawFirstRunHintKey = "SawFirstRunHint"
@@ -409,6 +413,41 @@ public struct AppPreferencesStore {
             defaults.set(newValue.serialized, forKey: Self.shortcutBindingKey)
             defaults.set(newValue.source, forKey: "ShortcutBindingSource")
         }
+    }
+
+    public var screenEdgeGlow: Bool {
+        get {
+            if defaults.object(forKey: Self.screenEdgeGlowKey) == nil { return true }
+            return defaults.bool(forKey: Self.screenEdgeGlowKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.screenEdgeGlowKey) }
+    }
+
+    public var hideUserCursor: Bool {
+        get {
+            if defaults.object(forKey: Self.hideUserCursorKey) == nil { return true }
+            return defaults.bool(forKey: Self.hideUserCursorKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.hideUserCursorKey) }
+    }
+
+    public var pauseKey: PauseKeyOption {
+        get {
+            guard let raw = defaults.string(forKey: Self.pauseKeyKey),
+                  let parsed = PauseKeyOption(rawValue: raw) else {
+                return .space
+            }
+            return parsed
+        }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.pauseKeyKey) }
+    }
+
+    public var observeWhilePaused: Bool {
+        get {
+            if defaults.object(forKey: Self.observeWhilePausedKey) == nil { return true }
+            return defaults.bool(forKey: Self.observeWhilePausedKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.observeWhilePausedKey) }
     }
 
     public func canRunDirectly(_ intent: Intent, complete: Bool, resolvedLocally: Bool) -> Bool {

@@ -206,6 +206,7 @@ public partial class LiveStatus : UserControl
         acting = false;
         Label.Text = message == "Listening…" ? AppUiLocale.T(language, message, "正在聆聽…", "正在聆听…") : message;
         if (alreadyListening) return;
+        ControlActionBtn.Visibility = Visibility.Collapsed;
         Meter.Visibility = Visibility.Visible;
         ActDot.Visibility = Visibility.Collapsed;
         ActDot.BeginAnimation(OpacityProperty, null);
@@ -259,12 +260,14 @@ public partial class LiveStatus : UserControl
                 ? AppUiLocale.T(language, "Working…", "處理中…", "处理中…")
                 : message;
         }
+        ControlActionBtn.Visibility = Visibility.Collapsed;
         Meter.Visibility = Visibility.Collapsed;
         foreach (Border bar in Meter.Children)
         {
             bar.BeginAnimation(HeightProperty, null);
             bar.Height = 6;
         }
+        ActDot.Fill = new SolidColorBrush(Color.FromRgb(62, 207, 142));
         ActDot.Visibility = Visibility.Visible;
         if (!animated && animate) PlayEntrance(true);
         animated = animate;
@@ -292,6 +295,40 @@ public partial class LiveStatus : UserControl
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
         };
         ActDot.BeginAnimation(OpacityProperty, pulse);
+    }
+
+    public void ShowControlHint(string message, bool animate)
+    {
+        verbTimer.Stop();
+        acting = true;
+        Label.Text = message;
+        Meter.Visibility = Visibility.Collapsed;
+        ActDot.Fill = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+        ActDot.Visibility = Visibility.Visible;
+        ControlActionBtn.Content = AppUiLocale.T(language, "Pause", "暫停", "暂停");
+        ControlActionBtn.Background = new SolidColorBrush(Color.FromRgb(2, 132, 199));
+        ControlActionBtn.Tag = "pause";
+        ControlActionBtn.Visibility = Visibility.Visible;
+        animated = animate;
+        if (animate) PulseAura(Color.FromRgb(56, 189, 248), 0.85, 1.28, 720);
+    }
+
+    public void ShowPaused(string message, bool animate)
+    {
+        verbTimer.Stop();
+        acting = false;
+        Label.Text = message;
+        Meter.Visibility = Visibility.Collapsed;
+        ActDot.BeginAnimation(OpacityProperty, null);
+        ActDot.Opacity = 1;
+        ActDot.Fill = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+        ActDot.Visibility = Visibility.Visible;
+        ControlActionBtn.Content = AppUiLocale.T(language, "Resume", "繼續", "继续");
+        ControlActionBtn.Background = new SolidColorBrush(Color.FromRgb(217, 119, 6));
+        ControlActionBtn.Tag = "resume";
+        ControlActionBtn.Visibility = Visibility.Visible;
+        animated = animate;
+        if (animate) PulseAura(Color.FromRgb(245, 158, 11), 0.52, 1.14, 1100);
     }
 
     public void ShowStopped(bool animate)
@@ -326,6 +363,7 @@ public partial class LiveStatus : UserControl
         eraseMode = false;
         pendingSubtitle = null;
         pendingStream = false;
+        ControlActionBtn.Visibility = Visibility.Collapsed;
         Label.BeginAnimation(OpacityProperty, null);
         Label.Opacity = 1;
         SubtitleCard.BeginAnimation(OpacityProperty, null);

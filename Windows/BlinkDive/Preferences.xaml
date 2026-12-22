@@ -850,6 +850,44 @@
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="ScreenEdgeGlow" DockPanel.Dock="Right" Margin="14,0,0,0" IsChecked="True" AutomationProperties.Name="Screen-edge sky-blue glow"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="ScreenEdgeGlowTitle" Text="Screen-edge sky-blue glow" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="ScreenEdgeGlowDesc" Text="Show a soft blue glow around the screen while launching or controlling, and amber when paused." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="HideUserCursor" DockPanel.Dock="Right" Margin="14,0,0,0" IsChecked="True" AutomationProperties.Name="Hide real cursor while AI controls"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="HideUserCursorTitle" Text="Hide real cursor while AI controls" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="HideUserCursorDesc" Text="Temporarily hide your OS cursor and show the rounded AI pointer instead. Always restored on pause or exit." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
+                                        <ComboBox x:Name="PauseControlKey" DockPanel.Dock="Right" Width="176" Margin="14,0,0,0" AutomationProperties.Name="Pause and take over key">
+                                            <ComboBoxItem>Space (Recommended)</ComboBoxItem>
+                                            <ComboBoxItem>Pause</ComboBoxItem>
+                                            <ComboBoxItem>F8</ComboBoxItem>
+                                            <ComboBoxItem>F9</ComboBoxItem>
+                                            <ComboBoxItem>F6</ComboBoxItem>
+                                        </ComboBox>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="PauseControlKeyTitle" Text="Pause &amp; take over key" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="PauseControlKeyDesc" Text="Single press pauses AI and returns your mouse (no chord needed). Press Esc to exit." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="ObserveWhilePaused" DockPanel.Dock="Right" Margin="14,0,0,0" IsChecked="True" AutomationProperties.Name="Watch screen locally while paused"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="ObserveWhilePausedTitle" Text="Watch screen locally while paused" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="ObserveWhilePausedDesc" Text="Observe window switches and visible text locally (never passwords) so AI resumes seamlessly without asking." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
                                         <CheckBox x:Name="GuideMode" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Guide mode"/>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock x:Name="GuideModeTitle" Style="{StaticResource RowTitle}"/>
