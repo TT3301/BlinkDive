@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Control your desktop with a sentence.</strong><br>
-  Speak or type in English or Chinese. Review the highlighted target and confirm.
+  Speak or type in English or Chinese. Find a control, open an app or run a command.
 </p>
 
 <p align="center">
@@ -28,12 +28,10 @@
   <a href="https://instabox.sh"><img src="docs/media/instabox.svg" align="absmiddle" width="96" height="32" alt="InstaBox — Compute Sponsor"></a>
 </p>
 
-> [!WARNING]
-> **BlinkDive is beta software.** It moves your pointer, types and clicks on
-> your own machines. Ordinary commands run as soon as they are understood.
-> Send, Delete, and Pay still wait for review. Turn on **Confirm before running**
-> while you evaluate it, and test with non-sensitive work only. macOS builds are locally signed and not
-> notarized by Apple; Windows preview binaries are unsigned.
+> [!NOTE]
+> BlinkDive can move your pointer, type and click. Clear, locally resolved commands run directly by default.
+> Sensitive actions such as Send, Delete and Pay still require review. Press **Esc twice** to stop.
+> macOS builds are locally signed and unnotarized. Windows binaries are unsigned.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/preview.png">
@@ -50,7 +48,7 @@ BlinkDive runs in the **macOS menu bar**, the **Windows system tray**, and on **
 
 - **Cross-platform native apps**: Unified pure-black left-sidebar Settings, instant **App Language** switching (`English / 繁體中文 / 简体中文`), **6 Icon Color themes**, and **Christmas DIY Studio** (Snowfall, perched Snowman/Santa Hat/Tree, and custom freehand drawing sticker on the input bar) across macOS 14+ (SwiftUI), Windows 10/11 (native WPF .NET 10 single-file x64), and Dual-Mode Liquid Glass iPhone (iOS 17–27).
 - **Fast local-first voice**: Predictive on-device Earlybird-29M streaming on macOS & iOS; **BlinkDive Live** (offline Whisper / local ASR), **Codex Live** (ChatGPT Voice over open-mic), and **Gemini Live** on Windows. Hands-free continuous conversation lets you speak mid-task, correct targets, or say `stop`.
-- **Unified Model Hub (300+ providers)**: Direct ChatGPT OAuth sign-in, first-class **InstaBox GPU** integration (end-to-end encrypted SSH tunnel, 5-gate device-code pairing, hardware VRAM/speed evaluator, installed model switcher), plus 300+ OpenAI-compatible and Anthropic providers from [models.dev](https://models.dev) with Keychain / DPAPI local encryption.
+- **Models** — Connect ChatGPT, an InstaBox GPU or a provider from [models.dev](https://models.dev). Both desktops can deploy models, switch loaded planners and use optional GPU speech recognition.
 - **Visual Grounding & Anti-Loop Safety**: Pure-English grounding skill ([`skills/blinkdive-grounding/SKILL.md`](skills/blinkdive-grounding/SKILL.md)), Set-of-Mark visual annotations with per-monitor DPI alignment, selection-state detection (`[SELECTED]`), and programmatic repeat-click / scroll-edge / no-change circuit breakers.
 - **MCP Server for Coding Agents**: Register BlinkDive with Codex CLI, Claude Desktop, Cursor, or VS Code (`--mcp`) with one-time user-authorized `session_manage` scoping and before/after frame-diff verification.
 
@@ -68,15 +66,15 @@ curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh |
 
 **iPhone (iOS 17+)** — sign the IPA with your own Apple development certificate: [iOS guide →](iOS/README.md)
 
-**Remote Cloud GPU (InstaBox RTX 5090)** — one-line encrypted Vision + ASR server install with 5-gate pairing: [InstaBox GPU setup guide →](docs/INSTABOX_REMOTE_SETUP.md)
+**InstaBox on Windows and macOS** — [Connect an existing GPU or deploy Laya + ASR on an L4](docs/INSTABOX_REMOTE_SETUP.md).
 
 ## First run
 
 1. Choose **Show BlinkDive** from the menu bar / system tray bird icon (or complete the interactive onboarding guide for mic & permission checks). The bar opens before any permission prompt.
 2. On macOS, grant **Accessibility** and **Screen Recording** when ready to control another app, then reopen BlinkDive.
 3. Type `Find Settings` and press <kbd>Return</kbd>. The pointer marks the match.
-4. Try `Click Settings`. Review the highlight and press **Confirm**.
-5. Turn on **Guide mode** in **Settings…** to highlight and review without clicking, typing, or scrolling.
+4. Try `Click Settings` to select that control.
+5. Press **Esc twice** to stop a running task.
 
 | Action | macOS | Windows |
 | --- | --- | --- |
@@ -86,7 +84,7 @@ curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh |
 | Open Settings | <kbd>⌘</kbd> <kbd>,</kbd> | <kbd>Ctrl</kbd> + <kbd>,</kbd> |
 | Stop immediately | <kbd>Esc</kbd> twice | <kbd>Esc</kbd> twice |
 
-Ordinary commands run as soon as they are understood. Send, Delete, and Pay still wait for review, including when those words appear in a longer click request. Opening an app or address runs directly. Turn on **Confirm before running** in **Settings…** to review clicks, typing, and scrolling. **Guide mode** keeps every action as a preview. **Slow pointer** walks the cursor to each click.
+**Guide mode** highlights targets without acting. **Slow pointer** makes each pointer movement easier to follow. When a target is unclear, BlinkDive can ask for more detail.
 
 ## Commands
 
@@ -102,7 +100,7 @@ Ordinary commands run as soon as they are understood. Send, Delete, and Pay stil
 | `Press Return` / `Press Command Space` | One whitelisted key or shortcut; blocked in password fields. |
 | `Back` / `Reload page` / `Open new tab` | Browser navigation when a known browser is active. |
 | `Launch Safari` / `Open Chrome` / `打開瀏覽器` | Open or switch to a matching installed app (English & Chinese). |
-| `Open example.com` | Open a validated web address after review. |
+| `Open example.com` | Open a validated web address. |
 | `Click` / `Double click` / `Right click` | Use the current pointer position after preview. |
 | `Click point 500 250 for Blue square` | Coordinate-normalized visual click. |
 | `Drag point 100 200 to 800 700 for File icon` | Guarded visual drag. |
@@ -116,14 +114,14 @@ Use the full visible label for OCR-only text. For repeated labels add `leftmost`
 
 > Click Settings then click Dark then verify Dark mode enabled
 
-One confirmation runs the chain. Between clicks the next label must appear in the same window and hold its position across two readings. <kbd>Esc</kbd> stops. The [Appearance example](Benchmarks/Appearance.html) is a safe playground.
+The chain runs as one task. Between clicks the next label must appear in the same window and hold its position across two readings. <kbd>Esc</kbd> twice stops the task. The [Appearance example](Benchmarks/Appearance.html) is a safe playground.
 
 <details>
 <summary><strong>Dictation and spoken corrections</strong></summary>
 
 Press <kbd>⌘</kbd> <kbd>D</kbd> (macOS) / <kbd>Ctrl</kbd> + <kbd>D</kbd> (Windows) or click the microphone in the bar.
 
-- **macOS & iOS**: Predictive on-device streaming via the bundled Earlybird-29M engine emits each word as you finish it, with per-word confidence deciding when a transcript must be reviewed first. Audio never leaves the device unless you opt in to Codex voice. With **Act while speaking** on, a finished clause such as `Open Chrome` starts while you are still saying `then open apple.com`. Measured end to end (`scripts/validate-voice-pipeline.sh`): a low-regret command with confirmation off starts executing ~250 ms after speech ends, and the confirmation path submits in ~500 ms.
+- **macOS & iOS**: Predictive on-device streaming via the bundled Earlybird-29M engine emits each word as you finish it, with per-word confidence deciding when a transcript must be reviewed first. Remote speech options send audio to the chosen service. On macOS, GPU speech uses the connected InstaBox tunnel. With **Act while speaking** on, a finished clause such as `Open Chrome` starts while you are still saying `then open apple.com`. Measured end to end (`scripts/validate-voice-pipeline.sh`): a low-regret command with confirmation off starts executing ~250 ms after speech ends, and the confirmation path submits in ~500 ms.
 - **Windows**: Choose **BlinkDive Live (Local)** (offline Whisper + local speech), **Codex Live (ChatGPT Voice)** (full-duplex open-mic streaming), or **Gemini Live**. Continuous conversation keeps the microphone open across replies and actions so you can interrupt, steer, or say `stop`.
 
 Say `Click Save, actually… Print` — the first preview is discarded at the correction, and a correction during confirmation cancels the pending click. Words after `Type` are literal.
@@ -137,7 +135,7 @@ Say `Click Save, actually… Print` — the first preview is discarded at the co
 open "file://$PWD/Benchmarks/Reaction.html#visual"
 ```
 
-Say `Follow blue square for 20 seconds`, review and confirm. Each click moves the square; BlinkDive finds its new position and clicks again. The page downloads per-hit latency JSON for repeatable comparisons. [All benchmarks →](docs/benchmarks/)
+Say `Follow blue square for 20 seconds` to start the tracking task. Each click moves the square. BlinkDive finds its new position and clicks again. The page downloads per-hit latency JSON for repeatable comparisons. [All benchmarks →](docs/benchmarks/)
 
 </details>
 
@@ -146,7 +144,7 @@ Say `Follow blue square for 20 seconds`, review and confirm. Each click moves th
 Optional. Open **Settings… → Models** to connect a single active model across voice and desktop control:
 
 - **ChatGPT**: Direct OAuth browser sign-in (or Codex CLI) — no API key required. BlinkDive may also reuse a Codex login already on this computer, but only after you accept the privacy statement. Those tokens stay in the local Keychain / DPAPI and are never uploaded to BlinkDive.
-- **InstaBox GPU**: Sign in with the InstaBox CLI or an `ibk_` API key, list running machines, connect or disconnect a tunnel, or create a new instance from Settings. [InstaBox GPU guide →](docs/INSTABOX_REMOTE_SETUP.md)
+- **InstaBox GPU** — Open **Settings → Models → InstaBox** and expand **Configure** on Windows. Install the CLI, sign in and refresh. Choose **Connect** for an existing server or **Deploy & connect** to install the selected tier on a GPU. **Install selected model** downloads weights for later deployment. [Setup, voice and troubleshooting](docs/INSTABOX_REMOTE_SETUP.md).
 - **300+ Providers**: OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Qwen/DashScope, Ollama, LM Studio, TypeSafe Jev, and custom JSON adapters. API keys are encrypted locally (macOS Keychain / Windows DPAPI). [Configuration details →](docs/Models.md)
 - **Codex & Agent MCP**: Register BlinkDive as a local stdio MCP server from **Settings → Connections → Add to Codex** (compatible with Codex CLI, Claude Desktop, Cursor, and VS Code).
 
@@ -170,7 +168,7 @@ dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 ./scripts/publish-windows.ps1
 ```
 
-`swift test` runs the macOS core suite; `swift run -c release DiveReplay` runs the portable replay; `dotnet test` runs the 279-test Windows suite. See the [verification guide](docs/Verification.md) for live window tests, `--smoke-test`, `--settings-audit`, and timing traces.
+`swift test` runs the macOS core suite; `swift run -c release DiveReplay` runs the portable replay; `dotnet test` runs the Windows test suites. See the [verification guide](docs/Verification.md) for live window tests, `--smoke-test`, `--settings-audit`, and timing traces.
 
 ## Acknowledgements
 

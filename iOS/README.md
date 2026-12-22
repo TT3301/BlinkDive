@@ -29,8 +29,7 @@
 
 > [!WARNING]
 > **Beta software.** The automation Runner operates your own device through
-> Apple's developer instrumentation. Pair only your own iPhone, review every
-> step list before running it, and keep sensitive work out of scope. There is
+> Apple's developer instrumentation. Pair only your own iPhone. The Runner displays the steps for a phone task before execution. There is
 > no always-on background service.
 
 ---
@@ -48,10 +47,12 @@ Switch anytime in **Settings → Mode** (or from the top-left Liquid Glass mode 
 
 | Surface | Capability |
 | --- | --- |
-| **BlinkDive Live (Standalone)** | Centered `BlinkDiveBloom` Liquid Glass orb with continuous on-device Apple Speech AI in English and Chinese, Apple Intelligence local replies, optional InstaBox RTX 5090 / custom HTTPS models, interruption by speech, and reusable Skills. |
+| **BlinkDive Live (Standalone)** | Centered `BlinkDiveBloom` Liquid Glass orb with continuous on-device Apple Speech AI in English and Chinese, Apple Intelligence local replies, optional InstaBox or custom HTTPS models, interruption by speech, and reusable Skills. |
 | **Remote Windows PC** | Full-bleed live Windows desktop viewer with pinch-to-zoom, aspect Fit/Fill, live latency pill, direct touch ripple clicks (`click`, `doubleClick`, `rightClick`, `scroll`), and floating Speak-to-PC microphone over pinned LAN TLS. |
 | **Browser** | A built-in browser whose pages you control by voice — scroll, go back, read the page, tap reviewed controls. Actions stay inside BlinkDive. |
 | **iPhone tasks** | Literal reviewed automation of your own device through a second, development-signed Runner: open apps, tap exact labels, scroll, type into named fields, verify the result. |
+
+The [InstaBox setup guide](../docs/INSTABOX_REMOTE_SETUP.md) covers desktop deployment. For standalone iPhone requests, use an OpenAI-compatible HTTPS endpoint reachable from the phone. The desktop loopback tunnel and Laya System One endpoint are for desktop use.
 
 Direct requests are answered on device by default using **Apple Intelligence** and **on-device Apple Speech**; connecting an **InstaBox GPU** or custom OpenAI-compatible HTTPS endpoint is optional and uses per-host keys stored exclusively in iOS Keychain.
 
@@ -120,7 +121,7 @@ import.
 ## Using it
 
 - Say `Open Settings`, `General`, `About`, `Read my serial number`. Launches of built-in apps and read-only Settings routes are recognized locally in English and Chinese.
-- Prefix a custom request with `Phone task`. A literal plan supports one app, exact label taps, scrolling, swipes, coordinate taps with evidence and named input — always with a final `verify` label. Review every step before running.
+- Prefix a custom request with `Phone task`. A literal plan supports one app, exact label taps, scrolling, swipes, coordinate taps with evidence and named input — always with a final `verify` label.
 - The Runner stops on alerts, conflicting controls or a change of the front app. It does not retry partial executions or solve arbitrary interfaces.
 - Long-press the Dynamic Island for progress or to stop. A locked phone or a suspended process ends the session.
 

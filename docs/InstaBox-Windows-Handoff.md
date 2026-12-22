@@ -1,27 +1,24 @@
-# InstaBox Development & Testing Handoff (Windows + RTX 5090 + macOS)
+# Test BlinkDive with an InstaBox GPU
 
-This document describes the standard workflow and security rules for testing BlinkDive across a Windows development machine and InstaBox cloud sandboxes (RTX 5090 Linux GPU and macOS).
+Follow the [desktop setup guide](INSTABOX_REMOTE_SETUP.md) for installation and the [verification checklist](Verification.md) for end-to-end tests.
 
-## Roles of each environment
+- Windows runs the .NET 10 app, replay tests and packaging checks.
+- An InstaBox Mac can build and launch the SwiftUI app. Full XCTest and iOS builds need Xcode.
+- A Linux GPU hosts the model server. The desktop defaults are **NVIDIA L4** and **Laya + ASR**. Choose a Qwen3-VL tier for screenshot-based control.
 
-- **Local Windows**: Runs the `.NET 10` build, the 280 unit tests, the `publish-windows.ps1` single-file release with its 8-check `--smoke-test`, and real-world runs of `BlinkDive.exe`.
-- **InstaBox RTX 5090 (Linux GPU, `--gpu rtx5090`)**: Hosts `scripts/gpu-server/server.py` (`Qwen3-VL-8B-Instruct-FP8` + `Qwen3-ASR-1.7B`) and serves vision and speech inference to local BlinkDive through an SSH tunnel bound only to `127.0.0.1`. See [INSTABOX_REMOTE_SETUP.md](INSTABOX_REMOTE_SETUP.md).
-- **InstaBox macOS (`--template macos`, Pro plan or higher, 24-hour minimum lease)**: Builds the macOS `BlinkDive.app`, performs real-device verification, and records demos. **Never create a macOS machine automatically without the user's explicit consent.**
+## Test an existing deployment
 
-## Code and release status (`main`)
+1. Open **Settings → Models → InstaBox** and expand **Configure** on Windows. Sign in and refresh.
+2. Use **Connect** on the running GPU. Check the loaded roles. A healthy Laya deployment can have an empty vision model field.
+3. Run **Test speed**, then check a visible control in English and Chinese. Use synthetic labels or a test window. Distinguish server latency from end-to-end response time.
+4. Test GPU speech with a short utterance. Disconnect and verify that the speech switch resets.
 
-The `main` branch currently includes and has verified:
-
-- **English-only visual grounding & loop protection**: All prompts in `GroundingSkill.cs` and `skills/blinkdive-grounding/SKILL.md` are English (locked by unit tests), with per-monitor DPI coordinate alignment, `[SELECTED]` state detection, and repeat-click / scroll-edge / no-change circuit breakers.
-- **Unified model architecture**: `Settings → Models` is driven by a single active model, with built-in **ChatGPT OAuth**, **InstaBox GPU (5-gate encrypted pairing + hardware evaluation + model list and Add model)**, and **300+ models.dev providers**.
-- **Voice**: **BlinkDive Live (offline Whisper + local ASR)**, **Codex Live (full-duplex ChatGPT Voice)**, **Gemini Live**, and hands-free continuous conversation.
-- **Redesigned Settings**: Pure-black `#000000` dark mode with instant, stutter-free switching to light mode, fixed search placeholder on focus, smooth scroll damping, Christmas snowfall, and `--settings-audit` visual self-checks.
-- **macOS & iOS**: Predictive on-device Earlybird-29M speech, Chinese commands, Keychain secret storage, Guide mode, and local routines.
+**Deploy & connect** restarts the service. Reserve it for installation or a planned tier change. **Create, deploy & connect** provisions a new billable instance.
 
 ## Windows quick verification & packaging
 
 ```powershell
-# 1. Run all unit tests (280 + Replay tests)
+# 1. Run all unit tests
 dotnet test Windows/LiveReplay.Tests -c Release
 dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 
@@ -40,9 +37,9 @@ npm install -g instabox
 instabox whoami
 instabox ls
 
-# GPU health check (RTX 5090)
-instabox exec <gpu-box> -- nvidia-smi
-instabox exec <gpu-box> -- 'curl -sS http://127.0.0.1:8000/health'
+# Replace blinkdive-gpu with your GPU name
+instabox exec blinkdive-gpu '--' nvidia-smi
+instabox exec blinkdive-gpu '--' 'curl -sS http://127.0.0.1:8000/health'
 ```
 
 ## Security red lines

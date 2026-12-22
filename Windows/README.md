@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Control the window in front of you with a sentence.</strong><br>
-  Speak or type in English or Chinese. Check the highlighted target. Confirm with a keystroke.
+  Speak or type in English or Chinese. Find a control or run a command directly.
 </p>
 
 <p align="center">
@@ -45,13 +45,13 @@ On first launch, BlinkDive walks through a quick onboarding guide (microphone ch
 Try a two-click task in a browser. Clone the repository and open [Benchmarks/Appearance.html](../Benchmarks/Appearance.html) from disk.
 
 1. Keep the example in front and press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>. Type `Find Settings` and press <kbd>Enter</kbd>. A ring marks the button for five seconds. The page should still say **No clicks**.
-2. Open the bar again and paste the command below. Press <kbd>Enter</kbd> to preview the first target and the sequence.
+2. Open the bar again and paste the command below. Press <kbd>Enter</kbd> to submit the sequence.
 
    > Click Settings then click Dark then verify Dark mode enabled
 
-3. Choose **Confirm** or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> within 12 seconds. BlinkDive clicks Settings, waits for Dark to appear and settle, then clicks it and checks the result. Look for **2 received · Settings → Dark** on the page.
+3. If the sequence opens a preview, **Ctrl+Enter** runs it. BlinkDive clicks Settings, waits for Dark to appear and settle, then clicks it and checks the result. Look for **2 received · Settings → Dark** on the page.
 
-The preview shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> twice to stop. Editing the command or switching windows cancels the preview.
+When a preview appears, it shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> twice to stop. Editing the command or switching windows cancels the preview.
 
 ## Commands
 
@@ -73,7 +73,7 @@ Visual hints only draw a ring. Use exact visible labels for direct clicks, or co
 | --- | --- |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | Show or hide the command bar (fallback: <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd> or click the tray icon) |
 | <kbd>Ctrl</kbd> + <kbd>D</kbd> | Start or stop voice listening |
-| <kbd>Enter</kbd> | Submit the command for preview |
+| <kbd>Enter</kbd> | Submit the command |
 | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Confirm a preview |
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Open Settings |
 | <kbd>Esc</kbd> twice | Stop the agent |
@@ -91,7 +91,7 @@ Right-click the tray bird or press **Ctrl+,** in the command bar to open Setting
   </picture>
 </p>
 
-Ordinary commands run as soon as they are understood. Send, Delete, and Pay still wait for review. Turn on **Confirm before running** to review every action. Turn on **Guide mode** to highlight and review without clicking, typing, or scrolling.
+Clear local commands run directly by default. Sensitive actions such as Send, Delete and Pay still require review. **Guide mode** highlights targets without clicking, typing or scrolling.
 
 ## Voice
 
@@ -106,7 +106,7 @@ Open **Settings → Voice** to choose your voice engine:
 
 | Engine | How it works |
 | --- | --- |
-| **BlinkDive Live (Local)** | Prefers the downloaded offline Whisper model (English + 中文), then an optional connected ASR endpoint (e.g. InstaBox `Qwen3-ASR-1.7B`), then Windows Speech. Audio stays local by default. |
+| **BlinkDive Live (Local)** | Use local speech or offline Whisper. With an ASR model loaded, **Use GPU speech recognition for BlinkDive Live** sends voice segments through the InstaBox tunnel. Restart voice after switching. |
 | **Codex Live (ChatGPT Voice)** | Connects BlinkDive's full-duplex open-mic pipeline to your ChatGPT voice session for low-latency, high-accuracy bilingual transcription. Includes one-click Codex CLI installation if missing. |
 | **Gemini Live** | Stores your Gemini API key with Windows DPAPI and streams voice to Gemini for fast transcription and review. |
 
@@ -122,14 +122,14 @@ Click **Sign in** next to **ChatGPT** to sign in directly in your browser — no
 
 ### 2. InstaBox GPU
 
-In **Settings → Models → InstaBox → Configure**, sign in and refresh the machine list. Choose **Connect** for an existing BlinkDive server. Use **Deploy & connect** to install and start a selected tier on a GPU.
+Open **Settings → Models → InstaBox → Configure**. Choose **Install CLI** if needed, then **Sign in** and **Refresh**. Choose **Connect** for an existing server. For a fresh installation, select **Laya + ASR** and **Deploy & connect** on your Linux GPU. **Create, deploy & connect** provisions a separate billable machine.
 
 - **Laya + ASR** uses System One for desktop choices and Qwen3-ASR for speech. Laya receives control labels and context without screenshots. Choose a Qwen3-VL tier for visual tasks.
-- **Install selected model** downloads weights to the GPU. Only loaded desktop models have a usable **Use** button. Speech recognition runs separately.
-- **Disconnect** closes the SSH tunnel. The machine continues running until stopped in InstaBox.
-- See the [InstaBox setup guide](../docs/INSTABOX_REMOTE_SETUP.md) for the deployment and advanced pairing steps.
+- **Install selected model** downloads weights to the GPU. Only loaded desktop models have a usable **Use** button. To load a different tier, disconnect and use **Deploy & connect**. This restarts the server.
+- **Disconnect** closes the SSH tunnel. Check the machine status in InstaBox. It may keep running until it stops or auto-pauses.
+- See the [InstaBox setup guide](https://github.com/byte271/BlinkDive/blob/main/docs/INSTABOX_REMOTE_SETUP.md) for the deployment and advanced pairing steps.
 
-To launch from PowerShell with a session-scoped loopback tunnel:
+For Qwen3-VL servers only, the repository also includes a PowerShell launcher. For Laya, use **Connect** in the app because this script sets a chat-completions endpoint.
 
 ```powershell
 .\scripts\start-blinkdive-remote.ps1 -BoxName <your-sandbox-name>
@@ -203,4 +203,4 @@ Startup and unhandled errors are written to `%LOCALAPPDATA%\BlinkDive\logs\start
 
 ### Windows vs. macOS: one clickable test, no model
 
-Open [the Windows parity fixture](../Benchmarks/WindowsParity.html) in a desktop browser. In BlinkDive enter `Local task Click Settings then click Dark then verify Dark mode enabled`. Review and confirm once. The fixture counts real page clicks across `Standard`, `Slow`, `Duplicate`, `Premature result`, and `Hover changes target` cases, including mixed 100%/150% DPI scaling.
+Open [the Windows parity fixture](../Benchmarks/WindowsParity.html) in a desktop browser. In BlinkDive enter `Local task Click Settings then click Dark then verify Dark mode enabled`. The fixture counts real page clicks across `Standard`, `Slow`, `Duplicate`, `Premature result`, and `Hover changes target` cases, including mixed 100%/150% DPI scaling.

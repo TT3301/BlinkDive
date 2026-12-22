@@ -13,7 +13,7 @@
 | Want to know whether the slowdown is in dictation, confirmation, UIA, OCR, or input delivery | Optional local stage timing. Off by default; it never collects text, windows, paths, audio, or screenshots, and never sends anything over the network. |
 | Visual grounding, multi-step hangs, and theme switching | `GroundingSkill` now uses English-only prompts, adds `[SELECTED]` selection-state detection, repeat-click / scroll-edge / no-change circuit breakers, and per-monitor DPI coordinate correction. Settings removed the experimental `ThemeMode` that caused light → dark freezes, switching instantly with frozen brushes instead, covered by `--smoke-test` and `--settings-audit`. |
 
-All of the fixes and verification above are merged into `main`, and `scripts/publish-windows.ps1` produces the self-contained single-file release and runs the 8-check `--smoke-test` in a clean environment (`280 / 280` unit tests pass).
+All of the fixes and verification above are merged into `main`, and `scripts/publish-windows.ps1` produces the self-contained single-file release and runs the 8-check `--smoke-test` in a clean environment.
 
 ## How to try it on Windows first
 
