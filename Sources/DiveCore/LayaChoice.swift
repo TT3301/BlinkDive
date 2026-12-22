@@ -41,17 +41,16 @@ enum LayaChoice {
 
     static func reply(_ data: Data, candidates: [String], goal: String) throws -> Data {
         let labels = try options(candidates, goal: goal)
-        let answer = try choiceAnswer(data, question: "target")
-        if answer.needsReview {
-            return try JSONEncoder().encode(["question": "Which control do you mean?"])
-        }
-        guard let label = labels[answer.choice], answer.probability > 0.5 else {
+        let criteria = Set(labels.keys).union(["none"])
+        guard let choice = try choiceAnswer(data, question: "target", criteria: criteria),
+              let label = labels[choice] else {
             return try JSONEncoder().encode(["question": "Which control do you mean?"])
         }
         return try JSONEncoder().encode(["target": label])
     }
 
-    static func desktopBody(model: String, context: Planner.DesktopAgentContext) throws -> [String: Any] {
+    static func desktopRequest(model: String, context: Planner.DesktopAgentContext)
+        -> (body: [String: Any], criteria: Set<String>) {
         var criteria: [String: String] = [
             "done": "The requested desktop work is already finished",
             "ask": "The next step is ambiguous or needs the user",
@@ -59,10 +58,17 @@ enum LayaChoice {
             "scroll:down": "Scroll the front window down",
             "scroll:up": "Scroll the front window up"
         ]
-        for app in context.installedApps.prefix(24) where criteria.count < 80 {
+        let apps = context.installedApps.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let preferred = apps.filter { context.goal.localizedCaseInsensitiveContains($0) }
+        for app in (preferred + apps.filter { !preferred.contains($0) }).prefix(24) {
             criteria["launch:\(app)"] = "Open or switch to the \(app) app"
         }
-        for control in context.controls.prefix(48) where !control.text.isEmpty {
+        let controls = context.controls.lazy.filter { control in
+            let role = control.role?.lowercased() ?? ""
+            return control.id > 0 && !control.text.isEmpty &&
+                !["edit", "password", "axtextfield", "axtextarea", "axsecuretextfield"].contains(role)
+        }.prefix(48)
+        for control in controls {
             if control.selected == true { continue }
             criteria["click:\(control.id)"] = control.text
         }
@@ -70,9 +76,9 @@ enum LayaChoice {
             "goal": context.goal,
             "frontmostApp": context.frontmostApp,
             "history": Array(context.history.suffix(8)),
-            "controls": Array(context.controls.prefix(48).map { ["id": $0.id, "text": $0.text] })
+            "controls": Array(controls.map { ["id": $0.id, "text": $0.text] })
         ]
-        return [
+        let body: [String: Any] = [
             "model": model,
             "state": state,
             "questions": [
@@ -84,45 +90,61 @@ enum LayaChoice {
             ],
             "lang_guess": languageGuess(context.goal)
         ]
+        return (body, Set(criteria.keys))
     }
 
-    static func desktopAction(_ data: Data) throws -> Planner.DesktopAgentAction {
-        let answer = try choiceAnswer(data, question: "next")
-        if answer.needsReview || answer.choice == "ask" {
-            return action("ask", question: "Which control do you mean?")
+    static func desktopAction(_ data: Data, criteria: Set<String>, goal: String = "") throws -> Planner.DesktopAgentAction {
+        guard let choice = try choiceAnswer(data, question: "next", criteria: criteria), choice != "ask" else {
+            return action("ask", question: languageGuess(goal) == "zh" ? "請說出要操作的按鈕名稱。" : "Which visible control do you mean?")
         }
-        if answer.choice == "done" { return action("done", summary: "Done.") }
-        if answer.choice == "undo" { return action("undo") }
-        if answer.choice == "scroll:down" { return action("scroll", direction: "down", amount: 5) }
-        if answer.choice == "scroll:up" { return action("scroll", direction: "up", amount: 5) }
-        if answer.choice.hasPrefix("click:"), let id = Int(answer.choice.dropFirst(6)) {
+        if choice == "done" { return action("done", summary: languageGuess(goal) == "zh" ? "已完成。" : "Done.") }
+        if choice == "undo" { return action("undo") }
+        if choice == "scroll:down" { return action("scroll", direction: "down", amount: 5) }
+        if choice == "scroll:up" { return action("scroll", direction: "up", amount: 5) }
+        if choice.hasPrefix("click:"), let id = Int(choice.dropFirst(6)), id > 0 {
             return action("click", id: id)
         }
-        if answer.choice.hasPrefix("launch:") {
-            return action("launch_app", app: String(answer.choice.dropFirst(7)))
+        if choice.hasPrefix("launch:") {
+            return action("launch_app", app: String(choice.dropFirst(7)))
         }
         throw WorkflowError.invalid
     }
 
-    private struct ParsedChoice {
-        let choice: String
-        let probability: Double
-        let needsReview: Bool
+    private struct Response: Decodable {
+        let answers: [String: Choice]
+        let error: String?
     }
 
-    private static func choiceAnswer(_ data: Data, question: String) throws -> ParsedChoice {
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let answers = root["answers"] as? [String: Any],
-              let raw = answers[question] as? [String: Any],
-              (raw["type"] as? String) == "choice",
-              let choice = raw["choice"] as? String, !choice.isEmpty
+    private struct Choice: Decodable {
+        let type: String
+        let choice: String
+        let probabilities: [String: Double]?
+        let confidence: Double?
+        let route: String?
+        let abstain: Bool?
+    }
+
+    private static func choiceAnswer(_ data: Data, question: String, criteria: Set<String>) throws -> String? {
+        guard let response = try? JSONDecoder().decode(Response.self, from: data),
+              response.error == nil, response.answers.count == 1,
+              let answer = response.answers[question], answer.type == "choice",
+              criteria.contains(answer.choice)
         else { throw WorkflowError.invalid }
-        let probabilities = raw["probabilities"] as? [String: Double] ?? [:]
-        let probability = probabilities[choice] ?? (raw["confidence"] as? Double) ?? 0
-        let route = (raw["route"] as? String)?.lowercased()
-        let abstain = raw["abstain"] as? Bool ?? false
-        let needsReview = abstain || route == "review" || choice == "none" || probability <= 0.5
-        return ParsedChoice(choice: choice, probability: probability, needsReview: needsReview)
+        if answer.abstain == true || answer.route?.lowercased() == "review" || answer.choice == "none" {
+            return nil
+        }
+        // Laya's overall confidence may differ from the probability of the selected action.
+        let probability: Double
+        if let scores = answer.probabilities {
+            guard Set(scores.keys) == criteria, let selected = scores[answer.choice],
+                  scores.values.allSatisfy({ (0...1).contains($0) && $0 <= selected }),
+                  abs(scores.values.reduce(0, +) - 1) < 0.01 else { throw WorkflowError.invalid }
+            probability = selected
+        } else {
+            probability = answer.confidence ?? 0
+            guard (0...1).contains(probability) else { throw WorkflowError.invalid }
+        }
+        return probability > 0.5 ? answer.choice : nil
     }
 
     private static func languageGuess(_ text: String) -> String {

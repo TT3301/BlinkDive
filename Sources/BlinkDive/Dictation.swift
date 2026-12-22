@@ -74,6 +74,14 @@ private final class TranscriptSink: @unchecked Sendable {
 
 @MainActor
 final class Dictation {
+    struct InstaBoxVoice {
+        let process: Process
+        let port: Int
+        let bearer: String
+    }
+    private var remoteVoice: InstaBoxVoice?
+    private var remoteGate = InstaBoxSpeech()
+    private var transcription: Task<Void, Never>?
     private let capture = AudioCapture()
     private let tap = EarTap()
     private var recognizer: SFSpeechRecognizer?
@@ -102,11 +110,10 @@ final class Dictation {
     private let pcmLimit = 16000 * 20
     var usesVoiceProcessing: Bool { capture.usesVoiceProcessing }
 
-    /// Snapshot of recent 16 kHz mono PCM as a WAV, used only when Codex voice
-    /// assist is opted in. Audio stays on this Mac until that request is made.
-    func snapshotWav() -> Data? {
+    /// Recent 16 kHz mono PCM for opt-in Codex refinement or InstaBox ASR.
+    func snapshotWav(lastSeconds: TimeInterval? = nil) -> Data? {
         pcmLock.lock()
-        let samples = pcmRing
+        let samples = lastSeconds.map { Array(pcmRing.suffix(Int($0 * 16_000))) } ?? pcmRing
         pcmLock.unlock()
         guard samples.count >= 3200 else { return nil }
         return Self.wav(from: samples)
@@ -240,6 +247,12 @@ final class Dictation {
     // End one recognition pass. The audio tap stays installed for the next one.
     func finishUtterance() {
         utterance = UUID()
+        if remoteVoice != nil {
+            transcription?.cancel()
+            transcription = nil
+            remoteGate = InstaBoxSpeech()
+            resetCapturedAudio()
+        }
         if earlybird {
             earlybirdForwarded = ""
             let controller = EarlybirdLocalSTT.shared
@@ -269,12 +282,15 @@ final class Dictation {
     }
 
     func renew(update: @escaping (String, Bool, Bool) -> Void, failure: @escaping (String) -> Void) throws {
+        // The remote tap stays open and delivers separate final transcripts.
+        if remoteVoice != nil, capture.isRunning { return }
         guard continuous, capture.isRunning, recognizer != nil || fluid != nil else { throw Failure.input }
         finishUtterance()
         try listen(update: update, failure: failure)
     }
 
-    func start(continuous live: Bool = false, update: @escaping (String, Bool, Bool) -> Void,
+    func start(continuous live: Bool = false, instaBox: InstaBoxVoice? = nil,
+               update: @escaping (String, Bool, Bool) -> Void,
                failure: @escaping (String) -> Void) async throws {
         stop()
         continuous = live
@@ -285,6 +301,46 @@ final class Dictation {
         // Injected-audio test runs exercise the predictive path, which needs
         // neither the microphone nor Apple Speech; bypass both prompts.
         let injecting = AudioInjection.path != nil
+        if let instaBox, !injecting {
+            guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure.permission }
+            try Task.checkCancellation()
+            guard session == id else { throw CancellationError() }
+            guard instaBox.process.isRunning else { throw URLError(.cannotConnectToHost) }
+            remoteVoice = instaBox
+            capture.onLevel = { [weak self] level, time in
+                guard let self, self.session == id else { return }
+                self.levelHandler?(level, time)
+                guard self.transcription == nil, let duration = self.remoteGate.sample(rms: level, at: time) else { return }
+                guard duration <= 20 else {
+                    failure("That command was too long. Try a shorter phrase.")
+                    return
+                }
+                guard let wav = self.snapshotWav(lastSeconds: duration) else { return }
+                self.resetCapturedAudio()
+                let turn = self.utterance
+                self.transcription = Task { [weak self] in
+                    do {
+                        guard instaBox.process.isRunning else { throw URLError(.cannotConnectToHost) }
+                        let words = try await InstaBoxSpeech.transcribe(wav: wav, port: instaBox.port, bearer: instaBox.bearer)
+                        guard let self, self.session == id, self.utterance == turn, !Task.isCancelled else { return }
+                        guard instaBox.process.isRunning else { throw URLError(.cannotConnectToHost) }
+                        self.transcription = nil
+                        if !words.isEmpty { update(words, true, false) }
+                    } catch {
+                        guard let self, self.session == id, self.utterance == turn, !Task.isCancelled else { return }
+                        self.transcription = nil
+                        failure("InstaBox speech unavailable. Reconnect the machine or switch to local dictation.")
+                    }
+                }
+            }
+            do {
+                try capture.start { [weak self] buffer in self?.appendPCM(from: buffer) }
+            } catch {
+                stop()
+                throw Failure.input
+            }
+            return
+        }
         let allowed: Bool
         let status: SFSpeechRecognizerAuthorizationStatus
         if injecting {
@@ -380,6 +436,11 @@ final class Dictation {
 
     func stop() {
         session = UUID()
+        transcription?.cancel()
+        transcription = nil
+        remoteGate = InstaBoxSpeech()
+        remoteVoice = nil
+        capture.onLevel = nil
         utterance = UUID()
         continuous = false
         fluid = nil

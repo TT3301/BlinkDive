@@ -255,8 +255,10 @@ public struct AppPreferencesStore {
         let key = normalize(text)
         if key.isEmpty { return false }
         let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        let sensitive: Set<String> = ["delete", "send", "pay", "purchase", "erase", "shred", "buy", "checkout", "发送", "發送", "删除", "刪除", "支付", "购买", "購買"]
+        let sensitive: Set<String> = ["delete", "send", "pay", "purchase", "erase", "shred", "buy", "checkout", "submit", "transfer", "publish", "remove", "subscribe", "发送", "發送", "删除", "刪除", "支付", "购买", "購買"]
         if words.contains(where: { sensitive.contains($0) }) { return true }
+        if ["刪除", "删除", "傳送", "发送", "發送", "送出", "付款", "支付", "購買", "购买",
+            "提交", "轉帳", "转账", "發佈", "发布", "移除", "訂閱", "订阅"].contains(where: key.hasPrefix) { return true }
         if sensitive.contains(key) { return true }
         return key.hasPrefix("delete") || key.hasPrefix("erase")
     }

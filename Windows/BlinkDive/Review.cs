@@ -133,6 +133,14 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             throw new InvalidOperationException("Target changed under the pointer. Preview again.");
     }
 
+    // A pause may move the control. Keep the original name, role, id, and checked state.
+    private static Target SameControl(Target expected, Target? observed)
+    {
+        if (observed == null || !expected.SameControl(observed))
+            throw new InvalidOperationException("Target changed. Preview again.");
+        return observed;
+    }
+
     public async Task<string> RunAsync(Action<string> progress, CancellationToken token)
     {
         if (Interlocked.Exchange(ref consumed, 1) != 0 || Expired || command.Kind == Operation.Find)
@@ -192,25 +200,47 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             // All later milestones must be new, not merely the immediate next step.
             var future = steps.Skip(i + 1).Append(command.Evidence).OfType<string>().ToArray();
             foreach (string milestone in future) RequireAbsent(milestone, labels);
+            await UserTakeover.WaitWhilePausedAsync(token, progress);
+            if (UserTakeover.ConsumeResume() || UserTakeover.Paused)
+            {
+                labels = await window.ObserveAsync(command, token);
+                current = SameControl(current, i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels));
+            }
             progress($"Step {i + 1} of {steps.Length}   ·   {current.Name}");
             Admit();
-            // Controls exposing a semantic pattern are invoked without moving
-            // the pointer: no hover side effects, no motion latency, and the
-            // live element is re-verified in the same bounded read. Milestone
-            // absence was proven above on the same observation that produced
-            // the target. Everything else keeps the physical path.
+            // Physical pointer motion lets Slow pointer walk to the control and
+            // lets a later observation catch a target that moved during a pause.
             if (i == 0) CheckPreview();
-            if (!await window.TryInvokeAsync(current, () => Admit(), token))
+            bool clicked = false;
+            for (int attempt = 0; attempt < 3 && !clicked; attempt++)
             {
-                await window.PointAsync(current.Center, null, token, async () =>
+                try
                 {
-                    var hovered = await window.ObserveAsync(command, token);
-                    CheckHover(current, i == 0 ? First(command, hovered) : Target.Resolve(steps[i], hovered));
-                    foreach (string milestone in future) RequireAbsent(milestone, hovered);
-                    if (i == 0) CheckPreview();
-                    Admit();
-                });
+                    await window.PointAsync(current.Center, null, token, async () =>
+                    {
+                        var hovered = await window.ObserveAsync(command, token);
+                        var live = i == 0 ? First(command, hovered) : Target.Resolve(steps[i], hovered);
+                        if (live == null || !current.SameControl(live))
+                            throw new InvalidOperationException("Target changed. Preview again.");
+                        if (Math.Abs(live.Center.X - current.Center.X) > 3 || Math.Abs(live.Center.Y - current.Center.Y) > 3)
+                            throw new InvalidOperationException("Paused. Re-check the target.");
+                        // Compare against the pre-hover target. Copying live over current
+                        // first would make CheckHover accept a checkbox that changed state.
+                        CheckHover(current, live);
+                        current = live;
+                        foreach (string milestone in future) RequireAbsent(milestone, hovered);
+                        if (i == 0) CheckPreview();
+                        Admit();
+                    });
+                    clicked = true;
+                }
+                catch (InvalidOperationException error) when (error.Message == "Paused. Re-check the target." && attempt < 2)
+                {
+                    labels = await window.ObserveAsync(command, token);
+                    current = SameControl(current, i == 0 ? First(command, labels) : Target.Resolve(steps[i], labels));
+                }
             }
+            if (!clicked) throw new InvalidOperationException("Target changed. Preview again.");
             if (next == null) return $"Sent {steps.Length} click{(steps.Length == 1 ? "" : "s")}.";
             progress($"Checking for “{next}”…");
             (current, labels) = await WaitForAsync(next, i == steps.Length - 1, future.Skip(1).ToArray(), token);
@@ -263,14 +293,33 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         async Task ClickAsync(Target target, bool first)
         {
             Admit();
-            await window.PointAsync(target.Center, null, token, async () =>
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                var hovered = await window.ObserveAsync(command, token);
-                CheckHover(target, Target.Resolve(command.Text, hovered));
-                if (first) CheckPreview();
-                else if (clock.Elapsed >= duration) throw new InvalidOperationException("Tracking time elapsed.");
-                Admit();
-            });
+                await UserTakeover.WaitWhilePausedAsync(token, progress);
+                var refreshed = await window.ObserveAsync(command, token);
+                target = SameControl(target, Target.Resolve(command.Text, refreshed));
+                try
+                {
+                    await window.PointAsync(target.Center, null, token, async () =>
+                    {
+                        var hovered = await window.ObserveAsync(command, token);
+                        var live = Target.Resolve(command.Text, hovered);
+                        if (live == null || !target.SameControl(live))
+                            throw new InvalidOperationException("Target changed. Preview again.");
+                        if (Math.Abs(live.Center.X - target.Center.X) > 3 || Math.Abs(live.Center.Y - target.Center.Y) > 3)
+                            throw new InvalidOperationException("Paused. Re-check the target.");
+                        CheckHover(target, live);
+                        if (first) CheckPreview();
+                        else if (clock.Elapsed >= duration) throw new InvalidOperationException("Tracking time elapsed.");
+                        Admit();
+                    });
+                    return;
+                }
+                catch (InvalidOperationException error) when (error.Message == "Paused. Re-check the target." && attempt < 2)
+                {
+                }
+            }
+            throw new InvalidOperationException("Target changed. Preview again.");
         }
         await ClickAsync(last, true);
         clock.Start();
@@ -279,6 +328,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         Target? pending = null;
         while (clock.Elapsed < duration)
         {
+            await UserTakeover.WaitWhilePausedAsync(token, progress);
             await Task.Delay(16, token);
             var labels = await window.ObserveAsync(command, token);
             if (clock.Elapsed >= duration) break;

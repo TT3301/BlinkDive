@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Control the window in front of you with a sentence.</strong><br>
-  Speak or type in English or Chinese. Check the highlighted target. Confirm with a keystroke.
+  Speak or type in English or Chinese. Find a control or run a command directly.
 </p>
 
 <p align="center">
@@ -45,13 +45,13 @@ On first launch, BlinkDive walks through a quick onboarding guide (microphone ch
 Try a two-click task in a browser. Clone the repository and open [Benchmarks/Appearance.html](../Benchmarks/Appearance.html) from disk.
 
 1. Keep the example in front and press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>. Type `Find Settings` and press <kbd>Enter</kbd>. A ring marks the button for five seconds. The page should still say **No clicks**.
-2. Open the bar again and paste the command below. Press <kbd>Enter</kbd> to preview the first target and the sequence.
+2. Open the bar again and paste the command below. Press <kbd>Enter</kbd> to submit the sequence.
 
    > Click Settings then click Dark then verify Dark mode enabled
 
-3. Choose **Confirm** or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> within 12 seconds. BlinkDive clicks Settings, waits for Dark to appear and settle, then clicks it and checks the result. Look for **2 received · Settings → Dark** on the page.
+3. If the sequence opens a preview, **Ctrl+Enter** runs it. BlinkDive clicks Settings, waits for Dark to appear and settle, then clicks it and checks the result. Look for **2 received · Settings → Dark** on the page.
 
-The preview shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> to stop. Editing the command or switching windows cancels the preview.
+When a preview appears, it shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> twice to stop. Editing the command or switching windows cancels the preview.
 
 ## Commands
 
@@ -73,14 +73,16 @@ Visual hints only draw a ring. Use exact visible labels for direct clicks, or co
 | --- | --- |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | Show or hide the command bar (fallback: <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd> or click the tray icon) |
 | <kbd>Ctrl</kbd> + <kbd>D</kbd> | Start or stop voice listening |
-| <kbd>Enter</kbd> | Submit the command for preview |
+| <kbd>Enter</kbd> | Submit the command |
 | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Confirm a preview |
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Open Settings |
-| <kbd>Esc</kbd> | Stop the agent immediately |
+| <kbd>Esc</kbd> twice | Stop the agent |
 
 ## Settings UI, Language & Christmas DIY
 
-Right-click the tray bird or press <kbd>Ctrl</kbd> + <kbd>,</kbd> to open Settings. The redesigned Settings window (now unified 1:1 across Windows and macOS) uses a pure `#000000` black Dark Mode and crisp `#FFFFFF` Light Mode with instant zero-freeze theme switching, live **App Language** switching (`Auto` / `English` / `繁體中文` / `简体中文`), **6 Icon Color swatches** (Obsidian, Polar White, Holiday Red, Pine Green, Arctic Blue, Champagne Gold), **Merry Christmas · DIY Studio** (gentle snowfall, perched vector **Snowman / Santa Hat / Pine Tree**, plus an interactive **DIY Drawing Pad & Image Importer** to put your own custom artwork right above the command bar), and a built-in **Status** tab.
+Right-click the tray bird or press **Ctrl+,** in the command bar to open Settings. Use **Ctrl+1** through **Ctrl+5** to switch sections. **Ctrl+F** searches all providers and models. Press **Down** to browse results, **Enter** to open a provider, or **Esc** to go back.
+
+**General** offers light, charcoal dark, and system themes, English and Chinese interface options, icon colors, and optional seasonal artwork. You can also turn animations off or replay the setup guide. Use **Status** to check integrations.
 
 <p align="center">
   <picture>
@@ -89,7 +91,7 @@ Right-click the tray bird or press <kbd>Ctrl</kbd> + <kbd>,</kbd> to open Settin
   </picture>
 </p>
 
-Ordinary commands run as soon as they are understood. Send, Delete, and Pay still wait for review. Turn on **Confirm before running** to review every action. Turn on **Guide mode** to highlight and review without clicking, typing, or scrolling.
+Clear local commands run directly by default. Sensitive actions such as Send, Delete and Pay still require review. **Guide mode** highlights targets without clicking, typing or scrolling.
 
 ## Voice
 
@@ -104,11 +106,11 @@ Open **Settings → Voice** to choose your voice engine:
 
 | Engine | How it works |
 | --- | --- |
-| **BlinkDive Live (Local)** | Prefers the downloaded offline Whisper model (English + 中文), then an optional connected ASR endpoint (e.g. InstaBox `Qwen3-ASR-1.7B`), then Windows Speech. Audio stays local by default. |
+| **BlinkDive Live (Local)** | Use local speech or offline Whisper. With an ASR model loaded, **Use GPU speech recognition for BlinkDive Live** sends voice segments through the InstaBox tunnel. Restart voice after switching. |
 | **Codex Live (ChatGPT Voice)** | Connects BlinkDive's full-duplex open-mic pipeline to your ChatGPT voice session for low-latency, high-accuracy bilingual transcription. Includes one-click Codex CLI installation if missing. |
 | **Gemini Live** | Stores your Gemini API key with Windows DPAPI and streams voice to Gemini for fast transcription and review. |
 
-- **Continuous conversation**: Keeps the microphone open across replies and actions so you can interrupt, answer questions mid-task, refine targets while the agent works, or say `stop` / `停止` (or press <kbd>Esc</kbd>) to halt immediately.
+- **Continuous conversation**: Keeps the microphone open across replies and actions so you can interrupt, answer questions mid-task, refine targets while the agent works, or say `stop` / `停止` (or press <kbd>Esc</kbd> twice) to halt.
 - **Offline Whisper**: Choose `Small` (recommended), `Large-v3-Turbo`, `Base`, or `Tiny` under **Settings → Voice → Offline Whisper** and download once for offline English + Chinese speech recognition.
 
 ## Models and InstaBox GPU
@@ -118,19 +120,16 @@ Open **Settings → Models**. BlinkDive maintains **one active model** as the si
 ### 1. ChatGPT (Direct OAuth)
 Click **Sign in** next to **ChatGPT** to sign in directly in your browser — no Codex CLI or API key required. Switch ChatGPT models anytime from the active model bar at the top of **Models**.
 
-### 2. InstaBox GPU (Encrypted Remote Vision + ASR)
-Run high-speed Vision (`Qwen3-VL-8B-Instruct-FP8`, `Qwen3-VL-32B-AWQ`, `Qwen3-VL-4B`) and Speech (`Qwen3-ASR-1.7B`) on your own InstaBox cloud GPU (e.g. RTX 5090) directly from **Settings → Models → InstaBox GPU → Connect**:
+### 2. InstaBox GPU
 
-- **5-Gate Security Verification**:
-  1. Verifies your InstaBox account (`instabox whoami` or DPAPI-encrypted `ibk_` API key).
-  2. Runs the built-in **Hardware & VRAM Evaluator** to estimate fit and speed (blocks unusable CPU-only or undersized machines automatically).
-  3. Opens a loopback-only (`127.0.0.1`) encrypted SSH tunnel — **no public ports are ever exposed**.
-  4. Reverse device-code pairing: run the displayed `blinkdive pair - XXXX-XXXX` command on your InstaBox terminal and confirm twice with uppercase `Y`.
-  5. Inline security audit card showing account, sandbox, GPU, VRAM, and SHA-256 server fingerprint before saving the bearer token in Windows DPAPI.
-- Once verified, **Installed models on InstaBox** unlocks so you can click **Use** to make any remote model your active model, or click **Add model** to pull additional presets. Clicking **Disconnect** closes the SSH tunnel cleanly.
-- Full step-by-step installation guide: [InstaBox RTX 5090 Setup Guide →](../docs/INSTABOX_REMOTE_SETUP.md)
+Open **Settings → Models → InstaBox → Configure**. Choose **Install CLI** if needed, then **Sign in** and **Refresh**. Choose **Connect** for an existing server. For a fresh installation, select **Laya + ASR** and **Deploy & connect** on your Linux GPU. **Create, deploy & connect** provisions a separate billable machine.
 
-To launch from PowerShell with a session-scoped loopback tunnel:
+- **Laya + ASR** uses System One for desktop choices and Qwen3-ASR for speech. Laya receives control labels and context without screenshots. Choose a Qwen3-VL tier for visual tasks.
+- **Install selected model** downloads weights to the GPU. Only loaded desktop models have a usable **Use** button. To load a different tier, disconnect and use **Deploy & connect**. This restarts the server.
+- **Disconnect** closes the SSH tunnel. Check the machine status in InstaBox. It may keep running until it stops or auto-pauses.
+- See the [InstaBox setup guide](https://github.com/byte271/BlinkDive/blob/main/docs/INSTABOX_REMOTE_SETUP.md) for the deployment and advanced pairing steps.
+
+For Qwen3-VL servers only, the repository also includes a PowerShell launcher. For Laya, use **Connect** in the app because this script sets a chat-completions endpoint.
 
 ```powershell
 .\scripts\start-blinkdive-remote.ps1 -BoxName <your-sandbox-name>
@@ -204,4 +203,4 @@ Startup and unhandled errors are written to `%LOCALAPPDATA%\BlinkDive\logs\start
 
 ### Windows vs. macOS: one clickable test, no model
 
-Open [the Windows parity fixture](../Benchmarks/WindowsParity.html) in a desktop browser. In BlinkDive enter `Local task Click Settings then click Dark then verify Dark mode enabled`. Review and confirm once. The fixture counts real page clicks across `Standard`, `Slow`, `Duplicate`, `Premature result`, and `Hover changes target` cases, including mixed 100%/150% DPI scaling.
+Open [the Windows parity fixture](../Benchmarks/WindowsParity.html) in a desktop browser. In BlinkDive enter `Local task Click Settings then click Dark then verify Dark mode enabled`. The fixture counts real page clicks across `Standard`, `Slow`, `Duplicate`, `Premature result`, and `Hover changes target` cases, including mixed 100%/150% DPI scaling.

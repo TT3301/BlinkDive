@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -143,7 +144,10 @@ internal static class OverlayPreview
         Directory.CreateDirectory(dir);
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var prefs = new Preferences();
+        var prefs = new Preferences(preview: true);
+        prefs.ChristmasSnow.IsChecked = false;
+        prefs.Snow.IsEnabledSnow = false;
+        prefs.AppLanguage.SelectedIndex = 1;
         app.MainWindow = prefs;
         prefs.Show();
         prefs.Activate();
@@ -153,10 +157,11 @@ internal static class OverlayPreview
         {
             prefs.UpdateLayout();
             Pump(app, 120);
-            int w = Math.Max(1, (int)Math.Ceiling(prefs.ActualWidth));
-            int h = Math.Max(1, (int)Math.Ceiling(prefs.ActualHeight));
+            var content = (FrameworkElement)prefs.Content;
+            int w = Math.Max(1, (int)Math.Ceiling(content.ActualWidth));
+            int h = Math.Max(1, (int)Math.Ceiling(content.ActualHeight));
             var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-            rtb.Render(prefs);
+            rtb.Render(content);
             var enc = new PngBitmapEncoder();
             enc.Frames.Add(BitmapFrame.Create(rtb));
             using var fs = File.Create(Path.Combine(dir, fileName));
@@ -165,13 +170,17 @@ internal static class OverlayPreview
 
         try
         {
-            // 1. Pure Black Dark Mode audit across all 5 tabs
+            // Check the default layout before focus can scroll a hidden control into view.
             prefs.Theme.SelectedIndex = 2; // Dark
             prefs.ApplyThemeNowForTest();
             Pump(app, 120);
             prefs.Sections.SelectedIndex = 0; Snap("01-general-dark.png");
+            if (!prefs.Motion.IsVisible || !prefs.OpenSetupGuide.IsVisible)
+                throw new InvalidOperationException("Animations and the setup guide must be reachable.");
             prefs.Sections.SelectedIndex = 1; Snap("02-voice-dark.png");
             prefs.Sections.SelectedIndex = 2; Snap("03-models-dark.png");
+            if (prefs.ProviderSearch.TranslatePoint(new Point(0, prefs.ProviderSearch.ActualHeight), prefs).Y > prefs.ActualHeight)
+                throw new InvalidOperationException("Provider search starts below the visible area.");
 
             // Focus ProviderSearch and verify placeholder immediately disappears!
             prefs.ProviderSearch.Focus();
@@ -180,23 +189,77 @@ internal static class OverlayPreview
                 throw new InvalidOperationException("AUDIT FAIL: ProviderSearchHint stayed visible while ProviderSearch was focused!");
             Snap("03b-models-search-focused.png");
 
+            prefs.ProviderSearch.Text = "nonexistent-provider-9746321";
+            if (!prefs.NoProviders.IsVisible || prefs.ProviderResults.IsVisible)
+                throw new InvalidOperationException("Empty provider search must explain how to recover.");
+            prefs.ProviderSearch.Text = "openai";
+            Snap("03e-models-search-results.png");
+            if (prefs.ProviderList.Items.Count == 0 || prefs.NoProviders.IsVisible)
+                throw new InvalidOperationException("Search did not recover after an empty result.");
+            ProviderInfo? selection = null;
+            prefs.ProviderSelected += info => selection = info;
+            prefs.ProviderSearch.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(prefs),
+                Environment.TickCount, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            if (selection?.Id != "openai")
+                throw new InvalidOperationException("Enter did not open the first provider result.");
+            prefs.ClearProviderSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (prefs.ProviderSearch.Text.Length > 0 || !prefs.ProviderSearch.IsKeyboardFocused)
+                throw new InvalidOperationException("Clearing search must return focus to the empty field.");
+
+            // Scroll the nested list first. At its end the page must take over.
+            prefs.CatAll.IsChecked = true;
+            Pump(app, 100);
+            var first = (ListBoxItem)prefs.ProviderList.ItemContainerGenerator.ContainerFromIndex(0);
+            double listTop = first.TranslatePoint(new Point(), prefs.ProviderList).Y;
+            double pageOffset = prefs.ModelsScroll.VerticalOffset;
+            void WheelDown()
+            {
+                prefs.ProviderList.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                    { RoutedEvent = Mouse.PreviewMouseWheelEvent });
+                Pump(app, 100);
+            }
+            WheelDown();
+            if (prefs.ModelsScroll.VerticalOffset != pageOffset ||
+                (first.IsVisible && first.TranslatePoint(new Point(), prefs.ProviderList).Y >= listTop))
+                throw new InvalidOperationException("Page intercepted the provider list scroll.");
+            prefs.ProviderList.ScrollIntoView(prefs.ProviderList.Items[^1]);
+            Pump(app, 100);
+            WheelDown();
+            if (prefs.ModelsScroll.VerticalOffset <= pageOffset && pageOffset < prefs.ModelsScroll.ScrollableHeight)
+                throw new InvalidOperationException("Provider list trapped the wheel at its boundary.");
+            prefs.CatPopular.IsChecked = true;
+            prefs.ModelsScroll.ScrollToTop();
+            Pump(app, 100);
+            if (prefs.ProviderList.ItemContainerGenerator.ContainerFromIndex(0) is not ListBoxItem top ||
+                top.TranslatePoint(new Point(), prefs.ProviderList).Y < 0)
+                throw new InvalidOperationException("Switching categories left the first provider offscreen.");
+
             // Expand InstaBox drawer inside Models with realistic installed models to inspect visual alignment
             prefs.InstaBoxAuthBadge.Text = "InstaBox account signed in (CLI verified)";
-            prefs.InstaBoxModelsHint.Text = "2 models ready on RTX 5090 (31.4 GB VRAM) · verified tunnel";
+            prefs.InstaBoxModelsHint.Text = "Laya + ASR ready on NVIDIA L4 · verified tunnel";
+            prefs.InstaBoxSpeechRow.Visibility = Visibility.Visible;
+            prefs.InstaBoxMachineEmpty.Text = "●  blinkdive-gpu   ·   running   ·   l4";
+            prefs.AddInstaBoxModelBtn.IsEnabled = true;
+            prefs.RefreshInstaBoxModels.IsEnabled = true;
             prefs.InstaBoxModelList.ItemsSource = new[]
             {
-                new InstaBoxModelRow("Qwen/Qwen3-VL-8B-Instruct-FP8", "Vision + Reasoning", "Loaded"),
-                new InstaBoxModelRow("Qwen/Qwen3-ASR-1.7B", "Speech ASR", "Loaded")
+                new InstaBoxModelRow("convaiinnovations/laya", "Laya", "Loaded"),
+                new InstaBoxModelRow("Qwen/Qwen3-ASR-1.7B", "ASR", "Loaded")
             };
-            prefs.InstaBoxDetails.Visibility = Visibility.Visible;
+            prefs.ToggleInstaBox.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!prefs.InstaBoxPanel.IsVisible) throw new InvalidOperationException("GPU panel did not expand.");
+            prefs.InstaBoxPanel.BringIntoView();
+            Pump(app, 80);
             Snap("03c-models-instabox-open.png");
-            prefs.InstaBoxDetails.Visibility = Visibility.Collapsed;
+            prefs.ToggleInstaBox.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
             // Inspect Provider Detail view (editable ComboBox, PasswordBox, TextBox alignment)
             if (ProviderCatalog.Find("openai") is { } openai)
             {
                 prefs.ShowProviderDetail(openai, null, null);
                 Snap("03d-models-provider-detail.png");
+                if (prefs.ModelsScroll.VerticalOffset > 0)
+                    throw new InvalidOperationException("Provider detail opened partway down the page.");
                 prefs.ShowProviderDirectory();
             }
 
@@ -220,6 +283,7 @@ internal static class OverlayPreview
             // 2. Rapid Dark -> Light -> Dark theme switch stress test (must complete instantly with zero freeze)
             var sw = Stopwatch.StartNew();
             prefs.Sections.SelectedIndex = 2;
+            prefs.ModelsScroll.ScrollToTop();
             prefs.Theme.SelectedIndex = 1; // Light
             Pump(app, 180);
             Snap("06-models-light.png");
@@ -228,6 +292,24 @@ internal static class OverlayPreview
             Pump(app, 180);
             sw.Stop();
             Snap("07-models-dark-after-switch.png");
+            prefs.Width = prefs.MinWidth;
+            prefs.Height = prefs.MinHeight;
+            prefs.AppLanguage.SelectedIndex = 2;
+            Snap("08-models-zh-hant-compact.png");
+            if (prefs.ModelsTitle.Text != "AI 模型" || prefs.ProviderSearch.TranslatePoint(new Point(0, prefs.ProviderSearch.ActualHeight), prefs).Y > prefs.ModelsScroll.ActualHeight)
+                throw new InvalidOperationException("Compact model search is outside the viewport or untranslated.");
+            prefs.Sections.SelectedIndex = 0;
+            Snap("09-general-zh-hant-compact.png");
+            prefs.Theme.SelectedIndex = 1;
+            prefs.AppLanguage.SelectedIndex = 3;
+            prefs.Sections.SelectedIndex = 1;
+            Snap("10-voice-zh-hans-compact.png");
+            if (prefs.VoiceTitle.Text != "语音与控制")
+                throw new InvalidOperationException("Changing languages did not update the voice page.");
+            prefs.ShowFeedback("Test");
+            prefs.Done.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!prefs.IsVisible || prefs.FeedbackBar.IsVisible)
+                throw new InvalidOperationException("Dismissing feedback closed Settings.");
             Console.WriteLine($"SETTINGS_AUDIT_OK elapsed_ms={sw.ElapsedMilliseconds} dir={dir}");
             return 0;
         }

@@ -9,9 +9,11 @@ Prices below are InstaBox on-demand rates published on 21 December 2026. Runtime
 | Tesla T4 | $0.49 | $0.572 | 16 GB | Laya, ASR |
 | RTX 4090 | $0.59 | $0.692 | 24 GB | Qwen3-VL 4B, Qwen3-VL 8B FP8 |
 | RTX 5090 | $0.99 | $1.10 | 32 GB | Qwen3-VL 32B AWQ, fastest Qwen steps |
-| L4 | $0.64 | $0.765 | 24 GB | Fallback when 4090 capacity is gone |
+| L4 | $0.64 | $0.765 | 24 GB | Desktop default for Laya + ASR |
 
-## Best price by preset
+See [desktop installation](INSTABOX_REMOTE_SETUP.md) for the six presets. The table below lists example hardware rather than picker defaults. Downloading weights uses storage. Disconnecting the desktop tunnel leaves the machine running.
+
+## Example configurations by preset
 
 | Preset | What it runs | Download | Fit | Cheapest comfortable GPU | All-in cost |
 | --- | --- | ---: | --- | --- | ---: |

@@ -37,7 +37,7 @@ public partial class StartSetup : Window
     private RemoteVoiceRecorder? micTester;
     private CancellationTokenSource? micTestCts;
     private MicPermissionState lastMicState = MicPermissionState.Allowed;
-    private bool userForcedGuide;
+    private bool? guideOverride;
     private bool permAnimRunning;
     private Storyboard? permGuideStoryboard;
 
@@ -46,6 +46,9 @@ public partial class StartSetup : Window
         this.previewOnly = previewOnly;
         InitializeComponent();
 
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+        ApplyTheme();
         steps = [Step0, Step1, Step2, Step3];
         dots = [Dot0, Dot1, Dot2, Dot3];
         micPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
@@ -59,25 +62,22 @@ public partial class StartSetup : Window
         RefreshMicPermission(fromPoll: false);
         UpdateStepVisuals(animate: false);
         SetupSnow.IsEnabledSnow = Preferences.Read("ChristmasSnow", 0) == 1;
-        Loaded += (_, _) => PlayAmbientAndEntrance();
     }
 
-    private void PlayAmbientAndEntrance()
+    private void ApplyTheme()
     {
-        if (!SystemParameters.ClientAreaAnimation) return;
-        // Soft breathing ambient spotlight (Grok Build / Cursor obsidian glow)
-        var glowPulse = new DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(3200))
-        {
-            AutoReverse = true,
-            RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-        };
-        TopGlow.BeginAnimation(OpacityProperty, glowPulse);
-        // Subtle window entrance fade
-        BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(260))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        });
+        bool light = Preferences.IsLightTheme(Preferences.Read("Theme", 0));
+        void Set(string key, string day, string night) =>
+            Resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(light ? day : night));
+
+        Set("Canvas", "#FFFFFF", "#161618");
+        Set("Group", "#F7F7F8", "#242428");
+        Set("Line", "#DEDEE2", "#3A3A40");
+        Set("Ink", "#18181B", "#FAFAFA");
+        Set("Secondary", "#56565E", "#B4B4BE");
+        Set("Accent", "#087A4B", "#3ECF8E");
+        Set("Warning", "#925304", "#FDE68A");
+        Set("Error", "#B42318", "#FECACA");
     }
 
     internal static bool ShouldShow() => Preferences.Read("SawStartSetup", 0) != 1;
@@ -122,12 +122,7 @@ public partial class StartSetup : Window
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
-        {
-            e.Handled = true;
-            NextClicked(sender, e);
-        }
-        else if (e.Key == Key.Escape)
+        if (e.Key == Key.Escape)
         {
             e.Handled = true;
             if (stepIndex > 0) BackClicked(sender, e);
@@ -161,46 +156,25 @@ public partial class StartSetup : Window
 
     private void UpdateStepVisuals(bool animate)
     {
-        double targetBarWidth = (ActualWidth > 0 ? ActualWidth - 28 : 732) * ((stepIndex + 1) / (double)TotalSteps);
-        if (animate && SystemParameters.ClientAreaAnimation)
-            TopProgressBar.BeginAnimation(WidthProperty, new DoubleAnimation(TopProgressBar.ActualWidth, targetBarWidth, TimeSpan.FromMilliseconds(420))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            });
-        else
-            TopProgressBar.Width = targetBarWidth;
-
+        Heading.Text = stepIndex switch
+        {
+            0 => "Speak, and your PC follows",
+            1 => "Check your microphone",
+            2 => "Choose your voice engine",
+            _ => "You are ready"
+        };
+        Counter.Text = $"{stepIndex + 1} / {TotalSteps}";
         for (int i = 0; i < TotalSteps; i++)
         {
-            bool active = i == stepIndex;
-            steps[i].Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-            dots[i].Width = active ? 22 : 6;
-            dots[i].Background = new SolidColorBrush(active
-                ? Color.FromRgb(250, 250, 250)
-                : Color.FromArgb(50, 255, 255, 255));
-
-            if (active && animate && SystemParameters.ClientAreaAnimation)
-            {
-                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-                steps[i].BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(290)) { EasingFunction = ease });
-                if (steps[i].RenderTransform is TranslateTransform tt)
-                {
-                    tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(310)) { EasingFunction = ease });
-                    tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(310)) { EasingFunction = ease });
-                }
-            }
+            steps[i].Visibility = i == stepIndex ? Visibility.Visible : Visibility.Collapsed;
+            dots[i].Background = (Brush)Resources[i <= stepIndex ? "Ink" : "Line"];
         }
+        StepScroll.ScrollToTop();
+        if (animate && SystemParameters.ClientAreaAnimation)
+            steps[stepIndex].BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
 
         BackBtn.Visibility = stepIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
-        NextBtn.Content = stepIndex switch
-        {
-            0 => "Get started  →",
-            TotalSteps - 1 => "Start using BlinkDive  ↵",
-            _ => "Continue  →"
-        };
-        FooterHint.Text = stepIndex == TotalSteps - 1
-            ? "Press Enter to launch"
-            : "Press Enter to continue · Esc to go back";
+        NextBtn.Content = stepIndex == TotalSteps - 1 ? "Start using BlinkDive" : "Continue";
 
         if (stepIndex == 1)
         {
@@ -248,6 +222,7 @@ public partial class StartSetup : Window
     private void RefreshMicPermission(bool fromPoll)
     {
         var state = ProbeMicPermission();
+        if (state != lastMicState) guideOverride = null;
         bool becameAllowed = fromPoll && lastMicState != MicPermissionState.Allowed && state == MicPermissionState.Allowed;
         lastMicState = state;
 
@@ -260,12 +235,12 @@ public partial class StartSetup : Window
             case MicPermissionState.Allowed:
                 MicPermDot.Fill = new SolidColorBrush(emerald);
                 MicPermBadgeText.Text = "Allowed";
-                MicPermBadgeText.Foreground = new SolidColorBrush(emerald);
+                MicPermBadgeText.Foreground = (Brush)Resources["Accent"];
+                PermGuideTitle.Text = "Microphone privacy settings";
                 MicPermBadge.Background = new SolidColorBrush(Color.FromArgb(26, 62, 207, 142));
                 MicPermBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(90, 62, 207, 142));
                 if (becameAllowed && micTester == null)
                 {
-                    userForcedGuide = false;
                     MicDot.Fill = new SolidColorBrush(emerald);
                     MicStatus.Text = "Permission granted — ready to test";
                     MicHint.Text = "Windows microphone access is now enabled. Click Test mic to try it!";
@@ -281,7 +256,7 @@ public partial class StartSetup : Window
             case MicPermissionState.DeniedDesktopApps:
                 MicPermDot.Fill = new SolidColorBrush(amber);
                 MicPermBadgeText.Text = "Permission needed";
-                MicPermBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(253, 230, 138));
+                MicPermBadgeText.Foreground = (Brush)Resources["Warning"];
                 MicPermBadge.Background = new SolidColorBrush(Color.FromArgb(30, 245, 158, 11));
                 MicPermBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(110, 245, 158, 11));
                 PermGuideTitle.Text = state == MicPermissionState.DeniedDesktopApps
@@ -298,7 +273,7 @@ public partial class StartSetup : Window
             case MicPermissionState.NoDevice:
                 MicPermDot.Fill = new SolidColorBrush(rose);
                 MicPermBadgeText.Text = "No microphone";
-                MicPermBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(254, 202, 202));
+                MicPermBadgeText.Foreground = (Brush)Resources["Error"];
                 MicPermBadge.Background = new SolidColorBrush(Color.FromArgb(26, 248, 113, 113));
                 MicPermBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(95, 248, 113, 113));
                 PermGuideTitle.Text = "Connect a microphone or check Windows Privacy";
@@ -311,7 +286,7 @@ public partial class StartSetup : Window
                 break;
         }
 
-        bool showGuide = state != MicPermissionState.Allowed || userForcedGuide;
+        bool showGuide = guideOverride ?? (state != MicPermissionState.Allowed);
         MicPermissionGuide.Visibility = showGuide ? Visibility.Visible : Visibility.Collapsed;
         GuideToggleBtn.Content = showGuide ? "Hide guide" : "Show guide";
 
@@ -324,7 +299,7 @@ public partial class StartSetup : Window
     private void TogglePermissionGuide(object sender, RoutedEventArgs e)
     {
         bool showGuide = MicPermissionGuide.Visibility != Visibility.Visible;
-        userForcedGuide = showGuide && lastMicState == MicPermissionState.Allowed;
+        guideOverride = showGuide;
         MicPermissionGuide.Visibility = showGuide ? Visibility.Visible : Visibility.Collapsed;
         GuideToggleBtn.Content = showGuide ? "Hide guide" : "Show guide";
         if (showGuide && stepIndex == 1)
@@ -420,14 +395,14 @@ public partial class StartSetup : Window
         sb.Children.Add(pollPulse);
 
         permGuideStoryboard = sb;
-        sb.Begin();
+        sb.Begin(this, true);
     }
 
     private void StopPermissionDemoAnimation()
     {
         if (!permAnimRunning) return;
         permAnimRunning = false;
-        try { permGuideStoryboard?.Stop(); }
+        try { permGuideStoryboard?.Remove(this); }
         catch (Exception) { }
         permGuideStoryboard = null;
         DemoTrack1Ring.Opacity = 0;
@@ -466,7 +441,7 @@ public partial class StartSetup : Window
         micTestCts = cts;
         var tester = new RemoteVoiceRecorder(level => Dispatcher.InvokeAsync(() =>
         {
-            if (micTester == null) return;
+            if (micTestCts != cts) return;
             UpdateWaveform(level);
             if (level >= 8)
             {
@@ -481,6 +456,7 @@ public partial class StartSetup : Window
         MicStatus.Text = "Listening…";
         MicHint.Text = "Speak normally to see live audio levels.";
 
+        bool failed = false;
         try
         {
             await tester.RecordUtteranceAsync(cts.Token);
@@ -488,13 +464,15 @@ public partial class StartSetup : Window
         catch (OperationCanceledException) { }
         catch (Exception err)
         {
+            if (micTestCts != cts) return;
+            failed = true;
             MicDot.Fill = new SolidColorBrush(Color.FromRgb(248, 113, 113));
             MicStatus.Text = "No microphone detected";
             MicHint.Text = err.Message;
         }
         finally
         {
-            if (micTester == tester) StopMicTest();
+            if (micTester == tester) StopMicTest(failed);
             else tester.Dispose();
         }
     }
@@ -518,7 +496,7 @@ public partial class StartSetup : Window
         }
     }
 
-    private void StopMicTest()
+    private void StopMicTest(bool failed = false)
     {
         var cts = micTestCts;
         micTestCts = null;
@@ -528,6 +506,11 @@ public partial class StartSetup : Window
         cts?.Dispose();
         tester?.Dispose();
         TestMicBtn.Content = "Test mic";
+        if (tester != null && !failed && lastMicState == MicPermissionState.Allowed)
+        {
+            MicStatus.Text = "Test stopped";
+            MicHint.Text = "Click Test mic to check your microphone again.";
+        }
         for (int i = 0; i < BarCount; i++)
         {
             barLevels[i] = 8;
@@ -536,62 +519,34 @@ public partial class StartSetup : Window
         }
     }
 
-    private void SelectLocalVoice(object sender, MouseButtonEventArgs e)
+    private void SelectVoice(object sender, RoutedEventArgs e)
     {
-        selectedVoiceEngine = 0;
-        if (!previewOnly) SavePref("LiveVoice", 0);
-        RefreshEngineCards();
-    }
-
-    private void SelectCodexVoice(object sender, MouseButtonEventArgs e)
-    {
-        selectedVoiceEngine = 2;
-        if (!previewOnly) SavePref("LiveVoice", 2);
-        RefreshEngineCards();
-    }
-
-    private void SelectGeminiVoice(object sender, MouseButtonEventArgs e)
-    {
-        selectedVoiceEngine = 1;
-        if (!previewOnly) SavePref("LiveVoice", 1);
-        RefreshEngineCards();
+        int engine = sender == CardCodex ? 2 : sender == CardGemini ? 1 : 0;
+        if (engine == selectedVoiceEngine) return;
+        selectedVoiceEngine = engine;
+        if (!previewOnly) SavePref("LiveVoice", selectedVoiceEngine);
     }
 
     private void RefreshEngineCards()
     {
-        var activeBg = new SolidColorBrush(Color.FromRgb(22, 22, 27));
-        var idleBg = new SolidColorBrush(Color.FromRgb(17, 17, 20));
-        var activeBorder = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
-        var idleBorder = new SolidColorBrush(Color.FromArgb(27, 255, 255, 255));
-        var emerald = new SolidColorBrush(Color.FromRgb(62, 207, 142));
-        var dimDot = new SolidColorBrush(Color.FromRgb(63, 63, 70));
-
-        CardLocal.Background = selectedVoiceEngine == 0 ? activeBg : idleBg;
-        CardLocal.BorderBrush = selectedVoiceEngine == 0 ? activeBorder : idleBorder;
-        CheckLocal.Fill = selectedVoiceEngine == 0 ? emerald : dimDot;
-
-        CardCodex.Background = selectedVoiceEngine == 2 ? activeBg : idleBg;
-        CardCodex.BorderBrush = selectedVoiceEngine == 2 ? activeBorder : idleBorder;
-        CheckCodex.Fill = selectedVoiceEngine == 2 ? emerald : dimDot;
-
-        CardGemini.Background = selectedVoiceEngine == 1 ? activeBg : idleBg;
-        CardGemini.BorderBrush = selectedVoiceEngine == 1 ? activeBorder : idleBorder;
-        CheckGemini.Fill = selectedVoiceEngine == 1 ? emerald : dimDot;
+        CardLocal.IsChecked = selectedVoiceEngine == 0;
+        CardCodex.IsChecked = selectedVoiceEngine == 2;
+        CardGemini.IsChecked = selectedVoiceEngine == 1;
 
         bool hasWhisper = LocalWhisperAsr.HasReadyModel();
         var spec = LocalWhisperAsr.FindAnyDownloadedModel();
         BadgeLocalText.Text = hasWhisper ? "Ready" : "Offline";
-        BadgeLocalText.Foreground = hasWhisper ? emerald : new SolidColorBrush(Color.FromRgb(212, 212, 216));
+        BadgeLocalText.Foreground = hasWhisper ? (Brush)Resources["Accent"] : (Brush)Resources["Secondary"];
         LocalSub.Text = hasWhisper && spec != null
             ? $"{spec.DisplayName} is ready on disk. Audio stays 100% private."
             : "Runs 100% locally on this PC. Downloads Whisper automatically on first use.";
 
         bool hasCodex = ChatGPTAccount.HasCodexOrSavedSession();
         BadgeCodexText.Text = hasCodex ? "Detected" : "ChatGPT";
-        BadgeCodexText.Foreground = hasCodex ? emerald : new SolidColorBrush(Color.FromRgb(212, 212, 216));
+        BadgeCodexText.Foreground = hasCodex ? (Brush)Resources["Accent"] : (Brush)Resources["Secondary"];
         CodexSub.Text = hasCodex
             ? "Detected your signed-in ChatGPT / Codex session — ready for fast neural transcription."
-            : "Sign in with ChatGPT in Settings. BlinkDive reads ~/.codex/auth.json only after you accept the privacy statement; tokens stay on this PC and are never uploaded to BlinkDive.";
+            : "Sign in with ChatGPT in Settings. BlinkDive reads ~/.codex/auth.json only after you accept the privacy statement. Tokens stay on this PC and are never uploaded to BlinkDive.";
     }
 
     private void CloseClicked(object sender, RoutedEventArgs e)

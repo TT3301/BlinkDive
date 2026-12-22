@@ -247,13 +247,37 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         return Bounds.Contains(center) && Native.GetAncestor(Native.WindowFromPoint(point), 2) == Handle;
     }
 
+    private static string? ElementKeyAt(Point center)
+    {
+        try
+        {
+            var element = AutomationElement.FromPoint(new System.Windows.Point(center.X, center.Y));
+            return element == null ? null : string.Join(".", element.GetRuntimeId());
+        }
+        catch (ElementNotAvailableException)
+        {
+            return null;
+        }
+    }
+
+    public bool VisibleOrUncover(Point center)
+    {
+        if (Visible(center)) return true;
+        var point = new Native.Pixel((int)Math.Round(center.X), (int)Math.Round(center.Y));
+        DesktopHud.Active?.Uncover(point);
+        return Visible(center);
+    }
+
     public async Task<List<Target>> ObserveAsync(Command command, CancellationToken token)
     {
         RequireFront();
         if (command.Kind == Operation.Follow && Vision.IsSquare(command.Text))
             return await Vision.SquaresAsync(this, command.Text, token);
         LocalTiming.Mark(TimingStage.UiaStart);
-        var controls = await Reads.ReadAsync(Pid, Controls, TimeSpan.FromSeconds(4), token);
+        observeName = command.Text;
+        List<Target> controls;
+        try { controls = await Reads.ReadAsync(Pid, Controls, TimeSpan.FromSeconds(4), token); }
+        finally { observeName = null; }
         LocalTiming.Mark(TimingStage.UiaEnd);
         token.ThrowIfCancellationRequested();
         RequireFront();
@@ -304,6 +328,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     // across reads for targeting decisions: semantic dispatch re-verifies the
     // live element before invoking and falls back to physical input otherwise.
     private List<(AutomationElement Element, Target Target)>? elements;
+    private string? observeName;
 
     private List<Target> Controls(CancellationToken token)
     {
@@ -345,7 +370,10 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             if (check == null && item.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true) is bool selected)
                 check = selected;
             var target = new Target(cleanName, box, role, check, info.AutomationId);
-            if (!Visible(target.Center)) continue;
+            bool wanted = observeName != null &&
+                (Target.Key(cleanName) == Target.Key(observeName) ||
+                 cleanName.Contains(observeName, StringComparison.OrdinalIgnoreCase));
+            if (!(wanted ? VisibleOrUncover(target.Center) : Visible(target.Center))) continue;
             if (target.Role == "Text" && targets.Any(t => t.Box.Contains(target.Center) && Target.Key(t.Name) == Target.Key(target.Name)))
                 continue;
             // UIA enumerates parents before children. Only exempt a row from
@@ -399,7 +427,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
                     Math.Abs(box.Right - target.Box.Right) > 3 || Math.Abs(box.Bottom - target.Box.Bottom) > 3)
                     return false;
                 var center = new Point(box.X + box.Width / 2, box.Y + box.Height / 2);
-                if (!Visible(center)) return false;
+                if (!VisibleOrUncover(center)) return false;
                 if (target.Role == "CheckBox")
                 {
                     if (!pair.Element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)) return false;
@@ -478,11 +506,15 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     public async Task SendShortcutAsync(KeyShortcut shortcut, Action admit, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
         if (await FocusedIsPasswordAsync(token))
             throw new InvalidOperationException("Keyboard shortcuts are blocked in password fields.");
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
+        if (await FocusedIsPasswordAsync(token))
+            throw new InvalidOperationException("Keyboard shortcuts are blocked in password fields.");
         admit();
         var downModifiers = new List<ushort>();
         try
@@ -510,23 +542,43 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     public async Task ClickPointDirectAsync(Point point, Action admit, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
         int px = (int)Math.Round(point.X);
         int py = (int)Math.Round(point.Y);
-        if (!Visible(point) || !Native.SetCursorPos(px, py))
+        if (!VisibleOrUncover(point) || !await PlacePointerAsync(px, py, token))
             throw new InvalidOperationException("The target point is covered or outside the window.");
+        string? targetKey = ElementKeyAt(point);
         LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);
         token.ThrowIfCancellationRequested();
         RequireReady();
-        if (!Visible(point) || !Native.GetCursorPos(out var cursor) ||
+        if (!VisibleOrUncover(point) || !Native.GetCursorPos(out var cursor) ||
             Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
-            throw new InvalidOperationException("Pointer moved. Stopped.");
+        {
+            await UserTakeover.WaitWhilePausedAsync(token);
+            token.ThrowIfCancellationRequested();
+            RequireReady();
+            if (!VisibleOrUncover(point) || !await PlacePointerAsync(px, py, token))
+                throw new InvalidOperationException("The target point is covered or outside the window.");
+            if (!Native.GetCursorPos(out cursor) || Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
+                throw new InvalidOperationException("Pointer moved. Stopped.");
+            if (targetKey == null || ElementKeyAt(point) != targetKey)
+                throw new InvalidOperationException("Target changed. Preview again.");
+        }
         admit();
-        Native.Send(Native.Input.Mouse(2));
-        LocalTiming.Mark(TimingStage.InputSent);
-        try { await Task.Delay(10, token); }
-        finally { Native.Send(Native.Input.Mouse(4)); }
+        UserTakeover.AgentClicking = true;
+        try
+        {
+            Native.Send(Native.Input.Mouse(2));
+            LocalTiming.Mark(TimingStage.InputSent);
+            await Task.Delay(10, token);
+        }
+        finally
+        {
+            try { Native.Send(Native.Input.Mouse(4)); }
+            finally { UserTakeover.AgentClicking = false; }
+        }
     }
 
     public async Task TypeAsync(string text, Target editor, Action checkPreview, CancellationToken token)
@@ -535,6 +587,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         foreach (char c in text)
         {
             token.ThrowIfCancellationRequested();
+            await UserTakeover.WaitWhilePausedAsync(token);
             if (editor != await FocusedEditorAsync(token)) throw new InvalidOperationException("The input field changed.");
             token.ThrowIfCancellationRequested();
             RequireReady();
@@ -553,6 +606,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         foreach (var rune in text.EnumerateRunes())
         {
             token.ThrowIfCancellationRequested();
+            await UserTakeover.WaitWhilePausedAsync(token);
             RequireReady();
             if (await FocusedIsPasswordAsync(token))
                 throw new InvalidOperationException("Typing into password fields is blocked.");
@@ -568,10 +622,41 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
     }
 
+    static async Task<bool> PlacePointerAsync(int px, int py, CancellationToken token)
+    {
+        if (Preferences.Read("SlowPointer", 0) != 1)
+        {
+            bool jumped = Native.SetCursorPos(px, py);
+            UserTakeover.NoteAgentCursor();
+            return jumped;
+        }
+        for (int step = 0; step < 24; step++)
+        {
+            token.ThrowIfCancellationRequested();
+            await UserTakeover.WaitWhilePausedAsync(token);
+            if (!Native.GetCursorPos(out var now)) return Native.SetCursorPos(px, py);
+            if (Math.Abs(now.X - px) <= 1 && Math.Abs(now.Y - py) <= 1)
+            {
+                UserTakeover.NoteAgentCursor();
+                return true;
+            }
+            int x = now.X + (int)Math.Round((px - now.X) * 0.35);
+            int y = now.Y + (int)Math.Round((py - now.Y) * 0.35);
+            if (x == now.X) x = px;
+            if (y == now.Y) y = py;
+            if (!Native.SetCursorPos(x, y)) return false;
+            UserTakeover.NoteAgentCursor();
+            await Task.Delay(12, token);
+        }
+        bool placed = Native.SetCursorPos(px, py);
+        UserTakeover.NoteAgentCursor();
+        return placed;
+    }
+
     internal void RequireReady()
     {
         RequireFront();
-        if (new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C, 1, 2 }.Any(key => Native.GetAsyncKeyState(key) < 0))
+        if (new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(key => Native.GetAsyncKeyState(key) < 0))
             throw new InvalidOperationException("Release the mouse and modifier keys, then try again.");
     }
 
@@ -579,18 +664,43 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
                                  Func<Task> validateAfterHover, int wheelDelta = 600)
     {
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
         int px = (int)Math.Round(point.X);
         int py = (int)Math.Round(point.Y);
-        if (!Visible(point) || !Native.SetCursorPos(px, py))
+        if (!VisibleOrUncover(point) || !await PlacePointerAsync(px, py, token))
             throw new InvalidOperationException("The target is covered.");
         LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);
         await validateAfterHover();
         token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
+        // A hold can outlast the preview or move the control after the first hover read.
+        if (UserTakeover.ConsumeResume())
+            await validateAfterHover();
         RequireReady();
-        if (!Visible(point) || !Native.GetCursorPos(out var cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
-            throw new InvalidOperationException("Pointer moved. Stopped.");
+        if (!VisibleOrUncover(point) || !Native.GetCursorPos(out var cursor) || Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
+        {
+            await UserTakeover.WaitWhilePausedAsync(token);
+            throw new InvalidOperationException("Paused. Re-check the target.");
+        }
+        // A hold can start during the hover read and end with the pointer still
+        // on the target. Recheck identity and deadlines before the click.
+        await validateAfterHover();
+        token.ThrowIfCancellationRequested();
+        if (UserTakeover.Paused || UserTakeover.ButtonHeld ||
+            !VisibleOrUncover(point) || !Native.GetCursorPos(out cursor) ||
+            Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
+        {
+            await UserTakeover.WaitWhilePausedAsync(token);
+            token.ThrowIfCancellationRequested();
+            await validateAfterHover();
+            token.ThrowIfCancellationRequested();
+            if (!VisibleOrUncover(point) || !Native.GetCursorPos(out cursor) ||
+                Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
+                throw new InvalidOperationException("Paused. Re-check the target.");
+        }
+        RequireReady();
         if (scroll != null)
         {
             int magnitude = Math.Clamp(Math.Abs(wheelDelta), 120, 1800);
@@ -600,10 +710,18 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         else
         {
             token.ThrowIfCancellationRequested();
-            Native.Send(Native.Input.Mouse(2));
-            LocalTiming.Mark(TimingStage.InputSent);
-            try { await Task.Delay(6, token); }
-            finally { Native.Send(Native.Input.Mouse(4)); }
+            UserTakeover.AgentClicking = true;
+            try
+            {
+                Native.Send(Native.Input.Mouse(2));
+                LocalTiming.Mark(TimingStage.InputSent);
+                await Task.Delay(6, token);
+            }
+            finally
+            {
+                try { Native.Send(Native.Input.Mouse(4)); }
+                finally { UserTakeover.AgentClicking = false; }
+            }
         }
     }
 }

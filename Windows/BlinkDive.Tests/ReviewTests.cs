@@ -103,6 +103,7 @@ public class ReviewTests
     public void ChineseCommandsKeepLatinSpacesAndDoNotTreatPrintAsTyping()
     {
         Assert.Equal(new Command(Operation.Click, "Save As"), Command.Parse("点击 Save As"));
+        Assert.Equal(new Command(Operation.Click, "Corner"), Command.Parse("Click \"Corner\""));
         Assert.Equal(new Command(Operation.Type, "hello world"), Command.Parse("输入 hello world"));
         Assert.Equal(new Command(Operation.Click, "打印"), Command.Parse("打印"));
         Assert.Equal(Operation.Stop, Command.Parse("停止").Kind);
@@ -197,6 +198,9 @@ public class ReviewTests
         Assert.False(Settings.Matches(Settings with { Box = new(20, 20, 60, 24) }));
         Assert.False(Settings.Matches(Settings with { Id = "replaced" }));
         Assert.False(Settings.Matches(Settings with { Checked = true }));
+        Assert.True(Settings.SameControl(Settings with { Box = new(80, 40, 60, 24) }));
+        Assert.False(Settings.SameControl(Settings with { Checked = true }));
+        Assert.False(Settings.SameControl(Settings with { Id = "replaced" }));
     }
 
     [Fact]

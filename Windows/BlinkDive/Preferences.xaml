@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:BlinkDive"
-        Title="BlinkDive Settings" Width="880" Height="648" MinWidth="740" MinHeight="520"
+        Title="BlinkDive Settings" Width="1080" Height="760" MinWidth="900" MinHeight="620"
         WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft JhengHei UI" FontSize="13"
         Background="{DynamicResource WinBg}" Foreground="{DynamicResource Ink}"
@@ -49,29 +49,29 @@
         <Style x:Key="PageScroll" TargetType="ScrollViewer">
             <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
             <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
-            <Setter Property="Padding" Value="32,26,32,32"/>
             <EventSetter Event="PreviewMouseWheel" Handler="OnCalmScrollWheel"/>
         </Style>
 
         <!-- Clean Typography (Linear / Cursor / Raycast scale) -->
         <Style x:Key="PageTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="FontSize" Value="26"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
             <Setter Property="Margin" Value="0,0,0,4"/>
         </Style>
 
         <Style x:Key="PageSubtitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontSize" Value="13.5"/>
             <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-            <Setter Property="Margin" Value="0,0,0,20"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,0,0,26"/>
         </Style>
 
         <Style x:Key="SectionHeading" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-            <Setter Property="Margin" Value="2,20,0,8"/>
+            <Setter Property="Margin" Value="4,26,0,10"/>
         </Style>
 
         <!-- Grouped macOS / Linear settings container -->
@@ -84,16 +84,16 @@
         </Style>
 
         <Style x:Key="RowTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontSize" Value="13.5"/>
             <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         </Style>
 
         <Style x:Key="RowDesc" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Margin" Value="0,2,0,0"/>
+            <Setter Property="Margin" Value="0,4,0,0"/>
         </Style>
 
         <Style x:Key="FieldLabel" TargetType="TextBlock">
@@ -107,7 +107,7 @@
         <Style x:Key="RowDivider" TargetType="Border">
             <Setter Property="Height" Value="1"/>
             <Setter Property="Background" Value="{DynamicResource Outline}"/>
-            <Setter Property="Margin" Value="16,0"/>
+            <Setter Property="Margin" Value="20,0"/>
         </Style>
 
         <!-- Clean Input Fields -->
@@ -253,7 +253,7 @@
                                      IsReadOnly="{TemplateBinding IsReadOnly}"
                                      VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
 
-                            <Popup x:Name="Popup" Placement="Bottom" VerticalOffset="4"
+                            <Popup x:Name="PART_Popup" Placement="Bottom" VerticalOffset="4"
                                    IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True"
                                    Focusable="False" PopupAnimation="Fade">
                                 <Border Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource BorderStrong}"
@@ -463,22 +463,36 @@
                     <ControlTemplate TargetType="TabControl">
                         <Grid Background="{DynamicResource WinBg}">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="204"/>
+                                <ColumnDefinition Width="220"/>
                                 <ColumnDefinition Width="1"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
 
                             <!-- Left Sidebar -->
-                            <DockPanel Grid.Column="0" Background="{DynamicResource WinBg}" Margin="10,16,10,14">
-                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="10,0,8,20" VerticalAlignment="Center">
-                                    <Image Source="Bird.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,9,0"/>
-                                    <TextBlock Text="BlinkDive" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
+                            <DockPanel Grid.Column="0" Background="{DynamicResource WinBg}" Margin="12,34,12,0">
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,8,6,20" VerticalAlignment="Center">
+                                    <Border x:Name="BrandBadge" Width="28" Height="28" CornerRadius="8" Margin="0,0,10,0" Background="{DynamicResource BrandColor}"
+                                            BorderThickness="1" BorderBrush="#24FFFFFF">
+                                        <Rectangle Width="16" Height="16" Fill="{DynamicResource BrandInk}">
+                                            <Rectangle.OpacityMask>
+                                                <ImageBrush ImageSource="BirdMark.png" Stretch="Uniform"/>
+                                            </Rectangle.OpacityMask>
+                                        </Rectangle>
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="BlinkDive" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                                        <TextBlock Text="Windows" FontSize="11" Foreground="{DynamicResource Muted}"/>
+                                    </StackPanel>
                                 </StackPanel>
 
-                                <StackPanel DockPanel.Dock="Bottom" Margin="10,12,8,0">
-                                    <Button x:Name="PART_SponsorLink" Content="InstaBox ↗" Style="{StaticResource LinkButton}"
-                                            HorizontalAlignment="Left" Click="OpenSponsor"/>
-                                </StackPanel>
+                                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Outline}" BorderThickness="0,1,0,0" Padding="8,12,8,12">
+                                    <StackPanel>
+                                        <Button x:Name="PART_SponsorLink" Content="{DynamicResource SponsorLabel}" Style="{StaticResource LinkButton}"
+                                                HorizontalAlignment="Left" Click="OpenSponsor"/>
+                                        <TextBlock Text="Ctrl+Alt+Space · Ctrl+D" FontFamily="Consolas" FontSize="10.5"
+                                                   Foreground="{DynamicResource TextTertiary}" Margin="2,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
 
                                 <StackPanel IsItemsHost="True"/>
                             </DockPanel>
@@ -486,7 +500,7 @@
                             <!-- Clean 1px vertical hairline -->
                             <Border Grid.Column="1" Background="{DynamicResource Outline}"/>
 
-                            <!-- Main Content Canvas (pure black in dark, pure white in light) -->
+                            <!-- Main content canvas -->
                             <Grid Grid.Column="2" Background="{DynamicResource Panel}">
                                 <ContentPresenter ContentSource="SelectedContent"/>
                             </Grid>
@@ -502,13 +516,12 @@
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="Normal"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Margin" Value="0,1"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Margin" Value="0,2"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TabItem">
-                        <Border x:Name="NavBg" CornerRadius="7" Background="Transparent" Height="34">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="11,0,10,0">
+                        <Border x:Name="NavBg" CornerRadius="9" Background="Transparent" Height="40">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,10,0">
                                 <TextBlock x:Name="Glyph" Text="{TemplateBinding Tag}" FontFamily="Segoe MDL2 Assets"
                                            FontSize="13.5" Width="18" TextAlignment="Center" Margin="0,0,10,0"
                                            VerticalAlignment="Center" Foreground="{DynamicResource TextTertiary}"/>
@@ -541,7 +554,7 @@
                     Background="{DynamicResource GroupFill}" BorderBrush="{DynamicResource Outline}"
                     BorderThickness="0,1,0,0" Padding="20,8">
                 <DockPanel>
-                    <Button x:Name="Done" Content="Close" DockPanel.Dock="Right" MinWidth="68" MinHeight="26" Padding="10,2" FontSize="12"/>
+                    <Button x:Name="Done" Content="Dismiss" DockPanel.Dock="Right" MinWidth="68" MinHeight="26" Padding="10,2" FontSize="12"/>
                     <TextBlock x:Name="Feedback" Foreground="{DynamicResource Muted}" FontSize="12"
                                VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"
                                AutomationProperties.LiveSetting="Polite"/>
@@ -556,28 +569,28 @@
                 <!-- ==================== 0: GENERAL ==================== -->
                 <TabItem x:Name="TabGeneral" Header="General" Tag="&#xE713;">
                     <ScrollViewer Style="{StaticResource PageScroll}">
-                        <StackPanel x:Name="GeneralPage" MaxWidth="620" HorizontalAlignment="Stretch">
+                        <StackPanel x:Name="GeneralPage" MaxWidth="820" Margin="44,36,44,40">
                             <TextBlock x:Name="GeneralTitle" Text="General" Style="{StaticResource PageTitle}"/>
-                            <TextBlock x:Name="GeneralSubtitle" Text="Appearance, app language, icon colors, and Christmas DIY." Style="{StaticResource PageSubtitle}"/>
+                            <TextBlock x:Name="GeneralSubtitle" Text="Appearance, language, and a few optional extras." Style="{StaticResource PageSubtitle}"/>
 
                             <TextBlock x:Name="AppearanceHeading" Text="Appearance &amp; Language" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
                             <Border Style="{StaticResource SettingsGroup}">
                                 <StackPanel>
-                                    <DockPanel Margin="16,12">
-                                        <ComboBox x:Name="Theme" DockPanel.Dock="Right" Width="140" Margin="14,0,0,0" AutomationProperties.Name="Theme">
+                                    <DockPanel Margin="20,16">
+                                        <ComboBox x:Name="Theme" DockPanel.Dock="Right" Width="188" Margin="14,0,0,0" AutomationProperties.Name="Theme">
                                             <ComboBoxItem>System</ComboBoxItem>
                                             <ComboBoxItem>Light</ComboBoxItem>
                                             <ComboBoxItem>Dark</ComboBoxItem>
                                         </ComboBox>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock x:Name="ThemeRowTitle" Text="Theme" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock x:Name="ThemeRowDesc" Text="Pure black dark mode, crisp light mode, or follow Windows." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="ThemeRowDesc" Text="Choose light, dark, or match Windows." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
 
-                                    <DockPanel Margin="16,12">
-                                        <ComboBox x:Name="AppLanguage" DockPanel.Dock="Right" Width="140" Margin="14,0,0,0" AutomationProperties.Name="App language">
+                                    <DockPanel Margin="20,16">
+                                        <ComboBox x:Name="AppLanguage" DockPanel.Dock="Right" Width="188" Margin="14,0,0,0" AutomationProperties.Name="App language">
                                             <ComboBoxItem>Auto (System)</ComboBoxItem>
                                             <ComboBoxItem>English</ComboBoxItem>
                                             <ComboBoxItem>繁體中文</ComboBoxItem>
@@ -590,17 +603,15 @@
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
 
-                                    <DockPanel Margin="16,12">
-                                        <StackPanel x:Name="IconColorSwatches" Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="14,0,0,0"/>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock x:Name="IconColorTitle" Text="Icon color" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock x:Name="IconColorDesc" Text="Tint the bird medallion, command bar badge, and tray icon." Style="{StaticResource RowDesc}"/>
-                                        </StackPanel>
-                                    </DockPanel>
+                                    <StackPanel Margin="20,16">
+                                        <TextBlock x:Name="IconColorTitle" Text="Icon color" Style="{StaticResource RowTitle}" FontSize="14.5"/>
+                                        <TextBlock x:Name="IconColorDesc" Text="Tint the floating bird medallion, command bar, and tray icon." Style="{StaticResource RowDesc}"/>
+                                        <StackPanel x:Name="IconColorSwatches" Orientation="Horizontal" Margin="0,14,0,0"/>
+                                    </StackPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
 
-                                    <DockPanel Margin="16,12">
-                                        <ComboBox x:Name="TrayIcon" DockPanel.Dock="Right" Width="140" Margin="14,0,0,0" AutomationProperties.Name="Tray icon">
+                                    <DockPanel Margin="20,16">
+                                        <ComboBox x:Name="TrayIcon" DockPanel.Dock="Right" Width="188" Margin="14,0,0,0" AutomationProperties.Name="Tray icon">
                                             <ComboBoxItem>Bird</ComboBoxItem>
                                             <ComboBoxItem>Focus ring</ComboBoxItem>
                                         </ComboBox>
@@ -609,33 +620,22 @@
                                             <TextBlock x:Name="TrayIconDesc" Text="Icon shown in the Windows notification area." Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
-                                    <Border Style="{StaticResource RowDivider}"/>
-
-                                    <DockPanel Margin="16,12">
-                                        <CheckBox x:Name="Motion" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Show animations"/>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock x:Name="MotionTitle" Text="Animations" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock x:Name="MotionDesc" Text="Smooth transitions and pointer glide." Style="{StaticResource RowDesc}"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <Border Style="{StaticResource RowDivider}"/>
-
-                                    <DockPanel Margin="16,12">
-                                        <Button x:Name="OpenSetupGuide" DockPanel.Dock="Right" Content="Open guide"
-                                                Click="OpenSetupGuideClicked" Margin="14,0,0,0"
-                                                AutomationProperties.Name="Open setup guide"/>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock x:Name="GuideRowTitle" Text="Onboarding guide" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock x:Name="GuideRowDesc" Text="Replay mic test, permission guide, and voice picker." Style="{StaticResource RowDesc}"/>
-                                        </StackPanel>
-                                    </DockPanel>
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock x:Name="ChristmasHeading" Text="Merry Christmas · DIY Studio" Style="{StaticResource SectionHeading}"/>
-                            <Border Style="{StaticResource SettingsGroup}">
+                            <TextBlock x:Name="ChristmasHeading" Text="Seasonal extras" Style="{StaticResource SectionHeading}"/>
+                            <Border Style="{StaticResource SettingsGroup}" Margin="0,0,0,12">
+                                <DockPanel Margin="20,16">
+                                    <Button x:Name="ToggleSeasonalExtras" Content="Show" DockPanel.Dock="Right" Margin="14,0,0,0"/>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="SeasonalTitle" Style="{StaticResource RowTitle}"/>
+                                        <TextBlock x:Name="SeasonalDesc" Style="{StaticResource RowDesc}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border x:Name="SeasonalExtrasPanel" Visibility="Collapsed" Style="{StaticResource SettingsGroup}">
                                 <StackPanel>
-                                    <DockPanel Margin="16,12">
+                                    <DockPanel Margin="20,16">
                                         <CheckBox x:Name="ChristmasSnow" DockPanel.Dock="Right" Margin="14,0,0,0"
                                                   VerticalAlignment="Center" AutomationProperties.Name="Merry Christmas snow"/>
                                         <StackPanel VerticalAlignment="Center">
@@ -645,9 +645,9 @@
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
 
-                                    <StackPanel Margin="16,12">
+                                    <StackPanel Margin="20,16">
                                         <DockPanel>
-                                            <ComboBox x:Name="BarTopper" DockPanel.Dock="Right" Width="154" Margin="14,0,0,0" AutomationProperties.Name="Command bar topper">
+                                            <ComboBox x:Name="BarTopper" DockPanel.Dock="Right" Width="156" Margin="14,0,0,0" AutomationProperties.Name="Command bar topper">
                                                 <ComboBoxItem>None</ComboBoxItem>
                                                 <ComboBoxItem>Snowman ⛄</ComboBoxItem>
                                                 <ComboBoxItem>Santa Hat 🎅</ComboBoxItem>
@@ -679,18 +679,41 @@
                                                     </Border>
                                                 </StackPanel>
                                             </StackPanel>
-                                            <DockPanel Margin="0,10,0,0">
-                                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                            <WrapPanel Margin="0,10,0,0">
+                                                <StackPanel x:Name="DiyBrushPalette" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,12,4"/>
+                                                <StackPanel Orientation="Horizontal">
                                                     <Button x:Name="DiyUndo" Content="Undo" MinHeight="26" Padding="9,2" FontSize="11.5" Margin="0,0,6,0"/>
                                                     <Button x:Name="DiyClear" Content="Clear" MinHeight="26" Padding="9,2" FontSize="11.5" Margin="0,0,6,0"/>
                                                     <Button x:Name="DiyImport" Content="Import…" MinHeight="26" Padding="9,2" FontSize="11.5" Margin="0,0,6,0"/>
                                                     <Button x:Name="DiySave" Content="Save to bar" Style="{StaticResource PrimaryButton}" MinHeight="26" Padding="11,2" FontSize="11.5"/>
                                                 </StackPanel>
-                                                <StackPanel x:Name="DiyBrushPalette" Orientation="Horizontal" VerticalAlignment="Center"/>
-                                            </DockPanel>
+                                            </WrapPanel>
                                             <TextBlock x:Name="DiyStatus" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="0,6,0,0"/>
                                         </StackPanel>
                                     </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="InteractionHeading" Text="Interaction" Style="{StaticResource SectionHeading}"/>
+                            <Border Style="{StaticResource SettingsGroup}">
+                                <StackPanel>
+                                    <DockPanel Margin="20,16">
+                                        <CheckBox x:Name="Motion" DockPanel.Dock="Right" Margin="14,0,0,0"
+                                                  VerticalAlignment="Center" AutomationProperties.Name="Show animations"/>
+                                        <StackPanel>
+                                            <TextBlock x:Name="MotionTitle" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="MotionDesc" Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="20,16">
+                                        <Button x:Name="OpenSetupGuide" DockPanel.Dock="Right" Margin="14,0,0,0"
+                                                VerticalAlignment="Center" Content="Open guide" Click="OpenSetupGuideClicked"/>
+                                        <StackPanel>
+                                            <TextBlock x:Name="GuideRowTitle" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="GuideRowDesc" Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
                                 </StackPanel>
                             </Border>
 
@@ -699,22 +722,22 @@
                                 <StackPanel>
                                     <DockPanel Margin="16,10">
                                         <TextBlock DockPanel.Dock="Right" Text="Ctrl + Alt + Space" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Toggle command bar" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="BarShortcut" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,10">
                                         <TextBlock DockPanel.Dock="Right" Text="Ctrl + D" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Start or stop voice" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="VoiceShortcut" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,10">
                                         <TextBlock DockPanel.Dock="Right" Text="Ctrl + Enter" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Confirm previewed action" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ConfirmShortcut" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,10">
-                                        <TextBlock DockPanel.Dock="Right" Text="Esc" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Stop agent immediately" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="Esc twice" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="StopShortcut" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                 </StackPanel>
                             </Border>
@@ -725,19 +748,19 @@
                 <!-- ==================== 1: VOICE ==================== -->
                 <TabItem Header="Voice" Tag="&#xE720;">
                     <ScrollViewer Style="{StaticResource PageScroll}">
-                        <StackPanel x:Name="VoicePage" MaxWidth="620" HorizontalAlignment="Stretch">
-                            <TextBlock Text="Voice &amp; control" Style="{StaticResource PageTitle}"/>
-                            <TextBlock Text="Execution safety and hands-free speech recognition." Style="{StaticResource PageSubtitle}"/>
+                        <StackPanel x:Name="VoicePage" MaxWidth="820" Margin="44,36,44,40">
+                            <TextBlock x:Name="VoiceTitle" Style="{StaticResource PageTitle}"/>
+                            <TextBlock x:Name="VoiceSubtitle" Style="{StaticResource PageSubtitle}"/>
 
-                            <TextBlock Text="Safety" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
+                            <TextBlock x:Name="SafetyHeading" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
                             <Border Style="{StaticResource SettingsGroup}">
                                 <StackPanel>
                                     <StackPanel Margin="16,12">
                                         <DockPanel>
                                             <CheckBox x:Name="ConfirmBeforeRunning" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Confirm before running"/>
                                             <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="Confirm before running" Style="{StaticResource RowTitle}"/>
-                                                <TextBlock Text="Preview and approve actions before clicking or typing." Style="{StaticResource RowDesc}"/>
+                                                <TextBlock x:Name="ConfirmTitle" Style="{StaticResource RowTitle}"/>
+                                                <TextBlock x:Name="ConfirmDesc" Style="{StaticResource RowDesc}"/>
                                             </StackPanel>
                                         </DockPanel>
                                         <TextBlock x:Name="DirectHint" Visibility="Collapsed" Style="{StaticResource RowDesc}" Margin="0,6,0,0"
@@ -745,29 +768,59 @@
                                     </StackPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="SlowPointer" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Slow pointer"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="Slow pointer" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock Text="Move the pointer gradually so each click is easier to follow." Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
                                         <CheckBox x:Name="GuideMode" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Guide mode"/>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Guide mode" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Highlight targets on screen without clicking or typing." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="GuideModeTitle" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="GuideModeDesc" Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="16,12">
+                                        <CheckBox x:Name="Speak" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Speak answers aloud"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="SpeakTitle" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="SpeakDesc" Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="Speech" Style="{StaticResource SectionHeading}"/>
+                            <TextBlock x:Name="LiveHeading" Style="{StaticResource SectionHeading}"/>
                             <Border Style="{StaticResource SettingsGroup}">
                                 <StackPanel>
+                                    <DockPanel Margin="16,12">
+                                        <ComboBox x:Name="SpeechLanguage" DockPanel.Dock="Right" Width="164" Margin="14,0,0,0" AutomationProperties.Name="Speech language">
+                                            <ComboBoxItem>Auto (System)</ComboBoxItem>
+                                            <ComboBoxItem>English (US)</ComboBoxItem>
+                                            <ComboBoxItem>中文 (Chinese)</ComboBoxItem>
+                                        </ComboBox>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="SpeechTitle" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="ActiveSpeechEngineHint" Style="{StaticResource RowDesc}"
+                                                       Text="Language heard by BlinkDive Live."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+
                                     <StackPanel Margin="16,12">
                                         <DockPanel>
-                                            <ComboBox x:Name="LiveVoice" DockPanel.Dock="Right" Width="196" Margin="14,0,0,0" AutomationProperties.Name="Live voice">
+                                            <ComboBox x:Name="LiveVoice" DockPanel.Dock="Right" Width="224" Margin="14,0,0,0" AutomationProperties.Name="Live voice">
                                                 <ComboBoxItem>BlinkDive Live (Local)</ComboBoxItem>
                                                 <ComboBoxItem>Gemini Live</ComboBoxItem>
                                                 <ComboBoxItem>Codex Live (ChatGPT Voice)</ComboBoxItem>
                                             </ComboBox>
                                             <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="Voice engine" Style="{StaticResource RowTitle}"/>
+                                                <TextBlock x:Name="VoiceModeTitle" Style="{StaticResource RowTitle}"/>
                                                 <TextBlock x:Name="BlinkDiveLiveHint" Style="{StaticResource RowDesc}"
-                                                           Text="Local dictation stays on this PC. Press Esc to stop."/>
+                                                           Text="Local dictation stays on this PC. Press Esc twice to stop."/>
                                             </StackPanel>
                                         </DockPanel>
                                         <StackPanel x:Name="GeminiKeyPanel" Visibility="Collapsed" Margin="0,10,0,0">
@@ -790,31 +843,8 @@
                                     <DockPanel Margin="16,12">
                                         <CheckBox x:Name="ContinuousVoice" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Hands-free continuous voice loop"/>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Continuous conversation" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Keep the mic open across replies and actions until you say stop." Style="{StaticResource RowDesc}"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <Border Style="{StaticResource RowDivider}"/>
-
-                                    <DockPanel Margin="16,12">
-                                        <CheckBox x:Name="Speak" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Speak answers aloud"/>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Speak answers aloud" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Read responses using Windows text-to-speech." Style="{StaticResource RowDesc}"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <Border Style="{StaticResource RowDivider}"/>
-
-                                    <DockPanel Margin="16,12">
-                                        <ComboBox x:Name="SpeechLanguage" DockPanel.Dock="Right" Width="154" Margin="14,0,0,0" AutomationProperties.Name="Speech language">
-                                            <ComboBoxItem>Auto (System)</ComboBoxItem>
-                                            <ComboBoxItem>English (US)</ComboBoxItem>
-                                            <ComboBoxItem>中文 (Chinese)</ComboBoxItem>
-                                        </ComboBox>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Language" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock x:Name="ActiveSpeechEngineHint" Style="{StaticResource RowDesc}"
-                                                       Text="Neural Whisper or connected ASR endpoint."/>
+                                            <TextBlock x:Name="ContinuousTitle" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="ContinuousDesc" Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
@@ -823,7 +853,7 @@
                                         <Button x:Name="DownloadWhisperButton" Content="Download" DockPanel.Dock="Right"
                                                 Margin="8,0,0,0" VerticalAlignment="Center"
                                                 AutomationProperties.Name="Download local Whisper model"/>
-                                        <ComboBox x:Name="WhisperModelTier" DockPanel.Dock="Right" Width="186" Margin="14,0,0,0"
+                                        <ComboBox x:Name="WhisperModelTier" DockPanel.Dock="Right" Width="198" Margin="14,0,0,0"
                                                   VerticalAlignment="Center" AutomationProperties.Name="Local Whisper model">
                                             <ComboBoxItem>Small (466 MB · Best)</ComboBoxItem>
                                             <ComboBoxItem>Large-v3-Turbo (574 MB)</ComboBoxItem>
@@ -831,7 +861,7 @@
                                             <ComboBoxItem>Tiny (75 MB · Light)</ComboBoxItem>
                                         </ComboBox>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Offline Whisper" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="OfflineTitle" Style="{StaticResource RowTitle}"/>
                                             <TextBlock x:Name="WhisperModelStatus" Style="{StaticResource RowDesc}"
                                                        Text="Offline speech model stored locally."/>
                                         </StackPanel>
@@ -844,10 +874,10 @@
 
                 <!-- ==================== 2: MODELS (UNIFIED: CHATGPT + INSTABOX GPU + PROVIDERS) ==================== -->
                 <TabItem Header="Models" Tag="&#xE99A;">
-                    <ScrollViewer Style="{StaticResource PageScroll}">
-                        <StackPanel x:Name="ModelsPage" MaxWidth="620" HorizontalAlignment="Stretch">
-                            <TextBlock Text="Models" Style="{StaticResource PageTitle}"/>
-                            <TextBlock Text="One active model drives voice and screen control. Switch anytime." Style="{StaticResource PageSubtitle}"/>
+                    <ScrollViewer x:Name="ModelsScroll" Style="{StaticResource PageScroll}">
+                        <StackPanel x:Name="ModelsPage" MaxWidth="820" Margin="44,36,44,40">
+                            <TextBlock x:Name="ModelsTitle" Style="{StaticResource PageTitle}"/>
+                            <TextBlock x:Name="ModelsSubtitle" Style="{StaticResource PageSubtitle}"/>
 
                             <!-- Active Model (Single Source of Truth) -->
                             <Border Style="{StaticResource SettingsGroup}" Padding="16,13" Margin="0,0,0,16">
@@ -874,7 +904,7 @@
 
                             <!-- ===== VIEW A: UNIFIED DIRECTORY ===== -->
                             <StackPanel x:Name="ProviderDirectoryView">
-                                <TextBlock Text="Direct connections" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
+                                <TextBlock x:Name="DirectHeading" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
                                 <Border Style="{StaticResource SettingsGroup}">
                                     <StackPanel>
                                         <!-- Row 1: ChatGPT -->
@@ -895,186 +925,190 @@
                                         </StackPanel>
 
                                         <Border Style="{StaticResource RowDivider}"/>
-
-                                        <!-- Row 2: InstaBox GPU (First-Class Model Provider!) -->
-                                        <StackPanel Margin="16,12">
-                                            <DockPanel>
-                                                <Button x:Name="ToggleInstaBox" Content="Connect" DockPanel.Dock="Right"
-                                                        Margin="12,0,0,0" MinWidth="88" VerticalAlignment="Center"/>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="InstaBox GPU" Style="{StaticResource RowTitle}"/>
-                                                    <TextBlock x:Name="InstaBoxQuickSummary"
-                                                               Text="Encrypted SSH tunnel to your cloud GPU (RTX 5090 · Vision + ASR)."
-                                                               Style="{StaticResource RowDesc}"/>
-                                                </StackPanel>
-                                            </DockPanel>
-
-                                            <!-- Minimal InstaBox Drawer (Zero Button Vomit) -->
-                                            <StackPanel x:Name="InstaBoxDetails" Visibility="Collapsed" Margin="0,12,0,2">
-                                                <Border Height="1" Background="{DynamicResource Outline}" Margin="0,0,0,12"/>
-
-                                                <!-- Auth line -->
-                                                <DockPanel Margin="0,0,0,10">
-                                                    <Button x:Name="LoginInstaBox" DockPanel.Dock="Right" Content="Sign in" Style="{StaticResource LinkButton}"
-                                                            Margin="10,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Sign in to InstaBox"/>
-                                                    <TextBlock x:Name="InstaBoxAuthBadge" Text="Checking InstaBox account…"
-                                                               FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                                                </DockPanel>
-
-                                                <!-- Sandbox + Port + 2 Primary Actions ONLY -->
-                                                <Grid Margin="0,0,0,10">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="8"/>
-                                                        <ColumnDefinition Width="76"/>
-                                                        <ColumnDefinition Width="10"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="6"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel Grid.Column="0">
-                                                        <TextBlock Text="Sandbox" Style="{StaticResource FieldLabel}" FontSize="11" Margin="1,0,0,4"/>
-                                                        <TextBox x:Name="InstaBoxSandbox" ToolTip="Sandbox name" AutomationProperties.Name="InstaBox sandbox name"/>
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="2">
-                                                        <TextBlock Text="Port" Style="{StaticResource FieldLabel}" FontSize="11" Margin="1,0,0,4"/>
-                                                        <TextBox x:Name="InstaBoxPort" ToolTip="Port" AutomationProperties.Name="InstaBox server port"/>
-                                                    </StackPanel>
-                                                    <Button Grid.Column="4" x:Name="ToggleInstaBoxTunnel" Content="Pair &amp; connect"
-                                                            Style="{StaticResource PrimaryButton}" MinHeight="32" VerticalAlignment="Bottom"/>
-                                                    <Button Grid.Column="6" x:Name="EvaluateInstaBox" Content="Evaluate"
-                                                            MinHeight="32" VerticalAlignment="Bottom"/>
-                                                </Grid>
-
-                                                <!-- Hardware Evaluation Box -->
-                                                <Border x:Name="InstaBoxEvalBox" Background="{DynamicResource FieldFill}" BorderBrush="{DynamicResource Outline}"
-                                                        BorderThickness="1" CornerRadius="8" Padding="11,8" Margin="0,0,0,8">
-                                                    <StackPanel>
-                                                        <TextBlock x:Name="InstaBoxEvalTitle" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource Ink}"
-                                                                   Text="Click Evaluate to inspect GPU VRAM and speed fit."/>
-                                                        <TextBlock x:Name="InstaBoxModelEstimate" FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"
-                                                                   Text="Default preset: qwen3-vl-8b-fp8 (~14 GB VRAM · ~120–320 ms/step on RTX 5090)"/>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <TextBlock x:Name="InstaBoxStatus" FontSize="11.5" Foreground="{DynamicResource Muted}"
-                                                           TextWrapping="Wrap" Margin="1,0,0,4" AutomationProperties.LiveSetting="Polite"/>
-
-                                                <!-- Reverse Pairing Command Banner -->
-                                                <Border x:Name="InstaBoxPairBanner" Visibility="Collapsed" Margin="0,8,0,4"
-                                                        Background="{DynamicResource FieldFill}" BorderBrush="#66F59E0B" BorderThickness="1"
-                                                        CornerRadius="9" Padding="12,10">
-                                                    <StackPanel>
-                                                        <TextBlock Text="Run on your InstaBox terminal to authorize:" FontSize="12" FontWeight="SemiBold" Foreground="#D97706"/>
-                                                        <DockPanel Margin="0,7,0,6">
-                                                            <Button x:Name="CopyInstaBoxPairCmd" DockPanel.Dock="Right" Content="Copy" Margin="8,0,0,0" MinHeight="28"/>
-                                                            <Border Background="{DynamicResource WinBg}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" CornerRadius="6" Padding="10,5">
-                                                                <TextBlock x:Name="InstaBoxPairCommandText" Text="blinkdive pair - ----"
-                                                                           FontFamily="Consolas" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
-                                                            </Border>
-                                                        </DockPanel>
-                                                        <TextBlock Text="Never enter someone else's code. Confirm with uppercase Y twice on InstaBox."
-                                                                   FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <!-- Inline Security Audit Card (Gate 5/5) -->
-                                                <Border x:Name="InstaBoxAuditCard" Visibility="Collapsed" Margin="0,8,0,4"
-                                                        Background="{DynamicResource FieldFill}" BorderBrush="#663ECF8E" BorderThickness="1"
-                                                        CornerRadius="9" Padding="12,10">
-                                                    <StackPanel>
-                                                        <TextBlock Text="Verify fingerprint &amp; approve pairing (5/5)" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource Mint}"/>
-                                                        <TextBlock x:Name="InstaBoxAuditDetails" FontSize="11.5" Foreground="{DynamicResource Ink}" Margin="0,6,0,10"
-                                                                   TextWrapping="Wrap" LineHeight="18"/>
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Button x:Name="ApproveInstaBoxAudit" Content="Approve &amp; use" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0"/>
-                                                            <Button x:Name="CancelInstaBoxAudit" Content="Cancel"/>
-                                                        </StackPanel>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <!-- Installed Models List (Unlocked ONLY after verification) -->
-                                                <Border x:Name="InstaBoxModelsCard" Margin="0,8,0,8"
-                                                        Background="{DynamicResource FieldFill}" BorderBrush="{DynamicResource Outline}"
-                                                        BorderThickness="1" CornerRadius="9" Padding="12,10">
-                                                    <StackPanel>
-                                                        <DockPanel Margin="0,0,0,6">
-                                                            <Button x:Name="RefreshInstaBoxModels" DockPanel.Dock="Right" Content="Refresh"
-                                                                    Style="{StaticResource LinkButton}" IsEnabled="False" VerticalAlignment="Center"/>
-                                                            <StackPanel>
-                                                                <TextBlock Text="Installed models on InstaBox" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
-                                                                <TextBlock x:Name="InstaBoxModelsHint" Text="Locked — pair and verify first to inspect or add models."
-                                                                           FontSize="11" Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap"/>
-                                                            </StackPanel>
-                                                        </DockPanel>
-                                                        <ItemsControl x:Name="InstaBoxModelList" Margin="0,2,0,8">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate>
-                                                                    <Border BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1" Padding="2,6">
-                                                                        <DockPanel>
-                                                                            <Button DockPanel.Dock="Right" Content="Use" Tag="{Binding Name}" Click="OnInstaBoxUseModelClick"
-                                                                                    Style="{StaticResource LinkButton}" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding StatusLabel}" FontSize="11"
-                                                                                       Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                                                                            <StackPanel VerticalAlignment="Center">
-                                                                                <TextBlock Text="{Binding Name}" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/>
-                                                                                <TextBlock Text="{Binding RoleLabel}" FontSize="10.5" Foreground="{DynamicResource TextTertiary}"/>
-                                                                            </StackPanel>
-                                                                        </DockPanel>
-                                                                    </Border>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                        <DockPanel>
-                                                            <Button x:Name="AddInstaBoxModelBtn" DockPanel.Dock="Right" Content="Add model"
-                                                                    Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="8,0,0,0"/>
-                                                            <ComboBox x:Name="InstaBoxAddModelBox" IsEnabled="False" AutomationProperties.Name="Model to add to InstaBox">
-                                                                <ComboBoxItem>laya · Laya + ASR (6 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>laya-only · Laya (2 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>qwen3-vl-8b-fp8 · Qwen3-VL-8B-FP8 (14 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>qwen3-vl-4b · Qwen3-VL-4B (9 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>qwen3-vl-32b-awq · Qwen3-VL-32B-AWQ (26 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>asr-only · Qwen3-ASR-1.7B (4 GB)</ComboBoxItem>
-                                                            </ComboBox>
-                                                        </DockPanel>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <!-- Collapsible Advanced InstaBox Controls (keeps main view spotless) -->
-                                                <Button x:Name="ToggleInstaBoxAdvanced" Content="Advanced options" Style="{StaticResource LinkButton}"
-                                                        HorizontalAlignment="Left" Margin="2,2,0,0"/>
-                                                <StackPanel x:Name="InstaBoxAdvancedPanel" Visibility="Collapsed" Margin="0,10,0,0">
-                                                    <TextBlock Text="InstaBox API key (optional; DPAPI)" Style="{StaticResource FieldLabel}"/>
-                                                    <PasswordBox x:Name="InstaBoxKey" AutomationProperties.Name="InstaBox API key" Margin="0,0,0,8"/>
-                                                    <TextBlock Text="Server bearer token (optional; matches BLINKDIVE_API_KEY)" Style="{StaticResource FieldLabel}"/>
-                                                    <PasswordBox x:Name="InstaBoxServerToken" AutomationProperties.Name="InstaBox server bearer token" Margin="0,0,0,8"/>
-                                                    <Grid Margin="0,0,0,8">
-                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
-                                                        <StackPanel>
-                                                            <TextBlock Text="Installer preset" Style="{StaticResource FieldLabel}"/>
-                                                            <ComboBox x:Name="InstaBoxModelPreset" AutomationProperties.Name="InstaBox model preset">
-                                                                <ComboBoxItem>laya (6 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>laya-only (2 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>qwen3-vl-8b-fp8 (14 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>qwen3-vl-4b (9 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>qwen3-vl-32b-awq (26 GB)</ComboBoxItem>
-                                                                <ComboBoxItem>asr-only (4 GB)</ComboBoxItem>
-                                                            </ComboBox>
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="2">
-                                                            <TextBlock Text="Legacy 6-digit" Style="{StaticResource FieldLabel}"/>
-                                                            <TextBox x:Name="InstaBoxPairCode" MaxLength="6" AutomationProperties.Name="InstaBox pairing code"/>
-                                                        </StackPanel>
-                                                    </Grid>
-                                                    <WrapPanel>
-                                                        <Button x:Name="CopyInstaBoxInstall" Content="Copy install cmd" Margin="0,0,6,4"/>
-                                                        <Button x:Name="VerifyInstaBox" Content="Check CLI" Margin="0,0,6,4"/>
-                                                        <Button x:Name="ApplyInstaBoxLoopback" Content="Fill loopback URLs" Margin="0,0,6,4"/>
-                                                        <Button x:Name="ClearInstaBoxKey" Content="Clear saved keys" Margin="0,0,0,4"/>
-                                                    </WrapPanel>
-                                                </StackPanel>
+                                        <DockPanel Margin="16,12">
+                                            <Button x:Name="ToggleInstaBox" Content="Configure" DockPanel.Dock="Right"
+                                                    VerticalAlignment="Center" MinWidth="88" Margin="12,0,0,0"/>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="InstaBox GPU" Style="{StaticResource RowTitle}"/>
+                                                <TextBlock x:Name="InstaBoxSummary"
+                                                           Style="{StaticResource RowDesc}"/>
                                             </StackPanel>
+                                        </DockPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="InstaBoxPanel" Visibility="Collapsed" Margin="0,12,0,0" Style="{StaticResource SettingsGroup}">
+                                    <StackPanel x:Name="InstaBoxDetails" Margin="20,16">
+                                        <DockPanel>
+                                            <Button x:Name="RefreshInstaBoxMachines" DockPanel.Dock="Right" Content="Refresh" Margin="12,0,0,0"/>
+                                            <TextBlock x:Name="MachineTitle" Text="GPU machines" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="InstaBoxAuthBadge" Style="{StaticResource RowDesc}"/>
+                                        <TextBlock x:Name="InstaBoxQuickSummary"
+                                                   Text="Authorize once. BlinkDive then creates the machine, installs the model, opens the tunnel, and connects."
+                                                   Style="{StaticResource RowDesc}" Margin="0,8,0,12"/>
+
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                            <Button x:Name="InstallInstaBoxCli" Content="Install CLI" Margin="0,0,8,0"/>
+                                            <Button x:Name="LoginInstaBox" Content="Sign in" AutomationProperties.Name="Sign in to InstaBox"/>
                                         </StackPanel>
+
+                                        <TextBlock Text="InstaBox API key (optional)" Style="{StaticResource FieldLabel}"/>
+                                        <PasswordBox x:Name="InstaBoxKey" AutomationProperties.Name="InstaBox API key" Margin="0,0,0,12"/>
+
+                                        <DockPanel Margin="0,0,0,12">
+                                            <Button x:Name="DisconnectInstaBoxMachine" DockPanel.Dock="Right" Content="Disconnect"
+                                                    Visibility="Collapsed" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                    AutomationProperties.Name="Disconnect"/>
+                                            <TextBox x:Name="InstaBoxPort" Text="8000" Width="88" DockPanel.Dock="Left"
+                                                     AutomationProperties.Name="InstaBox server port"/>
+                                            <TextBlock Text="Tunnel port" Foreground="{DynamicResource Muted}" FontSize="12.5"
+                                                       VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                        </DockPanel>
+
+                                        <TextBlock x:Name="InstaBoxMachineEmpty" Text="No machines loaded yet. Refresh after signing in."
+                                                   FontSize="11.5" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="1,0,0,8"/>
+                                        <StackPanel x:Name="InstaBoxMachineRows" Margin="0,0,0,4"/>
+
+                                        <Border Height="1" Background="{DynamicResource Outline}" Margin="0,8,0,12"/>
+
+                                        <DockPanel Margin="0,0,0,10">
+                                            <Button x:Name="AddInstaBoxModelBtn" DockPanel.Dock="Right" Content="Install selected model"
+                                                    Style="{StaticResource LinkButton}" IsEnabled="False" Margin="8,0,0,0"/>
+                                            <ComboBox x:Name="InstaBoxAddModelBox" Visibility="Collapsed" IsEnabled="False" AutomationProperties.Name="Model to add to InstaBox"/>
+                                            <TextBlock x:Name="ModelFieldTitle" Foreground="{DynamicResource Muted}" FontSize="12.5"
+                                                       VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                            <ComboBox x:Name="InstaBoxDeployTier" Width="240" HorizontalAlignment="Left"
+                                                      AutomationProperties.Name="Model to install on InstaBox">
+                                                <ComboBoxItem>Laya + ASR</ComboBoxItem>
+                                                <ComboBoxItem>Laya only</ComboBoxItem>
+                                                <ComboBoxItem>Qwen3-VL 8B FP8</ComboBoxItem>
+                                                <ComboBoxItem>Qwen3-VL 4B</ComboBoxItem>
+                                                <ComboBoxItem>Qwen3-VL 32B AWQ</ComboBoxItem>
+                                                <ComboBoxItem>ASR only</ComboBoxItem>
+                                            </ComboBox>
+                                        </DockPanel>
+
+                                        <Border x:Name="InstaBoxModelsCard" Margin="0,0,0,12"
+                                                Background="{DynamicResource FieldFill}" BorderBrush="{DynamicResource Outline}"
+                                                BorderThickness="1" CornerRadius="9" Padding="12,10">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,6">
+                                                    <Button x:Name="RefreshInstaBoxModels" DockPanel.Dock="Right" Content="Refresh"
+                                                            Style="{StaticResource LinkButton}" IsEnabled="False" VerticalAlignment="Center"/>
+                                                    <StackPanel>
+                                                        <TextBlock Text="Installed models" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                                                        <TextBlock x:Name="InstaBoxModelsHint" Text="Connect a machine to see the models already installed there."
+                                                                   FontSize="11" Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                                <DockPanel x:Name="InstaBoxSpeechRow" Margin="0,4,0,8" Visibility="Collapsed">
+                                                    <CheckBox x:Name="UseInstaBoxSpeech" DockPanel.Dock="Right" Margin="12,0,0,0"
+                                                              AutomationProperties.Name="Use GPU speech recognition for BlinkDive Live"/>
+                                                    <StackPanel>
+                                                        <TextBlock x:Name="InstaBoxSpeechTitle" FontSize="12" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+                                                        <TextBlock x:Name="InstaBoxSpeechHint" FontSize="11" Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                                <ItemsControl x:Name="InstaBoxModelList" Margin="0,2,0,0">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1" Padding="2,6">
+                                                                <DockPanel>
+                                                                    <Button DockPanel.Dock="Right" Content="Use" IsEnabled="{Binding CanUse}" Visibility="{Binding UseVisibility}" Tag="{Binding Name}" Click="OnInstaBoxUseModelClick"
+                                                                            Style="{StaticResource LinkButton}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding StatusLabel}" FontSize="11"
+                                                                               Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                                    <StackPanel VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding Name}" FontSize="12" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/>
+                                                                        <TextBlock Text="{Binding RoleLabel}" FontSize="10.5" Foreground="{DynamicResource TextTertiary}"/>
+                                                                    </StackPanel>
+                                                                </DockPanel>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="10"/>
+                                                <ColumnDefinition Width="220"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="InstaBoxCreateName" Text="blinkdive-gpu" AutomationProperties.Name="New InstaBox machine name"/>
+                                            <ComboBox Grid.Column="2" x:Name="InstaBoxCreateGpu" AutomationProperties.Name="InstaBox GPU"/>
+                                        </Grid>
+                                        <WrapPanel Margin="0,0,0,10">
+                                            <Button x:Name="CreateInstaBoxMachine" Content="Create" Margin="0,0,8,6"/>
+                                            <Button x:Name="CreateDeployInstaBox" Content="Create, deploy &amp; connect" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6"/>
+                                            <Button x:Name="TestInstaBoxSpeed" Content="Test speed" Margin="0,0,0,6"/>
+                                        </WrapPanel>
+
+                                        <TextBox x:Name="InstaBoxInstallLog" IsReadOnly="True" Height="120" Margin="0,0,0,8"
+                                                 FontFamily="Consolas" FontSize="11.5" TextWrapping="Wrap"
+                                                 VerticalScrollBarVisibility="Auto" Visibility="Collapsed"
+                                                 AutomationProperties.Name="InstaBox install log"/>
+
+                                        <TextBlock x:Name="InstaBoxStatus" FontSize="11.5" Foreground="{DynamicResource Muted}"
+                                                   TextWrapping="Wrap" Margin="1,0,0,4" AutomationProperties.LiveSetting="Polite"/>
+
+                                        <Button x:Name="ToggleInstaBoxAdvanced" Content="Advanced options" Style="{StaticResource LinkButton}"
+                                                HorizontalAlignment="Left" Margin="2,2,0,0"/>
+                                        <StackPanel x:Name="InstaBoxAdvancedPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                                            <TextBlock Text="Server bearer token (optional; matches BLINKDIVE_API_KEY)" Style="{StaticResource FieldLabel}"/>
+                                            <PasswordBox x:Name="InstaBoxServerToken" AutomationProperties.Name="InstaBox server bearer token" Margin="0,0,0,8"/>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock Text="Installer preset" Style="{StaticResource FieldLabel}"/>
+                                                    <ComboBox x:Name="InstaBoxModelPreset" AutomationProperties.Name="InstaBox model preset">
+                                                        <ComboBoxItem>laya (6 GB)</ComboBoxItem>
+                                                        <ComboBoxItem>laya-only (2 GB)</ComboBoxItem>
+                                                        <ComboBoxItem>qwen3-vl-8b-fp8 (14 GB)</ComboBoxItem>
+                                                        <ComboBoxItem>qwen3-vl-4b (9 GB)</ComboBoxItem>
+                                                        <ComboBoxItem>qwen3-vl-32b-awq (26 GB)</ComboBoxItem>
+                                                        <ComboBoxItem>asr-only (4 GB)</ComboBoxItem>
+                                                    </ComboBox>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2">
+                                                    <TextBlock Text="Legacy 6-digit" Style="{StaticResource FieldLabel}"/>
+                                                    <TextBox x:Name="InstaBoxPairCode" MaxLength="6" AutomationProperties.Name="InstaBox pairing code"/>
+                                                </StackPanel>
+                                            </Grid>
+                                            <WrapPanel>
+                                                <Button x:Name="CopyInstaBoxInstall" Content="Copy install cmd" Margin="0,0,6,4"/>
+                                                <Button x:Name="VerifyInstaBox" Content="Check CLI" Margin="0,0,6,4"/>
+                                                <Button x:Name="ApplyInstaBoxLoopback" Content="Fill loopback URLs" Margin="0,0,6,4"/>
+                                                <Button x:Name="ClearInstaBoxKey" Content="Clear saved keys" Margin="0,0,0,4"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+
+                                        <Grid Visibility="Collapsed">
+                                            <TextBox x:Name="InstaBoxSandbox" AutomationProperties.Name="InstaBox sandbox name"/>
+                                            <Button x:Name="ToggleInstaBoxTunnel" Content="Connect"/>
+                                            <Button x:Name="EvaluateInstaBox" Content="Evaluate"/>
+                                            <Border x:Name="InstaBoxEvalBox">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="InstaBoxEvalTitle"/>
+                                                    <TextBlock x:Name="InstaBoxModelEstimate"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border x:Name="InstaBoxPairBanner">
+                                                <StackPanel>
+                                                    <Button x:Name="CopyInstaBoxPairCmd" Content="Copy"/>
+                                                    <TextBlock x:Name="InstaBoxPairCommandText" Text="blinkdive pair - ----"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border x:Name="InstaBoxAuditCard">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="InstaBoxAuditDetails"/>
+                                                    <Button x:Name="ApproveInstaBoxAudit" Content="Approve"/>
+                                                    <Button x:Name="CancelInstaBoxAudit" Content="Cancel"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
                                     </StackPanel>
                                 </Border>
 
@@ -1082,7 +1116,7 @@
                                 <DockPanel Margin="2,20,2,8">
                                     <Button x:Name="SyncCatalog" Content="Sync catalog" Style="{StaticResource LinkButton}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="Providers" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
+                                        <TextBlock x:Name="ProviderHeading" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
                                         <TextBlock x:Name="ProviderCountBadge" Text="316" FontSize="11.5"
                                                    Foreground="{DynamicResource TextTertiary}" Margin="7,0,0,0" VerticalAlignment="Center"/>
                                     </StackPanel>
@@ -1101,29 +1135,31 @@
                                                VerticalAlignment="Center" Margin="32,0,28,0" IsHitTestVisible="False"/>
                                     <Button x:Name="ClearProviderSearch" Visibility="Collapsed" HorizontalAlignment="Right"
                                             VerticalAlignment="Center" Margin="0,0,6,0" Width="22" Height="22" MinHeight="22"
-                                            Padding="0" Background="Transparent" BorderThickness="0" Content="×" FontSize="14"
+                                            AutomationProperties.Name="Clear search" Padding="0" Background="Transparent" BorderThickness="0" Content="×" FontSize="14"
                                             Foreground="{DynamicResource Muted}"/>
                                 </Grid>
 
                                 <!-- Flat Category Tabs -->
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <WrapPanel x:Name="ProviderCategories" Margin="0,0,0,8">
                                     <RadioButton x:Name="CatPopular" Content="Popular" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" IsChecked="True" Tag="Popular"/>
                                     <RadioButton x:Name="CatAll" Content="All" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="All"/>
                                     <RadioButton x:Name="CatChina" Content="China" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="China"/>
                                     <RadioButton x:Name="CatLocal" Content="Local" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="Local"/>
                                     <RadioButton x:Name="CatAgg" Content="Aggregators" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="Aggregators"/>
                                     <RadioButton x:Name="CatCloud" Content="Cloud" GroupName="ProviderCat" Style="{StaticResource CategoryTab}" Tag="Cloud"/>
-                                </StackPanel>
+                                </WrapPanel>
 
                                 <!-- ONE Unified Flat Table Container (Virtualized ListBox — smooth & fast) -->
-                                <Border Style="{StaticResource SettingsGroup}" Padding="0" ClipToBounds="True">
+                                <TextBlock x:Name="NoProviders" Visibility="Collapsed" Style="{StaticResource RowDesc}"
+                                           Margin="4,14" AutomationProperties.LiveSetting="Polite"/>
+                                <Border x:Name="ProviderResults" Style="{StaticResource SettingsGroup}" ClipToBounds="True">
                                     <ListBox x:Name="ProviderList" MaxHeight="300" Background="Transparent" BorderThickness="0"
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                              ScrollViewer.VerticalScrollBarVisibility="Auto"
                                              VirtualizingPanel.IsVirtualizing="True"
                                              VirtualizingPanel.VirtualizationMode="Recycling"
                                              VirtualizingPanel.ScrollUnit="Pixel"
-                                             PreviewMouseWheel="OnProviderListWheel"
+                                             PreviewMouseWheel="OnProviderListWheel" PreviewKeyDown="OnProviderKey"
                                              AutomationProperties.Name="Model providers">
                                         <ListBox.ItemContainerStyle>
                                             <Style TargetType="ListBoxItem">
@@ -1140,6 +1176,9 @@
                                                                 <ContentPresenter/>
                                                             </Border>
                                                             <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsSelected" Value="True">
+                                                                    <Setter TargetName="RowBg" Property="Background" Value="{DynamicResource NavSelected}"/>
+                                                                </Trigger>
                                                                 <Trigger Property="IsMouseOver" Value="True">
                                                                     <Setter TargetName="RowBg" Property="Background" Value="{DynamicResource CardHover}"/>
                                                                 </Trigger>
@@ -1151,19 +1190,19 @@
                                         </ListBox.ItemContainerStyle>
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
-                                                <Grid Background="Transparent" Cursor="Hand" Margin="14,9"
+                                                <Grid Background="Transparent" Cursor="Hand"
                                                       Tag="{Binding Id}" MouseLeftButtonUp="OnProviderRowMouseUp">
-                                                    <DockPanel>
+                                                    <DockPanel Margin="14,9">
                                                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
                                                             <Ellipse Width="6" Height="6" Fill="#3ECF8E" Visibility="{Binding ConnectedDotVisibility}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                                             <TextBlock Text="{Binding StatusBadge}" FontSize="11.5" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                                                             <TextBlock Text="›" FontSize="14" Foreground="{DynamicResource TextTertiary}" Margin="10,0,0,1" VerticalAlignment="Center"/>
                                                         </StackPanel>
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
+                                                        <DockPanel VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Name}" MaxWidth="225" TextTrimming="CharacterEllipsis" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
                                                             <TextBlock Text="{Binding Subtitle}" FontSize="11.5" Foreground="{DynamicResource TextTertiary}"
-                                                                       Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="250"/>
-                                                        </StackPanel>
+                                                                       Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        </DockPanel>
                                                     </DockPanel>
                                                 </Grid>
                                             </DataTemplate>
@@ -1213,7 +1252,7 @@
                                         <Border Height="1" Background="{DynamicResource Outline}" Margin="0,0,0,12"/>
 
                                         <StackPanel x:Name="DetailModelPanel" Margin="0,0,0,10">
-                                            <TextBlock Text="Model" Style="{StaticResource FieldLabel}"/>
+                                            <TextBlock x:Name="DetailModelTitle" Style="{StaticResource FieldLabel}"/>
                                             <ComboBox x:Name="ProviderModelBox" IsEditable="True" MinHeight="32" AutomationProperties.Name="Provider model ID"/>
                                         </StackPanel>
 
@@ -1236,15 +1275,15 @@
                                             <DockPanel Margin="0,4">
                                                 <CheckBox x:Name="SingleButton" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Limit API tasks to one button"/>
                                                 <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="Limit API tasks to one button" Style="{StaticResource RowTitle}"/>
-                                                    <TextBlock Text="Restrict selection to a single visible control." Style="{StaticResource RowDesc}"/>
+                                                    <TextBlock x:Name="LimitTitle" Style="{StaticResource RowTitle}"/>
+                                                    <TextBlock x:Name="LimitDesc" Style="{StaticResource RowDesc}"/>
                                                 </StackPanel>
                                             </DockPanel>
                                             <DockPanel x:Name="UseForVisionRow" Margin="0,8,0,0">
                                                 <CheckBox x:Name="UseProviderForVision" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Also use for visual grounding"/>
                                                 <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="Use for Vision screenshots" Style="{StaticResource RowTitle}"/>
-                                                    <TextBlock Text="Send Set-of-Mark desktop screenshots to this model." Style="{StaticResource RowDesc}"/>
+                                                    <TextBlock x:Name="VisionTitle" Style="{StaticResource RowTitle}"/>
+                                                    <TextBlock x:Name="VisionDesc" Style="{StaticResource RowDesc}"/>
                                                 </StackPanel>
                                             </DockPanel>
                                         </StackPanel>
@@ -1265,9 +1304,9 @@
                 <!-- ==================== 3: CONNECTIONS ==================== -->
                 <TabItem Header="Connections" Tag="&#xE703;">
                     <ScrollViewer Style="{StaticResource PageScroll}">
-                        <StackPanel x:Name="ConnectionsPage" MaxWidth="620" HorizontalAlignment="Stretch">
-                            <TextBlock Text="Connections" Style="{StaticResource PageTitle}"/>
-                            <TextBlock Text="External coding agents and local companion devices." Style="{StaticResource PageSubtitle}"/>
+                        <StackPanel x:Name="ConnectionsPage" MaxWidth="820" Margin="44,36,44,40">
+                            <TextBlock x:Name="ConnectionsTitle" Style="{StaticResource PageTitle}"/>
+                            <TextBlock x:Name="ConnectionsSubtitle" Style="{StaticResource PageSubtitle}"/>
 
                             <TextBlock Text="Codex MCP" Style="{StaticResource SectionHeading}" Margin="2,0,0,8"/>
                             <Border Style="{StaticResource SettingsGroup}" Padding="16,13">
@@ -1275,8 +1314,8 @@
                                     <DockPanel>
                                         <Button x:Name="AddCodex" Content="Add to Codex" Style="{StaticResource PrimaryButton}" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center"/>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Codex MCP server" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Expose BlinkDive desktop tools to OpenAI Codex." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="CodexServerTitle" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="CodexServerDesc" Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <Border Height="1" Background="{DynamicResource Outline}" Margin="0,12"/>
@@ -1293,14 +1332,14 @@
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="Mobile companion" Style="{StaticResource SectionHeading}"/>
+                            <TextBlock x:Name="MobileHeading" Style="{StaticResource SectionHeading}"/>
                             <Border Style="{StaticResource SettingsGroup}" Padding="16,13">
                                 <StackPanel>
                                     <DockPanel>
                                         <Button x:Name="Pair" Content="Pair iPhone" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center"/>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="iPhone companion" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock Text="Live screen control and voice commands over local Wi-Fi (1 iPhone at a time)." Style="{StaticResource RowDesc}"/>
+                                            <TextBlock x:Name="MobileTitle" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="MobileDesc" Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <StackPanel x:Name="Pairing" Visibility="Collapsed" Margin="0,12,0,0">
@@ -1321,9 +1360,9 @@
                 <!-- ==================== 4: STATUS (DIAGNOSTICS) ==================== -->
                 <TabItem Header="Status" Tag="&#xE9D9;">
                     <ScrollViewer Style="{StaticResource PageScroll}">
-                        <StackPanel x:Name="DiagnosticsPage" MaxWidth="620" HorizontalAlignment="Stretch">
-                            <TextBlock Text="System status" Style="{StaticResource PageTitle}"/>
-                            <TextBlock Text="Permissions, OCR, speech engine, and model health." Style="{StaticResource PageSubtitle}"/>
+                        <StackPanel x:Name="DiagnosticsPage" MaxWidth="820" Margin="44,36,44,40">
+                            <TextBlock x:Name="StatusTitle" Style="{StaticResource PageTitle}"/>
+                            <TextBlock x:Name="StatusSubtitle" Style="{StaticResource PageSubtitle}"/>
 
                             <Border Style="{StaticResource SettingsGroup}" Padding="16,13" Margin="0,0,0,16">
                                 <DockPanel>

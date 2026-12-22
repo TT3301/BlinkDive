@@ -13,6 +13,8 @@ The portable replay checks late-result cancellation and times label lookup on a 
 
 To test the app, open a disposable window with two buttons labelled Save and Print and a separate counter for each button. Start both counters at zero.
 
+These cases exercise the preview and cancellation paths. Separately check that an unambiguous local click runs directly and sensitive labels still wait for review.
+
 1. Enter **Find Save** and verify the highlight.
 2. Enter **Click Save**, then press **Stop**. Verify both counters remain at zero.
 3. Enter **Click Save, actually click Print**. Check the preview, then press **Confirm**. Verify Print increments once and Save stays at zero.
@@ -68,9 +70,10 @@ dotnet test Windows/LiveReplay.Tests -c Release
 
 ### Windows full verification & visual audit
 
-Run the 279-test Windows suite (covering grammar, Chinese commands, pure-English grounding prompts, anti-loop guards, DPAPI secret storage, InstaBox hardware evaluation, and MCP tools):
+Run the Windows suites (covering grammar, Chinese commands, pure-English grounding prompts, anti-loop guards, DPAPI secret storage, InstaBox hardware evaluation, and MCP tools):
 
 ```powershell
+dotnet test Windows/LiveReplay.Tests -c Release
 dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 ```
 
@@ -85,3 +88,9 @@ Capture rendered PNG screenshots across all Settings tabs (Dark, Light, search f
 ```powershell
 dist\windows-0.2.1\release\BlinkDive\BlinkDive.exe --settings-audit ./audit-out
 ```
+
+## InstaBox desktop checks
+
+Follow the [setup guide](INSTABOX_REMOTE_SETUP.md) on each desktop. Connect to an existing Laya + ASR server. Check that Laya is active, the ASR row has no desktop selection action, and cached weights remain inactive. Try a specific visible label and an ambiguous request. Verify that the latter asks for clarification when confidence is low. Check that Laya sends no screenshot or chat request.
+
+Test GPU speech with a short sample. Disconnect and check that the speech switch resets. On macOS verify that the device prompt appears while the CLI waits, then disappears after sign-in. Do not record real device codes.

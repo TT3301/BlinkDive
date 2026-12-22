@@ -2,7 +2,7 @@ name: iPhone
 on:
   push:
     branches: [main, "ios/**"]
-    paths: ["iOS/**", "scripts/ios-*", "Resources/Earlybird/**", "Sources/BlinkDive/EarlybirdEngine.swift"]
+    paths: ["iOS/**", "scripts/ios-*", ".github/workflows/ios.yml", "Resources/Earlybird/**", "Sources/BlinkDive/EarlybirdEngine.swift"]
   pull_request:
     paths: ["iOS/**", "scripts/ios-*", ".github/workflows/ios.yml", "Resources/Earlybird/**", "Sources/BlinkDive/EarlybirdEngine.swift"]
   workflow_dispatch:
@@ -65,7 +65,9 @@ jobs:
           devices = json.load(sys.stdin)["devices"]
           phones = [d for r,group in devices.items() if ".iOS-" in r for d in group if d["name"].startswith("iPhone")]
           print(next((d for d in phones if d["name"] in ["iPhone 17 Pro","iPhone 16 Pro"]), phones[0])["udid"])')
-          # Let xcodebuild boot the target after resolving packages.
+          # Give Settings its first launch during the build, before XCTest's launch timeout.
+          xcrun simctl bootstatus "$phone" -b
+          xcrun simctl launch "$phone" com.apple.Preferences
           xcodebuild test -project BlinkDive.xcodeproj -scheme BlinkDiveiOS -destination "platform=iOS Simulator,id=$phone" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 600 -resultBundlePath "$RUNNER_TEMP/Flow.xcresult"
       - name: Export simulator captures
         if: always()

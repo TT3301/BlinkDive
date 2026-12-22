@@ -95,9 +95,20 @@ public partial class Preferences : Window
         finally { SuppressKeyPersistence = false; }
     }
 
-    public Preferences()
+    private readonly bool preview;
+    private double directoryOffset;
+
+    public Preferences() : this(preview: false) { }
+
+    internal Preferences(bool preview)
     {
+        this.preview = preview;
         InitializeComponent();
+        var work = SystemParameters.WorkArea;
+        MinWidth = Math.Min(MinWidth, work.Width);
+        MinHeight = Math.Min(MinHeight, work.Height);
+        Width = Math.Min(Width, work.Width);
+        Height = Math.Min(Height, work.Height);
         Theme.SelectedIndex = Math.Clamp(Read("Theme", 0), 0, 2);
         AppLanguage.SelectedIndex = Math.Clamp(Read("AppLanguage", 0), 0, 3);
         selectedIconColor = Math.Clamp(Read("IconColor", 0), 0, IconColorPalette.Swatches.Length - 1);
@@ -107,11 +118,11 @@ public partial class Preferences : Window
         TrayIcon.SelectedIndex = Math.Clamp(Read("TrayIcon", 0), 0, 1);
         SetupIconColorSwatches();
         SetupDiyStudio();
-        ApplyAppLanguage();
         Motion.IsChecked = Read("Motion", 1) == 1;
         Speak.IsChecked = Read("Speak", 0) == 1;
         ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 1) != 1;
         GuideMode.IsChecked = Read("GuideMode", 0) == 1;
+        SlowPointer.IsChecked = Read("SlowPointer", 0) == 1;
         ContinuousVoice.IsChecked = Read("ContinuousVoice", 1) == 1;
         SingleButton.IsChecked = Read("SingleButton", 0) == 1;
         VisionUrl.Text = ReadString("VisionUrl");
@@ -123,10 +134,13 @@ public partial class Preferences : Window
         LiveVoice.SelectedIndex = Math.Clamp(Read("LiveVoice", 0), 0, 2);
         SpeechLanguage.SelectedIndex = Math.Clamp(Read("SpeechLanguage", 0), 0, 2);
         WhisperModelTier.SelectedIndex = Math.Clamp(Read("WhisperModelTier", 0), 0, LocalWhisperAsr.Models.Length - 1);
-        InstaBoxModelPreset.SelectedIndex = 2;
-        InstaBoxAddModelBox.SelectedIndex = 2;
+        InstaBoxModelPreset.SelectedIndex = 0;
+        InstaBoxDeployTier.SelectedIndex = 0;
+        if (InstaBoxAddModelBox.Items.Count > 2) InstaBoxAddModelBox.SelectedIndex = 2;
+        SeedInstaBoxGpuChoices();
+        ApplyAppLanguage();
         RefreshWhisperStatus();
-        ShowLiveChoice();
+        ShowLiveChoice(requestConsent: false);
         UpdateDirectHint();
 
         ConfirmBeforeRunning.Click += (_, _) =>
@@ -135,6 +149,7 @@ public partial class Preferences : Window
             UpdateDirectHint();
         };
         GuideMode.Click += (_, _) => Save("GuideMode", GuideMode.IsChecked == true ? 1 : 0);
+        SlowPointer.Click += (_, _) => Save("SlowPointer", SlowPointer.IsChecked == true ? 1 : 0);
         ContinuousVoice.Click += (_, _) => Save("ContinuousVoice", ContinuousVoice.IsChecked == true ? 1 : 0);
         SingleButton.Click += (_, _) => Save("SingleButton", SingleButton.IsChecked == true ? 1 : 0);
         VisionUrl.TextChanged += (_, _) => SaveString("VisionUrl", VisionUrl.Text.Trim());
@@ -152,14 +167,26 @@ public partial class Preferences : Window
         {
             Save("AppLanguage", AppLanguage.SelectedIndex);
             ApplyAppLanguage();
+            ShowLiveChoice(requestConsent: false);
+            if (WhisperModelTier.IsEnabled) RefreshWhisperStatus();
+            RefreshProviderList();
             CustomizationChanged?.Invoke();
         };
         BarTopper.SelectionChanged += (_, _) =>
         {
             Save("BarTopper", BarTopper.SelectedIndex);
             RefreshTopperMiniPreview();
-            if (BarTopper.SelectedIndex == 4) DiyPadPanel.Visibility = Visibility.Visible;
+            if (BarTopper.SelectedIndex == 4) SetDrawingPadVisible(true);
             CustomizationChanged?.Invoke();
+        };
+        ToggleSeasonalExtras.Click += (_, _) =>
+        {
+            bool show = SeasonalExtrasPanel.Visibility != Visibility.Visible;
+            SeasonalExtrasPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            int lang = SelectedAppLanguage;
+            ToggleSeasonalExtras.Content = show
+                ? AppUiLocale.T(lang, "Hide", "收起", "收起")
+                : AppUiLocale.T(lang, "Show", "展開", "展开");
         };
         ChristmasSnow.Click += (_, _) =>
         {
@@ -189,7 +216,7 @@ public partial class Preferences : Window
         ProviderSearch.TextChanged += (_, _) =>
         {
             UpdateSearchPlaceholder();
-            RefreshProviderList();
+            RefreshProviderList(resetScroll: true);
         };
         ClearProviderSearch.Click += (_, _) =>
         {
@@ -202,7 +229,7 @@ public partial class Preferences : Window
             chip.Checked += (_, _) =>
             {
                 selectedCategory = chip.Tag as string ?? "Popular";
-                RefreshProviderList();
+                RefreshProviderList(resetScroll: true);
             };
         }
         BackToProviders.Click += (_, _) => ShowProviderDirectory();
@@ -210,7 +237,7 @@ public partial class Preferences : Window
         {
             bool expand = VisionServerDetails.Visibility != Visibility.Visible;
             VisionServerDetails.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
-            ToggleVisionServer.Content = expand ? "Hide" : "Configure";
+            UpdateVisionButton();
         };
         RunDiagnosticsButton.Click += (_, _) => DiagnosticsRequested?.Invoke();
         Sections.SelectionChanged += (_, e) =>
@@ -218,7 +245,13 @@ public partial class Preferences : Window
             if (e.Source == Sections && Sections.SelectedIndex == 4)
                 DiagnosticsRequested?.Invoke();
         };
-        Done.Click += (_, _) => Close();
+        ToggleInstaBox.Click += (_, _) =>
+        {
+            bool expand = InstaBoxPanel.Visibility != Visibility.Visible;
+            InstaBoxPanel.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+            UpdateInstaBoxButton();
+        };
+        Done.Click += (_, _) => ShowFeedback("");
         Closing += (_, e) =>
         {
             ProviderApiKey.Clear();
@@ -238,6 +271,9 @@ public partial class Preferences : Window
     private void SetupIconColorSwatches()
     {
         IconColorSwatches.Children.Clear();
+        var brand = IconColorPalette.Swatches[Math.Clamp(selectedIconColor, 0, IconColorPalette.Swatches.Length - 1)];
+        Resources["BrandColor"] = IconColorPalette.GetBrush(selectedIconColor);
+        Resources["BrandInk"] = brand.UsesDarkGlyph ? Brushes.Black : Brushes.White;
         for (int i = 0; i < IconColorPalette.Swatches.Length; i++)
         {
             int idx = i;
@@ -245,10 +281,10 @@ public partial class Preferences : Window
             bool selected = idx == selectedIconColor;
             var btn = new Button
             {
-                Width = 24,
-                Height = 24,
-                MinWidth = 24,
-                MinHeight = 24,
+                Width = 28,
+                Height = 28,
+                MinWidth = 28,
+                MinHeight = 28,
                 Padding = new Thickness(0),
                 Margin = new Thickness(4, 0, 0, 0),
                 ToolTip = sw.Name,
@@ -257,11 +293,11 @@ public partial class Preferences : Window
                 Cursor = Cursors.Hand,
                 Content = new Border
                 {
-                    Width = 20,
-                    Height = 20,
-                    CornerRadius = new CornerRadius(10),
+                    Width = 26,
+                    Height = 26,
+                    CornerRadius = new CornerRadius(13),
                     Background = new SolidColorBrush(sw.Color),
-                    BorderBrush = selected ? new SolidColorBrush(Color.FromRgb(62, 207, 142)) : new SolidColorBrush(Color.FromArgb(120, 140, 140, 150)),
+                    BorderBrush = selected ? new SolidColorBrush(Color.FromRgb(10, 132, 255)) : new SolidColorBrush(Color.FromArgb(120, 140, 140, 150)),
                     BorderThickness = new Thickness(selected ? 2.2 : 1),
                     Child = selected
                         ? new TextBlock
@@ -291,15 +327,7 @@ public partial class Preferences : Window
     {
         RefreshTopperMiniPreview();
         DiySavedPreview.Source = BarTopperFactory.LoadCustomStickerBitmap();
-        ToggleDiyPad.Click += (_, _) =>
-        {
-            bool show = DiyPadPanel.Visibility != Visibility.Visible;
-            DiyPadPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            int lang = SelectedAppLanguage;
-            ToggleDiyPad.Content = show
-                ? AppUiLocale.T(lang, "Hide drawing pad", "收起畫板", "收起画板")
-                : AppUiLocale.T(lang, "Open DIY drawing pad 🎨", "打開手繪 / 圖片貼紙畫板 🎨", "打开手绘 / 图片贴纸画板 🎨");
-        };
+        ToggleDiyPad.Click += (_, _) => SetDrawingPadVisible(DiyPadPanel.Visibility != Visibility.Visible);
 
         Color[] brushColors =
         [
@@ -458,42 +486,170 @@ public partial class Preferences : Window
         TopperMiniPreview.Content = BarTopperFactory.Build(SelectedBarTopper, scale: 0.68);
     }
 
+    internal string T(string en, string traditional, string simplified) =>
+        AppUiLocale.T(SelectedAppLanguage, en, traditional, simplified);
+
     private void ApplyAppLanguage()
     {
         int lang = SelectedAppLanguage;
         if (Sections.Items.Count >= 5)
         {
             ((TabItem)Sections.Items[0]).Header = AppUiLocale.T(lang, "General", "一般", "通用");
-            ((TabItem)Sections.Items[1]).Header = AppUiLocale.T(lang, "Voice", "語音", "语音");
-            ((TabItem)Sections.Items[2]).Header = AppUiLocale.T(lang, "Models", "模型", "模型");
-            ((TabItem)Sections.Items[3]).Header = AppUiLocale.T(lang, "Connections", "連線", "连接");
-            ((TabItem)Sections.Items[4]).Header = AppUiLocale.T(lang, "Status", "狀態", "状态");
+            ((TabItem)Sections.Items[1]).Header = AppUiLocale.T(lang, "Voice", "語音與控制", "语音与控制");
+            ((TabItem)Sections.Items[2]).Header = AppUiLocale.T(lang, "Models", "AI 模型", "AI 模型");
+            ((TabItem)Sections.Items[3]).Header = AppUiLocale.T(lang, "Connections", "連線與整合", "连接与集成");
+            ((TabItem)Sections.Items[4]).Header = AppUiLocale.T(lang, "Status", "系統狀態", "系统状态");
         }
         GeneralTitle.Text = AppUiLocale.T(lang, "General", "一般", "通用");
-        GeneralSubtitle.Text = AppUiLocale.T(lang, "Appearance, app language, icon colors, and Christmas DIY.", "外觀、應用語言、圖示顏色與聖誕節 DIY 裝扮。", "外观、应用语言、图标颜色与圣诞节 DIY 装扮。");
+        GeneralSubtitle.Text = AppUiLocale.T(lang, "Appearance, language, and a few optional extras.", "外觀、語言，以及少量可選裝飾。", "外观、语言，以及少量可选装饰。");
         AppearanceHeading.Text = AppUiLocale.T(lang, "Appearance & Language", "外觀與語言", "外观与语言");
         ThemeRowTitle.Text = AppUiLocale.T(lang, "Theme", "主題外觀", "主题外观");
-        ThemeRowDesc.Text = AppUiLocale.T(lang, "Pure black dark mode, crisp light mode, or follow Windows.", "純黑深色模式、純白淺色模式或跟隨 Windows。", "纯黑深色模式、纯白浅色模式或跟随 Windows。");
+        ThemeRowDesc.Text = AppUiLocale.T(lang, "Choose light, dark, or match Windows.", "選擇淺色、深色或跟隨 Windows。", "选择浅色、深色或跟随 Windows。");
         AppLanguageTitle.Text = AppUiLocale.T(lang, "App language", "應用程式語言", "应用语言");
         AppLanguageDesc.Text = AppUiLocale.T(lang, "Switch the interface language immediately without restarting.", "立即切換介面語言，無需重新啟動。", "立即切换界面语言，无需重启。");
         IconColorTitle.Text = AppUiLocale.T(lang, "Icon color", "圖示顏色", "图标颜色");
-        IconColorDesc.Text = AppUiLocale.T(lang, "Tint the bird medallion, command bar badge, and tray icon.", "自訂浮動小鳥徽章、輸入框與工作列圖示顏色。", "自定义浮动小鸟徽章、输入框与托盘图标颜色。");
+        IconColorDesc.Text = AppUiLocale.T(lang, "Tint the floating bird medallion, command bar, and tray icon.", "自訂浮動小鳥徽章、輸入框與工作列圖示顏色。", "自定义浮动小鸟徽章、输入框与托盘图标颜色。");
         TrayIconTitle.Text = AppUiLocale.T(lang, "Tray icon", "系統匣圖示", "托盘图标");
         TrayIconDesc.Text = AppUiLocale.T(lang, "Icon shown in the Windows notification area.", "顯示在 Windows 右下角通知區域的圖示。", "显示在 Windows 右下角通知区域的图标。");
         MotionTitle.Text = AppUiLocale.T(lang, "Animations", "流暢動畫", "流畅动画");
         MotionDesc.Text = AppUiLocale.T(lang, "Smooth transitions and pointer glide.", "流暢轉場與游標滑動效果。", "流畅转场与光标滑动效果。");
         GuideRowTitle.Text = AppUiLocale.T(lang, "Onboarding guide", "開始引導", "开始引导");
         GuideRowDesc.Text = AppUiLocale.T(lang, "Replay mic test, permission guide, and voice picker.", "重新開啟麥克風測試、權限檢查與語音選擇。", "重新打开麦克风测试、权限检查与语音选择。");
-        ChristmasHeading.Text = AppUiLocale.T(lang, "Merry Christmas · DIY Studio", "聖誕節 DIY 裝扮", "圣诞节 DIY 装扮");
+        ChristmasHeading.Text = AppUiLocale.T(lang, "Seasonal extras", "季節裝飾", "季节装饰");
+        ToggleSeasonalExtras.Content = SeasonalExtrasPanel.Visibility == Visibility.Visible
+            ? AppUiLocale.T(lang, "Hide", "收起", "收起")
+            : AppUiLocale.T(lang, "Show", "展開", "展开");
         SnowRowTitle.Text = AppUiLocale.T(lang, "Merry Christmas · Snowfall", "聖誕快樂 · 下雪特效", "圣诞快乐 · 下雪特效");
         SnowRowDesc.Text = AppUiLocale.T(lang, "Gentle snowfall and winter snowdrift along the bottom edge.", "視窗中飄落柔和雪花並在底部堆起雪堆。", "窗口中飘落柔和雪花并在底部堆起雪堆。");
         TopperRowTitle.Text = AppUiLocale.T(lang, "Command bar topper", "輸入框上方掛件", "输入框上方挂件");
         TopperRowDesc.Text = AppUiLocale.T(lang, "Place a snowman, Santa hat, tree, or your own drawing above the input box.", "在輸入框與語音浮窗上方放置小雪人、聖誕帽、小聖誕樹或自己畫的貼紙。", "在输入框与语音浮窗上方放置小雪人、圣诞帽、小圣诞树或自己画的贴纸。");
         ShortcutsHeading.Text = AppUiLocale.T(lang, "Shortcuts", "快捷鍵", "快捷键");
-        bool padVisible = DiyPadPanel.Visibility == Visibility.Visible;
+        Resources["SponsorLabel"] = T("Compute by InstaBox ↗", "算力贊助 InstaBox ↗", "算力赞助 InstaBox ↗");
+        Title = T("BlinkDive Settings", "BlinkDive 設定", "BlinkDive 设置");
+        ((ComboBoxItem)Theme.Items[0]).Content = T("System", "跟隨系統", "跟随系统");
+        ((ComboBoxItem)Theme.Items[1]).Content = T("Light", "淺色", "浅色");
+        ((ComboBoxItem)Theme.Items[2]).Content = T("Dark", "深色", "深色");
+        ((ComboBoxItem)AppLanguage.Items[0]).Content = T("Auto (System)", "自動（系統）", "自动（系统）");
+        ((ComboBoxItem)TrayIcon.Items[0]).Content = T("Bird", "小鳥", "小鸟");
+        ((ComboBoxItem)TrayIcon.Items[1]).Content = T("Focus ring", "對焦環", "对焦环");
+        DisconnectActive.Content = T("Disconnect", "中斷連線", "断开连接");
+        AddCodex.Content = T("Add to Codex", "加入 Codex", "添加到 Codex");
+        Pair.Content = Pairing.Visibility == Visibility.Visible ? T("Disconnect", "中斷連線", "断开连接") : T("Pair iPhone", "配對 iPhone", "配对 iPhone");
+        DetailModelTitle.Text = T("Model", "模型", "模型");
+        InstaBoxSummary.Text = T("Connect a cloud GPU for vision and speech.", "連接雲端 GPU，支援視覺與語音辨識。", "连接云端 GPU，支持视觉与语音识别。");
+        Done.Content = T("Dismiss", "關閉提示", "关闭提示");
+        SeasonalTitle.Text = T("Christmas DIY", "聖誕節 DIY", "圣诞节 DIY");
+        SeasonalDesc.Text = T("Snowfall and command-bar toppers. Hidden until you open them.", "設定下雪效果和命令列上方的裝飾。", "设置下雪效果和命令栏上方的装饰。");
+        InteractionHeading.Text = T("Interaction", "操作與引導", "操作与引导");
+        OpenSetupGuide.Content = T("Open guide", "開啟引導", "打开引导");
+        BarShortcut.Text = T("Toggle command bar", "顯示或隱藏命令列", "显示或隐藏命令栏");
+        VoiceShortcut.Text = T("Start or stop voice", "開始或停止語音", "开始或停止语音");
+        ConfirmShortcut.Text = T("Confirm previewed action", "確認預覽動作", "确认预览动作");
+        StopShortcut.Text = T("Stop agent immediately", "立即停止", "立即停止");
+        VoiceTitle.Text = T("Voice & control", "語音與控制", "语音与控制");
+        VoiceSubtitle.Text = T("Speech recognition, safety confirmations, and live voice mode.", "設定語音辨識、安全確認和即時語音模式。", "设置语音识别、安全确认和实时语音模式。");
+        SafetyHeading.Text = T("Execution safety", "執行安全", "执行安全");
+        ConfirmTitle.Text = T("Confirm before running", "執行前確認", "执行前确认");
+        ConfirmDesc.Text = T("Preview and approve actions before clicking or typing.", "點擊或輸入前，先預覽並確認動作。", "点击或输入前，先预览并确认操作。");
+        DirectHint.Text = T("Direct commands run immediately. Sensitive actions still ask for confirmation.", "直接指令會立即執行，敏感操作仍需確認。", "直接指令会立即执行，敏感操作仍需确认。");
+        GuideModeTitle.Text = T("Guide mode (highlight only)", "引導模式（僅標示）", "引导模式（仅标示）");
+        GuideModeDesc.Text = T("Marks targets visually without clicking, typing, or scrolling.", "只標示目標，不會點擊、輸入或捲動。", "只标示目标，不会点击、输入或滚动。");
+        SpeakTitle.Text = T("Speak replies aloud", "朗讀回覆", "朗读回复");
+        SpeakDesc.Text = T("Read short answers aloud while using voice mode.", "在語音模式下朗讀簡短回答。", "在语音模式下朗读简短回答。");
+        LiveHeading.Text = T("Live voice engine", "即時語音引擎", "实时语音引擎");
+        SpeechTitle.Text = T("Speech recognition language", "語音辨識語言", "语音识别语言");
+        ActiveSpeechEngineHint.Text = T("Language heard by BlinkDive Live.", "BlinkDive Live 辨識的語言。", "BlinkDive Live 识别的语言。");
+        ((ComboBoxItem)SpeechLanguage.Items[0]).Content = T("Auto (System)", "自動（系統）", "自动（系统）");
+        ((ComboBoxItem)SpeechLanguage.Items[1]).Content = T("English (US)", "英文（美國）", "英文（美国）");
+        ((ComboBoxItem)SpeechLanguage.Items[2]).Content = T("中文 (Chinese)", "中文", "中文");
+        VoiceModeTitle.Text = T("Voice mode", "語音模式", "语音模式");
+        ContinuousTitle.Text = T("Continuous conversation", "連續對話", "连续对话");
+        ContinuousDesc.Text = T("Keep the mic open across replies and actions until you say stop.", "回覆與操作期間保持麥克風開啟，直到你說「停止」。", "回复与操作期间保持麦克风开启，直到你说「停止」。");
+        OfflineTitle.Text = T("Offline Whisper", "離線 Whisper", "离线 Whisper");
+        ModelsTitle.Text = T("Models", "AI 模型", "AI 模型");
+        ModelsSubtitle.Text = T("One active model drives voice and screen control. Switch anytime.", "使用同一個模型控制語音和桌面操作，隨時可切換。", "使用同一个模型控制语音和桌面操作，随时可切换。");
+        DirectHeading.Text = T("Direct connections", "直接連線", "直接连接");
+        MachineTitle.Text = T("GPU machines", "GPU 主機", "GPU 主机");
+        RefreshInstaBoxMachines.Content = T("Refresh", "重新整理", "刷新");
+        ProviderHeading.Text = T("API & Local Providers", "API 與本機供應商", "API 与本地提供商");
+        ProviderSearchHint.Text = T("Search providers or models…", "搜尋供應商或模型…", "搜索提供商或模型…");
+        NoProviders.Text = T("No matching providers. Try a different name or model.", "找不到相符的供應商，請試試其他名稱或模型。", "找不到匹配的提供商，请尝试其他名称或模型。");
+        CatPopular.Content = T("Popular", "熱門", "热门");
+        CatChina.Content = T("China", "中國", "中国");
+        CatLocal.Content = T("Local", "本機", "本地");
+        CatAgg.Content = T("Aggregators", "聚合平台", "聚合平台");
+        CatCloud.Content = T("Cloud", "雲端", "云端");
+        BackToProviders.Content = T("← All providers", "← 所有供應商", "← 所有提供商");
+        OpenProviderDocs.Content = T("Get API key ↗", "取得 API 金鑰 ↗", "获取 API 密钥 ↗");
+        ModelFieldTitle.Text = T("Model", "模型", "模型");
+        AddInstaBoxModelBtn.Content = T("Install selected model", "安裝所選模型", "安装所选模型");
+        InstaBoxSpeechTitle.Text = T("Use GPU speech recognition for BlinkDive Live",
+            "BlinkDive Live 使用 GPU 語音辨識", "BlinkDive Live 使用 GPU 语音识别");
+        InstaBoxSpeechHint.Text = T("Voice goes to this machine through the encrypted tunnel. Disconnecting turns it off.",
+            "語音會經加密隧道送到這台主機。中斷連線時自動關閉。", "语音会经加密隧道发送到这台主机。断开连接时自动关闭。");
+        ClearProviderKey.Content = T("Clear saved key", "清除已儲存的金鑰", "清除已保存的密钥");
+        LimitTitle.Text = T("Limit API tasks to one button", "將 API 任務限制為單一按鈕", "将 API 任务限制为单个按钮");
+        LimitDesc.Text = T("Restrict selection to a single visible control.", "僅允許選取一個可見的控制項。", "仅允许选择一个可见控件。");
+        VisionTitle.Text = T("Use for Vision screenshots", "用於視覺辨識", "用于视觉识别");
+        VisionDesc.Text = T("Send Set-of-Mark desktop screenshots to this model.", "傳送已標記的桌面截圖給此模型。", "发送已标记的桌面截图给此模型。");
+        TestProviderButton.Content = T("Test", "測試", "测试");
+        ConnectionsTitle.Text = T("Connections", "連線與整合", "连接与集成");
+        ConnectionsSubtitle.Text = T("External coding agents and MCP integrations.", "連接外部程式設計助理與 MCP 工具。", "连接外部编程助手与 MCP 工具。");
+        CodexServerTitle.Text = T("Codex MCP server", "Codex MCP 伺服器", "Codex MCP 服务器");
+        CodexServerDesc.Text = T("Expose BlinkDive desktop tools to OpenAI Codex.", "讓 OpenAI Codex 使用 BlinkDive 的桌面工具。", "让 OpenAI Codex 使用 BlinkDive 的桌面工具。");
+        CopyCodexPrompt.Content = T("Copy prompt", "複製提示詞", "复制提示词");
+        MobileHeading.Text = T("Mobile companion", "行動裝置", "移动设备");
+        MobileTitle.Text = T("iPhone companion", "連接 iPhone", "连接 iPhone");
+        MobileDesc.Text = T("Live screen control and voice commands over local Wi-Fi (1 iPhone at a time).", "透過區域 Wi-Fi 即時控制畫面與下達語音指令，每次可連接一部 iPhone。", "通过局域网 Wi-Fi 实时控制屏幕并下达语音指令，每次可连接一部 iPhone。");
+        StatusTitle.Text = T("System status", "系統狀態", "系统状态");
+        StatusSubtitle.Text = T("Live permissions, app discovery, and model health.", "檢查權限、應用程式探索及模型狀態。", "检查权限、应用发现和模型状态。");
+        RunDiagnosticsButton.Content = T("Re-check", "重新檢查", "重新检查");
+        if (activeProviderId == null && Connect.Content as string != "Cancel") ShowDisconnectedModel();
+        if (SyncCatalog.IsEnabled) SyncCatalog.Content = T("Sync catalog", "同步清單", "同步目录");
+        SetDrawingPadVisible(DiyPadPanel.Visibility == Visibility.Visible);
+        UpdateInstaBoxButton();
+        UpdateVisionButton();
+    }
+
+    private void UpdateVisionButton() =>
+        ToggleVisionServer.Content = VisionServerDetails.Visibility == Visibility.Visible
+            ? T("Hide", "收起", "收起") : T("Configure", "設定", "设置");
+
+    private void UpdateInstaBoxButton() =>
+        ToggleInstaBox.Content = InstaBoxPanel.Visibility == Visibility.Visible
+            ? AppUiLocale.T(SelectedAppLanguage, "Hide", "收起", "收起")
+            : AppUiLocale.T(SelectedAppLanguage, "Configure", "設定", "设置");
+
+    private void SetDrawingPadVisible(bool padVisible)
+    {
+        int lang = SelectedAppLanguage;
+        DiyPadPanel.Visibility = padVisible ? Visibility.Visible : Visibility.Collapsed;
         ToggleDiyPad.Content = padVisible
             ? AppUiLocale.T(lang, "Hide drawing pad", "收起畫板", "收起画板")
             : AppUiLocale.T(lang, "Open DIY drawing pad 🎨", "打開手繪 / 圖片貼紙畫板 🎨", "打开手绘 / 图片贴纸画板 🎨");
+    }
+
+    private void SeedInstaBoxGpuChoices()
+    {
+        if (InstaBoxCreateGpu.Items.Count > 0) return;
+        foreach (var gpu in InstaBoxFleet.ParseGpuTypes(""))
+        {
+            InstaBoxCreateGpu.Items.Add(new System.Windows.Controls.ComboBoxItem
+            {
+                Content = gpu.Label,
+                Tag = gpu.Id
+            });
+        }
+        for (int i = 0; i < InstaBoxCreateGpu.Items.Count; i++)
+        {
+            if (InstaBoxCreateGpu.Items[i] is System.Windows.Controls.ComboBoxItem item &&
+                string.Equals(item.Tag?.ToString(), "l4", StringComparison.OrdinalIgnoreCase))
+            {
+                InstaBoxCreateGpu.SelectedIndex = i;
+                return;
+            }
+        }
+        if (InstaBoxCreateGpu.Items.Count > 0) InstaBoxCreateGpu.SelectedIndex = 0;
     }
 
     private void OnInstaBoxUseModelClick(object sender, RoutedEventArgs e)
@@ -512,7 +668,11 @@ public partial class Preferences : Window
     private void OnCalmScrollWheel(object sender, MouseWheelEventArgs e)
     {
         if (sender is not ScrollViewer sv || e.Handled) return;
-        // Gentle, predictable scrolling (~50px per notch instead of erratic jumps).
+        // Preview events tunnel through the page before reaching nested scrollable controls.
+        if (e.OriginalSource is not Visual source) return;
+        if (source == ProviderList || ProviderList.IsAncestorOf(source)) return;
+        if ((source == InstaBoxInstallLog || InstaBoxInstallLog.IsAncestorOf(source)) && (e.Delta > 0 ? InstaBoxInstallLog.VerticalOffset > 0 :
+            InstaBoxInstallLog.VerticalOffset < InstaBoxInstallLog.ExtentHeight - InstaBoxInstallLog.ViewportHeight)) return;
         double step = -e.Delta * 0.42;
         sv.ScrollToVerticalOffset(Math.Clamp(sv.VerticalOffset + step, 0, sv.ScrollableHeight));
         e.Handled = true;
@@ -520,7 +680,7 @@ public partial class Preferences : Window
 
     private void OnProviderListWheel(object sender, MouseWheelEventArgs e)
     {
-        if (sender is not ListBox lb) return;
+        if (sender is not ListBox lb || e.Handled) return;
         var inner = FindChildScrollViewer(lb);
         if (inner == null) return;
         bool scrollingUp = e.Delta > 0;
@@ -592,15 +752,16 @@ public partial class Preferences : Window
         else
         {
             DiagSummaryDot.Fill = new SolidColorBrush(Color.FromRgb(62, 207, 142));
-            DiagSummaryTitle.Text = "All systems ready";
+            DiagSummaryTitle.Text = T("All systems ready", "所有系統已就緒", "所有系统已就绪");
             DiagSummarySub.Text = $"Checked at {DateTime.Now:HH:mm:ss} · Permissions, OCR, app discovery, and AI model are healthy.";
         }
     }
 
-    private void OnProviderRowClick(object sender, RoutedEventArgs e)
+    private void OnProviderKey(object sender, KeyEventArgs e)
     {
-        if (sender is FrameworkElement fe && fe.Tag is string id && ProviderCatalog.Find(id) is { } info)
-            ProviderSelected?.Invoke(info);
+        if (e.Key != Key.Enter || e.IsRepeat || ProviderList.SelectedItem is not ProviderListItem row) return;
+        e.Handled = true;
+        if (ProviderCatalog.Find(row.Id) is { } info) ProviderSelected?.Invoke(info);
     }
 
     private void OnProviderRowMouseUp(object sender, MouseButtonEventArgs e)
@@ -612,19 +773,23 @@ public partial class Preferences : Window
         }
     }
 
-    internal void RefreshProviderList()
+    internal void RefreshProviderList(bool resetScroll = false)
     {
         var items = ProviderCatalog.Filter(ProviderSearch.Text, selectedCategory);
-        ProviderCountBadge.Text = ProviderSearch.Text.Trim().Length > 0
-            ? $"{items.Count} of {ProviderCatalog.All.Count}"
+        NoProviders.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ProviderResults.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        bool searching = !string.IsNullOrWhiteSpace(ProviderSearch.Text);
+        ProviderCategories.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
+        ProviderCountBadge.Text = searching
+            ? $"{items.Count} / {ProviderCatalog.All.Count}"
             : $"{ProviderCatalog.All.Count}";
-        CatAll.Content = $"All ({ProviderCatalog.All.Count})";
+        CatAll.Content = $"{T("All", "全部", "全部")} ({ProviderCatalog.All.Count})";
 
         ProviderList.ItemsSource = items.Select(p =>
         {
             bool connected = activeProviderId != null && p.Id.Equals(activeProviderId, StringComparison.OrdinalIgnoreCase);
             bool saved = !connected && ProviderCatalog.HasSavedKey(p);
-            string badge = connected ? "Active" : saved ? "Saved" : "";
+            string badge = connected ? T("Active", "使用中", "使用中") : saved ? T("Saved", "已儲存", "已保存") : "";
             return new ProviderListItem(
                 p.Id,
                 p.Name,
@@ -633,6 +798,7 @@ public partial class Preferences : Window
                 badge,
                 connected ? Visibility.Visible : Visibility.Collapsed);
         }).ToArray();
+        if (resetScroll) FindChildScrollViewer(ProviderList)?.ScrollToTop();
     }
 
     private static string MakeInitials(string name)
@@ -651,6 +817,7 @@ public partial class Preferences : Window
         ProviderDetailView.Visibility = Visibility.Collapsed;
         ProviderDirectoryView.Visibility = Visibility.Visible;
         RefreshProviderList();
+        ModelsScroll.ScrollToVerticalOffset(directoryOffset);
     }
 
     internal void ShowProviderDetail(ProviderInfo info, string? savedModel, string? savedBaseUrl)
@@ -690,11 +857,26 @@ public partial class Preferences : Window
         UseForVisionRow.Visibility = !info.IsAnthropic && !info.IsJev ? Visibility.Visible : Visibility.Collapsed;
         UseProviderForVision.IsChecked = false;
 
-        SaveConnectProvider.Content = info.IsJev ? "Use TypeSafe Jev" : "Connect & save";
+        SaveConnectProvider.Content = info.IsJev ? "Use TypeSafe Jev" : T("Connect & save", "連線並儲存", "连接并保存");
         TestProviderButton.Visibility = info.IsJev ? Visibility.Collapsed : Visibility.Visible;
 
+        if (ProviderDirectoryView.Visibility == Visibility.Visible)
+        {
+            directoryOffset = ModelsScroll.VerticalOffset;
+            ModelsScroll.ScrollToTop();
+        }
         ProviderDirectoryView.Visibility = Visibility.Collapsed;
         ProviderDetailView.Visibility = Visibility.Visible;
+    }
+
+    private void ShowDisconnectedModel()
+    {
+        ActiveStatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "TextTertiary");
+        ActiveModelTitle.Text = T("No model connected", "尚未連接模型", "尚未连接模型");
+        ActiveModelSub.Text = T("Choose ChatGPT, InstaBox GPU, or a provider below.", "請在下方選擇 ChatGPT、InstaBox GPU 或其他供應商。", "请在下方选择 ChatGPT、InstaBox GPU 或其他提供商。");
+        DisconnectActive.Visibility = Visibility.Collapsed;
+        Connect.Content = T("Sign in", "登入", "登录");
+        Provider.Text = T("Sign in with your ChatGPT account in the browser.", "在瀏覽器中登入 ChatGPT 帳號。", "在浏览器中登录 ChatGPT 账号。");
     }
 
     internal void UpdateActiveModel(ModelClient? client, string? providerId = null, string? subtitle = null)
@@ -702,12 +884,7 @@ public partial class Preferences : Window
         activeProviderId = client == null ? null : (providerId ?? (client is Codex ? "chatgpt" : client is JevModel ? "typesafe-jev" : "custom"));
         if (client == null)
         {
-            ActiveStatusDot.Fill = (Brush)Application.Current.Resources["TextTertiary"];
-            ActiveModelTitle.Text = "No model connected";
-            ActiveModelSub.Text = "Choose ChatGPT, InstaBox GPU, or a provider below.";
-            DisconnectActive.Visibility = Visibility.Collapsed;
-            Connect.Content = "Sign in";
-            Provider.Text = "Direct OAuth browser sign-in with your ChatGPT account — no Codex CLI or API key needed.";
+            ShowDisconnectedModel();
         }
         else
         {
@@ -727,19 +904,19 @@ public partial class Preferences : Window
             DisconnectActive.Visibility = Visibility.Visible;
             if (client is ChatGPTAccount gptAcct)
             {
-                Connect.Content = "Sign out";
+                Connect.Content = T("Sign out", "登出", "退出登录");
                 Provider.Text = !string.IsNullOrWhiteSpace(gptAcct.Email)
                     ? $"Signed in as {gptAcct.Email}. Switch ChatGPT models above anytime."
                     : $"Signed in ({gptAcct.Model}). Switch ChatGPT models above anytime.";
             }
             else if (client is Codex codexClient)
             {
-                Connect.Content = "Disconnect ChatGPT";
+                Connect.Content = T("Disconnect ChatGPT", "中斷 ChatGPT 連線", "断开 ChatGPT 连接");
                 Provider.Text = $"Signed in ({codexClient.Model}). Switch models above anytime.";
             }
             else
             {
-                Connect.Content = "Sign in";
+                Connect.Content = T("Sign in", "登入", "登录");
                 Provider.Text = "Direct OAuth browser sign-in with your ChatGPT account — no Codex CLI or API key needed.";
             }
         }
@@ -757,9 +934,9 @@ public partial class Preferences : Window
             return;
         }
         WhisperModelStatus.Text = downloaded
-            ? $"{spec.DisplayName} is downloaded and ready offline (English + 中文)."
-            : $"{spec.DisplayName} — not downloaded yet (auto-downloads on first mic press, or download now).";
-        DownloadWhisperButton.Content = downloaded ? "Ready" : "Download";
+            ? T($"{spec.DisplayName} is ready offline (English + 中文).", $"{spec.DisplayName} 可離線辨識中英文。", $"{spec.DisplayName} 可离线识别中英文。")
+            : T("Download now or automatically on first microphone use.", "可立即下載，或在首次使用麥克風時自動下載。", "可立即下载，或在首次使用麦克风时自动下载。");
+        DownloadWhisperButton.Content = downloaded ? T("Ready", "已就緒", "已就绪") : T("Download", "下載", "下载");
         DownloadWhisperButton.IsEnabled = !downloaded;
     }
 
@@ -779,7 +956,7 @@ public partial class Preferences : Window
         }
     }
 
-    private void ShowLiveChoice()
+    private void ShowLiveChoice(bool requestConsent = true)
     {
         bool gemini = LiveVoice.SelectedIndex == 1;
         bool codex = LiveVoice.SelectedIndex == 2;
@@ -787,7 +964,7 @@ public partial class Preferences : Window
         BlinkDiveLiveHint.Visibility = gemini ? Visibility.Collapsed : Visibility.Visible;
         if (codex)
         {
-            if (!ChatGPTAccount.HasCodexCredentialConsent() && ChatGPTAccount.HasCodexAuthFile())
+            if (requestConsent && !preview && IsVisible && !ChatGPTAccount.HasCodexCredentialConsent() && ChatGPTAccount.HasCodexAuthFile())
             {
                 var consent = MessageBox.Show(
                     this,
@@ -806,22 +983,22 @@ public partial class Preferences : Window
             CodexInstallPanel.Visibility = hasCli ? Visibility.Collapsed : Visibility.Visible;
             if (hasSession)
             {
-                BlinkDiveLiveHint.Text = "Codex Live active — uses our full-duplex mic + ChatGPT voice endpoint for fast, accurate transcription.";
+                BlinkDiveLiveHint.Text = T("Codex Live transcribes microphone audio using ChatGPT Voice.", "Codex Live 會使用 ChatGPT 語音服務將麥克風音訊轉成文字。", "Codex Live 会使用 ChatGPT 语音服务将麦克风音频转成文字。");
             }
             else if (hasCli)
             {
-                BlinkDiveLiveHint.Text = "Codex CLI detected. Sign in with ChatGPT (or run codex login) to activate Codex Live.";
+                BlinkDiveLiveHint.Text = T("Sign in with ChatGPT or run codex login to activate Codex Live.", "登入 ChatGPT 或執行 codex login 以啟用 Codex Live。", "登录 ChatGPT 或运行 codex login 以启用 Codex Live。");
             }
             else
             {
-                BlinkDiveLiveHint.Text = "Codex CLI is not installed yet. Click Install Codex below to set it up in one click.";
+                BlinkDiveLiveHint.Text = T("Install Codex CLI below to use Codex Live.", "請在下方安裝 Codex CLI 以使用 Codex Live。", "请在下方安装 Codex CLI 以使用 Codex Live。");
             }
         }
         else
         {
             CodexInstallPanel.Visibility = Visibility.Collapsed;
             if (!gemini)
-                BlinkDiveLiveHint.Text = "Local dictation stays on this PC. Press Esc to stop.";
+                BlinkDiveLiveHint.Text = T("Local dictation stays on this PC. Press Esc twice to stop.", "本機聽寫只在這台電腦上處理。按兩次 Esc 停止。", "本地听写只在这台电脑上处理。按两次 Esc 停止。");
         }
     }
 
@@ -939,6 +1116,7 @@ public partial class Preferences : Window
 
     internal void SaveString(string name, string value)
     {
+        if (preview) return;
         try { Registry.SetValue(RegistryKeyPath, name, value); }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException)
         {
@@ -948,6 +1126,7 @@ public partial class Preferences : Window
 
     internal void Save(string name, int value)
     {
+        if (preview) return;
         try { Registry.SetValue(RegistryKeyPath, name, value); }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException)
         {
@@ -974,15 +1153,20 @@ public partial class Preferences : Window
 
     internal void ApplyThemeNowForTest() => ApplyTheme();
 
+    internal static bool IsLightTheme(int themeIndex)
+    {
+        const string systemKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        return themeIndex == 1 || (themeIndex == 0 &&
+            Registry.GetValue(systemKey, "AppsUseLightTheme", 1) as int? != 0);
+    }
+
     private void ApplyTheme()
     {
         if (applyingTheme) return;
         applyingTheme = true;
         try
         {
-            const string systemKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-            bool light = Theme.SelectedIndex == 1 || (Theme.SelectedIndex == 0 &&
-                Registry.GetValue(systemKey, "AppsUseLightTheme", 1) as int? != 0);
+            bool light = IsLightTheme(Theme.SelectedIndex);
 
             // NOTE: Never mutate experimental .NET 10 Window.ThemeMode here — reloading Fluent
             // resource dictionaries while a ComboBox popup is closing causes a UI freeze.
@@ -1000,32 +1184,32 @@ public partial class Preferences : Window
                 resources[name] = brush;
             }
 
-            // Pure black (#000000) Dark Mode + crisp pure white Light Mode (Linear / Raycast / macOS tokens)
-            Set("WinBg", "#F5F5F7", "#000000", SystemColors.WindowBrush);
-            Set("Panel", "#FFFFFF", "#000000", SystemColors.WindowBrush);
-            Set("GroupFill", "#FAFAFC", "#0A0A0C", SystemColors.WindowBrush);
-            Set("PopupBg", "#FFFFFF", "#0E0E11", SystemColors.WindowBrush);
-            Set("CardHover", "#F1F1F4", "#121216", SystemColors.ControlBrush);
-            Set("SecondaryBg", "#FFFFFF", "#111114", SystemColors.ControlBrush);
+            // Match SettingsTheme in SettingsWindow.swift, with Windows high-contrast fallbacks.
+            Set("WinBg", "#F4F4F5", "#1C1C1F", SystemColors.WindowBrush);
+            Set("Panel", "#FFFFFF", "#161618", SystemColors.WindowBrush);
+            Set("GroupFill", "#F7F7F8", "#242428", SystemColors.WindowBrush);
+            Set("PopupBg", "#FFFFFF", "#2C2C30", SystemColors.WindowBrush);
+            Set("CardHover", "#F1F1F4", "#2A2A2E", SystemColors.ControlBrush);
+            Set("SecondaryBg", "#FFFFFF", "#2C2C30", SystemColors.ControlBrush);
             Set("PrimaryBg", "#111113", "#FFFFFF", SystemColors.HighlightBrush);
             Set("PrimaryFg", "#FFFFFF", "#000000", SystemColors.HighlightTextBrush);
             Set("NavHover", "#0A000000", "#0DFFFFFF", SystemColors.ControlBrush);
-            Set("NavSelected", "#11000000", "#16FFFFFF", SystemColors.HighlightBrush);
+            Set("NavSelected", "#E6E6EA", "#34343A", SystemColors.HighlightBrush);
             Set("GlassPanel", "#F5FFFFFF", "#F2050507", SystemColors.WindowBrush);
             Set("GlassBorder", "#1F000000", "#22FFFFFF", SystemColors.ActiveBorderBrush);
             Set("SubtlePill", "#EFEFF2", "#141418", SystemColors.ControlBrush);
-            Set("FieldFill", "#FFFFFF", "#060608", SystemColors.WindowBrush);
-            Set("FieldBorder", "#D8D8DE", "#222228", SystemColors.ActiveBorderBrush);
-            Set("BorderStrong", "#B8B8C2", "#34343D", SystemColors.ActiveBorderBrush);
+            Set("FieldFill", "#FFFFFF", "#2C2C30", SystemColors.WindowBrush);
+            Set("FieldBorder", "#D8D8DE", "#3A3A40", SystemColors.ActiveBorderBrush);
+            Set("BorderStrong", "#B8B8C2", "#66666F", SystemColors.ActiveBorderBrush);
             Set("FocusStroke", "#111113", "#FFFFFF", SystemColors.HighlightBrush);
-            Set("ScrollThumb", "#C7C7CC", "#26262C", SystemColors.ControlDarkBrush);
+            Set("ScrollThumb", "#C7C7CC", "#56565E", SystemColors.ControlDarkBrush);
             Set("ToggleStrokeOff", "#8E8E93", "#52525B", SystemColors.ControlDarkBrush);
             Set("ToggleThumbOff", "#FFFFFF", "#A1A1AA", SystemColors.WindowTextBrush);
             Set("ToggleTrackOff", "#D1D1D6", "#222227", SystemColors.ControlBrush);
             Set("Ink", "#111113", "#F5F5F7", SystemColors.WindowTextBrush);
-            Set("Muted", "#636366", "#8E8E93", SystemColors.WindowTextBrush);
-            Set("TextTertiary", "#8E8E93", "#5C5C63", SystemColors.GrayTextBrush);
-            Set("Outline", "#E5E5EA", "#1A1A1F", SystemColors.ActiveBorderBrush);
+            Set("Muted", "#5F5F65", "#A8A8B1", SystemColors.WindowTextBrush);
+            Set("TextTertiary", "#686870", "#9999A4", SystemColors.GrayTextBrush);
+            Set("Outline", "#E4E4E7", "#3A3A40", SystemColors.ActiveBorderBrush);
             Set("Mint", "#111113", "#3ECF8E", SystemColors.HighlightBrush);
             Set("OnMint", "#FFFFFF", "#000000", SystemColors.HighlightTextBrush);
             Set("StopColor", "#D94848", "#E05252", SystemColors.HighlightBrush);
@@ -1033,7 +1217,7 @@ public partial class Preferences : Window
             var handle = new WindowInteropHelper(this).Handle;
             int dark = light ? 0 : 1;
             int roundCorners = 2; // DWMWCP_ROUND
-            int captionColor = light ? 0x00F7F5F5 : 0x00000000; // True pure black #000000 title bar in dark mode
+            int captionColor = light ? 0x00F7F5F5 : 0x00181616; // #161618 canvas
             if (handle != 0)
             {
                 DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
@@ -1072,13 +1256,49 @@ public partial class Preferences : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
+        if (Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (e.Key is >= Key.D1 and <= Key.D5)
+            {
+                Sections.SelectedIndex = e.Key - Key.D1;
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.F)
+            {
+                Sections.SelectedIndex = 2;
+                if (ProviderDetailView.IsVisible) ShowProviderDirectory();
+                Dispatcher.InvokeAsync(() =>
+                {
+                    ProviderSearch.Focus();
+                    ProviderSearch.SelectAll();
+                    ProviderSearch.BringIntoView();
+                }, System.Windows.Threading.DispatcherPriority.Loaded);
+                e.Handled = true;
+                return;
+            }
+        }
+        if (e.Key is Key.Down or Key.Enter && ProviderSearch.IsKeyboardFocused &&
+            ProviderList.Items.Count > 0 && !string.IsNullOrWhiteSpace(ProviderSearch.Text))
+        {
+            e.Handled = true;
+            ProviderList.SelectedIndex = 0;
+            ProviderList.ScrollIntoView(ProviderList.SelectedItem);
+            ProviderList.UpdateLayout();
+            if (ProviderList.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem first) first.Focus();
+            if (e.Key == Key.Enter) OnProviderKey(ProviderList, e);
+            return;
+        }
         if (e.Key is not (Key.F11 or Key.Escape)) return;
+        if (e.Key == Key.Escape && Keyboard.FocusedElement is
+            ComboBox { IsDropDownOpen: true } or FrameworkElement { TemplatedParent: ComboBox { IsDropDownOpen: true } }) return;
         e.Handled = true;
         if (e.IsRepeat) return;
         if (beforeFullScreen != null) ExitFullScreen();
         else if (e.Key == Key.Escape)
         {
-            if (ProviderDetailView.Visibility == Visibility.Visible) ShowProviderDirectory();
+            if (ProviderDetailView.IsVisible) ShowProviderDirectory();
+            else if (ProviderSearch.IsKeyboardFocused && ProviderSearch.Text.Length > 0) ProviderSearch.Clear();
             else Close();
         }
         else

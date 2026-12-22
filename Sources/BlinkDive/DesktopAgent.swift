@@ -13,12 +13,14 @@ enum DesktopAgent {
         let message: String
         let activeWindow: DiveCore.Window?
         let isReply: Bool
+        let isQuestion: Bool
 
-        init(succeeded: Bool, message: String, activeWindow: DiveCore.Window?, isReply: Bool = false) {
+        init(succeeded: Bool, message: String, activeWindow: DiveCore.Window?, isReply: Bool = false, isQuestion: Bool = false) {
             self.succeeded = succeeded
             self.message = message
             self.activeWindow = activeWindow
             self.isReply = isReply
+            self.isQuestion = isQuestion
         }
     }
 
@@ -114,7 +116,7 @@ enum DesktopAgent {
             case "ask":
                 highlight(nil)
                 let q = (action.question?.isEmpty == false ? action.question! : "Need your input to continue.")
-                return RunResult(succeeded: false, message: q, activeWindow: activeWindow)
+                return RunResult(succeeded: false, message: q, activeWindow: activeWindow, isQuestion: true)
 
             case "launch_app":
                 let appName = action.app ?? ""
@@ -210,6 +212,11 @@ enum DesktopAgent {
                 if guideMode {
                     return RunResult(succeeded: true,
                                      message: "Guide mode: click “\(targetLabel.text)”.",
+                                     activeWindow: activeWindow)
+                }
+                if planner.api == .laya && AppPreferencesStore.holdsForReview(targetLabel.text) {
+                    highlight(nil)
+                    return RunResult(succeeded: false, message: "Please confirm “\(targetLabel.text)” manually.",
                                      activeWindow: activeWindow)
                 }
                 progress("Clicking \(targetLabel.text)…")

@@ -24,6 +24,10 @@
     <Resource Include="../../docs/media/icon.png" Link="Bird.png" />
     <Resource Include="../../iOS/App/Assets.xcassets/Bird.imageset/Bird.png" Link="BirdMark.png" />
     <EmbeddedResource Include="ProvidersCatalog.json" />
+    <Content Include="../../scripts/gpu-server/install-instabox.sh" Link="gpu-server\install-instabox.sh" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../scripts/gpu-server/server.py" Link="gpu-server\server.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../scripts/gpu-server/requirements.txt" Link="gpu-server\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../scripts/gpu-server/blinkdive-cli.py" Link="gpu-server\blinkdive-cli.py" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="BlinkDive.Tests" />
   </ItemGroup>
 </Project>

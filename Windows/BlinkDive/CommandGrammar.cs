@@ -231,9 +231,23 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
             }
             return revised;
         }
-        if (ClickVerb.IsMatch(text)) return new(Operation.Click, ClickVerb.Replace(text, "", 1));
+        if (ClickVerb.IsMatch(text)) return new(Operation.Click, UnwrapSpokenLabel(ClickVerb.Replace(text, "", 1)));
         if (Regex.IsMatch(text, @"^(turn (on|off)|focus) ", Options)) return new(Operation.Click, text);
         return new(Operation.Find, Regex.Replace(text, @"^(find|point to|where is|show me)\s+", "", Options));
+    }
+
+    // Whisper often wraps a control name in quotes: Click "Corner".
+    private static string UnwrapSpokenLabel(string value)
+    {
+        string label = value.Trim().TrimEnd('.', '!', '?').Trim();
+        if (label.Length >= 2)
+        {
+            char open = label[0], close = label[^1];
+            if ((open == '"' && close == '"') || (open == '\'' && close == '\'') ||
+                (open == '“' && close == '”') || (open == '‘' && close == '’'))
+                label = label[1..^1].Trim();
+        }
+        return label;
     }
 
     internal static string LabelKey(string value) =>

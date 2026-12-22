@@ -19,13 +19,22 @@ internal sealed record VisionAction(
     string? Summary = null,
     string? Question = null);
 
+internal interface IDesktopPlanner
+{
+    bool NeedsImage { get; }
+    Task<VisionAction> NextActionAsync(string goal, string windowProcess, string windowTitle,
+        IReadOnlyList<IndexedElement> elements, string pngBase64, IReadOnlyList<string> recentHistory,
+        CancellationToken token, Rect captureRect, int imageWidth, int imageHeight);
+}
+
 /// <summary>
 /// High-accuracy multimodal planner client for OpenAI-compatible Vision APIs
 /// (via local loopback tunnel or HTTPS VLM endpoint).
 /// Combines a crisp Set-of-Mark annotated screenshot with snapshot-scoped #N elements.
 /// </summary>
-internal sealed class VisionPlanner
+internal sealed class VisionPlanner : IDesktopPlanner
 {
+    public bool NeedsImage => true;
     private const string SystemPrompt = GroundingSkill.VisionAgentPrompt;
 
     private readonly Uri endpoint;

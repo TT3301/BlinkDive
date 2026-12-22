@@ -451,12 +451,14 @@ public struct Planner: Sendable {
             request.timeoutInterval = ModelRuntimeProfile.resolve(model: model, api: api).requestTimeout
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if !apiKey.isEmpty { request.setValue("Bearer " + apiKey, forHTTPHeaderField: "Authorization") }
-            request.httpBody = try JSONSerialization.data(withJSONObject: LayaChoice.desktopBody(model: model, context: context))
+            let choice = LayaChoice.desktopRequest(model: model, context: context)
+            request.httpBody = try JSONSerialization.data(withJSONObject: choice.body)
             let (data, response) = try await transport.session.data(for: request)
+            try Task.checkCancellation()
             onUsage?(Usage(response: data, api: api))
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else { throw WorkflowError.server(status) }
-            return try LayaChoice.desktopAction(data)
+            return try LayaChoice.desktopAction(data, criteria: choice.criteria, goal: context.goal)
         }
 
         let instruction = """

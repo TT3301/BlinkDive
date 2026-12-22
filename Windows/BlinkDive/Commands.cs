@@ -10,9 +10,11 @@ internal sealed record Target(string Name, Rect Box, string Role, bool? Checked 
     public static string ActionKey(string value) => Key(value).TrimEnd('…').TrimEnd();
 
     public bool Matches(Target other) =>
-        Name == other.Name && Role == other.Role && Checked == other.Checked &&
-        Id == other.Id && Math.Abs(Box.Left - other.Box.Left) <= 3 && Math.Abs(Box.Top - other.Box.Top) <= 3 &&
+        SameControl(other) && Math.Abs(Box.Left - other.Box.Left) <= 3 && Math.Abs(Box.Top - other.Box.Top) <= 3 &&
         Math.Abs(Box.Right - other.Box.Right) <= 3 && Math.Abs(Box.Bottom - other.Box.Bottom) <= 3;
+
+    public bool SameControl(Target other) =>
+        Name == other.Name && Role == other.Role && Checked == other.Checked && Id == other.Id;
 
     internal static (string Name, string? Side) SplitPosition(string query)
     {

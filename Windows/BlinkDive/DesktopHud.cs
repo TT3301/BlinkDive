@@ -11,8 +11,11 @@ namespace BlinkDive;
 /// </summary>
 internal sealed class DesktopHud : Window
 {
+    internal static DesktopHud? Active { get; set; }
     internal LiveStatus Live { get; } = new();
     private nint handle;
+    private Native.Pixel? avoid;
+    private bool parkedLeft;
 
     public DesktopHud()
     {
@@ -30,10 +33,16 @@ internal sealed class DesktopHud : Window
         {
             handle = new WindowInteropHelper(this).Handle;
         };
+        SizeChanged += (_, _) =>
+        {
+            if (IsVisible) PlaceTopRight();
+        };
     }
 
     internal void ShowListening(string text, bool animate, string? subtitle = null, bool streamSubtitle = false)
     {
+        parkedLeft = false;
+        avoid = null;
         Live.ShowListening(text, animate);
         if (subtitle != null) Live.ShowSubtitle(subtitle, stream: streamSubtitle);
         Present(animate);
@@ -49,17 +58,21 @@ internal sealed class DesktopHud : Window
     internal void ClearSubtitle()
     {
         Live.ShowSubtitle(null);
-        PlaceTopCenter();
+        PlaceTopRight();
     }
 
     private int showGeneration;
 
     internal void ShowStopped(bool animate)
     {
+        if (!animate)
+        {
+            HideHud();
+            return;
+        }
         int gen = ++showGeneration;
         Live.ShowStopped(animate);
         Present(animate: false, bumpGeneration: false);
-        if (!animate) return;
         var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(280))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
@@ -75,6 +88,24 @@ internal sealed class DesktopHud : Window
         Opacity = 1;
         Live.Reset();
         Hide();
+        avoid = null;
+        parkedLeft = false;
+    }
+
+    internal void Uncover(Native.Pixel point)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Invoke(() => Uncover(point));
+            return;
+        }
+        if (!IsVisible) return;
+        if (handle == 0) handle = new WindowInteropHelper(this).Handle;
+        if (!Native.GetWindowRect(handle, out var rect)) return;
+        if (point.X < rect.Left || point.X >= rect.Right || point.Y < rect.Top || point.Y >= rect.Bottom) return;
+        avoid = point;
+        parkedLeft = true;
+        PlaceTopRight();
     }
 
     internal void Sample(int level) => Live.Sample(level);
@@ -88,7 +119,7 @@ internal sealed class DesktopHud : Window
         Live.RootStack.BeginAnimation(OpacityProperty, null);
         Live.RootStack.Opacity = 1;
         if (!wasVisible) Show();
-        PlaceTopCenter();
+        PlaceTopRight();
         if (handle == 0) handle = new WindowInteropHelper(this).EnsureHandle();
         // Only play the entrance drop when newly appearing; never bounce while already visible.
         if (animate && !wasVisible)
@@ -102,15 +133,22 @@ internal sealed class DesktopHud : Window
         }
     }
 
-    private void PlaceTopCenter()
+    private void PlaceTopRight()
     {
         UpdateLayout();
         var screen = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
             ?? new System.Drawing.Rectangle(0, 0, 1280, 720);
         var dpi = VisualTreeHelper.GetDpi(this);
         int width = Math.Max(1, (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX));
-        int x = screen.Left + Math.Max(0, (screen.Width - width) / 2);
+        int height = Math.Max(1, (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY));
+        int margin = (int)Math.Round(16 * dpi.DpiScaleX);
+        int x = screen.Right - width - margin;
         int y = screen.Top + (int)Math.Round(12 * dpi.DpiScaleY);
+        // Stay on the left for the rest of this action. A later status update
+        // must not slide the HUD back over the target before the click lands.
+        if (parkedLeft || (avoid is { } point &&
+            point.X >= x && point.X < x + width && point.Y >= y && point.Y < y + height))
+            x = screen.Left + margin;
         if (handle == 0) handle = new WindowInteropHelper(this).EnsureHandle();
         Native.SetWindowPos(handle, -1, x, y, 0, 0, 0x0051);
     }

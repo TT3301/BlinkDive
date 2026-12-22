@@ -9,8 +9,14 @@ BlinkDive uses **one active model** at a time as the single source of truth for 
 | Connection | Platforms | Auth & storage | Best for |
 | --- | --- | --- | --- |
 | **ChatGPT** | macOS & Windows | Direct browser OAuth, or an explicit opt-in to reuse a local Codex login; tokens stored locally | Zero-API-key setup, conversational Q&A, and desktop task planning |
-| **InstaBox GPU** | Windows (and any client via loopback URL) | InstaBox account + 5-gate device-code pairing (`blinkdive pair - XXXX-XXXX`) + SHA-256 fingerprint audit + DPAPI bearer token | Fast private Laya decisions or Vision (`Qwen3-VL-8B-Instruct-FP8` / `32B-AWQ`) + ASR (`Qwen3-ASR-1.7B`) over an encrypted SSH loopback tunnel ([Setup guide](INSTABOX_REMOTE_SETUP.md), [prices](Model-Install-Pricing.md)) |
+| **InstaBox GPU** | Windows and macOS | CLI sign-in or API key, SSH loopback tunnel, DPAPI or Keychain | [Deploy or connect](INSTABOX_REMOTE_SETUP.md) for Laya decisions, Qwen3-VL vision or Qwen3-ASR speech. See [GPU estimates](Model-Install-Pricing.md). |
 | **300+ Providers** | Windows (models.dev directory) & macOS | Local Keychain (macOS) / Windows DPAPI | OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Qwen/DashScope, Ollama, LM Studio, TypeSafe Jev, and custom endpoints |
+
+## InstaBox model selection
+
+Use **Connect** for an existing server. **Install selected model** downloads weights. **Deploy & connect** loads the tier and restarts the server. Only loaded desktop models have a **Use** action. The catalog keeps speech and desktop decisions separate.
+
+Laya receives labels, recent history and the goal. It can select an offered action or ask for clarification. Use a vision model for screenshot analysis or a chat model for general questions. A Laya-only server can return HTTP 503 if a custom launcher sends it chat requests.
 
 ## Supported protocols
 
@@ -37,7 +43,7 @@ Codex voice inside BlinkDive Live is a second recognition path: on-device speech
 
 Open **Settings → General → Live** (macOS) or **Settings → Voice** (Windows):
 
-- **BlinkDive Live (Local)**: On-device speech recognition — Earlybird-29M predictive streaming on macOS & iOS; offline Whisper (`Small`, `Large-v3-Turbo`, `Base`, `Tiny`) or an optional connected ASR endpoint on Windows. Microphone audio stays local by default.
+- **BlinkDive Live** uses local recognition by default. With a loaded ASR model on Windows or macOS, enable **Use GPU speech recognition for BlinkDive Live** in the connected model list. Start a new voice session. Disconnecting turns GPU speech off.
 - **Codex Live (ChatGPT Voice)** *(Windows)*: Routes BlinkDive's full-duplex open-mic streaming loop through your authenticated ChatGPT voice session for low-latency bilingual transcription. Supports continuous hands-free conversation so you can speak, interrupt, or steer mid-task.
 - **Gemini Live**: Stores your Gemini API key locally (Keychain / DPAPI) and streams audio to Gemini while listening. Desktop actions still pass local window, target-visibility, secure-field, and confirmation policy checks before executing.
 
