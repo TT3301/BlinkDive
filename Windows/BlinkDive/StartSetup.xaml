@@ -3,22 +3,89 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:BlinkDive"
         Title="BlinkDive Setup"
-        Width="760" Height="600"
+        Width="668" Height="588" UseLayoutRounding="True"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
         ResizeMode="NoResize"
         FontFamily="Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, Microsoft JhengHei UI"
-        Foreground="#F4F4F5"
+        Foreground="{DynamicResource Ink}"
         KeyDown="OnKeyDown"
         Closed="OnWindowClosed">
 
     <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Engine" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Card" Background="{DynamicResource Group}" CornerRadius="14"
+                                BorderBrush="Transparent" BorderThickness="1" Padding="16,12">
+                            <DockPanel>
+                                <Ellipse x:Name="Mark" Width="9" Height="9" Fill="{DynamicResource Line}" Margin="0,6,12,0" VerticalAlignment="Top"/>
+                                <ContentPresenter/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Secondary}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="Mark" Property="Fill" Value="{DynamicResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Ink}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="11"/>
+            <Setter Property="MinWidth" Value="11"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent" Margin="5,3,0,3">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/>
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="Bar" CornerRadius="3" Opacity="0.65" Background="{DynamicResource Secondary}"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bar" Property="Background" Value="{DynamicResource Ink}"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/>
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <!-- Tactile Keycap -->
         <Style x:Key="Keycap" TargetType="Border">
-            <Setter Property="Background" Value="#1D1D21"/>
-            <Setter Property="BorderBrush" Value="#33FFFFFF"/>
+            <Setter Property="Background" Value="{DynamicResource Group}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
             <Setter Property="BorderThickness" Value="1,1,1,2"/>
             <Setter Property="CornerRadius" Value="7"/>
             <Setter Property="Padding" Value="7,2.5"/>
@@ -28,14 +95,14 @@
         <Style x:Key="KeycapText" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="#E4E4E7"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
             <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Consolas"/>
         </Style>
 
-        <!-- Primary Pure-White Raycast Button -->
+        <!-- Primary action -->
         <Style x:Key="PrimaryBtn" TargetType="Button">
-            <Setter Property="Background" Value="#FAFAFA"/>
-            <Setter Property="Foreground" Value="#09090B"/>
+            <Setter Property="Background" Value="{DynamicResource Ink}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Canvas}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="20,10"/>
             <Setter Property="FontSize" Value="13"/>
@@ -44,16 +111,16 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="12"
+                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="9"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#E4E4E7"/>
+                                <Setter TargetName="Root" Property="Opacity" Value="0.87"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#D4D4D8"/>
+                                <Setter TargetName="Root" Property="Opacity" Value="0.75"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Root" Property="Opacity" Value="0.45"/>
@@ -66,9 +133,9 @@
 
         <!-- Subtle Hairline Secondary Button -->
         <Style x:Key="GhostBtn" TargetType="Button">
-            <Setter Property="Background" Value="#141417"/>
-            <Setter Property="Foreground" Value="#D4D4D8"/>
-            <Setter Property="BorderBrush" Value="#24FFFFFF"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="14,8"/>
             <Setter Property="FontSize" Value="12.5"/>
@@ -85,12 +152,12 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#1E1E22"/>
-                                <Setter TargetName="Root" Property="BorderBrush" Value="#38FFFFFF"/>
-                                <Setter Property="Foreground" Value="#FAFAFA"/>
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource Group}"/>
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Line}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#26262B"/>
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource Line}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -105,8 +172,8 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
                         <Border x:Name="Track" Width="42" Height="24" CornerRadius="12"
-                                Background="#27272A" BorderBrush="#26FFFFFF" BorderThickness="1">
-                            <Ellipse x:Name="Thumb" Width="18" Height="18" Fill="#A1A1AA"
+                                Background="#27272A" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                            <Ellipse x:Name="Thumb" Width="18" Height="18" Fill="{DynamicResource Secondary}"
                                      HorizontalAlignment="Left" Margin="2,0,0,0"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -125,268 +192,148 @@
 
         <!-- Hairline Surface Card -->
         <Style x:Key="SurfaceCard" TargetType="Border">
-            <Setter Property="Background" Value="#111114"/>
-            <Setter Property="BorderBrush" Value="#1BFFFFFF"/>
+            <Setter Property="Background" Value="{DynamicResource Group}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="CornerRadius" Value="14"/>
         </Style>
     </Window.Resources>
-
-    <!-- Soft Outer Shadow Shell -->
     <Grid Margin="14">
-        <Border CornerRadius="24" Background="#09090B" BorderBrush="#2AFFFFFF" BorderThickness="1" ClipToBounds="True">
+        <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="16">
             <Border.Effect>
-                <DropShadowEffect BlurRadius="28" ShadowDepth="8" Opacity="0.55" Color="#000000"/>
+                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.28"/>
             </Border.Effect>
-
-            <Grid>
-                <!-- Grok Build / Cursor Top Hairline Animated Progress Track -->
-                <Grid VerticalAlignment="Top" Height="2" Panel.ZIndex="10" Background="#14FFFFFF">
-                    <Rectangle x:Name="TopProgressBar" HorizontalAlignment="Left" Width="180" Height="2">
-                        <Rectangle.Fill>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                <GradientStop Color="#FAFAFA" Offset="0"/>
-                                <GradientStop Color="#3ECF8E" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Rectangle.Fill>
-                    </Rectangle>
-                </Grid>
-
-                <!-- Subtle Ambient Top Spotlight Glow (Linear / Raycast / Grok Build Void Lighting) -->
-                <Ellipse x:Name="TopGlow" Width="560" Height="260" VerticalAlignment="Top" HorizontalAlignment="Center"
-                         Margin="0,-135,0,0" IsHitTestVisible="False">
-                    <Ellipse.Fill>
-                        <RadialGradientBrush>
-                            <GradientStop Color="#28FFFFFF" Offset="0"/>
-                            <GradientStop Color="#126366F1" Offset="0.45"/>
-                            <GradientStop Color="#0009090B" Offset="1"/>
-                        </RadialGradientBrush>
-                    </Ellipse.Fill>
-                </Ellipse>
-
-                <!-- Faint Lower Emerald Accent Wash -->
-                <Ellipse Width="340" Height="180" VerticalAlignment="Bottom" HorizontalAlignment="Right"
-                         Margin="0,0,-80,-90" IsHitTestVisible="False">
-                    <Ellipse.Fill>
-                        <RadialGradientBrush>
-                            <GradientStop Color="#123ECF8E" Offset="0"/>
-                            <GradientStop Color="#0009090B" Offset="1"/>
-                        </RadialGradientBrush>
-                    </Ellipse.Fill>
-                </Ellipse>
-
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="54"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="74"/>
-                    </Grid.RowDefinitions>
-
-                    <!-- ============ HEADER CHROME (Draggable) ============ -->
-                    <Grid Grid.Row="0" Background="Transparent" MouseLeftButtonDown="HeaderDrag">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="24,0,0,0">
-                            <Border Width="22" Height="22" CornerRadius="6" Background="#161619"
-                                    BorderBrush="#24FFFFFF" BorderThickness="1" Margin="0,0,8,0">
-                                <Image Source="BirdMark.png" Width="13" Height="13"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Border>
-                            <TextBlock Text="BlinkDive" FontSize="12.5" FontWeight="SemiBold" Foreground="#D4D4D8"
-                                       VerticalAlignment="Center"/>
+            <Grid Margin="35,26,35,22">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <StackPanel Background="Transparent" MouseLeftButtonDown="HeaderDrag">
+                    <DockPanel>
+                        <Border Width="40" Height="40" CornerRadius="11" Background="#101010" Margin="0,0,12,0">
+                            <Image Source="BirdMark.png" Width="22" Height="22"/>
+                        </Border>
+                        <TextBlock x:Name="Counter" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                   FontSize="12" FontWeight="Medium" Foreground="{DynamicResource Secondary}" Margin="10,0,0,0"/>
+                        <StackPanel>
+                            <TextBlock Text="BLINKDIVE" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Secondary}"/>
+                            <TextBlock x:Name="Heading" FontSize="26" FontWeight="SemiBold"/>
                         </StackPanel>
-
-                        <!-- Centered Minimal Step Dots -->
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Border x:Name="Dot0" Width="22" Height="5" CornerRadius="2.5" Background="#FAFAFA" Margin="3,0"/>
-                            <Border x:Name="Dot1" Width="6" Height="5" CornerRadius="2.5" Background="#32FFFFFF" Margin="3,0"/>
-                            <Border x:Name="Dot2" Width="6" Height="5" CornerRadius="2.5" Background="#32FFFFFF" Margin="3,0"/>
-                            <Border x:Name="Dot3" Width="6" Height="5" CornerRadius="2.5" Background="#32FFFFFF" Margin="3,0"/>
-                        </StackPanel>
-
-                        <!-- Subtle Close Button -->
-                        <Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,18,0"
-                                Width="28" Height="28" Cursor="Hand" Click="CloseClicked"
-                                Background="Transparent" BorderThickness="0" ToolTip="Skip setup">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border x:Name="Bg" CornerRadius="7" Background="Transparent">
-                                        <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="10.5"
-                                                   Foreground="#71717A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Bg" Property="Background" Value="#1EFFFFFF"/>
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
-                        </Button>
-                    </Grid>
-
-                    <!-- ============ STEP CONTENT STAGE ============ -->
-                    <Grid Grid.Row="1" Margin="44,8,44,0">
-                        <!-- STEP 1: WELCOME -->
-                        <Grid x:Name="Step0" Visibility="Visible">
-                            <Grid.RenderTransform>
-                                <TranslateTransform X="0"/>
-                            </Grid.RenderTransform>
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="540">
-                                <!-- Luminous Emblem -->
-                                <Grid HorizontalAlignment="Center" Margin="0,0,0,26">
-                                    <Ellipse Width="108" Height="108" IsHitTestVisible="False">
-                                        <Ellipse.Fill>
-                                            <RadialGradientBrush>
-                                                <GradientStop Color="#26FFFFFF" Offset="0"/>
-                                                <GradientStop Color="#00000000" Offset="1"/>
-                                            </RadialGradientBrush>
-                                        </Ellipse.Fill>
-                                    </Ellipse>
-                                    <Border Width="68" Height="68" CornerRadius="19" BorderBrush="#38FFFFFF" BorderThickness="1">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                <GradientStop Color="#1F1F24" Offset="0"/>
-                                                <GradientStop Color="#0E0E11" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                        <Border.Effect>
-                                            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.6" Color="#000000"/>
-                                        </Border.Effect>
-                                        <Image Source="BirdMark.png" Width="34" Height="34"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                </Grid>
-
-                                <TextBlock Text="Talk to your desktop." FontSize="36" FontWeight="SemiBold"
-                                           Foreground="#FAFAFA" HorizontalAlignment="Center" Margin="0,0,0,12"/>
-                                <TextBlock Text="Continuous voice, direct desktop control, and your own AI — designed to feel instant and stay out of the way."
-                                           FontSize="14.5" Foreground="#A1A1AA" TextAlignment="Center"
-                                           TextWrapping="Wrap" LineHeight="22" MaxWidth="440" Margin="0,0,0,30"/>
-
-                                <!-- 3 Minimal Capability Pills -->
-                                <Grid HorizontalAlignment="Center" Margin="0,0,0,26">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="0" Style="{StaticResource SurfaceCard}" Padding="14,10" Margin="0,0,8,0">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Ellipse Width="6" Height="6" Fill="#3ECF8E" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                            <TextBlock Text="Continuous voice" FontSize="12.5" FontWeight="Medium" Foreground="#E4E4E7"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border Grid.Column="1" Style="{StaticResource SurfaceCard}" Padding="14,10" Margin="0,0,8,0">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE8A7;" FontFamily="Segoe MDL2 Assets" FontSize="11.5"
-                                                       Foreground="#A1A1AA" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                            <TextBlock Text="Native desktop control" FontSize="12.5" FontWeight="Medium" Foreground="#E4E4E7"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border Grid.Column="2" Style="{StaticResource SurfaceCard}" Padding="14,10">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE99A;" FontFamily="Segoe MDL2 Assets" FontSize="11.5"
-                                                       Foreground="#A1A1AA" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                            <TextBlock Text="Codex &amp; 300+ models" FontSize="12.5" FontWeight="Medium" Foreground="#E4E4E7"/>
-                                        </StackPanel>
-                                    </Border>
-                                </Grid>
-
-                                <!-- Quiet Shortcut Line -->
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                    <TextBlock Text="Summon anytime with" FontSize="12" Foreground="#71717A"
-                                               VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <Border Style="{StaticResource Keycap}"><TextBlock Text="Ctrl" Style="{StaticResource KeycapText}"/></Border>
-                                    <Border Style="{StaticResource Keycap}"><TextBlock Text="Alt" Style="{StaticResource KeycapText}"/></Border>
-                                    <Border Style="{StaticResource Keycap}" Margin="0"><TextBlock Text="Space" Style="{StaticResource KeycapText}"/></Border>
-                                </StackPanel>
+                    </DockPanel>
+                    <UniformGrid Columns="4" Height="4" Margin="-4,10,-4,18">
+                        <Border x:Name="Dot0" CornerRadius="2" Margin="4,0"/>
+                        <Border x:Name="Dot1" CornerRadius="2" Margin="4,0"/>
+                        <Border x:Name="Dot2" CornerRadius="2" Margin="4,0"/>
+                        <Border x:Name="Dot3" CornerRadius="2" Margin="4,0"/>
+                    </UniformGrid>
+                </StackPanel>
+                <ScrollViewer x:Name="StepScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                    <Grid>
+                        <Grid x:Name="Step0">
+                            <StackPanel>
+                                <TextBlock Text="Type a command or say it aloud. Local commands work on this PC. Connect a model in Settings for more complex tasks."
+                                           FontSize="14.5" Foreground="{DynamicResource Secondary}" Margin="0,0,0,22"/>
+                                <Border Style="{StaticResource SurfaceCard}" Padding="20">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="76"/>
+                                            <ColumnDefinition/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="1" FontWeight="SemiBold" Foreground="{DynamicResource Secondary}"/>
+                                        <TextBlock Grid.Column="1" Text="Open the command bar with Ctrl + Alt + Space." FontSize="14"/>
+                                        <TextBlock Grid.Row="1" Text="2" FontWeight="SemiBold" Foreground="{DynamicResource Secondary}" Margin="0,14"/>
+                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="Type “Open Notepad” and press Enter, or say it aloud." FontSize="14" Margin="0,14"/>
+                                        <TextBlock Grid.Row="2" Text="3" FontWeight="SemiBold" Foreground="{DynamicResource Secondary}"/>
+                                        <TextBlock Grid.Row="2" Grid.Column="1" Text="Check the preview. Press Esc to stop at any time." FontSize="14"/>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Grid>
-
-                        <!-- STEP 2: MICROPHONE & LIVE WAVEFORM -->
                         <Grid x:Name="Step1" Visibility="Collapsed">
-                            <Grid.RenderTransform>
-                                <TranslateTransform X="0"/>
-                            </Grid.RenderTransform>
-                            <StackPanel VerticalAlignment="Center" MaxWidth="576" HorizontalAlignment="Stretch">
-                                <DockPanel Margin="0,0,0,6">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
                                     <!-- Live Permission Status Pill -->
-                                    <Border x:Name="MicPermBadge" DockPanel.Dock="Right" CornerRadius="999" Padding="10,4"
-                                            Background="#17171B" BorderBrush="#26FFFFFF" BorderThickness="1" VerticalAlignment="Center">
+                                    <Border x:Name="MicPermBadge" DockPanel.Dock="Right" CornerRadius="13" Padding="10,4"
+                                            Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <Ellipse x:Name="MicPermDot" Width="6.5" Height="6.5" Fill="#3ECF8E" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                            <TextBlock x:Name="MicPermBadgeText" Text="Checking…" FontSize="11" FontWeight="SemiBold" Foreground="#D4D4D8"/>
+                                            <TextBlock x:Name="MicPermBadgeText" Text="Checking…" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
                                         </StackPanel>
                                     </Border>
-                                    <TextBlock Text="STEP 01 · AUDIO" FontSize="10.5" FontWeight="SemiBold" Foreground="#71717A" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Test your microphone or skip this step to type commands."
+                                               FontSize="14.5" Foreground="{DynamicResource Secondary}" Margin="0,0,8,0"/>
                                 </DockPanel>
-                                <TextBlock Text="Check your microphone." FontSize="27" FontWeight="SemiBold"
-                                           Foreground="#FAFAFA" Margin="0,0,0,6"/>
-                                <TextBlock Text="Test your voice level live before you start. You can always type without a mic."
-                                           FontSize="13" Foreground="#A1A1AA" Margin="0,0,0,16"/>
-
                                 <!-- Live Waveform Test Card -->
-                                <Border Style="{StaticResource SurfaceCard}" Padding="18,16" Margin="0,0,0,10">
+                                <Border Style="{StaticResource SurfaceCard}" Padding="16,9" Margin="0,0,0,8">
                                     <StackPanel>
-                                        <DockPanel Margin="0,0,0,14">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Ellipse x:Name="MicDot" Width="8" Height="8" Fill="#71717A" Margin="0,0,9,0"/>
+                                        <WrapPanel>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,6,14,8">
+                                                <Ellipse x:Name="MicDot" Width="8" Height="8" Fill="{DynamicResource Secondary}" Margin="0,0,9,0"/>
                                                 <TextBlock x:Name="MicStatus" Text="Ready to test" FontSize="13.5"
-                                                           FontWeight="SemiBold" Foreground="#F4F4F5"/>
+                                                           FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
                                             </StackPanel>
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
+                                            <WrapPanel Margin="0,0,0,6">
                                                 <Button x:Name="GuideToggleBtn" Content="Permission guide" Style="{StaticResource GhostBtn}"
                                                         Padding="11,6.5" FontSize="11.5" Margin="0,0,8,0" Click="TogglePermissionGuide"/>
                                                 <Button x:Name="PrivacyBtn" Content="Privacy settings" Style="{StaticResource GhostBtn}"
                                                         Padding="12,6.5" FontSize="12" Margin="0,0,8,0" Click="AllowMic"/>
                                                 <Button x:Name="TestMicBtn" Content="Test mic" Style="{StaticResource PrimaryBtn}"
                                                         Padding="15,6.5" FontSize="12.5" Click="ToggleMicTest"/>
-                                            </StackPanel>
-                                        </DockPanel>
+                                            </WrapPanel>
+                                        </WrapPanel>
 
                                         <!-- 16-Bar Live Audio Visualizer -->
-                                        <Border Background="#0B0B0D" BorderBrush="#14FFFFFF" BorderThickness="1"
-                                                CornerRadius="12" Height="58" Padding="24,0">
+                                        <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                                                CornerRadius="12" Height="52" Padding="24,0">
                                             <StackPanel x:Name="WaveBars" Orientation="Horizontal"
                                                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                         <TextBlock x:Name="MicHint" Text="Click Test mic and say a word — bars respond directly to your microphone."
-                                                   FontSize="11.5" Foreground="#71717A" Margin="2,8,0,0"/>
+                                                   FontSize="11.5" Foreground="{DynamicResource Secondary}" Margin="2,4,0,0"/>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Animated Windows Microphone Permission Guide Card -->
                                 <Border x:Name="MicPermissionGuide" Visibility="Collapsed"
-                                        Background="#13110D" BorderBrush="#55F59E0B" BorderThickness="1"
-                                        CornerRadius="16" Padding="16,14" Margin="0,0,0,10">
+                                        Background="#0DF59E0B" BorderBrush="#55F59E0B" BorderThickness="1"
+                                        CornerRadius="16" Padding="14,8" Margin="0,0,0,8">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="236"/>
-                                            <ColumnDefinition Width="16"/>
+                                            <ColumnDefinition Width="0.8*"/>
+                                            <ColumnDefinition Width="12"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
 
                                         <!-- Left: Drawn Mini Animated Windows Settings Mockup -->
-                                        <Border Grid.Column="0" Background="#0A0A0D" BorderBrush="#26FFFFFF" BorderThickness="1"
-                                                CornerRadius="11" Padding="11,9">
+                                        <Border Grid.Column="0" Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                                                CornerRadius="11" Padding="10,6">
                                             <StackPanel>
-                                                <DockPanel Margin="0,0,0,8">
+                                                <DockPanel Margin="0,0,0,6">
                                                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                                                         <Ellipse Width="5" Height="5" Fill="#3F3F46" Margin="0,0,4,0"/>
                                                         <Ellipse Width="5" Height="5" Fill="#3F3F46" Margin="0,0,4,0"/>
                                                         <Ellipse Width="5" Height="5" Fill="#3F3F46"/>
                                                     </StackPanel>
-                                                    <TextBlock Text="Privacy  ›  Microphone" FontSize="10" FontWeight="SemiBold" Foreground="#A1A1AA"/>
+                                                    <TextBlock Text="Privacy  ›  Microphone" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource Secondary}"/>
                                                 </DockPanel>
 
                                                 <!-- Animated Row 1: Microphone access -->
-                                                <Border Background="#121216" BorderBrush="#19FFFFFF" BorderThickness="1"
+                                                <Border Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
                                                         CornerRadius="8" Padding="9,6.5" Margin="0,0,0,6">
                                                     <DockPanel>
                                                         <Grid DockPanel.Dock="Right" Width="34" Height="18" VerticalAlignment="Center">
                                                             <Border x:Name="DemoTrack1Ring" CornerRadius="11" Margin="-3"
                                                                     BorderBrush="#3ECF8E" BorderThickness="1.5" Opacity="0"/>
                                                             <Border x:Name="DemoTrack1" CornerRadius="9" Background="#2E2E34"
-                                                                    BorderBrush="#33FFFFFF" BorderThickness="1"/>
-                                                            <Ellipse x:Name="DemoThumb1" Width="12" Height="12" Fill="#A1A1AA"
+                                                                    BorderBrush="{DynamicResource Line}" BorderThickness="1"/>
+                                                            <Ellipse x:Name="DemoThumb1" Width="12" Height="12" Fill="{DynamicResource Secondary}"
                                                                      HorizontalAlignment="Left" Margin="3,0,0,0">
                                                                 <Ellipse.RenderTransform>
                                                                     <TranslateTransform x:Name="DemoSlide1" X="0"/>
@@ -394,20 +341,20 @@
                                                             </Ellipse>
                                                         </Grid>
                                                         <TextBlock Text="Microphone access" FontSize="10.5" FontWeight="Medium"
-                                                                   Foreground="#E4E4E7" VerticalAlignment="Center"/>
+                                                                   Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
                                                     </DockPanel>
                                                 </Border>
 
                                                 <!-- Animated Row 2: Desktop apps -->
-                                                <Border Background="#121216" BorderBrush="#19FFFFFF" BorderThickness="1"
+                                                <Border Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
                                                         CornerRadius="8" Padding="9,6.5">
                                                     <DockPanel>
                                                         <Grid DockPanel.Dock="Right" Width="34" Height="18" VerticalAlignment="Center">
                                                             <Border x:Name="DemoTrack2Ring" CornerRadius="11" Margin="-3"
                                                                     BorderBrush="#3ECF8E" BorderThickness="1.5" Opacity="0"/>
                                                             <Border x:Name="DemoTrack2" CornerRadius="9" Background="#2E2E34"
-                                                                    BorderBrush="#33FFFFFF" BorderThickness="1"/>
-                                                            <Ellipse x:Name="DemoThumb2" Width="12" Height="12" Fill="#A1A1AA"
+                                                                    BorderBrush="{DynamicResource Line}" BorderThickness="1"/>
+                                                            <Ellipse x:Name="DemoThumb2" Width="12" Height="12" Fill="{DynamicResource Secondary}"
                                                                      HorizontalAlignment="Left" Margin="3,0,0,0">
                                                                 <Ellipse.RenderTransform>
                                                                     <TranslateTransform x:Name="DemoSlide2" X="0"/>
@@ -415,8 +362,8 @@
                                                             </Ellipse>
                                                         </Grid>
                                                         <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                                            <TextBlock Text="Let desktop apps" FontSize="10" FontWeight="Medium" Foreground="#E4E4E7"/>
-                                                            <TextBlock Text="access microphone" FontSize="9.5" Foreground="#8E8E98"/>
+                                                            <TextBlock Text="Let desktop apps" FontSize="10" FontWeight="Medium" Foreground="{DynamicResource Ink}"/>
+                                                            <TextBlock Text="access microphone" FontSize="9.5" Foreground="{DynamicResource Secondary}"/>
                                                         </StackPanel>
                                                     </DockPanel>
                                                 </Border>
@@ -425,195 +372,148 @@
 
                                         <!-- Right: Step-by-Step Instructions + Auto-detect Status -->
                                         <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                            <TextBlock x:Name="PermGuideTitle" Text="Microphone access is turned off"
-                                                       FontSize="13" FontWeight="SemiBold" Foreground="#FDE68A" Margin="0,0,0,7"/>
+                                            <TextBlock x:Name="PermGuideTitle" Text="Windows microphone privacy"
+                                                       FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Warning}" Margin="0,0,0,7"/>
                                             <StackPanel Margin="0,0,0,6">
-                                                <TextBlock FontSize="11.5" Foreground="#E4E4E7" Margin="0,0,0,3" TextWrapping="Wrap">
-                                                    <Run Text="1. " Foreground="#F59E0B" FontWeight="SemiBold"/><Run Text="Click "/>
+                                                <TextBlock FontSize="11.5" Foreground="{DynamicResource Ink}" Margin="0,0,0,3" TextWrapping="Wrap">
+                                                    <Run Text="1. " Foreground="{DynamicResource Warning}" FontWeight="SemiBold"/><Run Text="Click "/>
                                                     <Run Text="Privacy settings" FontWeight="SemiBold"/><Run Text=" above"/>
                                                 </TextBlock>
-                                                <TextBlock FontSize="11.5" Foreground="#E4E4E7" Margin="0,0,0,3" TextWrapping="Wrap">
-                                                    <Run Text="2. " Foreground="#F59E0B" FontWeight="SemiBold"/><Run Text="Turn on "/>
+                                                <TextBlock FontSize="11.5" Foreground="{DynamicResource Ink}" Margin="0,0,0,3" TextWrapping="Wrap">
+                                                    <Run Text="2. " Foreground="{DynamicResource Warning}" FontWeight="SemiBold"/><Run Text="Turn on "/>
                                                     <Run Text="Microphone access" FontWeight="SemiBold"/>
                                                 </TextBlock>
-                                                <TextBlock FontSize="11.5" Foreground="#E4E4E7" TextWrapping="Wrap">
-                                                    <Run Text="3. " Foreground="#F59E0B" FontWeight="SemiBold"/><Run Text="Enable "/>
+                                                <TextBlock FontSize="11.5" Foreground="{DynamicResource Ink}" TextWrapping="Wrap">
+                                                    <Run Text="3. " Foreground="{DynamicResource Warning}" FontWeight="SemiBold"/><Run Text="Enable "/>
                                                     <Run Text="Let desktop apps access your mic" FontWeight="SemiBold"/>
                                                 </TextBlock>
                                             </StackPanel>
-                                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                                <Ellipse x:Name="PermPollDot" Width="5.5" Height="5.5" Fill="#F59E0B" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                                <TextBlock x:Name="PermPollText" Text="Auto-checking every second — updates instantly once enabled."
-                                                           FontSize="10.5" Foreground="#A1A1AA" VerticalAlignment="Center"/>
-                                            </StackPanel>
+                                            <DockPanel Margin="0,2,0,0">
+                                                <Ellipse x:Name="PermPollDot" Width="5.5" Height="5.5" Fill="{DynamicResource Warning}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="PermPollText" Text="Checking automatically…"
+                                                           FontSize="10.5" Foreground="{DynamicResource Secondary}" VerticalAlignment="Center"/>
+                                            </DockPanel>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
 
                                 <!-- Continuous Conversation Toggle Card -->
-                                <Border Style="{StaticResource SurfaceCard}" Padding="18,14">
+                                <Border Style="{StaticResource SurfaceCard}" Padding="16,8">
                                     <DockPanel>
-                                        <CheckBox x:Name="ContinuousToggle" DockPanel.Dock="Right" IsChecked="True"
+                                        <CheckBox x:Name="ContinuousToggle" DockPanel.Dock="Right" IsChecked="True" AutomationProperties.Name="Continuous conversation"
                                                   Style="{StaticResource ObsidianToggle}" VerticalAlignment="Center"
                                                   Click="ContinuousChanged"/>
                                         <StackPanel Margin="0,0,18,0">
-                                            <TextBlock Text="Continuous conversation" FontSize="13.5" FontWeight="SemiBold" Foreground="#F4F4F5"/>
+                                            <TextBlock Text="Continuous conversation" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
                                             <TextBlock Text="Keep listening after replies and actions until you say “stop” or press Esc."
-                                                       FontSize="12" Foreground="#8E8E98" Margin="0,2,0,0"/>
+                                                       FontSize="12" Foreground="{DynamicResource Secondary}" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
                             </StackPanel>
                         </Grid>
 
-                        <!-- STEP 3: VOICE ENGINE PICKER -->
                         <Grid x:Name="Step2" Visibility="Collapsed">
-                            <Grid.RenderTransform>
-                                <TranslateTransform X="0"/>
-                            </Grid.RenderTransform>
-                            <StackPanel VerticalAlignment="Center" MaxWidth="560" HorizontalAlignment="Stretch">
-                                <TextBlock Text="STEP 02 · VOICE ENGINE" FontSize="10.5" FontWeight="SemiBold" Foreground="#71717A" Margin="0,0,0,8"/>
-                                <TextBlock Text="Choose how BlinkDive hears you." FontSize="28" FontWeight="SemiBold"
-                                           Foreground="#FAFAFA" Margin="0,0,0,8"/>
-                                <TextBlock Text="Pick your default speech engine. Switch anytime inside Settings."
-                                           FontSize="13.5" Foreground="#A1A1AA" Margin="0,0,0,22"/>
-
-                                <!-- Option 0: Local Whisper (Offline) -->
-                                <Border x:Name="CardLocal" Style="{StaticResource SurfaceCard}" Padding="18,16" Margin="0,0,0,10"
-                                        Cursor="Hand" MouseLeftButtonUp="SelectLocalVoice">
+                            <StackPanel>
+                                <TextBlock Text="Choose a speech engine. You can change it later in Settings."
+                                           FontSize="14.5" Foreground="{DynamicResource Secondary}" Margin="0,0,0,18"/>
+                                <RadioButton x:Name="CardLocal" Style="{StaticResource Engine}" GroupName="Engine" Margin="0,0,0,10"
+                                             AutomationProperties.Name="BlinkDive Live · Local Whisper" Checked="SelectVoice">
                                     <DockPanel>
-                                        <Border x:Name="BadgeLocal" DockPanel.Dock="Right" CornerRadius="999" Padding="10,4"
-                                                Background="#1A1A1E" BorderBrush="#1FFFFFFF" BorderThickness="1" VerticalAlignment="Center">
-                                            <TextBlock x:Name="BadgeLocalText" Text="Offline" FontSize="11" FontWeight="SemiBold" Foreground="#D4D4D8"/>
-                                        </Border>
-                                        <StackPanel Margin="0,0,14,0">
-                                            <StackPanel Orientation="Horizontal">
-                                                <Ellipse x:Name="CheckLocal" Width="8" Height="8" Fill="#3ECF8E" Margin="0,0,9,0" VerticalAlignment="Center"/>
-                                                <TextBlock Text="BlinkDive Live · Local Whisper" FontSize="14" FontWeight="SemiBold" Foreground="#FAFAFA"/>
-                                            </StackPanel>
-                                            <TextBlock x:Name="LocalSub" Text="Runs 100% locally on this PC. Audio never leaves your device."
-                                                       FontSize="12" Foreground="#8E8E98" Margin="17,4,0,0"/>
+                                        <TextBlock x:Name="BadgeLocalText" DockPanel.Dock="Right" Text="Offline"
+                                                   FontWeight="SemiBold" Margin="10,2,0,0" Foreground="{DynamicResource Secondary}"/>
+                                        <StackPanel>
+                                            <TextBlock Text="BlinkDive Live · Local Whisper" FontSize="14" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="LocalSub"
+                                                       FontSize="12.5" Foreground="{DynamicResource Secondary}" Margin="0,4,0,0"/>
                                         </StackPanel>
                                     </DockPanel>
-                                </Border>
-
-                                <!-- Option 2: Codex / ChatGPT Native Voice -->
-                                <Border x:Name="CardCodex" Style="{StaticResource SurfaceCard}" Padding="18,16" Margin="0,0,0,10"
-                                        Cursor="Hand" MouseLeftButtonUp="SelectCodexVoice">
+                                </RadioButton>
+                                <RadioButton x:Name="CardCodex" Style="{StaticResource Engine}" GroupName="Engine" Margin="0,0,0,10"
+                                             AutomationProperties.Name="Codex Live · ChatGPT Voice" Checked="SelectVoice">
                                     <DockPanel>
-                                        <Border x:Name="BadgeCodex" DockPanel.Dock="Right" CornerRadius="999" Padding="10,4"
-                                                Background="#1A1A1E" BorderBrush="#1FFFFFFF" BorderThickness="1" VerticalAlignment="Center">
-                                            <TextBlock x:Name="BadgeCodexText" Text="ChatGPT" FontSize="11" FontWeight="SemiBold" Foreground="#D4D4D8"/>
-                                        </Border>
-                                        <StackPanel Margin="0,0,14,0">
-                                            <StackPanel Orientation="Horizontal">
-                                                <Ellipse x:Name="CheckCodex" Width="8" Height="8" Fill="#3F3F46" Margin="0,0,9,0" VerticalAlignment="Center"/>
-                                                <TextBlock Text="Codex Live · ChatGPT Voice" FontSize="14" FontWeight="SemiBold" Foreground="#FAFAFA"/>
-                                            </StackPanel>
-                                            <TextBlock x:Name="CodexSub" Text="Reuses your signed-in ChatGPT or ~/.codex/auth.json session for fast transcription."
-                                                       FontSize="12" Foreground="#8E8E98" Margin="17,4,0,0"/>
+                                        <TextBlock x:Name="BadgeCodexText" DockPanel.Dock="Right" Text="ChatGPT"
+                                                   FontWeight="SemiBold" Margin="10,2,0,0" Foreground="{DynamicResource Secondary}"/>
+                                        <StackPanel>
+                                            <TextBlock Text="Codex Live · ChatGPT Voice" FontSize="14" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="CodexSub"
+                                                       FontSize="12.5" Foreground="{DynamicResource Secondary}" Margin="0,4,0,0"/>
                                         </StackPanel>
                                     </DockPanel>
-                                </Border>
-
-                                <!-- Option 1: Gemini Live -->
-                                <Border x:Name="CardGemini" Style="{StaticResource SurfaceCard}" Padding="18,16"
-                                        Cursor="Hand" MouseLeftButtonUp="SelectGeminiVoice">
+                                </RadioButton>
+                                <RadioButton x:Name="CardGemini" Style="{StaticResource Engine}" GroupName="Engine" Margin="0,0,0,10"
+                                             AutomationProperties.Name="Gemini Live" Checked="SelectVoice">
                                     <DockPanel>
-                                        <Border DockPanel.Dock="Right" CornerRadius="999" Padding="10,4"
-                                                Background="#1A1A1E" BorderBrush="#1FFFFFFF" BorderThickness="1" VerticalAlignment="Center">
-                                            <TextBlock Text="API Key" FontSize="11" FontWeight="SemiBold" Foreground="#A1A1AA"/>
-                                        </Border>
-                                        <StackPanel Margin="0,0,14,0">
-                                            <StackPanel Orientation="Horizontal">
-                                                <Ellipse x:Name="CheckGemini" Width="8" Height="8" Fill="#3F3F46" Margin="0,0,9,0" VerticalAlignment="Center"/>
-                                                <TextBlock Text="Gemini Live" FontSize="14" FontWeight="SemiBold" Foreground="#FAFAFA"/>
-                                            </StackPanel>
-                                            <TextBlock Text="Low-latency streaming audio via Google Gemini (configure key in Settings)."
-                                                       FontSize="12" Foreground="#8E8E98" Margin="17,4,0,0"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="API key"
+                                                   FontWeight="SemiBold" Margin="10,2,0,0" Foreground="{DynamicResource Secondary}"/>
+                                        <StackPanel>
+                                            <TextBlock Text="Gemini Live" FontSize="14" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Set your Google API key in Settings for streaming voice."
+                                                       FontSize="12.5" Foreground="{DynamicResource Secondary}" Margin="0,4,0,0"/>
                                         </StackPanel>
                                     </DockPanel>
-                                </Border>
+                                </RadioButton>
                             </StackPanel>
                         </Grid>
-
-                        <!-- STEP 4: READY TO FLY -->
                         <Grid x:Name="Step3" Visibility="Collapsed">
-                            <Grid.RenderTransform>
-                                <TranslateTransform X="0"/>
-                            </Grid.RenderTransform>
-                            <StackPanel VerticalAlignment="Center" MaxWidth="560" HorizontalAlignment="Stretch">
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                    <Ellipse Width="7" Height="7" Fill="#3ECF8E" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="READY" FontSize="10.5" FontWeight="SemiBold" Foreground="#3ECF8E"/>
-                                </StackPanel>
-                                <TextBlock Text="Three keys. Full control." FontSize="28" FontWeight="SemiBold"
-                                           Foreground="#FAFAFA" Margin="0,0,0,8"/>
-                                <TextBlock Text="Everything is configured. Press Ctrl+Alt+Space whenever you need BlinkDive."
-                                           FontSize="13.5" Foreground="#A1A1AA" Margin="0,0,0,22"/>
-
+                            <StackPanel>
+                                <TextBlock Text="Press Ctrl + Alt + Space any time to open BlinkDive."
+                                           FontSize="14.5" Foreground="{DynamicResource Secondary}" Margin="0,0,0,22"/>
                                 <!-- Clean Keycap Sheet -->
                                 <Border Style="{StaticResource SurfaceCard}" Padding="20,6" Margin="0,0,0,18">
                                     <StackPanel>
-                                        <DockPanel Height="50">
+                                        <DockPanel MinHeight="50">
                                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                                                 <Border Style="{StaticResource Keycap}"><TextBlock Text="Ctrl" Style="{StaticResource KeycapText}"/></Border>
                                                 <Border Style="{StaticResource Keycap}"><TextBlock Text="Alt" Style="{StaticResource KeycapText}"/></Border>
                                                 <Border Style="{StaticResource Keycap}" Margin="0"><TextBlock Text="Space" Style="{StaticResource KeycapText}"/></Border>
                                             </StackPanel>
-                                            <TextBlock Text="Summon or hide command bar" FontSize="13.5" Foreground="#E4E4E7" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Show or hide the command bar" FontSize="13.5" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
                                         </DockPanel>
-                                        <Rectangle Height="1" Fill="#12FFFFFF"/>
-                                        <DockPanel Height="50">
+                                        <Rectangle Height="1" Fill="{DynamicResource Line}"/>
+                                        <DockPanel MinHeight="50">
                                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                                                 <Border Style="{StaticResource Keycap}"><TextBlock Text="Ctrl" Style="{StaticResource KeycapText}"/></Border>
                                                 <Border Style="{StaticResource Keycap}" Margin="0"><TextBlock Text="D" Style="{StaticResource KeycapText}"/></Border>
                                             </StackPanel>
-                                            <TextBlock Text="Start continuous voice conversation" FontSize="13.5" Foreground="#E4E4E7" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Start or stop voice" FontSize="13.5" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
                                         </DockPanel>
-                                        <Rectangle Height="1" Fill="#12FFFFFF"/>
-                                        <DockPanel Height="50">
+                                        <Rectangle Height="1" Fill="{DynamicResource Line}"/>
+                                        <DockPanel MinHeight="50">
                                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                                                 <Border Style="{StaticResource Keycap}" Margin="0"><TextBlock Text="Esc" Style="{StaticResource KeycapText}"/></Border>
                                             </StackPanel>
-                                            <TextBlock Text="Stop voice or cancel any action immediately" FontSize="13.5" Foreground="#E4E4E7" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Stop voice or cancel any action immediately" FontSize="13.5" Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Try-it Prompts -->
-                                <TextBlock Text="TRY SAYING" FontSize="10.5" FontWeight="SemiBold" Foreground="#71717A" Margin="2,0,0,8"/>
+                                <TextBlock Text="TRY SAYING" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource Secondary}" Margin="2,0,0,8"/>
                                 <WrapPanel>
-                                    <Border Background="#111114" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="999" Padding="13,7" Margin="0,0,8,8">
-                                        <TextBlock Text="“Open Notepad”" FontSize="12" Foreground="#D4D4D8"/>
+                                    <Border Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="13" Padding="13,7" Margin="0,0,8,8">
+                                        <TextBlock Text="“Open Notepad”" FontSize="12" Foreground="{DynamicResource Ink}"/>
                                     </Border>
-                                    <Border Background="#111114" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="999" Padding="13,7" Margin="0,0,8,8">
-                                        <TextBlock Text="“What's on my screen?”" FontSize="12" Foreground="#D4D4D8"/>
+                                    <Border Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="13" Padding="13,7" Margin="0,0,8,8">
+                                        <TextBlock Text="“What's on my screen?”" FontSize="12" Foreground="{DynamicResource Ink}"/>
                                     </Border>
-                                    <Border Background="#111114" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="999" Padding="13,7" Margin="0,0,0,8">
-                                        <TextBlock Text="“打開瀏覽器搜尋今天新聞”" FontSize="12" Foreground="#D4D4D8"/>
+                                    <Border Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="13" Padding="13,7" Margin="0,0,0,8">
+                                        <TextBlock Text="“打開瀏覽器搜尋今天新聞”" FontSize="12" Foreground="{DynamicResource Ink}"/>
                                     </Border>
                                 </WrapPanel>
                             </StackPanel>
                         </Grid>
                     </Grid>
 
-                    <!-- ============ FOOTER NAVIGATION ============ -->
-                    <Border Grid.Row="2" BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0" Padding="44,0">
-                        <DockPanel VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="BackBtn" Content="Back" Style="{StaticResource GhostBtn}"
-                                        Visibility="Collapsed" Click="BackClicked" Margin="0,0,10,0"/>
-                                <TextBlock x:Name="FooterHint" Text="Press Enter to continue" FontSize="11.5"
-                                           Foreground="#71717A" VerticalAlignment="Center"/>
-                            </StackPanel>
-                            <Button x:Name="NextBtn" Content="Get started  →" Style="{StaticResource PrimaryBtn}"
-                                    DockPanel.Dock="Right" HorizontalAlignment="Right" Click="NextClicked"/>
-                        </DockPanel>
-                    </Border>
-                </Grid>
-                <local:SnowOverlay x:Name="SetupSnow" Panel.ZIndex="20"/>
+                </ScrollViewer>
+                <DockPanel Grid.Row="2" Margin="0,16,0,0" LastChildFill="False">
+                    <Button Content="Skip for now" Style="{StaticResource GhostBtn}" Click="CloseClicked" Margin="-10,0,0,0"/>
+                    <Button x:Name="NextBtn" Style="{StaticResource PrimaryBtn}" DockPanel.Dock="Right" IsDefault="True" Click="NextClicked"/>
+                    <Button x:Name="BackBtn" Content="Back" Style="{StaticResource GhostBtn}" DockPanel.Dock="Right"
+                            Visibility="Collapsed" Click="BackClicked" Margin="0,0,8,0"/>
+                </DockPanel>
             </Grid>
         </Border>
+        <local:SnowOverlay x:Name="SetupSnow"/>
     </Grid>
 </Window>

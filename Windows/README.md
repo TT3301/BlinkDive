@@ -80,7 +80,9 @@ Visual hints only draw a ring. Use exact visible labels for direct clicks, or co
 
 ## Settings UI, Language & Christmas DIY
 
-Right-click the tray bird or press <kbd>Ctrl</kbd> + <kbd>,</kbd> to open Settings. The redesigned Settings window (now unified 1:1 across Windows and macOS) uses a pure `#000000` black Dark Mode and crisp `#FFFFFF` Light Mode with instant zero-freeze theme switching, live **App Language** switching (`Auto` / `English` / `繁體中文` / `简体中文`), **6 Icon Color swatches** (Obsidian, Polar White, Holiday Red, Pine Green, Arctic Blue, Champagne Gold), **Merry Christmas · DIY Studio** (gentle snowfall, perched vector **Snowman / Santa Hat / Pine Tree**, plus an interactive **DIY Drawing Pad & Image Importer** to put your own custom artwork right above the command bar), and a built-in **Status** tab.
+Right-click the tray bird or press **Ctrl+,** in the command bar to open Settings. Use **Ctrl+1** through **Ctrl+5** to switch sections. **Ctrl+F** searches all providers and models. Press **Down** to browse results, **Enter** to open a provider, or **Esc** to go back.
+
+**General** offers light, charcoal dark, and system themes, English and Chinese interface options, icon colors, and optional seasonal artwork. You can also turn animations off or replay the setup guide. Use **Status** to check integrations.
 
 <p align="center">
   <picture>
@@ -118,17 +120,14 @@ Open **Settings → Models**. BlinkDive maintains **one active model** as the si
 ### 1. ChatGPT (Direct OAuth)
 Click **Sign in** next to **ChatGPT** to sign in directly in your browser — no Codex CLI or API key required. Switch ChatGPT models anytime from the active model bar at the top of **Models**.
 
-### 2. InstaBox GPU (Encrypted Remote Vision + ASR)
-Run high-speed Vision (`Qwen3-VL-8B-Instruct-FP8`, `Qwen3-VL-32B-AWQ`, `Qwen3-VL-4B`) and Speech (`Qwen3-ASR-1.7B`) on your own InstaBox cloud GPU (e.g. RTX 5090) directly from **Settings → Models → InstaBox GPU → Connect**:
+### 2. InstaBox GPU
 
-- **5-Gate Security Verification**:
-  1. Verifies your InstaBox account (`instabox whoami` or DPAPI-encrypted `ibk_` API key).
-  2. Runs the built-in **Hardware & VRAM Evaluator** to estimate fit and speed (blocks unusable CPU-only or undersized machines automatically).
-  3. Opens a loopback-only (`127.0.0.1`) encrypted SSH tunnel — **no public ports are ever exposed**.
-  4. Reverse device-code pairing: run the displayed `blinkdive pair - XXXX-XXXX` command on your InstaBox terminal and confirm twice with uppercase `Y`.
-  5. Inline security audit card showing account, sandbox, GPU, VRAM, and SHA-256 server fingerprint before saving the bearer token in Windows DPAPI.
-- Once verified, **Installed models on InstaBox** unlocks so you can click **Use** to make any remote model your active model, or click **Add model** to pull additional presets. Clicking **Disconnect** closes the SSH tunnel cleanly.
-- Full step-by-step installation guide: [InstaBox RTX 5090 Setup Guide →](../docs/INSTABOX_REMOTE_SETUP.md)
+In **Settings → Models → InstaBox → Configure**, sign in and refresh the machine list. Choose **Connect** for an existing BlinkDive server. Use **Deploy & connect** to install and start a selected tier on a GPU.
+
+- **Laya + ASR** uses System One for desktop choices and Qwen3-ASR for speech. Laya receives control labels and context without screenshots. Choose a Qwen3-VL tier for visual tasks.
+- **Install selected model** downloads weights to the GPU. Only loaded desktop models have a usable **Use** button. Speech recognition runs separately.
+- **Disconnect** closes the SSH tunnel. The machine continues running until stopped in InstaBox.
+- See the [InstaBox setup guide](../docs/INSTABOX_REMOTE_SETUP.md) for the deployment and advanced pairing steps.
 
 To launch from PowerShell with a session-scoped loopback tunnel:
 

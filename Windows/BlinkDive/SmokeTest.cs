@@ -37,7 +37,7 @@ internal static class SmokeTest
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             StartupLog.InstallHandlers(app, interactive: false);
 
-            var bar = new Bar { SkipFirstRunSetup = true };
+            var bar = new Bar(preview: true) { SkipFirstRunSetup = true };
             app.MainWindow = bar;
             try
             {
@@ -66,7 +66,10 @@ internal static class SmokeTest
                     live.Sample(28);
                     live.ShowActing("Starting…", animate: true);
                     live.Measure(new Size(440, 120));
+                    live.ShowSubtitle("example");
                     live.Reset();
+                    if (live.SubtitleCard.Visibility != Visibility.Collapsed || live.SubtitleText.Text.Length != 0)
+                        throw new InvalidOperationException("Reset left a stale voice subtitle.");
                     if (!EarlyIntent.TryReady("Open Notepad", out _))
                         throw new InvalidOperationException("Early intent missed a complete launch.");
                     if (EarlyIntent.TryReady("Open Notepad then", out _))

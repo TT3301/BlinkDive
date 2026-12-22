@@ -30,6 +30,11 @@ internal sealed class DesktopHud : Window
         {
             handle = new WindowInteropHelper(this).Handle;
         };
+        SizeChanged += (_, e) =>
+        {
+            // Streaming subtitles can widen the window after its first layout.
+            if (IsVisible && e.WidthChanged && handle != 0) PlaceTopCenter();
+        };
     }
 
     internal void ShowListening(string text, bool animate, string? subtitle = null, bool streamSubtitle = false)
@@ -56,10 +61,14 @@ internal sealed class DesktopHud : Window
 
     internal void ShowStopped(bool animate)
     {
+        if (!animate)
+        {
+            HideHud();
+            return;
+        }
         int gen = ++showGeneration;
         Live.ShowStopped(animate);
         Present(animate: false, bumpGeneration: false);
-        if (!animate) return;
         var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(280))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }

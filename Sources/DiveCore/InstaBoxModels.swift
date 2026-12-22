@@ -52,9 +52,10 @@ public enum InstaBoxJSON {
         guard !id.isEmpty || !name.isEmpty else { return nil }
         let state = string(object["state"]) ?? string(object["status"]) ?? "unknown"
         let spec = object["spec"] as? [String: Any]
-        let template = string(object["template"]) ?? string(spec?["template"]) ?? ""
+        let metadata = object["template"] as? [String: Any]
+        let template = string(object["template"]) ?? string(metadata?["id"]) ?? string(spec?["template"]) ?? ""
         let vcpus = string(object["vcpus"]) ?? string(spec?["vcpus"]) ?? ""
-        let gpu = string(object["gpu"]) ?? string(spec?["gpu"]) ?? ""
+        let gpu = string(object["gpu"]) ?? string(spec?["gpuType"]) ?? string(spec?["gpu"]) ?? ""
         return InstaBoxMachine(id: id.isEmpty ? name : id, name: name, state: state,
                                template: template, vcpus: vcpus, gpu: gpu)
     }

@@ -1,12 +1,24 @@
-# BlinkDive × InstaBox GPU: Encrypted Remote Setup & Secure Pairing
+# BlinkDive on an InstaBox GPU
 
-This guide installs the BlinkDive vision and speech model server on an InstaBox GPU (for example, an RTX 5090) with **a single command**, then enables it securely from **Settings → Models → InstaBox GPU** on Windows through a **5-gate, multi-layer verification flow** (account check + hardware VRAM evaluation + `127.0.0.1` encrypted SSH tunnel + `blinkdive pair` double-`Y` authorization + manual SHA-256 fingerprint review).
+## Connect from Windows or macOS
 
-> **Security model**: The model server binds only to `127.0.0.1:8000` inside the InstaBox and **never exposes a public port**. All screenshots, audio, and control requests travel through InstaBox's end-to-end encrypted SSH tunnel, and the Bearer token is stored only on your machine, encrypted with Windows DPAPI under your user account.
+1. Open **Settings → Models → InstaBox**. On Windows, expand **Configure**. Install the InstaBox CLI if needed, sign in, then choose **Refresh**.
+2. If your GPU already runs BlinkDive, click **Connect** beside the running machine. This opens the local tunnel and reads the server’s loaded models. Reconnect after restarting BlinkDive.
+3. For a new installation, select the model tier and choose **Deploy & connect** on the intended GPU. Deployment restarts the model server on that machine. **Create, deploy & connect** provisions a separate machine and can incur charges.
+4. **Install selected model** downloads weights to the connected GPU. Use **Refresh** to check progress. To load downloaded weights, select the tier and deploy it. On Windows, disconnect first to reveal **Deploy & connect**. **Use** is available only on loaded desktop models.
+5. **Disconnect** closes the tunnel. Stop the cloud machine separately when you are finished to avoid leaving a GPU running.
 
----
+### Laya and speech on an L4
 
-BlinkDive can do this whole flow inside the app. Authorize the InstaBox CLI or paste an `ibk_` API key in **Settings → Models → InstaBox**. After that, **Create, deploy & connect** creates the machine, installs the model, opens the encrypted tunnel, and connects BlinkDive. You do not need the InstaBox console.
+**Laya + ASR** runs **convaiinnovations/laya** for choices and **Qwen3-ASR-1.7B** for speech. **Laya only** omits speech. Laya receives the goal, labels and action context through **/v1/systemone**. It receives no screenshots. Use an exact label for direct control, such as “click Save” or “點擊儲存”. An uncertain choice prompts for clarification. For image interpretation, deploy a vision model.
+
+On Windows or macOS, enable **Use GPU speech recognition for BlinkDive Live** in the connected model list. This sends voice segments through the tunnel until you disconnect. Local voice options remain available.
+
+If a previous version showed **Vision planner failed (HTTP 503)** on a Laya machine, reconnect to refresh the model list. Verify that Laya is loaded and active. A server running Laya without a VLM cannot answer **/v1/chat/completions** requests.
+
+## Manual installation and Windows pairing
+
+The server listens on loopback. The app forwards the port through SSH and stores the server key locally using Windows DPAPI or macOS Keychain. The following instructions cover the manual setup and the advanced Windows pairing flow.
 
 ## Step 0: Sign in to your InstaBox account (required)
 

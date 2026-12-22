@@ -39,9 +39,10 @@ final class Session: ObservableObject {
     private var startingStream = false
     @Published var codexModels: [String] = []
     @Published var planner = ModelSettings.restored() {
-        didSet { previousExchange = nil }
+        didSet { previousExchange = nil; layaClarification = nil }
     }
     private var previousExchange: Planner.Exchange?
+    private var layaClarification: String?
     @Published private(set) var voiceCommand = false
     var showVoiceHud: Bool { voiceCommand || listening || tracking || speaking }
     private var transcriptNeedsReview = false
@@ -53,6 +54,21 @@ final class Session: ObservableObject {
     private var awaitingFinal: Task<Void, Never>?
 
     private let speech = Dictation()
+    private var instaBoxVoice: Dictation.InstaBoxVoice?
+
+    func configureInstaBoxVoice(process: Process?, port: Int, bearer: String) {
+        let newVoice = process.flatMap { process -> Dictation.InstaBoxVoice? in
+            guard process.isRunning, (1...65535).contains(port) else { return nil }
+            return Dictation.InstaBoxVoice(process: process, port: port, bearer: bearer)
+        }
+        guard instaBoxVoice?.process !== newVoice?.process ||
+                instaBoxVoice?.port != newVoice?.port || instaBoxVoice?.bearer != newVoice?.bearer else { return }
+        // A provider change must never transfer an open microphone to another server.
+        if listening, AppPreferencesStore().liveVoice == .blinkdive {
+            stop("Speech provider changed. Start voice again.")
+        }
+        instaBoxVoice = newVoice
+    }
     private let localRoutines = LocalRoutineStore()
     private let geminiEar = GeminiEar()
     private lazy var geminiPlayback: StreamingAudioPlayer = {
@@ -322,6 +338,7 @@ final class Session: ObservableObject {
     }
 
     func stop(_ message: String = "Stopped", tearDownAudio: Bool = true) {
+        layaClarification = nil
         if liveAudio || listening { Timings.event("stop_now") }
         if tearDownAudio {
             completeGeminiTools(status: "cancelled", detail: message.isEmpty ? "Cancelled." : message)
@@ -437,8 +454,14 @@ final class Session: ObservableObject {
 
     func toggleVoice() {
         Timings.event("voice_toggle")
-        if listening { submit(); return }
         let useGemini = AppPreferencesStore().liveVoice == .gemini
+        if listening {
+            // InstaBox returns complete utterances. Never resubmit a previous
+            // transcript when stopping the microphone during the next upload.
+            if !useGemini, instaBoxVoice != nil { stop() }
+            else { submit() }
+            return
+        }
         if useGemini && geminiKey.isEmpty {
             stop("Enter a Gemini API key in Settings, or choose BlinkDive Live.")
             return
@@ -482,7 +505,7 @@ final class Session: ObservableObject {
                     speech.onLevel = { [weak self] rms, time in
                         self?.noteLevel(rms, at: time)
                     }
-                    try await speech.start(continuous: true) { [weak self] words, final, needsReview in
+                    try await speech.start(continuous: true, instaBox: instaBoxVoice) { [weak self] words, final, needsReview in
                         guard let self, self.voiceTicket == ticket else { return }
                         self.receiveSpeech(words, final: final, needsReview: needsReview)
                     } failure: { [weak self] message in
@@ -982,6 +1005,7 @@ final class Session: ObservableObject {
             return
         }
         let routine = LocalRoutineCommand.parse(text)
+        let clarification = layaClarification
         let intent = Intent.parse(text)
         let keepEar = liveAudio && intent != .stop &&
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1006,7 +1030,7 @@ final class Session: ObservableObject {
         if keepEar { reopenEar() }
         if let routine {
             handleRoutine(routine, previous: previous, pinned: pinnedKeyboardWindow,
-                          fromMicrophone: fromMicrophone, reliablyLocal: complete)
+                          fromMicrophone: fromMicrophone, reliablyLocal: complete && (!fromMicrophone || instaBoxVoice == nil))
             return
         }
         guard intent != .stop, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -1070,6 +1094,10 @@ final class Session: ObservableObject {
         }
 
         if isFreeFormNatural {
+            if let clarification, planner?.api == .laya, complete {
+                runAutonomousAgent("\(clarification)\n[Clarification: \(submittedRaw)]")
+                return
+            }
             if let bareUrl = DesktopAgent.normalizeURL(submittedRaw) {
                 openAddressDirectFromBar(bareUrl)
                 return
@@ -1223,6 +1251,9 @@ final class Session: ObservableObject {
                 self.finish(result.message, reply: result.message, succeeded: true)
             } else {
                 self.finish(result.message, succeeded: result.succeeded)
+                if result.isQuestion, planner.api == .laya {
+                    self.layaClarification = String(goal.prefix(2000))
+                }
             }
         }
     }
@@ -2341,7 +2372,7 @@ final class Session: ObservableObject {
 
     private func maybeRefineWithCodexVoice() {
         let prefs = AppPreferencesStore()
-        guard prefs.codexVoiceAssist, CodexPrivacy.hasVoiceConsent(),
+        guard instaBoxVoice == nil, prefs.codexVoiceAssist, CodexPrivacy.hasVoiceConsent(),
               let data = KeychainStore.loadChatGPTSession(),
               let session = try? JSONDecoder().decode(ChatGPTSession.self, from: data),
               let wav = speech.snapshotWav() else { return }

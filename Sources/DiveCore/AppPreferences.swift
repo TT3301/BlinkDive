@@ -253,7 +253,14 @@ public struct AppPreferencesStore {
     public static func holdsForReview(_ text: String) -> Bool {
         let key = normalize(text)
         if key.isEmpty { return false }
-        if ["delete", "send", "pay", "purchase", "erase", "shred"].contains(key) { return true }
+        let sensitive = ["delete", "send", "pay", "purchase", "erase", "shred", "buy",
+                         "submit", "transfer", "publish", "remove", "subscribe"]
+        if text.lowercased().split(whereSeparator: { !$0.isLetter }).contains(where: { sensitive.contains(String($0)) }) {
+            return true
+        }
+        if ["刪除", "删除", "傳送", "发送", "發送", "送出", "付款", "支付", "購買", "购买",
+            "提交", "轉帳", "转账", "發佈", "发布", "移除", "訂閱", "订阅"].contains(where: key.hasPrefix) { return true }
+        if sensitive.contains(key) { return true }
         return key.hasPrefix("delete") || key.hasPrefix("erase")
     }
 

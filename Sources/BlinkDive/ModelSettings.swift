@@ -49,6 +49,8 @@ enum ModelSettings {
               let api = ModelAPI(rawValue: defaults.string(forKey: "PlannerAPI") ?? ModelAPI.chat.rawValue)
         else { return nil }
         let endpoint = savedEndpoint(defaults)
+        // A saved loopback address alone cannot identify a new tunnel after relaunch.
+        if defaults.string(forKey: "InstaBoxPlannerEndpoint") == endpoint { return nil }
         let requiresKey = defaults.bool(forKey: "PlannerRequiresKey")
         let apiKey = requiresKey ? KeychainStore.loadPlannerKey(endpoint: endpoint) : ""
         if requiresKey && apiKey.isEmpty { return nil }

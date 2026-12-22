@@ -26,6 +26,7 @@ public partial class LiveStatus : UserControl
     private int streamPos;
     private bool animated;
     private bool acting;
+    private int language;
 
     public LiveStatus()
     {
@@ -167,14 +168,16 @@ public partial class LiveStatus : UserControl
 
     public void ResetSubtitle() => ShowSubtitle(null);
 
-    public void ApplyCustomization(int iconColorIndex, int topperStyle)
+    public void ApplyCustomization(int iconColorIndex, int topperStyle, int appLanguage = 0)
     {
-        if (iconColorIndex == 0)
-            MarkRing.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "GlassPanel");
-        else
-            MarkRing.Fill = IconColorPalette.GetBrush(iconColorIndex);
+        language = appLanguage;
+        var stop = AppUiLocale.T(language, "Stop", "停止", "停止");
+        StopButton.ToolTip = $"{stop} (Esc)";
+        System.Windows.Automation.AutomationProperties.SetName(StopButton, stop);
+        MarkRing.Fill = IconColorPalette.GetBrush(iconColorIndex);
+        MarkGlyph.Fill = IconColorPalette.Get(iconColorIndex).UsesDarkGlyph ? Brushes.Black : Brushes.White;
 
-        var topper = BarTopperFactory.Build(topperStyle, scale: 0.88);
+        var topper = BarTopperFactory.Build(topperStyle, scale: 0.92);
         HudTopperHost.Content = topper;
         HudTopperHost.Visibility = topper != null ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -190,16 +193,25 @@ public partial class LiveStatus : UserControl
         verbTimer.Stop();
         Label.BeginAnimation(OpacityProperty, null);
         Label.Opacity = 1;
-        bool alreadyListening = !acting && Meter.Visibility == (animate ? Visibility.Visible : Visibility.Collapsed) && animated == animate && ActDot.Visibility == Visibility.Collapsed;
+        bool alreadyListening = !acting && Meter.Visibility == Visibility.Visible && animated == animate;
+        if (!animate && animated) ResetMotion();
         acting = false;
-        Label.Text = message;
+        Label.Text = message == "Listening…" ? AppUiLocale.T(language, message, "正在聆聽…", "正在聆听…") : message;
         if (alreadyListening) return;
-        Meter.Visibility = animate ? Visibility.Visible : Visibility.Collapsed;
+        Meter.Visibility = Visibility.Visible;
         ActDot.Visibility = Visibility.Collapsed;
         ActDot.BeginAnimation(OpacityProperty, null);
         ActDot.Opacity = 1;
         PlayEntrance(animate);
-        if (!animate) return;
+        if (!animate)
+        {
+            foreach (Border bar in Meter.Children)
+            {
+                bar.BeginAnimation(HeightProperty, null);
+                bar.Height = 8;
+            }
+            return;
+        }
 
         Breathe(1.0, 1.06, 800);
         for (int i = 0; i < Meter.Children.Count && i < WaveDelaysMs.Length; i++)
@@ -217,6 +229,7 @@ public partial class LiveStatus : UserControl
 
     public void ShowActing(string message, bool animate)
     {
+        if (!animate && animated) ResetMotion();
         bool firstActing = !acting;
         acting = true;
         bool useRotatingVerbs = string.IsNullOrWhiteSpace(message) ||
@@ -228,7 +241,7 @@ public partial class LiveStatus : UserControl
             message.StartsWith("Cooking", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("Planning", StringComparison.OrdinalIgnoreCase) ||
             message.Contains("Observing", StringComparison.OrdinalIgnoreCase);
-        if (useRotatingVerbs)
+        if (useRotatingVerbs && animate)
         {
             if (!verbTimer.IsEnabled)
             {
@@ -240,7 +253,7 @@ public partial class LiveStatus : UserControl
         else
         {
             verbTimer.Stop();
-            Label.Text = message;
+            Label.Text = string.IsNullOrWhiteSpace(message) ? "Working…" : message;
         }
         Meter.Visibility = Visibility.Collapsed;
         foreach (Border bar in Meter.Children)
@@ -278,23 +291,8 @@ public partial class LiveStatus : UserControl
 
     public void ShowStopped(bool animate)
     {
-        verbTimer.Stop();
-        streamTimer.Stop();
-        acting = false;
-        Label.Text = "Stopped.";
-        Meter.Visibility = Visibility.Collapsed;
-        ActDot.Visibility = Visibility.Collapsed;
-        ActDot.BeginAnimation(OpacityProperty, null);
-        foreach (Border bar in Meter.Children)
-        {
-            bar.BeginAnimation(HeightProperty, null);
-            bar.Height = 6;
-        }
-        var scale = (ScaleTransform)Mark.RenderTransform;
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-        scale.ScaleX = 1;
-        scale.ScaleY = 1;
+        Reset();
+        Label.Text = AppUiLocale.T(language, "Stopped.", "已停止", "已停止");
         if (!animate) return;
         RootStack.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0.15, TimeSpan.FromMilliseconds(260))
         {
@@ -327,8 +325,25 @@ public partial class LiveStatus : UserControl
         Label.Opacity = 1;
         SubtitleCard.BeginAnimation(OpacityProperty, null);
         SubtitleCard.Opacity = 1;
+        SubtitleCard.Visibility = Visibility.Collapsed;
+        SubtitleText.Text = "";
         fullSubtitle = "";
         streamPos = 0;
+        ResetMotion();
+        ActDot.Visibility = Visibility.Collapsed;
+        Meter.Visibility = Visibility.Collapsed;
+        Array.Clear(samples);
+        animated = false;
+        acting = false;
+        foreach (Border bar in Meter.Children)
+        {
+            bar.BeginAnimation(HeightProperty, null);
+            bar.Height = 6;
+        }
+    }
+
+    private void ResetMotion()
+    {
         var scale = (ScaleTransform)Mark.RenderTransform;
         scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -350,15 +365,6 @@ public partial class LiveStatus : UserControl
         Pill.Opacity = 1;
         ActDot.BeginAnimation(OpacityProperty, null);
         ActDot.Opacity = 1;
-        ActDot.Visibility = Visibility.Collapsed;
-        Array.Clear(samples);
-        animated = false;
-        acting = false;
-        foreach (Border bar in Meter.Children)
-        {
-            bar.BeginAnimation(HeightProperty, null);
-            bar.Height = 6;
-        }
     }
 
     private void PlayEntrance(bool animate)

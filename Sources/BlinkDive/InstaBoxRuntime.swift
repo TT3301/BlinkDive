@@ -6,12 +6,16 @@ import DiveCore
 enum InstaBoxRuntime {
     static let apiRoot = URL(string: "https://api.instabox.sh/v1")!
 
+    private static var executablePath: String {
+        "/opt/homebrew/bin:/usr/local/bin:" + (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")
+    }
+
     static func findCLI() -> String? {
         let candidates = ["/opt/homebrew/bin/instabox", "/usr/local/bin/instabox"]
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             return path
         }
-        let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        let envPath = executablePath
         for dir in envPath.split(separator: ":") {
             let candidate = String(dir) + "/instabox"
             if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
@@ -63,13 +67,10 @@ enum InstaBoxRuntime {
         guard safeName.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"#, options: .regularExpression) != nil else {
             throw RuntimeError.message("Use a short machine name with letters, digits, '.', '_' or '-'.")
         }
+        let selector = template.trimmingCharacters(in: .whitespacesAndNewlines)
         if let cli = findCLI() {
             var args = ["create", "--name", safeName, "--json", "--queue"]
-            if template.lowercased().contains("5090") || template.lowercased().hasPrefix("rtx") {
-                args += ["--gpu", template]
-            } else if !template.isEmpty {
-                args += ["--template", template]
-            }
+            if !selector.isEmpty { args += ["--gpu", selector] }
             let output = try await runCLI(cli, arguments: args, apiKey: apiKey, timeout: 180)
             if let machine = InstaBoxJSON.machines(from: output).first { return machine }
             throw RuntimeError.message("InstaBox created the machine but returned no details.")
@@ -78,13 +79,7 @@ enum InstaBoxRuntime {
             throw RuntimeError.message("Creating a machine needs the InstaBox CLI or an API key.")
         }
         var body: [String: Any] = ["name": safeName]
-        let selector = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        if selector.lowercased().contains("5090") || selector.lowercased().hasPrefix("rtx")
-            || ["l4", "t4", "h100", "a100", "4090", "pro6000"].contains(where: { selector.lowercased().contains($0) }) {
-            body["gpu"] = selector
-        } else if !selector.isEmpty {
-            body["templateId"] = selector
-        }
+        if !selector.isEmpty { body["gpu"] = selector }
         let data = try await apiPOST(path: "machines", apiKey: apiKey, body: body)
         if let machine = InstaBoxJSON.machines(from: data).first { return machine }
         throw RuntimeError.message("InstaBox did not return the new machine.")
@@ -110,12 +105,14 @@ enum InstaBoxRuntime {
         throw RuntimeError.message("InstaBox CLI installed, but BlinkDive still cannot find `instabox` on PATH.")
     }
 
-    static func login(apiKey: String) async throws -> String {
-        if !apiKey.isEmpty {
-            return try await whoami(apiKey: apiKey)
-        }
+    static func login(apiKey: String, reuseSession: Bool = false,
+                      prompt: @escaping @MainActor @Sendable (String) -> Void) async throws -> String {
+        if !apiKey.isEmpty { return try await whoami(apiKey: apiKey) }
         let cli = try await ensureCLI()
-        _ = try await runCLI(cli, arguments: ["login"], apiKey: "", timeout: 180)
+        if reuseSession, let account = try? await whoami(apiKey: "") { return account }
+        // With --json the device prompt goes to stderr and account details stay on stdout.
+        _ = try await runCLI(cli, arguments: ["login", "--json"], apiKey: "", timeout: 180,
+                             loginPrompt: prompt)
         return try await whoami(apiKey: "")
     }
 
@@ -132,7 +129,8 @@ enum InstaBoxRuntime {
         return nil
     }
 
-    static func deployModel(machine: InstaBoxMachine, tier: String, port: Int, apiKey: String) async throws -> String {
+    static func deployModel(machine: InstaBoxMachine, tier: String, port: Int, apiKey: String,
+                            progress: @MainActor @Sendable (Int) -> Void) async throws -> String {
         let cli = try await ensureCLI()
         if !machine.isRunning {
             try await startMachine(machine, apiKey: apiKey)
@@ -140,25 +138,46 @@ enum InstaBoxRuntime {
         guard let source = gpuServerDirectory() else {
             throw RuntimeError.message("BlinkDive GPU installer files are missing from this build.")
         }
+        guard ["laya", "laya-only", "qwen3-vl-8b-fp8", "qwen3-vl-4b", "qwen3-vl-32b-awq", "asr-only"].contains(tier),
+              (1...65535).contains(port) else { throw RuntimeError.message("Invalid GPU model or port.") }
         _ = try await runCLI(
             cli,
-            arguments: ["exec", machine.displayName, "--", "rm -rf /data/blinkdive-ai/src && mkdir -p /data/blinkdive-ai"],
-            apiKey: apiKey,
-            timeout: 60
-        )
-        _ = try await runCLI(
-            cli,
-            arguments: ["push", machine.displayName, source.path, "/data/blinkdive-ai/src", "-p", "--all"],
+            arguments: ["push", machine.displayName, source.path + "/", "/data/blinkdive-ai/src", "-p", "--all"],
             apiKey: apiKey,
             timeout: 180
         )
-        let install = "if [ -f /data/blinkdive-ai/src/install-instabox.sh ]; then bash /data/blinkdive-ai/src/install-instabox.sh \(tier) \(port); else bash /data/blinkdive-ai/src/gpu-server/install-instabox.sh \(tier) \(port); fi"
-        _ = try await runCLI(
+        // Foreground exec times out after 60 seconds. Model downloads routinely take longer.
+        let install = "bash /data/blinkdive-ai/src/install-instabox.sh \(tier) \(port)"
+        let result = try await runCLI(
             cli,
-            arguments: ["exec", machine.displayName, "--", install],
-            apiKey: apiKey,
-            timeout: 1800
-        )
+            arguments: ["exec", "--background", "--json", machine.displayName, "--", install],
+            apiKey: apiKey, timeout: 60)
+        guard let job = try JSONSerialization.jsonObject(with: result) as? [String: Any],
+              let id = job["jobId"] as? String, !id.isEmpty else {
+            throw RuntimeError.message("InstaBox returned no installation job ID.")
+        }
+        let deadline = ContinuousClock.now + .seconds(1800)
+        while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            do {
+                _ = try await runCLI(cli, arguments: ["jobs", "wait", machine.displayName, id, "--timeout", "5s"],
+                                     apiKey: apiKey, timeout: 20)
+                return try await serverBearer(machine: machine, apiKey: apiKey)
+            } catch RuntimeError.jobRunning {
+                // Only surface known stage numbers. The full installer log can contain pairing data.
+                if let log = try? await runCLI(cli, arguments: ["jobs", "logs", machine.displayName, id], apiKey: apiKey) {
+                    let output = String(decoding: log, as: UTF8.self)
+                    if let stage = (1...5).last(where: { output.contains("==> [\($0)/5]") }) {
+                        await progress(stage)
+                    }
+                }
+            }
+        }
+        throw RuntimeError.message("Installation is still running after 30 minutes. Check InstaBox jobs before retrying.")
+    }
+
+    static func serverBearer(machine: InstaBoxMachine, apiKey: String) async throws -> String {
+        guard let cli = findCLI() else { throw RuntimeError.message("Install the InstaBox CLI first.") }
         let envData = try await runCLI(
             cli,
             arguments: ["exec", machine.displayName, "--", "grep", "^BLINKDIVE_API_KEY=", "/data/blinkdive-ai/.pairing.env"],
@@ -200,14 +219,45 @@ enum InstaBoxRuntime {
         return String(format: "%@ · %.1f tok/s · p50 %.0f ms · p95 %.0f ms", family, tokens, p50, p95)
     }
 
-    static func health(port: Int) async -> Bool {
-        guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return false }
-        do {
-            let (_, response) = try await URLSession.shared.data(from: url)
-            return ((response as? HTTPURLResponse)?.statusCode ?? 0) == 200
-        } catch {
-            return false
+    static func health(port: Int) async -> Data? {
+        guard (1...65535).contains(port), let url = URL(string: "http://127.0.0.1:\(port)/health") else { return nil }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              (try? InstaBoxCatalog(health: data)) != nil else { return nil }
+        return data
+    }
+
+    static func catalog(port: Int, bearer: String, health: Data) async throws -> InstaBoxCatalog {
+        let list = try await modelRequest(port: port, bearer: bearer, tier: nil)
+        return try InstaBoxCatalog(health: health, list: list)
+    }
+
+    static func install(port: Int, bearer: String, tier: String) async throws {
+        _ = try await modelRequest(port: port, bearer: bearer, tier: tier)
+    }
+
+    private static func modelRequest(port: Int, bearer: String, tier: String?) async throws -> Data? {
+        let path = tier == nil ? "list" : "install"
+        guard (1...65535).contains(port), let url = URL(string: "http://127.0.0.1:\(port)/models/\(path)") else {
+            throw RuntimeError.message("Invalid tunnel port.")
         }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        if !bearer.isEmpty { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
+        if let tier {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(["tier": tier])
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 404 && tier == nil { return nil }
+        if status == 404 { throw RuntimeError.message("Deploy the latest GPU server to install models.") }
+        if status == 507 { throw RuntimeError.message("Insufficient disk space on the GPU machine.") }
+        guard (200..<300).contains(status) else {
+            throw RuntimeError.message("GPU model request failed (HTTP \(status)).")
+        }
+        return data
     }
 
     static func connect(machine: InstaBoxMachine, port: Int, apiKey: String) throws -> Process {
@@ -219,6 +269,7 @@ enum InstaBoxRuntime {
         process.arguments = ["port-forward", machine.displayName, "\(port):\(port)"]
         var env = ProcessInfo.processInfo.environment
         if !apiKey.isEmpty { env["INSTABOX_API_KEY"] = apiKey }
+        env["PATH"] = executablePath
         env["INSTABOX_QUIET"] = "1"
         process.environment = env
         process.standardOutput = FileHandle.nullDevice
@@ -229,7 +280,7 @@ enum InstaBoxRuntime {
 
     private static func mutate(_ machine: InstaBoxMachine, cli: String, apiSuffix: String, apiKey: String) async throws {
         if let path = findCLI() {
-            _ = try await runCLI(path, arguments: [cli, machine.displayName, "--no-wait"], apiKey: apiKey, timeout: 60)
+            _ = try await runCLI(path, arguments: [cli, machine.displayName], apiKey: apiKey, timeout: 180)
             return
         }
         guard !apiKey.isEmpty else { throw RuntimeError.message("Need the InstaBox CLI or an API key.") }
@@ -237,7 +288,7 @@ enum InstaBoxRuntime {
     }
 
     private static func which(_ name: String) -> String? {
-        let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        let envPath = executablePath
         for dir in envPath.split(separator: ":") {
             let candidate = String(dir) + "/" + name
             if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
@@ -245,7 +296,8 @@ enum InstaBoxRuntime {
         return nil
     }
 
-    private static func runCLI(_ cli: String, arguments: [String], apiKey: String, timeout: TimeInterval = 20) async throws -> Data {
+    private static func runCLI(_ cli: String, arguments: [String], apiKey: String, timeout: TimeInterval = 20,
+                               loginPrompt: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
@@ -253,6 +305,7 @@ enum InstaBoxRuntime {
                 process.arguments = arguments
                 var env = ProcessInfo.processInfo.environment
                 if !apiKey.isEmpty { env["INSTABOX_API_KEY"] = apiKey }
+                env["PATH"] = executablePath
                 env["INSTABOX_QUIET"] = "1"
                 process.environment = env
                 let out = Pipe()
@@ -269,17 +322,34 @@ enum InstaBoxRuntime {
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: deadline) {
                     if process.isRunning { process.terminate() }
                 }
+                // Drain both pipes concurrently so a verbose transfer cannot block on stderr.
+                let stderr = Task.detached {
+                    let handle = err.fileHandleForReading
+                    guard let loginPrompt else { return handle.readDataToEndOfFile() }
+                    var output = Data()
+                    while true {
+                        let bytes = handle.availableData
+                        if bytes.isEmpty { break }
+                        output.append(bytes)
+                        let prompt = String(decoding: output.suffix(2048), as: UTF8.self)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !prompt.isEmpty { await loginPrompt(prompt) }
+                    }
+                    return output
+                }
                 let data = out.fileHandleForReading.readDataToEndOfFile()
-                let errData = err.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
-                if process.terminationStatus == 0 {
-                    continuation.resume(returning: data)
-                } else {
-                    let message = String(data: errData, encoding: .utf8)?
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if process.terminationStatus == 3 {
-                        continuation.resume(throwing: RuntimeError.message("Not authorized. Run `instabox login` or paste an API key."))
+                let status = process.terminationStatus
+                Task {
+                    let errors = await stderr.value
+                    if status == 0 {
+                        continuation.resume(returning: data)
+                    } else if status == 124 && arguments.prefix(2).elementsEqual(["jobs", "wait"]) {
+                        continuation.resume(throwing: RuntimeError.jobRunning)
+                    } else if status == 3 || loginPrompt != nil {
+                        continuation.resume(throwing: RuntimeError.message("InstaBox sign-in incomplete. Sign in again or paste an API key."))
                     } else {
+                        let message = String(decoding: errors, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                         continuation.resume(throwing: RuntimeError.message(message.isEmpty ? "InstaBox CLI failed." : message))
                     }
                 }
@@ -318,9 +388,11 @@ enum InstaBoxRuntime {
 
     enum RuntimeError: LocalizedError {
         case message(String)
+        case jobRunning
         var errorDescription: String? {
             switch self {
             case .message(let text): return text
+            case .jobRunning: return "Installation in progress."
             }
         }
     }

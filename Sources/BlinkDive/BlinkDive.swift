@@ -112,6 +112,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        settingsWindow?.closeInstaBox()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         preferences.applyAppearance()
         installMainMenu()

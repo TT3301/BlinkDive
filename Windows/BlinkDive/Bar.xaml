@@ -3,7 +3,7 @@
         xmlns:local="clr-namespace:BlinkDive"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="BlinkDive" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        Width="520" SizeToContent="Height" Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
+        Width="568" SizeToContent="Height" Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft JhengHei UI" FontSize="14"
         Foreground="{DynamicResource Ink}" UseLayoutRounding="True" PreviewKeyDown="OnKey">
     <Window.Resources>
@@ -19,11 +19,11 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="BtnBg" CornerRadius="10" Background="{TemplateBinding Background}"
+                        <Border x:Name="BtnBg" CornerRadius="7" Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
                             <Grid>
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <Border x:Name="Tint" CornerRadius="10" IsHitTestVisible="False"/>
+                                <Border x:Name="Tint" CornerRadius="7" IsHitTestVisible="False"/>
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -55,12 +55,11 @@
         <local:LiveStatus x:Name="Live" Visibility="Collapsed"/>
 
         <!-- Optional Christmas DIY Topper perched cleanly above the input box -->
-        <Grid x:Name="BarTopperRow" Visibility="Collapsed" Margin="20,4,36,-18" Panel.ZIndex="3">
-            <ContentControl x:Name="BarTopperHost" HorizontalAlignment="Right" IsHitTestVisible="False"/>
+        <Grid Visibility="{Binding Visibility, ElementName=Surface}" Panel.ZIndex="3">
+            <ContentControl x:Name="BarTopperHost" Visibility="Collapsed" Margin="26,8,48,-22" HorizontalAlignment="Right" IsHitTestVisible="False"/>
         </Grid>
 
-        <!-- Crisp architectural floating command palette (Windows 11 Fluent + instabox.sh monochrome) -->
-        <Border x:Name="Surface" Margin="20,12,20,24" CornerRadius="16" Background="{DynamicResource GlassPanel}"
+        <Border x:Name="Surface" Margin="26,16,26,28" CornerRadius="14" Background="{DynamicResource GlassPanel}"
                 BorderThickness="1" BorderBrush="{DynamicResource GlassBorder}" RenderTransformOrigin="0.5,0.5">
             <Border.RenderTransform>
                 <TransformGroup>
@@ -69,14 +68,16 @@
                 </TransformGroup>
             </Border.RenderTransform>
             <Border.Effect>
-                <DropShadowEffect BlurRadius="24" Direction="270" ShadowDepth="8" Opacity="0.28" Color="#000000"/>
+                <DropShadowEffect BlurRadius="22" Direction="270" ShadowDepth="9" Opacity="0.24" Color="#000000"/>
             </Border.Effect>
-            <StackPanel Margin="10,8,10,8">
+            <StackPanel Margin="8,7,9,7">
                 <DockPanel>
                     <Button x:Name="OptionsButton" Click="Options" ToolTip="Settings (Ctrl+,)" AutomationProperties.Name="Settings" Padding="0" Width="34" Height="34">
-                        <Border x:Name="BarIconBadge" Width="28" Height="28" CornerRadius="8" Background="#0B0C10">
-                            <Image Source="BirdMark.png" Width="18" Height="18" RenderOptions.BitmapScalingMode="HighQuality"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Border x:Name="BarIconBadge" Width="28" Height="28" CornerRadius="8" Background="#0B0C10"
+                                BorderBrush="#24FFFFFF" BorderThickness="1">
+                            <Rectangle x:Name="BarGlyph" Width="17" Height="17" Fill="White" RenderOptions.BitmapScalingMode="HighQuality">
+                                <Rectangle.OpacityMask><ImageBrush ImageSource="BirdMark.png"/></Rectangle.OpacityMask>
+                            </Rectangle>
                         </Border>
                     </Button>
                     <StackPanel x:Name="Actions" Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
@@ -85,11 +86,11 @@
                                 Background="Transparent" Padding="0" MinWidth="30" MinHeight="30" Width="30" Height="30"
                                 AutomationProperties.Name="Hide" ToolTip="Hide (Esc)"/>
                         <Button x:Name="Voice" FontFamily="Segoe MDL2 Assets" FontSize="14" Content="&#xE720;"
-                                Background="{DynamicResource SecondaryBg}" Foreground="{DynamicResource Ink}"
-                                BorderBrush="{DynamicResource FieldBorder}" BorderThickness="1"
+                                Background="{DynamicResource SubtlePill}" Foreground="{DynamicResource Ink}"
+                                BorderBrush="{DynamicResource GlassBorder}" BorderThickness="1"
                                 Padding="0" MinWidth="32" MinHeight="32" Width="32" Height="32"
                                 ToolTip="Dictate (Ctrl+D)" AutomationProperties.Name="Dictate" Click="Dictate"/>
-                        <Button x:Name="Submit" Click="Preview" Style="{StaticResource Primary}" Padding="0" Visibility="Collapsed"
+                        <Button x:Name="Submit" Click="Preview" Style="{StaticResource Primary}" Margin="8,0,0,0" Padding="0" Visibility="Collapsed"
                                 MinWidth="32" MinHeight="32" Width="32" Height="32"
                                 ToolTip="Submit (Enter)" AutomationProperties.Name="Submit" FontFamily="Segoe MDL2 Assets" Content="&#xE74A;"/>
                         <Button x:Name="InlineConfirm" Click="Execute" Style="{StaticResource Primary}" Margin="0,0,6,0"
@@ -100,8 +101,8 @@
                             <Rectangle Width="9" Height="9" RadiusX="2" RadiusY="2" Fill="{DynamicResource PrimaryFg}"/>
                         </Button>
                     </StackPanel>
-                    <Grid Margin="10,0,8,0">
-                        <TextBlock x:Name="Hint" Text="Ask BlinkDive or type a command…" Foreground="{DynamicResource TextTertiary}" FontSize="14.5"
+                    <Grid Margin="5,0,10,0">
+                        <TextBlock x:Name="Hint" Text="Ask BlinkDive or type a command…" Foreground="{DynamicResource Muted}" FontSize="14.5" TextTrimming="CharacterEllipsis"
                                    Margin="2,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
                         <TextBox x:Name="Input" Background="Transparent" Foreground="{DynamicResource Ink}" BorderThickness="0"
                                  FontSize="14.5" Padding="0" CaretBrush="{DynamicResource Ink}" AutomationProperties.Name="Command"
@@ -129,7 +130,7 @@
                                     AutomationProperties.Name="Start a follow-up question"/>
                         </StackPanel>
                         <TextBlock x:Name="AnswerHeading" Text="Answer" FontWeight="SemiBold" FontSize="12"
-                                   Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                   Foreground="{DynamicResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
                     <TextBox x:Name="AnswerText" IsReadOnly="True" IsReadOnlyCaretVisible="True"
                              BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}"
