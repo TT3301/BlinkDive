@@ -3,6 +3,7 @@ import ApplicationServices
 import AVFoundation
 import CoreGraphics
 import DiveCore
+import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -55,6 +56,7 @@ final class AppPreferences: ObservableObject {
     @Published var appLanguage: AppUILanguage {
         didSet {
             store.appLanguage = appLanguage
+            onLanguageChanged?()
             NotificationCenter.default.post(name: .blinkDiveAppearanceChanged, object: nil)
         }
     }
@@ -115,16 +117,59 @@ final class AppPreferences: ObservableObject {
         didSet { store.actWhileSpeaking = actWhileSpeaking }
     }
 
+    @Published var actionSpeed: ActionSpeed {
+        didSet {
+            store.actionSpeed = actionSpeed
+            if slowPointer != (actionSpeed == .deliberate) {
+                slowPointer = (actionSpeed == .deliberate)
+            }
+        }
+    }
+
     @Published var slowPointer: Bool {
-        didSet { store.slowPointer = slowPointer }
+        didSet {
+            store.slowPointer = slowPointer
+            let target: ActionSpeed = slowPointer ? .deliberate : (actionSpeed == .deliberate ? .balanced : actionSpeed)
+            if actionSpeed != target { actionSpeed = target }
+        }
+    }
+
+    @Published var keepFocusMode: KeepFocusMode {
+        didSet { store.keepFocusMode = keepFocusMode }
+    }
+
+    @Published var customInstructions: String {
+        didSet { store.customInstructions = customInstructions }
+    }
+
+    @Published var launchAtLogin: Bool {
+        didSet {
+            store.launchAtLogin = launchAtLogin
+            applyLaunchAtLogin(launchAtLogin)
+        }
+    }
+
+    @Published var checkUpdatesOnLaunch: Bool {
+        didSet { store.checkUpdatesOnLaunch = checkUpdatesOnLaunch }
+    }
+
+    @Published var shortcutBinding: ShortcutBinding {
+        didSet { store.shortcutBinding = shortcutBinding }
     }
 
     @Published var codexVoiceAssist: Bool {
         didSet { store.codexVoiceAssist = codexVoiceAssist }
     }
 
+    @Published var updateStatusText: String = ""
+    @Published var updateCheckBusy: Bool = false
+    @Published var launchAtLoginError: String = ""
+
     var onIconChanged: ((MenuBarIconStyle) -> Void)?
     var onRepliesChanged: ((Bool) -> Void)?
+    var onCheckUpdates: (() -> Void)?
+    var onShortcutRecordingChanged: ((Bool) -> Void)?
+    var onLanguageChanged: (() -> Void)?
 
     init(store: AppPreferencesStore = AppPreferencesStore()) {
         self.store = store
@@ -140,8 +185,41 @@ final class AppPreferences: ObservableObject {
         self.liveVoice = store.liveVoice
         self.geminiScreenVideo = store.geminiScreenVideo
         self.actWhileSpeaking = store.actWhileSpeaking
-        self.slowPointer = store.slowPointer
+        let speed = store.actionSpeed
+        self.actionSpeed = speed
+        self.slowPointer = speed == .deliberate
+        self.keepFocusMode = store.keepFocusMode
+        self.customInstructions = store.customInstructions
+        self.launchAtLogin = store.launchAtLogin
+        self.checkUpdatesOnLaunch = store.checkUpdatesOnLaunch
+        self.shortcutBinding = store.shortcutBinding
         self.codexVoiceAssist = store.codexVoiceAssist
+    }
+
+    func reloadAfterSetup() {
+        appLanguage = store.appLanguage
+        liveVoice = store.liveVoice
+        codexVoiceAssist = store.codexVoiceAssist
+        shortcutBinding = store.shortcutBinding
+        actionSpeed = store.actionSpeed
+        keepFocusMode = store.keepFocusMode
+        customInstructions = store.customInstructions
+        checkUpdatesOnLaunch = store.checkUpdatesOnLaunch
+    }
+
+    private func applyLaunchAtLogin(_ enabled: Bool) {
+        launchAtLoginError = ""
+        if #available(macOS 13.0, *) {
+            do {
+                if enabled {
+                    try SMAppService.mainApp.register()
+                } else {
+                    try SMAppService.mainApp.unregister()
+                }
+            } catch {
+                launchAtLoginError = error.localizedDescription
+            }
+        }
     }
 
     func applyAppearance() {
@@ -716,7 +794,11 @@ private struct SettingsView: View {
     @State private var feedbackIsError = false
     @State private var showRemoteCompute = false
     @State private var showDiyPad = false
-    @State private var instaBoxKey = KeychainStore.loadInstaBoxKey()
+    @State private var instaBoxKey = ""
+    @State private var isRecordingShortcut = false
+    @State private var shortcutStatus = ""
+    @State private var shortcutMonitor: Any?
+    @State private var memoryClearedMessage = ""
     @State private var instaBoxSandbox = UserDefaults.standard.string(forKey: "InstaBoxSandbox") ?? ""
     @State private var instaBoxPort = UserDefaults.standard.string(forKey: "InstaBoxPort") ?? "8000"
     @State private var instaBoxStatus = ""
@@ -864,9 +946,12 @@ private struct SettingsView: View {
             Text(CodexPrivacy.voiceStatement)
         }
         .onChange(of: planUnmatched) { _, enabled in
-            if session.planner?.usesCodex == true {
+            if session.planner?.usesManagedAccount == true {
                 defaults.set(enabled, forKey: "PlanUnmatchedRequests")
             }
+        }
+        .onDisappear {
+            stopShortcutRecording()
         }
     }
 
@@ -1195,7 +1280,72 @@ private struct SettingsView: View {
             // SHORTCUTS
             sectionHeading(s.t("Shortcuts", "快捷鍵", "快捷键"))
             SettingsGroup {
-                shortcutRow(s.t("Toggle command bar", "喚起 / 隱藏輸入框", "唤起 / 隐藏输入框"), keys: "⌃ ⌥ Space")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(s.t("Toggle command bar", "喚起 / 隱藏輸入框", "唤起 / 隐藏输入框"))
+                            .font(.system(size: 13.5))
+                        Spacer()
+                        Text(preferences.shortcutBinding.displaySymbols)
+                            .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.primary)
+                        Button(isRecordingShortcut
+                               ? s.t("Press keys…", "請按快捷鍵…", "请按快捷键…")
+                               : s.t("Record", "錄製", "录制")) {
+                            if isRecordingShortcut { stopShortcutRecording() }
+                            else { startShortcutRecording() }
+                        }
+                        .controlSize(.small)
+                    }
+                    HStack(spacing: 8) {
+                        Button(s.t("Skydive (⌃ Space)", "Skydive 預設 (⌃ Space)", "Skydive 默认 (⌃ Space)")) {
+                            stopShortcutRecording()
+                            preferences.shortcutBinding = .skydiveDefault
+                            shortcutStatus = s.t(
+                                "Applied Skydive default (⌃ Space). Change anytime if it conflicts with ChatGPT.",
+                                "已套用 Skydive 預設（⌃ Space），若與 ChatGPT 衝突可隨時更換。",
+                                "已应用 Skydive 默认（⌃ Space），若与 ChatGPT 冲突可随时更换。"
+                            )
+                        }
+                        .controlSize(.small)
+                        Button(s.t("BlinkDive (⌃ ⌥ Space)", "BlinkDive 預設 (⌃ ⌥ Space)", "BlinkDive 默认 (⌃ ⌥ Space)")) {
+                            stopShortcutRecording()
+                            preferences.shortcutBinding = .blinkDiveDefault
+                            shortcutStatus = s.t(
+                                "Applied BlinkDive default (⌃ ⌥ Space).",
+                                "已套用 BlinkDive 預設（⌃ ⌥ Space）。",
+                                "已应用 BlinkDive 默认（⌃ ⌥ Space）。"
+                            )
+                        }
+                        .controlSize(.small)
+                        Button(s.t("Import from ChatGPT", "從 ChatGPT 匯入", "从 ChatGPT 导入")) {
+                            stopShortcutRecording()
+                            AppPreferencesStore().allowChatGPTShortcutImport = true
+                            let imported = ChatGPTShortcutImporter.importIfPermitted()
+                            if imported.found, let binding = imported.binding {
+                                preferences.shortcutBinding = binding
+                                shortcutStatus = s.t(
+                                    "Imported \(binding.displaySymbols) from ChatGPT settings.",
+                                    "已從 ChatGPT 設定匯入 \(binding.displaySymbols)。",
+                                    "已从 ChatGPT 设置导入 \(binding.displaySymbols)。"
+                                )
+                            } else {
+                                shortcutStatus = s.t(
+                                    "No exported ChatGPT shortcut found locally. Use Skydive default (⌃ Space) or record your own.",
+                                    "找不到可匯入的 ChatGPT 快捷鍵設定檔。請套用 Skydive 預設（⌃ Space）或自行錄製。",
+                                    "未找到可导入的 ChatGPT 快捷键配置文件。请应用 Skydive 默认（⌃ Space）或自行录制。"
+                                )
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                    if !shortcutStatus.isEmpty {
+                        Text(shortcutStatus)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
                 rowDivider
                 shortcutRow(s.t("Start or stop voice", "開始 / 停止語音", "开始 / 停止语音"), keys: "⌘ D")
                 rowDivider
@@ -1203,6 +1353,122 @@ private struct SettingsView: View {
                 rowDivider
                 shortcutRow(s.t("Stop immediately", "立即停止", "立即停止"), keys: "Esc")
             }
+
+            // BEHAVIOR & STARTUP
+            sectionHeading(s.t("Behavior & Startup", "行為與啟動", "行为与启动"))
+            SettingsGroup {
+                rowToggle(
+                    title: s.t("Launch at login", "開機自動啟動", "开机自动启动"),
+                    desc: preferences.launchAtLoginError.isEmpty
+                        ? s.t("Start BlinkDive quietly in the menu bar when you sign in.", "登入 macOS 時自動在上方選單列待命。", "登录 macOS 时自动在顶部菜单栏待命。")
+                        : preferences.launchAtLoginError,
+                    isOn: $preferences.launchAtLogin
+                )
+                rowDivider
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Always ready in menu bar", "關閉視窗時常駐選單列", "关闭窗口时常驻菜单栏"))
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Closing windows hides BlinkDive instead of quitting. Use the menu bar icon → Quit to exit.", "關閉視窗只會隱藏至選單列；請從上方選單列點擊「結束」真正退出。", "关闭窗口只会隐藏到菜单栏；请从顶部菜单栏点击“退出”真正退出。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(s.t("Quit BlinkDive", "結束 BlinkDive", "退出 BlinkDive")) {
+                        NSApp.terminate(nil)
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+            }
+
+            // SOFTWARE UPDATES
+            sectionHeading(s.t("Software updates", "軟體更新", "软件更新"))
+            SettingsGroup {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("BlinkDive v\(AppUpdater.currentVersion().description)")
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text(preferences.updateStatusText.isEmpty
+                             ? s.t("Checks official GitHub Releases (never preview tags).", "僅檢查正式 GitHub Releases（絕不偵測預覽版 tag）。", "仅检查正式 GitHub Releases（绝不检测预览版 tag）。")
+                             : preferences.updateStatusText)
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(s.t("Check for updates", "檢查更新", "检查更新")) {
+                        preferences.onCheckUpdates?()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(preferences.updateCheckBusy)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+                rowDivider
+                rowToggle(
+                    title: s.t("Check on launch", "啟動時自動檢查更新", "启动时自动检查更新"),
+                    desc: s.t("Notify you when a new stable release is available and offer one-click install.", "有新的穩定版本時通知並支援一鍵下載安裝。", "有新的稳定版本时通知并支持一键下载安装。"),
+                    isOn: $preferences.checkUpdatesOnLaunch
+                )
+            }
+        }
+    }
+
+    private func startShortcutRecording() {
+        stopShortcutRecording()
+        isRecordingShortcut = true
+        preferences.onShortcutRecordingChanged?(true)
+        shortcutStatus = s.t(
+            "Press a modifier (⌃/⌥/⇧/⌘) + key. Press Esc to cancel.",
+            "請按住修飾鍵（⌃/⌥/⇧/⌘）搭配按鍵，按 Esc 取消。",
+            "请按住修饰键（⌃/⌥/⇧/⌘）搭配按键，按 Esc 取消。"
+        )
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 {
+                stopShortcutRecording()
+                shortcutStatus = s.t("Recording cancelled.", "已取消錄製。", "已取消录制。")
+                return nil
+            }
+            let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+            var mods: ShortcutModifiers = []
+            if flags.contains(.control) { mods.insert(.control) }
+            if flags.contains(.option) { mods.insert(.option) }
+            if flags.contains(.shift) { mods.insert(.shift) }
+            if flags.contains(.command) { mods.insert(.command) }
+            guard !mods.isEmpty, let keyName = ShortcutBinding.keyName(forKeyCode: event.keyCode) else {
+                shortcutStatus = s.t(
+                    "Hold ⌃, ⌥, ⇧, or ⌘ and press a letter, digit, Space, or F-key.",
+                    "請按住 ⌃、⌥、⇧ 或 ⌘ 再按英數鍵、空白鍵或 F1-F12。",
+                    "请按住 ⌃、⌥、⇧ 或 ⌘ 再按字母数字、空格或 F1-F12。"
+                )
+                return nil
+            }
+            let candidate = ShortcutBinding(modifiers: mods, key: keyName, source: "custom")
+            guard candidate.isValid else {
+                shortcutStatus = s.t(
+                    "That system shortcut is reserved. Try another combination.",
+                    "這個系統快捷鍵已被保留，請改用其他組合。",
+                    "该系统快捷键已被保留，请换用其他组合。"
+                )
+                return nil
+            }
+            preferences.shortcutBinding = candidate
+            stopShortcutRecording()
+            shortcutStatus = s.t(
+                "Shortcut updated to \(candidate.displaySymbols).",
+                "已將快捷鍵更新為 \(candidate.displaySymbols)。",
+                "已将快捷键更新为 \(candidate.displaySymbols)。"
+            )
+            return nil
+        }
+    }
+
+    private func stopShortcutRecording() {
+        if let mon = shortcutMonitor {
+            NSEvent.removeMonitor(mon)
+            shortcutMonitor = nil
+        }
+        if isRecordingShortcut {
+            isRecordingShortcut = false
+            preferences.onShortcutRecordingChanged?(false)
         }
     }
 
@@ -1252,11 +1518,77 @@ private struct SettingsView: View {
                     isOn: $preferences.actWhileSpeaking
                 )
                 rowDivider
-                rowToggle(
-                    title: s.t("Slow pointer", "放慢游標", "放慢光标"),
-                    desc: s.t("Move the pointer gradually so each click is easier to follow.", "讓游標逐步移動，方便看清每一次點擊。", "让光标逐步移动，方便看清每一次点击。"),
-                    isOn: $preferences.slowPointer
-                )
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Mouse & action speed", "滑鼠與操作速度", "鼠标与操作速度"))
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Choose how smoothly the pointer glides before clicking.", "選擇游標移動到目標點擊前的滑動節奏。", "选择光标移动到目标点击前的滑动节奏。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Action speed", selection: $preferences.actionSpeed) {
+                        Text(s.t("Deliberate", "沉穩易讀", "沉稳易读")).tag(ActionSpeed.deliberate)
+                        Text(s.t("Balanced", "平衡", "平衡")).tag(ActionSpeed.balanced)
+                        Text(s.t("Fast", "快速", "快速")).tag(ActionSpeed.fast)
+                    }
+                    .labelsHidden()
+                    .frame(width: 156)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+                rowDivider
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Keep focus in BlinkDive", "保持焦點在 BlinkDive", "保持焦点在 BlinkDive"))
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Control whether focus stays in the command bar while replying.", "設定回覆時是否將焦點留在浮動輸入列。", "设置回复时是否将焦点留在浮动输入栏。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Focus", selection: $preferences.keepFocusMode) {
+                        Text(s.t("Automatic", "自動", "自动")).tag(KeepFocusMode.automatic)
+                        Text(s.t("Always", "留在輸入列", "留在输入栏")).tag(KeepFocusMode.always)
+                        Text(s.t("Return to app", "回到原應用程式", "返回原应用")).tag(KeepFocusMode.never)
+                    }
+                    .labelsHidden()
+                    .frame(width: 156)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+            }
+
+            sectionHeading(s.t("Personalization & memory", "個人化與記憶", "个性化与记忆"))
+            SettingsGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(s.t("Custom instructions", "自訂指令", "自定义指令"))
+                        .font(.system(size: 13.5, weight: .medium))
+                    Text(s.t("Extra guidance included when planning desktop actions and answers.", "規劃桌面操作與回答時附加的個人偏好說明。", "规划桌面操作与回答时附加的个人偏好说明。"))
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    TextEditor(text: $preferences.customInstructions)
+                        .font(.system(size: 12.5))
+                        .frame(minHeight: 62, maxHeight: 110)
+                        .padding(4)
+                        .background(colorScheme == .dark ? SettingsTheme.fieldDark : SettingsTheme.fieldLight,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(lineColor, lineWidth: 1))
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+                rowDivider
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("Conversation memory", "本機對話記憶", "本地对话记忆"))
+                            .font(.system(size: 13.5, weight: .medium))
+                        Text(memoryClearedMessage.isEmpty
+                             ? s.t("Clear short-term follow-up context kept locally in memory.", "清除僅保留於本機記憶體中的短期追問上下文。", "清除仅保留在本地内存中的短期追问上下文。")
+                             : memoryClearedMessage)
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(s.t("Reset memory", "重設記憶", "重置记忆")) {
+                        session.resetLocalMemory()
+                        memoryClearedMessage = s.t("Local conversation memory cleared.", "已清除本機對話記憶。", "已清除本地对话记忆。")
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
             }
 
             sectionHeading(s.t("Live voice engine", "即時語音引擎", "实时语音引擎"))
@@ -1353,6 +1685,7 @@ private struct SettingsView: View {
         let canDisconnect = session.planner?.usesManagedAccount == true ||
             (selectedAPI == savedAPI && (session.planner != nil || requiresKey))
         let signedInChatGPT = session.planner?.usesChatGPT == true
+        let codexConsented = CodexPrivacy.hasCredentialConsent()
 
         return VStack(alignment: .leading, spacing: 0) {
             pageHeader(
@@ -1362,20 +1695,43 @@ private struct SettingsView: View {
 
             SettingsGroup {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(s.t("Privacy for Codex and ChatGPT", "Codex 與 ChatGPT 隱私", "Codex 与 ChatGPT 隐私"))
-                        .font(.system(size: 13.5, weight: .medium))
-                    Text(s.t("BlinkDive may read a Codex login already on this Mac. Tokens stay in the Keychain and are never uploaded to BlinkDive. They are used only to call OpenAI / ChatGPT for your account.", "BlinkDive 可能讀取這台 Mac 上已有的 Codex 登入。權杖只存在鑰匙圈，不會上傳到 BlinkDive，只會在你使用該帳號時傳給 OpenAI / ChatGPT。", "BlinkDive 可能读取这台 Mac 上已有的 Codex 登录。权杖只存在钥匙串，不会上传到 BlinkDive，只会在你使用该账号时传给 OpenAI / ChatGPT。"))
+                    HStack {
+                        Text(s.t("Privacy for Codex and ChatGPT", "Codex 與 ChatGPT 隱私", "Codex 与 ChatGPT 隐私"))
+                            .font(.system(size: 13.5, weight: .medium))
+                        Spacer()
+                        Text(codexConsented
+                             ? s.t("Allowed", "已授權", "已授权")
+                             : s.t("Off", "未授權", "未授权"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(codexConsented ? SettingsTheme.liveEmerald : Color.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background((codexConsented ? SettingsTheme.liveEmerald : Color.secondary).opacity(0.14), in: Capsule())
+                    }
+                    Text(s.t("BlinkDive may read a Codex login already on this Mac only after you opt in. Tokens stay in the Keychain and are never uploaded to BlinkDive. Used only for ChatGPT login and Codex voice.", "BlinkDive 只會在你同意後讀取這台 Mac 上的 Codex 登入。權杖僅保存在鑰匙圈，絕不上傳至 BlinkDive，僅用於 ChatGPT 登入與 Codex 語音。", "BlinkDive 只会在你同意后读取这台 Mac 上的 Codex 登录。凭证仅保存在钥匙串，绝不上传到 BlinkDive，仅用于 ChatGPT 登录与 Codex 语音。"))
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if CodexPrivacy.codexAuthFileExists() {
-                        Button(s.t("Use Codex login on this Mac…", "使用這台 Mac 上的 Codex 登入…", "使用这台 Mac 上的 Codex 登录…")) {
-                            pendingCodexPrivacyAction = "import"
-                            showCodexPrivacy = true
+                    HStack(spacing: 8) {
+                        if CodexPrivacy.codexAuthFileExists() && !codexConsented {
+                            Button(s.t("Use Codex login on this Mac…", "使用這台 Mac 上的 Codex 登入…", "使用这台 Mac 上的 Codex 登录…")) {
+                                pendingCodexPrivacyAction = "import"
+                                showCodexPrivacy = true
+                            }
+                            .controlSize(.small)
+                        }
+                        if codexConsented {
+                            Button(s.t("Revoke consent", "撤銷授權", "撤销授权")) {
+                                CodexPrivacy.revokeCredentialConsent()
+                                CodexPrivacy.revokeVoiceConsent()
+                                preferences.codexVoiceAssist = false
+                            }
+                            .controlSize(.small)
                         }
                     }
                 }
                 .padding(.horizontal, 20).padding(.vertical, 16)
             }
+            .padding(.bottom, 16)
 
             // Active Model Single-Source Banner (Exact match to Windows Active Model card)
             SettingsGroup {
@@ -1997,7 +2353,14 @@ private struct SettingsView: View {
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 16)
-        .onAppear { if instaBoxMachines.isEmpty && !instaBoxBusy { refreshInstaBox() } }
+        .onAppear {
+            if instaBoxKey.isEmpty {
+                instaBoxKey = KeychainStore.loadInstaBoxKey()
+            }
+            if showRemoteCompute && instaBoxMachines.isEmpty && !instaBoxBusy {
+                refreshInstaBox()
+            }
+        }
     }
 
     private func instaBoxModelList(_ catalog: InstaBoxCatalog) -> some View {

@@ -157,6 +157,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastEscapeAt: TimeInterval = 0
     private var resumeWork: DispatchWorkItem?
     private var startSetup: StartSetupController?
+    private var updateWindow: UpdateWindowController?
+    private var updateCheckInFlight = false
+    private var launchUpdateCheckScheduled = false
+    private var isRecordingShortcut = false
     var item: NSStatusItem!
     var monitors = [Any]()
     var timer: Timer?
@@ -165,8 +169,27 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // Like OpenAI Skydive, closing windows hides BlinkDive to the menu bar instead of quitting.
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if startSetup == nil { show() }
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        updateWindow?.close()
         settingsWindow?.closeInstaBox()
+    }
+
+    private func t(_ en: String, _ zhHant: String, _ zhHans: String) -> String {
+        switch preferences.appLanguage.resolved {
+        case .zhHant: return zhHant
+        case .zhHans: return zhHans
+        default: return en
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -190,23 +213,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.setAccessibilityLabel("BlinkDive")
         item.button?.toolTip = "BlinkDive"
 
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Show BlinkDive", action: #selector(show), keyEquivalent: "").target = self
         session.playReply = replies.play
         session.stopPlayback = replies.stop
         session.repliesEnabled = preferences.repliesEnabled
-        let voice = menu.addItem(withTitle: "Speak Replies", action: #selector(toggleReplies(_:)), keyEquivalent: "")
-        voice.target = self
-        voice.state = preferences.repliesEnabled ? .on : .off
-        repliesMenuItem = voice
-
-        let settingsItem = menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(withTitle: "Test Model with Sample Labels", action: #selector(testModel), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Stop", action: #selector(stop), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit BlinkDive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        item.menu = menu
+        rebuildStatusMenu()
 
         preferences.onIconChanged = { [weak self] style in
             self?.updateStatusBarIcon(style)
@@ -214,6 +224,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         preferences.onRepliesChanged = { [weak self] enabled in
             self?.session.repliesEnabled = enabled
             self?.repliesMenuItem?.state = enabled ? .on : .off
+        }
+        preferences.onCheckUpdates = { [weak self] in
+            self?.checkForUpdates(interactive: true)
+        }
+        preferences.onShortcutRecordingChanged = { [weak self] recording in
+            self?.isRecordingShortcut = recording
+        }
+        preferences.onLanguageChanged = { [weak self] in
+            self?.rebuildStatusMenu()
         }
         settingsWindow = SettingsWindowController(
             preferences: preferences,
@@ -231,6 +250,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.level = .floating
         panel.hasShadow = false
         panel.isMovableByWindowBackground = true
+        let moveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.persistPanelSnapPosition()
+            }
+        }
+        monitors.append(moveObserver)
         let host = NSHostingView(rootView: CommandBar(session: session,
                                                       layout: layout,
                                                       dismiss: { [weak self] in self?.hide() },
@@ -273,9 +302,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard let self else { return event }
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if self.isRecordingShortcut { return event }
+            let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
             if flags == .command, event.charactersIgnoringModifiers == "," {
                 self.openSettings()
+                return nil
+            }
+            if flags == .command, event.charactersIgnoringModifiers == "w" {
+                if let win = NSApp.keyWindow { win.orderOut(nil) }
                 return nil
             }
             if self.isShortcut(event) {
@@ -296,6 +330,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel, .mouseMoved],
                                                             handler: { [weak self] event in
             guard let self else { return }
+            if self.isRecordingShortcut { return }
             let cg = event.cgEvent
             if cg?.getIntegerValueField(.eventSourceUserData) == SynthesizedEventTag.value
                 || cg?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) {
@@ -345,7 +380,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.startSetup == nil else { return }
                 let own = Int32(ProcessInfo.processInfo.processIdentifier)
                 if let frontmost = NSWorkspace.shared.frontmostApplication,
                    frontmost.processIdentifier != own {
@@ -368,16 +403,126 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let window = try? Desktop.current() { lastExternalWindow = window }
             }
             let setup = StartSetupController { [weak self] in
-                self?.startSetup = nil
+                guard let self else { return }
+                self.startSetup = nil
+                self.preferences.reloadAfterSetup()
+                self.rebuildStatusMenu()
+                self.session.restoreSavedConnectionsIfAllowed()
                 if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
-                    self?.show()
+                    self.show()
                 }
+                self.scheduleLaunchUpdateCheck()
             }
             startSetup = setup
             setup.show()
-        } else if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
-            show()
+        } else {
+            session.restoreSavedConnectionsIfAllowed()
+            if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
+                show()
+                scheduleLaunchUpdateCheck()
+            }
         }
+    }
+
+    private func rebuildStatusMenu() {
+        let menu = NSMenu()
+        let showItem = menu.addItem(withTitle: t("Show BlinkDive", "顯示 BlinkDive", "显示 BlinkDive"), action: #selector(show), keyEquivalent: "")
+        showItem.target = self
+        let voice = menu.addItem(withTitle: t("Speak Replies", "朗讀回覆", "朗读回复"), action: #selector(toggleReplies(_:)), keyEquivalent: "")
+        voice.target = self
+        voice.state = preferences.repliesEnabled ? .on : .off
+        repliesMenuItem = voice
+
+        let settingsItem = menu.addItem(withTitle: t("Settings…", "設定…", "设置…"), action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        let updateItem = menu.addItem(withTitle: t("Check for updates…", "檢查更新…", "检查更新…"), action: #selector(checkUpdatesAction), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(withTitle: t("Test Model with Sample Labels", "測試模型", "测试模型"), action: #selector(testModel), keyEquivalent: "").target = self
+        menu.addItem(withTitle: t("Stop", "停止", "停止"), action: #selector(stop), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: t("Quit BlinkDive", "結束 BlinkDive", "退出 BlinkDive"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = menu
+    }
+
+    @objc private func checkUpdatesAction() {
+        checkForUpdates(interactive: true)
+    }
+
+    private func scheduleLaunchUpdateCheck() {
+        guard !launchUpdateCheckScheduled else { return }
+        launchUpdateCheckScheduled = true
+        guard AppPreferencesStore().checkUpdatesOnLaunch else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            self?.checkForUpdates(interactive: false)
+        }
+    }
+
+    private func checkForUpdates(interactive: Bool) {
+        guard !updateCheckInFlight else { return }
+        updateCheckInFlight = true
+        if interactive {
+            preferences.updateStatusText = t("Checking GitHub Releases…", "正在檢查 GitHub Releases…", "正在检查 GitHub Releases…")
+            preferences.updateCheckBusy = true
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.updateCheckInFlight = false
+                self.preferences.updateCheckBusy = false
+            }
+            let store = AppPreferencesStore()
+            let skip = interactive ? "" : store.skippedUpdateVersion
+            let status = await AppUpdater.checkLatest(skippedTag: skip)
+            store.lastUpdateCheck = Date()
+            let current = AppUpdater.currentVersion()
+            switch status {
+            case .updateAvailable(let release):
+                self.preferences.updateStatusText = self.t(
+                    "Update available: \(release.tagName)",
+                    "有可用更新：\(release.tagName)",
+                    "发现新版本：\(release.tagName)"
+                )
+                let ctrl = UpdateWindowController(
+                    release: release,
+                    currentVersion: current,
+                    language: self.preferences.appLanguage,
+                    onSkipVersion: { tag in
+                        AppPreferencesStore().skippedUpdateVersion = tag
+                    },
+                    onQuitForInstall: {
+                        NSApp.terminate(nil)
+                    }
+                )
+                self.updateWindow = ctrl
+                ctrl.show()
+            case .skipped(let release):
+                self.preferences.updateStatusText = self.t(
+                    "Skipped \(release.tagName) (current v\(current.description)).",
+                    "已略過 \(release.tagName)（目前 v\(current.description)）。",
+                    "已跳过 \(release.tagName)（当前 v\(current.description)）。"
+                )
+            case .upToDate:
+                self.preferences.updateStatusText = self.t(
+                    "Up to date (v\(current.description)).",
+                    "已是最新版本（v\(current.description)）。",
+                    "已是最新版本（v\(current.description)）。"
+                )
+            case .failed(let msg):
+                self.preferences.updateStatusText = self.t(
+                    "Could not check updates: \(msg)",
+                    "無法檢查更新：\(msg)",
+                    "无法检查更新：\(msg)"
+                )
+            }
+        }
+    }
+
+    private func persistPanelSnapPosition() {
+        guard panel.isVisible, let area = panel.screen?.visibleFrame else { return }
+        let rel = (panel.frame.midX - area.minX) / max(1, area.width)
+        let snap: BarSnapPosition = rel < 0.33 ? .topLeft : (rel > 0.67 ? .topRight : .topCenter)
+        AppPreferencesStore().barSnapPosition = snap
     }
 
     private func installMainMenu() {
@@ -430,14 +575,30 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func isShortcut(_ event: NSEvent) -> Bool {
-        event.type == .keyDown && event.keyCode == 49 &&
-            event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.control, .option]
+        guard event.type == .keyDown, !isRecordingShortcut else { return false }
+        let binding = AppPreferencesStore().shortcutBinding
+        guard let wantedCode = binding.keyCode, event.keyCode == wantedCode else { return false }
+        // Mask strictly to primary modifiers so Caps Lock / Function / Numeric Pad never break the hotkey.
+        let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        var expected: NSEvent.ModifierFlags = []
+        if binding.modifiers.contains(.control) { expected.insert(.control) }
+        if binding.modifiers.contains(.option) { expected.insert(.option) }
+        if binding.modifiers.contains(.shift) { expected.insert(.shift) }
+        if binding.modifiers.contains(.command) { expected.insert(.command) }
+        return flags == expected
     }
 
     @objc func show() {
         let wasVisible = panel.isVisible
         if let area = activeScreen()?.visibleFrame {
-            let targetOrigin = CGPoint(x: area.midX - panel.frame.width / 2, y: area.maxY - 18 - panel.frame.height)
+            let snap = AppPreferencesStore().barSnapPosition
+            let x: CGFloat
+            switch snap {
+            case .topLeft: x = area.minX + 16
+            case .topRight: x = area.maxX - panel.frame.width - 16
+            case .topCenter: x = area.midX - panel.frame.width / 2
+            }
+            let targetOrigin = CGPoint(x: x, y: area.maxY - 18 - panel.frame.height)
             if !wasVisible && !reduceMotion {
                 panel.setFrameOrigin(CGPoint(x: targetOrigin.x, y: targetOrigin.y + 6))
                 panel.alphaValue = 0

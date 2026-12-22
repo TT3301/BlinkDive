@@ -295,10 +295,19 @@ private struct WindowsMatchedVoiceHud: View {
     let customSticker: NSImage?
     let appLanguage: AppUILanguage
 
-    private static let actingVerbs = [
+    private static let actingVerbsEn = [
         "Cooking…", "Thinking…", "Brewing…", "Crafting…", "Mapping…",
         "Inspecting…", "Navigating…", "Dialing in…", "Wiring…", "Polishing…"
     ]
+    private static let actingVerbsHant = ["思考中…", "查看中…", "處理中…", "定位中…", "執行中…", "整理中…"]
+    private static let actingVerbsHans = ["思考中…", "查看中…", "处理中…", "定位中…", "执行中…", "整理中…"]
+    private var activeVerbs: [String] {
+        switch appLanguage.resolved {
+        case .zhHant: return Self.actingVerbsHant
+        case .zhHans: return Self.actingVerbsHans
+        default: return Self.actingVerbsEn
+        }
+    }
     private static let glassBg = Color(red: 5 / 255, green: 5 / 255, blue: 7 / 255).opacity(0.95)
     private static let glassBorder = Color.white.opacity(0.14)
     private static let ink = Color(red: 245 / 255, green: 245 / 255, blue: 247 / 255)
@@ -349,7 +358,11 @@ private struct WindowsMatchedVoiceHud: View {
             return session.status
         }
         if isActing {
-            return session.status.isEmpty ? "Working…" : session.status
+            if session.status.isEmpty || session.status == "Working…" {
+                let verbs = activeVerbs
+                return verbs[verbIndex % verbs.count]
+            }
+            return session.status
         }
         if session.proposal != nil {
             switch appLanguage.resolved {
@@ -377,9 +390,6 @@ private struct WindowsMatchedVoiceHud: View {
             let live = !session.text.isEmpty ? session.text : session.heard
             if !live.isEmpty { return live }
         }
-        if hasSubstantiveStatus && (!session.listening || session.heard.isEmpty) {
-            return session.status
-        }
         if hasSubstantiveStatus {
             return session.status
         }
@@ -402,19 +412,38 @@ private struct WindowsMatchedVoiceHud: View {
                     .zIndex(2)
             }
 
-            // 1. Floating 42×42 Bird Emblem (tinted to user's Icon Color!)
+            // 1. Floating 42×42 Bird Emblem with Skydive ambient sky-blue / emerald aura
             ZStack {
+                if session.listening || isActing {
+                    let auraColor = isActing
+                        ? Color(red: 62 / 255, green: 207 / 255, blue: 142 / 255)
+                        : Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255)
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [auraColor.opacity(0.62), auraColor.opacity(0.24), .clear],
+                                center: .center,
+                                startRadius: 6,
+                                endRadius: 30
+                            )
+                        )
+                        .frame(width: 58, height: 58)
+                        .scaleEffect(reduceMotion ? 1.0 : (breathe ? 1.18 : 0.92))
+                        .opacity(reduceMotion ? 0.55 : (breathe ? 0.9 : 0.35))
+                        .allowsHitTesting(false)
+                }
                 Circle()
                     .fill(BarTheme.iconBg(iconColor))
                     .overlay(Circle().strokeBorder(Self.glassBorder, lineWidth: 1.2))
+                    .frame(width: 42, height: 42)
                 BlinkDiveBirdGlyph(size: 22, darkGlyph: iconColor.usesDarkGlyph)
             }
-            .frame(width: 42, height: 42)
+            .frame(width: 58, height: 50)
             .scaleEffect(reduceMotion ? 1.0 : (breathe ? (isActing ? 1.04 : 1.06) : 1.0))
             .shadow(color: Color.black.opacity(0.34), radius: 14, y: 5)
             .onAppear {
                 guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
+                withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
                     breathe = true
                 }
             }
@@ -520,11 +549,12 @@ private struct WindowsMatchedVoiceHud: View {
         )
         .task(id: isActing) {
             guard isActing else { return }
-            verbIndex = (verbIndex + 1) % Self.actingVerbs.count
+            let count = max(1, activeVerbs.count)
+            verbIndex = (verbIndex + 1) % count
             while !Task.isCancelled && isActing {
                 try? await Task.sleep(for: .milliseconds(1450))
                 guard !Task.isCancelled && isActing else { return }
-                verbIndex = (verbIndex + 1) % Self.actingVerbs.count
+                verbIndex = (verbIndex + 1) % max(1, activeVerbs.count)
                 if !reduceMotion {
                     verbOpacity = 0.45
                     withAnimation(.easeOut(duration: 0.22)) { verbOpacity = 1.0 }
@@ -870,7 +900,8 @@ struct CommandBar: View {
                                 .frame(height: 1)
 
                             HStack(spacing: 12) {
-                                Text(session.proposal ?? (!session.heard.isEmpty ? "Heard: \(session.heard)" :
+                                let heardPrefix = appLanguage.resolved == .zhHant ? "聽到：" : (appLanguage.resolved == .zhHans ? "听到：" : "Heard: ")
+                                Text(session.proposal ?? (!session.heard.isEmpty ? "\(heardPrefix)\(session.heard)" :
                                                             !session.replyCaption.isEmpty ? session.replyCaption : session.status))
                                     .font(.system(size: 13, weight: session.proposal == nil ? .regular : .medium))
                                     .foregroundStyle(session.proposal == nil ? BarTheme.muted(colorScheme) : BarTheme.ink(colorScheme))
@@ -897,7 +928,7 @@ struct CommandBar: View {
                                     Button {
                                         session.openModelsSettings?()
                                     } label: {
-                                        Text("Connect AI model")
+                                        Text(appLanguage.resolved == .zhHant ? "連接 AI 模型" : (appLanguage.resolved == .zhHans ? "连接 AI 模型" : "Connect AI model"))
                                             .font(.system(size: 12, weight: .semibold))
                                             .foregroundStyle(BarTheme.primaryFg(colorScheme))
                                             .padding(.horizontal, 12)

@@ -20,7 +20,7 @@ final class Session: ObservableObject {
     }
     private(set) var proposalRevision = 0
     @Published private(set) var busy = false
-    @Published var geminiKey = KeychainStore.loadGeminiKey()
+    @Published var geminiKey = ""
     @Published private(set) var speaking = false
     var active: Bool { busy || listening || proposal != nil || speaking }
 
@@ -42,8 +42,31 @@ final class Session: ObservableObject {
     private var streamBadge: DiveCore.Window?
     private var startingStream = false
     @Published var codexModels: [String] = []
-    @Published var planner = ModelSettings.restored() {
+    @Published var planner: Planner? = nil {
         didSet { previousExchange = nil; layaClarification = nil }
+    }
+    private var restoredSavedConnections = false
+
+    /// Called only after onboarding completes (or when already completed on launch)
+    /// so Keychain never prompts the user before the UI and consent dialog appear.
+    func restoreSavedConnectionsIfAllowed() {
+        guard !restoredSavedConnections else { return }
+        restoredSavedConnections = true
+        let prefs = AppPreferencesStore()
+        if prefs.liveVoice == .gemini && geminiKey.isEmpty {
+            geminiKey = KeychainStore.loadGeminiKey()
+        }
+        if planner == nil {
+            let allowCodex = CodexPrivacy.hasCredentialConsent()
+            planner = ModelSettings.restored(allowKeychain: true, allowCodexConsent: allowCodex)
+        }
+    }
+
+    func resetLocalMemory() {
+        previousExchange = nil
+        layaClarification = nil
+        heard = ""
+        replyCaption = ""
     }
     private var previousExchange: Planner.Exchange?
     private var layaClarification: String?
@@ -1237,6 +1260,8 @@ final class Session: ObservableObject {
         }
         let ticket = control.ticket
         let priorContext = previousExchange.map { "User: \($0.question)\nAssistant: \($0.answer)" }
+        let customPrefs = AppPreferencesStore().customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveGoal = customPrefs.isEmpty ? goal : "\(goal)\n\n[User preferences: \(customPrefs)]"
         autonomousRunning = true
         busy = true
         status = "Thinking…"
@@ -1244,7 +1269,7 @@ final class Session: ObservableObject {
         work = Task { [weak self] in
             guard let self else { return }
             let result = await DesktopAgent.runAutonomous(
-                goal: goal,
+                goal: effectiveGoal,
                 planner: planner,
                 guideMode: AppPreferencesStore().guideMode,
                 highlight: { [weak self] rect in self?.setHighlight(rect) },

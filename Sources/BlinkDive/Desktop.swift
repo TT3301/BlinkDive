@@ -1021,11 +1021,12 @@ enum Desktop {
         try? await Task.sleep(for: .milliseconds(milliseconds))
     }
 
-    /// Fast mode jumps to the target. Slow mode walks the pointer so the click is easy to follow.
+    /// Moves pointer smoothly according to the 3-tier ActionSpeed (deliberate / balanced / fast).
     private static func glidePointer(to center: CGPoint, from start: CGPoint?, source: CGEventSource) async throws {
         let origin = start ?? center
-        let slow = AppPreferencesStore().slowPointer
-        let steps = slow ? 10 : 1
+        let speed = AppPreferencesStore().actionSpeed
+        let steps = max(1, speed.pointerSteps)
+        let delayMs = speed.stepDelayMilliseconds
         for step in 1...steps {
             try Task.checkCancellation()
             try await UserTakeover.waitWhilePaused()
@@ -1036,7 +1037,7 @@ enum Desktop {
                                      mouseCursorPosition: point, mouseButton: .left)
             else { throw Failure.targetNotVisible }
             move.postTagged(tap: .cghidEventTap)
-            if slow { await pause(12) }
+            if delayMs > 0 { await pause(delayMs) }
         }
     }
 
