@@ -65,10 +65,14 @@ internal sealed class DesktopHud : Window
 
     internal void ShowStopped(bool animate)
     {
+        if (!animate)
+        {
+            HideHud();
+            return;
+        }
         int gen = ++showGeneration;
         Live.ShowStopped(animate);
         Present(animate: false, bumpGeneration: false);
-        if (!animate) return;
         var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(280))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }

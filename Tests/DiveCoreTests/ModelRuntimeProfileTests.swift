@@ -6,6 +6,7 @@ final class ModelRuntimeProfileTests: XCTestCase {
         let profile = ModelRuntimeProfile.resolve(model: "convaiinnovations/laya", api: .laya)
         XCTAssertEqual(profile.family, .laya)
         XCTAssertTrue(profile.usesTypedChoice)
+        XCTAssertFalse(profile.sendsScreenshot)
         XCTAssertFalse(profile.supportsConversation)
         XCTAssertEqual(profile.requestTimeout, 8)
         XCTAssertGreaterThan(profile.maxAutonomousSteps, 16)
@@ -35,7 +36,7 @@ final class ModelRuntimeProfileTests: XCTestCase {
 
     func testLayaDesktopChoiceBecomesAClick() throws {
         let data = Data(#"{"answers":{"next":{"type":"choice","choice":"click:2","confidence":0.88,"route":"auto"}}}"#.utf8)
-        let action = try LayaChoice.desktopAction(data)
+        let action = try LayaChoice.desktopAction(data, criteria: ["click:2"])
         XCTAssertEqual(action.action, "click")
         XCTAssertEqual(action.id, 2)
     }

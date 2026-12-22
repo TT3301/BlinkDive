@@ -188,8 +188,39 @@ final class AppPreferences: ObservableObject {
     }
 }
 
+// Keep the tunnel alive when the Settings window is closed and recreated.
+@MainActor
+private final class InstaBoxConnection: ObservableObject {
+    var process: Process?
+    var port = 0
+    var bearer = ""
+    @Published var machineID = ""
+    @Published var catalog: InstaBoxCatalog?
+    @Published var busy = false
+    @Published var useSpeech = false
+    weak var session: Session?
+
+    func updateSpeech() {
+        let enabled = useSpeech && catalog?.hasSpeechModel == true && process?.isRunning == true
+        session?.configureInstaBoxVoice(process: enabled ? process : nil,
+                                       port: enabled ? port : 0, bearer: enabled ? bearer : "")
+    }
+
+    func close() {
+        if let process, process.isRunning { process.terminate() }
+        process = nil
+        machineID = ""
+        bearer = ""
+        port = 0
+        catalog = nil
+        useSpeech = false
+        updateSpeech()
+    }
+}
+
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
+    private let connection = InstaBoxConnection()
     private var window: NSWindow?
     private let preferences: AppPreferences
     private let session: Session
@@ -199,6 +230,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.preferences = preferences
         self.session = session
         self.onTestModel = onTestModel
+    }
+
+    func closeInstaBox() {
+        connection.close()
     }
 
     func show() {
@@ -212,6 +247,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let rootView = SettingsView(
             preferences: preferences,
             session: session,
+            connection: connection,
             onTestModel: onTestModel
         )
         let hosting = NSHostingView(rootView: rootView)
@@ -659,6 +695,7 @@ private struct SettingsGroup<Content: View>: View {
 private struct SettingsView: View {
     @ObservedObject var preferences: AppPreferences
     @ObservedObject var session: Session
+    @ObservedObject var connection: InstaBoxConnection
     let onTestModel: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -683,15 +720,18 @@ private struct SettingsView: View {
     @State private var instaBoxSandbox = UserDefaults.standard.string(forKey: "InstaBoxSandbox") ?? ""
     @State private var instaBoxPort = UserDefaults.standard.string(forKey: "InstaBoxPort") ?? "8000"
     @State private var instaBoxStatus = ""
+    @State private var instaBoxLoginPrompt = ""
     @State private var checkingInstaBox = false
     @State private var instaBoxAccount = ""
     @State private var instaBoxMachines: [InstaBoxMachine] = []
-    @State private var instaBoxBusy = false
+    @State private var confirmInstaBoxInstall = false
     @State private var instaBoxCreateName = "blinkdive-gpu"
-    @State private var instaBoxCreateTemplate = "rtx5090"
-    @State private var instaBoxModelTier = "qwen3-vl-8b-fp8"
-    @State private var instaBoxTunnel: Process?
-    @State private var connectedInstaBoxID = UserDefaults.standard.string(forKey: "InstaBoxConnectedID") ?? ""
+    @State private var instaBoxCreateTemplate = "l4"
+    @State private var instaBoxModelTier = "laya"
+    private var instaBoxBusy: Bool {
+        get { connection.busy }
+        nonmutating set { connection.busy = newValue }
+    }
     @State private var showCodexPrivacy = false
     @State private var pendingCodexPrivacyAction = ""
     @State private var showCodexVoicePrivacy = false
@@ -709,9 +749,10 @@ private struct SettingsView: View {
     private var primaryBg: Color { colorScheme == .dark ? .white : Color(red: 24 / 255, green: 24 / 255, blue: 27 / 255) }
     private var primaryFg: Color { colorScheme == .dark ? Color(red: 10 / 255, green: 10 / 255, blue: 10 / 255) : .white }
 
-    init(preferences: AppPreferences, session: Session, onTestModel: @escaping () -> Void) {
+    init(preferences: AppPreferences, session: Session, connection: InstaBoxConnection, onTestModel: @escaping () -> Void) {
         self.preferences = preferences
         self.session = session
+        self.connection = connection
         self.onTestModel = onTestModel
         let defaults = UserDefaults.standard
         ModelSettings.importPreviousSettings(into: defaults)
@@ -1804,7 +1845,8 @@ private struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Button(instaBoxBusy ? s.t("Refreshing…", "重新整理中…", "刷新中…") : s.t("Refresh", "重新整理", "刷新")) {
+                if instaBoxBusy { ProgressView().controlSize(.small) }
+                Button(s.t("Refresh", "重新整理", "刷新")) {
                     refreshInstaBox()
                 }
                 .disabled(instaBoxBusy)
@@ -1818,8 +1860,16 @@ private struct SettingsView: View {
                 Spacer()
             }
 
+            if !instaBoxLoginPrompt.isEmpty {
+                Text(instaBoxLoginPrompt)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             SecureField(s.t("InstaBox API key (ibk_… · Keychain)", "InstaBox API Key（ibk_… · 鑰匙圈）", "InstaBox API Key（ibk_… · 钥匙串）"), text: $instaBoxKey)
                 .textFieldStyle(.roundedBorder)
+                .disabled(instaBoxBusy)
                 .onChange(of: instaBoxKey) { _, key in KeychainStore.saveInstaBoxKey(key) }
 
             Text(s.t("Authorize once with the CLI or an API key. BlinkDive then creates the machine, installs the model, opens the tunnel, and connects — no InstaBox console needed.", "用 CLI 或 API Key 授權一次即可。之後由 BlinkDive 建立虛擬機、安裝模型、打開隧道並連接，不必再開 InstaBox 控制台。", "用 CLI 或 API Key 授权一次即可。之后由 BlinkDive 创建虚拟机、安装模型、打开隧道并连接，不必再打开 InstaBox 控制台。"))
@@ -1830,14 +1880,16 @@ private struct SettingsView: View {
                 TextField("8000", text: $instaBoxPort)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 88)
+                    .disabled(instaBoxBusy || connection.process != nil)
                     .onChange(of: instaBoxPort) { _, value in
                         defaults.set(value.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "InstaBoxPort")
                     }
                 Text(s.t("Tunnel port", "隧道連接埠", "隧道端口"))
                     .font(.system(size: 12.5)).foregroundStyle(.secondary)
                 Spacer()
-                if !connectedInstaBoxID.isEmpty {
+                if !connection.machineID.isEmpty {
                     Button(s.t("Disconnect", "斷開連接", "断开连接")) { disconnectInstaBox() }
+                        .disabled(instaBoxBusy)
                 }
             }
 
@@ -1858,16 +1910,21 @@ private struct SettingsView: View {
                                     .font(.system(size: 11)).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if connectedInstaBoxID == machine.id || connectedInstaBoxID == machine.name {
+                            if connection.machineID == machine.id {
                                 Text(s.t("Connected", "已連接", "已连接"))
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(SettingsTheme.liveEmerald)
-                            } else if machine.isRunning {
+                            }
+                            if machine.isRunning {
                                 Button(s.t("Deploy & connect", "部署並連接", "部署并连接")) { deployInstaBox(machine) }
                                     .disabled(instaBoxBusy)
-                                Button(s.t("Connect", "連接", "连接")) { connectInstaBox(machine) }
+                                if connection.machineID != machine.id {
+                                    Button(s.t("Connect", "連接", "连接")) { connectInstaBox(machine) }
+                                        .disabled(instaBoxBusy)
+                                }
                             } else {
                                 Button(s.t("Start", "啟動", "启动")) { startInstaBox(machine) }
+                                    .disabled(instaBoxBusy)
                             }
                         }
                         .padding(.vertical, 12)
@@ -1889,14 +1946,42 @@ private struct SettingsView: View {
                     Text("ASR only").tag("asr-only")
                 }
                 .frame(maxWidth: 240)
+                .disabled(instaBoxBusy)
                 Spacer()
+                if connection.catalog != nil {
+                    Button(s.t("Install selected model", "安裝所選模型", "安装所选模型")) {
+                        confirmInstaBoxInstall = true
+                    }
+                    .disabled(instaBoxBusy)
+                    .alert(s.t("Download \(instaBoxModelTier)?", "下載 \(instaBoxModelTier)？", "下载 \(instaBoxModelTier)？"),
+                           isPresented: $confirmInstaBoxInstall) {
+                        Button(s.t("Cancel", "取消", "取消"), role: .cancel) {}
+                        Button(s.t("Install", "安裝", "安装")) { refreshInstaBoxModels(install: instaBoxModelTier) }
+                    } message: {
+                        Text(s.t("The download uses disk space on the GPU machine. Use Deploy & connect to load it once installed.",
+                                 "下載會占用 GPU 主機的磁碟空間。安裝後請按「部署並連接」載入模型。",
+                                 "下载会占用 GPU 主机的磁盘空间。安装后请按「部署并连接」加载模型。"))
+                    }
+                }
+            }
+            if let catalog = connection.catalog {
+                instaBoxModelList(catalog)
             }
             HStack(spacing: 12) {
                 TextField(s.t("New machine name", "新虛擬機名稱", "新虚拟机名称"), text: $instaBoxCreateName)
                     .textFieldStyle(.roundedBorder)
-                TextField(s.t("GPU template", "GPU 範本", "GPU 模板"), text: $instaBoxCreateTemplate)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 140)
+                Picker("GPU", selection: $instaBoxCreateTemplate) {
+                    Text("NVIDIA L4").tag("l4")
+                    Text("NVIDIA H100").tag("h100")
+                    Text("RTX PRO 6000").tag("pro6000")
+                    Text("NVIDIA A100").tag("a100")
+                    Text("RTX 5090").tag("rtx5090")
+                    Text("RTX 4090").tag("rtx4090")
+                    Text("Tesla T4").tag("t4")
+                }.frame(width: 180)
+            }
+            .disabled(instaBoxBusy)
+            HStack(spacing: 12) {
                 Button(s.t("Create", "建立", "创建")) { createInstaBox() }
                     .disabled(instaBoxBusy)
                 Button(s.t("Create, deploy & connect", "建立、部署並連接", "创建、部署并连接")) {
@@ -1904,7 +1989,7 @@ private struct SettingsView: View {
                 }
                 .disabled(instaBoxBusy)
                 Button(s.t("Test speed", "測試速度", "测试速度")) { testInstaBoxSpeed() }
-                    .disabled(instaBoxBusy)
+                    .disabled(instaBoxBusy || connection.catalog == nil)
             }
 
             if !instaBoxStatus.isEmpty {
@@ -1912,7 +1997,53 @@ private struct SettingsView: View {
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 16)
-        .onAppear { if instaBoxMachines.isEmpty { refreshInstaBox() } }
+        .onAppear { if instaBoxMachines.isEmpty && !instaBoxBusy { refreshInstaBox() } }
+    }
+
+    private func instaBoxModelList(_ catalog: InstaBoxCatalog) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(s.t("Installed models", "已安裝模型", "已安装模型")).fontWeight(.medium)
+                Spacer()
+                Button(s.t("Refresh", "重新整理", "刷新")) { refreshInstaBoxModels() }
+            }
+            if catalog.hasSpeechModel {
+                Toggle(s.t("Use GPU speech recognition for BlinkDive Live",
+                           "BlinkDive Live 使用 GPU 語音辨識", "BlinkDive Live 使用 GPU 语音识别"),
+                       isOn: $connection.useSpeech)
+                    .onChange(of: connection.useSpeech) { _, _ in connection.updateSpeech() }
+                Text(s.t("When enabled, voice audio goes to this machine through the encrypted tunnel. Disconnecting turns it off.",
+                         "開啟後，語音會經加密隧道送到這台主機。中斷連線時自動關閉。",
+                         "开启后，语音会经加密隧道发送到这台主机。断开连接时自动关闭。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(catalog.models) { model in
+                HStack {
+                    Text(model.id).lineLimit(2).textSelection(.enabled)
+                    Spacer()
+                    Text("\(model.role) · \(model.status)").foregroundStyle(.secondary)
+                    if let api = model.api {
+                        if session.planner?.api == api && session.planner?.model == model.id &&
+                            ModelSettings.savedEndpoint(defaults) == model.endpoint(port: connection.port) {
+                            Text(s.t("Active", "使用中", "使用中")).foregroundStyle(SettingsTheme.liveEmerald)
+                        } else {
+                            Button(s.t("Use", "使用", "使用")) {
+                                do { try applyInstaBoxPlanner(model) }
+                                catch { instaBoxStatus = error.localizedDescription }
+                            }
+                        }
+                    }
+                }
+            }
+            ForEach(catalog.jobs.keys.sorted(), id: \.self) { tier in
+                Text("\(tier) · \(catalog.jobs[tier] ?? "")").foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 12))
+        .disabled(instaBoxBusy)
+        .padding(12)
+        .background(colorScheme == .dark ? SettingsTheme.fieldDark : SettingsTheme.fieldLight,
+                    in: RoundedRectangle(cornerRadius: 9))
     }
 
     private func installInstaBoxCLI() {
@@ -1934,13 +2065,20 @@ private struct SettingsView: View {
         }
     }
 
+    private func authorizeInstaBox(key: String, reuseSession: Bool = false) async throws -> String {
+        defer { instaBoxLoginPrompt = "" }
+        return try await InstaBoxRuntime.login(apiKey: key, reuseSession: reuseSession) { message in
+            instaBoxLoginPrompt = message
+        }
+    }
+
     private func signInInstaBox() {
         instaBoxBusy = true
         instaBoxStatus = s.t("Opening InstaBox sign-in…", "正在打開 InstaBox 登入…", "正在打开 InstaBox 登录…")
         let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
         Task {
             do {
-                let account = try await InstaBoxRuntime.login(apiKey: key)
+                let account = try await authorizeInstaBox(key: key)
                 await MainActor.run {
                     instaBoxAccount = account
                     instaBoxStatus = account
@@ -1956,26 +2094,25 @@ private struct SettingsView: View {
     }
 
     private func deployInstaBox(_ machine: InstaBoxMachine) {
+        guard let port = validInstaBoxPort() else { instaBoxBusy = false; return }
         instaBoxBusy = true
         instaBoxStatus = s.t("Deploying the model on \(machine.displayName)…", "正在於 \(machine.displayName) 部署模型…", "正在于 \(machine.displayName) 部署模型…")
         let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
-        let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
         let tier = instaBoxModelTier
         Task {
             do {
-                let bearer = try await InstaBoxRuntime.deployModel(machine: machine, tier: tier, port: port, apiKey: key)
-                let plannerEndpoint = (tier == "laya" || tier == "laya-only")
-                    ? "http://127.0.0.1:\(port)/v1/systemone"
-                    : "http://127.0.0.1:\(port)/v1/chat/completions"
-                if !bearer.isEmpty { KeychainStore.savePlannerKey(bearer, endpoint: plannerEndpoint) }
-                let connected = await connectInstaBox(machine, port: port)
-                guard connected else {
-                    instaBoxBusy = false
-                    return
+                let bearer = try await InstaBoxRuntime.deployModel(machine: machine, tier: tier, port: port, apiKey: key) { stage in
+                    let detail = switch stage {
+                    case 1: s.t("Preparing storage", "準備儲存空間", "准备存储空间")
+                    case 2: s.t("Copying server files", "同步伺服器檔案", "同步服务器文件")
+                    case 3: s.t("Installing dependencies", "安裝相依套件", "安装依赖项")
+                    case 4: s.t("Setting up pairing", "設定配對", "设置配对")
+                    default: s.t("Loading models", "載入模型", "加载模型")
+                    }
+                    instaBoxStatus = "\(machine.displayName) · \(stage)/5 · \(detail)…"
                 }
-                applyInstaBoxPlanner(port: port, bearer: bearer, tier: tier)
+                try await openInstaBox(machine, port: port, bearer: bearer)
                 instaBoxBusy = false
-                instaBoxStatus = s.t("Model installed and connected.", "模型已安裝並連接。", "模型已安装并连接。")
             } catch {
                 await MainActor.run {
                     instaBoxBusy = false
@@ -1986,6 +2123,7 @@ private struct SettingsView: View {
     }
 
     private func createDeployConnectInstaBox() {
+        guard validInstaBoxPort() != nil else { return }
         instaBoxBusy = true
         instaBoxStatus = s.t("Creating a GPU machine…", "正在建立 GPU 虛擬機…", "正在创建 GPU 虚拟机…")
         let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
@@ -1994,7 +2132,7 @@ private struct SettingsView: View {
         Task {
             do {
                 _ = try await InstaBoxRuntime.ensureCLI()
-                if key.isEmpty { _ = try await InstaBoxRuntime.login(apiKey: "") }
+                if key.isEmpty { _ = try await authorizeInstaBox(key: "", reuseSession: true) }
                 let machine = try await InstaBoxRuntime.createMachine(name: name, template: template, apiKey: key)
                 await MainActor.run { deployInstaBox(machine) }
             } catch {
@@ -2009,11 +2147,8 @@ private struct SettingsView: View {
     private func testInstaBoxSpeed() {
         instaBoxBusy = true
         instaBoxStatus = s.t("Testing remote throughput…", "正在測試遠端吞吐速度…", "正在测试远端吞吐速度…")
-        let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
-        let bearer = [
-            KeychainStore.loadPlannerKey(endpoint: "http://127.0.0.1:\(port)/v1/systemone"),
-            KeychainStore.loadPlannerKey(endpoint: "http://127.0.0.1:\(port)/v1/chat/completions")
-        ].first { !$0.isEmpty } ?? ""
+        let port = connection.port
+        let bearer = connection.bearer
         Task {
             do {
                 let report = try await InstaBoxRuntime.benchmarkThroughput(port: port, bearer: bearer)
@@ -2030,43 +2165,54 @@ private struct SettingsView: View {
         }
     }
 
-    private func applyInstaBoxPlanner(port: Int, bearer: String, tier: String) {
-        let endpoint = "http://127.0.0.1:\(port)/v1/chat/completions"
-        let model: String
-        let api: ModelAPI
-        switch tier {
-        case "laya", "laya-only":
-            model = "convaiinnovations/laya"
-            api = .laya
-        case "qwen3-vl-4b":
-            model = "Qwen/Qwen3-VL-4B-Instruct"
-            api = .chat
-        case "qwen3-vl-32b-awq":
-            model = "Qwen/Qwen3-VL-32B-Instruct-AWQ"
-            api = .chat
-        case "asr-only":
-            instaBoxStatus = s.t("ASR is installed. The current desktop model was left unchanged.", "語音模型已安裝，目前的桌面模型保持不變。", "语音模型已安装，当前桌面模型保持不变。")
-            return
-        default:
-            model = "Qwen/Qwen3-VL-8B-Instruct-FP8"
-            api = .chat
+    private func applyInstaBoxPlanner(_ model: InstaBoxCatalog.Model) throws {
+        guard connection.process?.isRunning == true,
+              let api = model.api, let address = model.endpoint(port: connection.port) else {
+            throw InstaBoxRuntime.RuntimeError.message(s.t("Reconnect the GPU machine.", "請重新連接 GPU 主機。", "请重新连接 GPU 主机。"))
         }
-        let resolvedEndpoint = api == .laya
-            ? "http://127.0.0.1:\(port)/v1/systemone"
-            : endpoint
-        do {
-            let planner = try Planner(model: model, api: api, endpoint: resolvedEndpoint, apiKey: bearer, onTiming: Timings.network)
-            defaults.set(model, forKey: "PlannerModel")
-            defaults.set(api.rawValue, forKey: "PlannerAPI")
-            defaults.set(resolvedEndpoint, forKey: "PlannerEndpoint")
-            defaults.set(!bearer.isEmpty, forKey: "PlannerRequiresKey")
-            session.planner = planner
-            selectedAPI = api
-            self.endpoint = resolvedEndpoint
-            modelName = model
-            requiresKey = !bearer.isEmpty
-        } catch {
-            instaBoxStatus = error.localizedDescription
+        let bearer = connection.bearer
+        let planner = try Planner(model: model.id, api: api, endpoint: address, apiKey: bearer, onTiming: Timings.network)
+        if !bearer.isEmpty && !KeychainStore.savePlannerKey(bearer, endpoint: address) {
+            throw InstaBoxRuntime.RuntimeError.message(s.t("Could not save the server key to Keychain.", "無法將伺服器金鑰存入鑰匙圈。", "无法将服务器密钥存入钥匙串。"))
+        }
+        defaults.set(model.id, forKey: "PlannerModel")
+        defaults.set(api.rawValue, forKey: "PlannerAPI")
+        defaults.set(address, forKey: "PlannerEndpoint")
+        defaults.set(address, forKey: "InstaBoxPlannerEndpoint")
+        defaults.set(!bearer.isEmpty, forKey: "PlannerRequiresKey")
+        session.planner = planner
+        selectedAPI = api
+        endpoint = address
+        modelName = model.id
+        requiresKey = !bearer.isEmpty
+        apiKey = ""
+        instaBoxStatus = s.t("Active model: \(model.id)", "目前模型：\(model.id)", "当前模型：\(model.id)")
+        runDiagnostics()
+    }
+
+    private func refreshInstaBoxModels(install tier: String? = nil) {
+        guard let process = connection.process, process.isRunning else { return }
+        let port = connection.port
+        let bearer = connection.bearer
+        instaBoxBusy = true
+        Task {
+            defer { instaBoxBusy = false }
+            do {
+                if let tier {
+                    try await InstaBoxRuntime.install(port: port, bearer: bearer, tier: tier)
+                }
+                guard let health = await InstaBoxRuntime.health(port: port) else { throw URLError(.cannotConnectToHost) }
+                let catalog = try await InstaBoxRuntime.catalog(port: port, bearer: bearer, health: health)
+                guard connection.process === process, process.isRunning else { return }
+                connection.catalog = catalog
+                if !catalog.hasSpeechModel { connection.useSpeech = false }
+                connection.updateSpeech()
+                instaBoxStatus = tier == nil
+                    ? s.t("Model list refreshed.", "已更新模型清單。", "已更新模型列表。")
+                    : s.t("Download queued. Refresh to check progress.", "已排入下載，請重新整理查看進度。", "已加入下载队列，请刷新查看进度。")
+            } catch {
+                instaBoxStatus = error.localizedDescription
+            }
         }
     }
 
@@ -2077,12 +2223,12 @@ private struct SettingsView: View {
         Task {
             do {
                 let account = try await InstaBoxRuntime.whoami(apiKey: key)
-                let machines = try await InstaBoxRuntime.listMachines(apiKey: key)
+                let machines = try await InstaBoxRuntime.listMachines(apiKey: key).filter { $0.template.lowercased() != "macos" }
                 await MainActor.run {
                     instaBoxAccount = account
                     instaBoxMachines = machines
                     instaBoxStatus = machines.isEmpty
-                        ? s.t("Signed in. No machines yet — create one below.", "已登入。還沒有虛擬機，可在下方建立。", "已登录。还没有虚拟机，可在下方创建。")
+                        ? s.t("Signed in. No compatible machines found.", "已登入，未找到相容的主機。", "已登录，未找到兼容的主机。")
                         : s.t("\(machines.count) machine\(machines.count == 1 ? "" : "s") loaded.", "已載入 \(machines.count) 台虛擬機。", "已加载 \(machines.count) 台虚拟机。")
                     instaBoxBusy = false
                 }
@@ -2096,45 +2242,97 @@ private struct SettingsView: View {
     }
 
     private func connectInstaBox(_ machine: InstaBoxMachine) {
-        let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8000
-        Task { _ = await connectInstaBox(machine, port: port) }
+        guard let port = validInstaBoxPort() else { return }
+        let key = InstaBoxRuntime.resolvedKey(instaBoxKey)
+        instaBoxBusy = true
+        instaBoxStatus = s.t("Connecting to \(machine.displayName)…", "正在連接 \(machine.displayName)…", "正在连接 \(machine.displayName)…")
+        Task {
+            defer { instaBoxBusy = false }
+            do {
+                let bearer = (try? await InstaBoxRuntime.serverBearer(machine: machine, apiKey: key)) ?? ""
+                try await openInstaBox(machine, port: port, bearer: bearer)
+            } catch {
+                instaBoxStatus = error.localizedDescription
+            }
+        }
     }
 
-    @discardableResult
-    private func connectInstaBox(_ machine: InstaBoxMachine, port: Int) async -> Bool {
-        disconnectInstaBox()
+    private func validInstaBoxPort() -> Int? {
+        guard let port = Int(instaBoxPort.trimmingCharacters(in: .whitespacesAndNewlines)), (1...65535).contains(port) else {
+            instaBoxStatus = s.t("Enter a valid port (1–65535).", "請輸入有效連接埠（1–65535）。", "请输入有效端口（1–65535）。")
+            return nil
+        }
+        return port
+    }
+
+    private func openInstaBox(_ machine: InstaBoxMachine, port: Int, bearer: String) async throws {
+        if connection.process != nil {
+            disconnectInstaBox()
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        guard await InstaBoxRuntime.health(port: port) == nil else {
+            throw InstaBoxRuntime.RuntimeError.message(s.t("This tunnel port is already in use.", "此隧道連接埠已被使用。", "此隧道端口已被使用。"))
+        }
+        let process = try InstaBoxRuntime.connect(machine: machine, port: port, apiKey: InstaBoxRuntime.resolvedKey(instaBoxKey))
+        connection.process = process
+        connection.port = port
         do {
-            let process = try InstaBoxRuntime.connect(
-                machine: machine, port: port, apiKey: InstaBoxRuntime.resolvedKey(instaBoxKey))
-            instaBoxTunnel = process
-            var ready = false
-            for _ in 0..<20 {
+            var healthData: Data?
+            for _ in 0..<40 {
                 if !process.isRunning { break }
-                if await InstaBoxRuntime.health(port: port) { ready = true; break }
-                try? await Task.sleep(for: .milliseconds(250))
+                healthData = await InstaBoxRuntime.health(port: port)
+                if healthData != nil { break }
+                try await Task.sleep(for: .milliseconds(250))
             }
-            guard ready else {
-                process.terminate()
-                instaBoxTunnel = nil
-                instaBoxStatus = s.t("The InstaBox tunnel did not become ready.", "InstaBox 隧道沒有就緒。", "InstaBox 隧道没有就绪。")
-                return false
+            guard let healthData, process.isRunning else {
+                throw InstaBoxRuntime.RuntimeError.message(s.t("The tunnel did not become ready. Try Deploy & connect.",
+                    "隧道尚未就緒，請嘗試「部署並連接」。", "隧道尚未就绪，请尝试“部署并连接”。"))
             }
-            connectedInstaBoxID = machine.id
+            var token = bearer
+            if token.isEmpty, instaBoxSandbox == machine.displayName,
+               let address = try InstaBoxCatalog(health: healthData).preferredModel?.endpoint(port: port) {
+                token = KeychainStore.loadPlannerKey(endpoint: address)
+            }
+            let catalog = try await InstaBoxRuntime.catalog(port: port, bearer: token, health: healthData)
+            guard process.isRunning else { throw URLError(.networkConnectionLost) }
+            connection.session = session
+            connection.bearer = token
+            connection.catalog = catalog
+            if let model = catalog.preferredModel {
+                try applyInstaBoxPlanner(model)
+            } else {
+                instaBoxStatus = s.t("Connected. No desktop model is loaded.", "已連接，目前未載入桌面控制模型。", "已连接，当前未加载桌面控制模型。")
+            }
+            connection.machineID = machine.id
             defaults.set(machine.displayName, forKey: "InstaBoxSandbox")
             defaults.set(machine.id, forKey: "InstaBoxConnectedID")
             instaBoxSandbox = machine.displayName
-            instaBoxStatus = s.t("Connected to \(machine.displayName) on 127.0.0.1:\(port).", "已連接到 \(machine.displayName)，本機 127.0.0.1:\(port)。", "已连接到 \(machine.displayName)，本机 127.0.0.1:\(port)。")
-            return true
+            process.terminationHandler = { [weak connection] exited in
+                Task { @MainActor in
+                    guard let connection, connection.process === exited else { return }
+                    if connection.catalog?.models.contains(where: {
+                        $0.api != nil && $0.endpoint(port: connection.port) == ModelSettings.savedEndpoint(.standard)
+                    }) == true, connection.session?.planner?.usesManagedAccount == false {
+                        connection.session?.planner = nil
+                        connection.session?.stop("InstaBox tunnel closed. Reconnect in Settings.")
+                    }
+                    UserDefaults.standard.removeObject(forKey: "InstaBoxConnectedID")
+                    connection.close()
+                }
+            }
         } catch {
-            instaBoxStatus = error.localizedDescription
-            return false
+            connection.close()
+            throw error
         }
     }
 
     private func disconnectInstaBox() {
-        instaBoxTunnel?.terminate()
-        instaBoxTunnel = nil
-        connectedInstaBoxID = ""
+        if connection.catalog?.models.contains(where: {
+            $0.api != nil && $0.endpoint(port: connection.port) == ModelSettings.savedEndpoint(defaults)
+        }) == true && session.planner?.usesManagedAccount == false {
+            disableModelSettings()
+        }
+        connection.close()
         defaults.removeObject(forKey: "InstaBoxConnectedID")
         instaBoxStatus = s.t("Disconnected from InstaBox.", "已斷開 InstaBox。", "已断开 InstaBox。")
     }
@@ -2424,6 +2622,9 @@ private struct SettingsView: View {
             defaults.set(name, forKey: "PlannerModel")
             defaults.set(selectedAPI.rawValue, forKey: "PlannerAPI")
             defaults.set(address, forKey: "PlannerEndpoint")
+            if connection.catalog?.models.contains(where: { $0.endpoint(port: connection.port) == address }) != true {
+                defaults.removeObject(forKey: "InstaBoxPlannerEndpoint")
+            }
             requiresKey = reuseKey || !resolvedKey.isEmpty
             defaults.set(requiresKey, forKey: "PlannerRequiresKey")
             defaults.set(planUnmatched, forKey: "PlanUnmatchedRequests")

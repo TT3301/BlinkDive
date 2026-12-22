@@ -10,16 +10,17 @@ internal static class VisionAgentLoop
 {
     public static async Task<AgentLoopResult> RunAsync(
         string goal,
-        VisionPlanner planner,
+        IDesktopPlanner planner,
         AgentOverlay overlay,
         bool guideMode,
         Func<FrontWindow?> getTargetWindow,
         Action<FrontWindow> setTargetWindow,
         Action<string> progress,
         CancellationToken token,
-        int maxSteps = 8,
+        int? stepLimit = null,
         IReadOnlyList<string>? priorHistory = null)
     {
+        int maxSteps = stepLimit ?? (planner is LayaModel ? 20 : 8);
         var trace = new List<string>();
         if (priorHistory != null)
             trace.AddRange(priorHistory.TakeLast(6));
@@ -87,7 +88,7 @@ internal static class VisionAgentLoop
                         catch (Exception) when (!token.IsCancellationRequested) { }
                     }
                     snapshot = ElementSnapshot.Build(live.Handle.ToInt64(), "", targets, maxElements: 140, captureRect: captureRect);
-                    var img = snapshot.Elements.Count > 0
+                    var img = !planner.NeedsImage ? null : snapshot.Elements.Count > 0
                         ? SetOfMark.CaptureAnnotatedPngBase64(live, snapshot, maxWidth: 1600)
                         : ScreenVerify.CapturePngBase64(live, maxWidth: 1600);
                     pngBase64 = img?.Base64Png ?? "";
@@ -105,7 +106,7 @@ internal static class VisionAgentLoop
                     pngBase64 = "";
                 }
 
-                if (pngBase64.Length == 0)
+                if (planner.NeedsImage && pngBase64.Length == 0)
                 {
                     using var blank = new System.Drawing.Bitmap(64, 64);
                     using var stream = new MemoryStream();
@@ -113,7 +114,7 @@ internal static class VisionAgentLoop
                     pngBase64 = Convert.ToBase64String(stream.ToArray());
                 }
 
-                progress("Thinking…");
+                progress(planner is LayaModel ? "Laya…" : "Thinking…");
                 var action = await planner.NextActionAsync(goal, procName, title, snapshot.Elements, pngBase64, trace, token, captureRect, imgWidth, imgHeight);
                 token.ThrowIfCancellationRequested();
                 if (await CheckPointerTakeover(lastAgentCursor, progress, token))
@@ -166,6 +167,9 @@ internal static class VisionAgentLoop
                 {
                     if (guideMode)
                         return new AgentLoopResult(true, $"Guide mode: would open {action.App}.", step - 1, trace);
+                    if (planner is LayaModel && trace.LastOrDefault()?.StartsWith($"launch({action.App}) ->", StringComparison.Ordinal) == true)
+                        return new AgentLoopResult(false, zhGoal ? "應用程式已開啟，下一步要做什麼？" :
+                            "The app is already open. What should I do next?", step - 1, trace, IsQuestion: true);
                     progress($"Opening {action.App}…");
                     var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
                         action.App!, url: null, newWindow: false, TimeSpan.FromSeconds(18), token);
@@ -219,6 +223,9 @@ internal static class VisionAgentLoop
                         trace.Add($"[SYSTEM] Element #{elemId} not found (valid ids: {validRange}). Pick a valid id or scroll.");
                         continue;
                     }
+                    if (planner is LayaModel && ActionReview.Required(target.Name))
+                        return new AgentLoopResult(false, zhGoal ? $"請手動確認「{target.Name}」。" :
+                            $"Please confirm “{target.Name}” manually.", step - 1, trace);
                     string bucket = GroundingSkill.ClickElementBucket(target.Name, captureRect, target.Center);
                     if (target.Checked == true || bucket == lastClickBucket || clickedBuckets.Contains(bucket))
                     {

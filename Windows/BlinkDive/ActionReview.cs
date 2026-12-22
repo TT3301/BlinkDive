@@ -11,6 +11,12 @@ internal static class ActionReview
         "transfer", "publish", "remove", "subscribe"
     };
 
+    private static readonly string[] SensitivePrefixes =
+    [
+        "刪除", "删除", "傳送", "发送", "發送", "送出", "付款", "支付", "購買", "购买",
+        "提交", "轉帳", "转账", "發佈", "发布", "移除", "訂閱", "订阅"
+    ];
+
     // UI labels can carry an accelerator (&Send), an ellipsis, a keyboard
     // shortcut, a recipient, or an amount. Don't match unrelated words like Sender.
     internal static bool Required(string label)
@@ -19,6 +25,7 @@ internal static class ActionReview
         try { visible = visible.Normalize(NormalizationForm.FormKC); }
         catch (ArgumentException) { return true; }
         var key = Regex.Replace(visible, @"\s+", "").TrimEnd('.', '!', '?', '…');
+        if (SensitivePrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal))) return true;
         if (Sensitive.Contains(key) || key.StartsWith("delete", StringComparison.OrdinalIgnoreCase)
             || key.StartsWith("erase", StringComparison.OrdinalIgnoreCase)) return true;
         var words = Regex.Replace(visible, @"([a-z])([A-Z])", "$1 $2");

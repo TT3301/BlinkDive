@@ -4,11 +4,18 @@ using QRCoder;
 
 namespace BlinkDive;
 
-public sealed record InstaBoxModelRow(string Name, string RoleLabel, string StatusLabel);
+public sealed record InstaBoxModelRow(string Name, string RoleLabel, string StatusLabel)
+{
+    public Visibility UseVisibility => CanUse ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsLaya => RoleLabel.Equals("Laya", StringComparison.OrdinalIgnoreCase);
+    public bool CanUse => !string.IsNullOrWhiteSpace(Name) &&
+        StatusLabel.Equals("loaded", StringComparison.OrdinalIgnoreCase) &&
+        (IsLaya || RoleLabel.Equals("VLM", StringComparison.OrdinalIgnoreCase));
+}
 
 public partial class Bar
 {
-    private readonly Preferences settings = new();
+    private readonly Preferences settings;
     private ModelClient? model;
     private string? activeProviderId;
     private int requestCount;
@@ -20,6 +27,8 @@ public partial class Bar
     private PhoneBridge? phone;
     private CommandReceipt? phoneReceipt;
     private Process? instaBoxTunnel;
+    private IReadOnlyList<InstaBoxMachine> lastInstaBoxMachines = [];
+    private bool instaBoxFleetBusy;
     private int? instaBoxTunnelPort;
     private string? instaBoxTunnelSandbox;
     private string? instaBoxTunnelGpu;
@@ -33,7 +42,7 @@ public partial class Bar
         phoneReceipt = null;
     }
 
-    private void SetupPreferences()
+    private void SetupPreferences(bool preview)
     {
         settings.Connect.Click += ToggleChatGptSignIn;
         settings.DownloadWhisperButton.Click += DownloadLocalWhisperAsync;
@@ -61,11 +70,10 @@ public partial class Bar
         settings.OpenInstaBoxSite.Click += (_, _) => OpenExternalUrl("https://instabox.sh");
         settings.ToggleInstaBox.Click += async (_, _) =>
         {
-            bool expand = settings.InstaBoxDetails.Visibility != Visibility.Visible;
-            settings.InstaBoxDetails.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
-            settings.ToggleInstaBox.Content = expand ? "Hide" : (instaBoxVerified ? "Manage" : "Connect");
-            if (expand) await RefreshInstaBoxAuthBadgeAsync();
+            if (settings.InstaBoxPanel.IsVisible) await RefreshInstaBoxAuthBadgeAsync();
         };
+        settings.InstallInstaBoxCli.Click += async (_, _) => await InstallInstaBoxCliAsync();
+        settings.TestInstaBoxSpeed.Click += async (_, _) => await TestInstaBoxSpeedAsync();
         settings.ToggleInstaBoxAdvanced.Click += (_, _) =>
         {
             bool show = settings.InstaBoxAdvancedPanel.Visibility != Visibility.Visible;
@@ -74,6 +82,17 @@ public partial class Bar
         };
         settings.InstaBoxModelUseRequested += OnUseInstaBoxModelRequested;
         settings.LoginInstaBox.Click += LoginInstaBoxGuided;
+        settings.RefreshInstaBoxMachines.Click += async (_, _) => await RefreshInstaBoxFleetAsync();
+        settings.DisconnectInstaBoxMachine.Click += (_, _) =>
+        {
+            if (activeProviderId == "instabox") Disconnect();
+            else StopInstaBoxTunnel();
+            settings.SaveString("InstaBoxConnectedID", "");
+            settings.InstaBoxStatus.Text = "Disconnected from InstaBox.";
+            RenderInstaBoxMachines(lastInstaBoxMachines);
+        };
+        settings.CreateInstaBoxMachine.Click += async (_, _) => await CreateInstaBoxMachineAsync(deploy: false);
+        settings.CreateDeployInstaBox.Click += async (_, _) => await CreateInstaBoxMachineAsync(deploy: true);
         settings.EvaluateInstaBox.Click += EvaluateInstaBoxAsync;
         settings.ToggleInstaBoxTunnel.Click += ToggleInstaBoxTunnelAsync;
         settings.CopyInstaBoxPairCmd.Click += (_, _) =>
@@ -86,13 +105,23 @@ public partial class Bar
         };
         settings.RefreshInstaBoxModels.Click += async (_, _) => await RefreshInstaBoxModelsAsync();
         settings.AddInstaBoxModelBtn.Click += AddInstaBoxModelAsync;
+        settings.UseInstaBoxSpeech.Click += (_, _) =>
+        {
+            if (liveMic != null || remoteRecorder != null)
+            {
+                StopHandsFreeLoop();
+                Cancel("Speech provider changed. Start voice again.");
+            }
+            RefreshDiagnostics();
+        };
         settings.ApproveInstaBoxAudit.Click += (_, _) => instaBoxAuditTcs?.TrySetResult(true);
         settings.CancelInstaBoxAudit.Click += (_, _) => instaBoxAuditTcs?.TrySetResult(false);
         SetInstaBoxModelsUnlocked(false);
         settings.CopyInstaBoxInstall.Click += CopyInstaBoxInstallCommand;
         settings.InstaBoxModelPreset.SelectionChanged += (_, _) => UpdateInstaBoxModelEstimate();
         if (settings.InstaBoxModelPreset.SelectedIndex < 0) settings.InstaBoxModelPreset.SelectedIndex = 0;
-        if (settings.InstaBoxAddModelBox.SelectedIndex < 0) settings.InstaBoxAddModelBox.SelectedIndex = 0;
+        if (settings.InstaBoxAddModelBox.Items.Count > 0 && settings.InstaBoxAddModelBox.SelectedIndex < 0)
+            settings.InstaBoxAddModelBox.SelectedIndex = 0;
         UpdateInstaBoxModelEstimate();
         settings.VerifyInstaBox.Click += VerifyInstaBoxAsync;
         settings.ApplyInstaBoxLoopback.Click += ApplyInstaBoxLoopbackUrls;
@@ -113,6 +142,10 @@ public partial class Bar
             {
                 if (running != null) Cancel();
                 instaBoxAuditTcs?.TrySetResult(false);
+            }
+            else if (settings.InstaBoxPanel.IsVisible)
+            {
+                _ = RefreshInstaBoxAuthBadgeAsync();
             }
         };
 
@@ -136,6 +169,12 @@ public partial class Bar
         settings.SyncCatalog.Click += SyncProviderCatalogAsync;
         settings.DiagnosticsRequested += RefreshDiagnostics;
         settings.DiagnosticActionClicked += HandleDiagnosticAction;
+
+        if (preview)
+        {
+            ApplyCustomizationToBarAndHud();
+            return;
+        }
 
         // Restore saved Gemini & InstaBox keys safely without triggering persistence writeback
         string savedGeminiKey = SecretStore.Load("GeminiApiKey");
@@ -173,16 +212,29 @@ public partial class Bar
         int lang = settings.SelectedAppLanguage;
 
         BarIconBadge.Background = IconColorPalette.GetBrush(iconColor);
+        BarGlyph.Fill = IconColorPalette.Get(iconColor).UsesDarkGlyph ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.White;
         var topper = BarTopperFactory.Build(topperStyle, scale: 1.0);
         BarTopperHost.Content = topper;
-        BarTopperRow.Visibility = topper != null ? Visibility.Visible : Visibility.Collapsed;
+        BarTopperHost.Visibility = topper != null ? Visibility.Visible : Visibility.Collapsed;
 
-        Live.ApplyCustomization(iconColor, topperStyle);
-        desktopHud.Live.ApplyCustomization(iconColor, topperStyle);
+        Live.ApplyCustomization(iconColor, topperStyle, lang);
+        desktopHud.Live.ApplyCustomization(iconColor, topperStyle, lang);
 
         Hint.Text = AppUiLocale.T(lang, "Control computer", "控制電腦", "控制电脑");
         Confirm.Content = AppUiLocale.T(lang, "Confirm", "確認", "确认");
         InlineConfirm.Content = Confirm.Content;
+        void SetAction(System.Windows.Controls.Button button, string label, string shortcutText)
+        {
+            button.ToolTip = $"{label} ({shortcutText})";
+            System.Windows.Automation.AutomationProperties.SetName(button, label);
+        }
+        SetAction(OptionsButton, AppUiLocale.T(lang, "Settings", "設定", "设置"), "Ctrl+,");
+        SetAction(CloseButton, AppUiLocale.T(lang, "Hide", "隱藏", "隐藏"), "Esc");
+        SetAction(Voice, AppUiLocale.T(lang, "Dictate", "聽寫", "听写"), "Ctrl+D");
+        SetAction(Submit, AppUiLocale.T(lang, "Submit", "送出", "提交"), "Enter");
+        SetAction(Halt, AppUiLocale.T(lang, "Stop", "停止", "停止"), "Esc");
+        SetAction(Confirm, (string)Confirm.Content, "Ctrl+Enter");
+        SetAction(InlineConfirm, (string)Confirm.Content, "Ctrl+Enter");
         UpdateTrayIcon();
     }
 
@@ -277,19 +329,19 @@ public partial class Bar
             if (neuralAsr != null)
             {
                 string detail = $"Neural speech active: {neuralAsr.Label}. Supports English, Chinese & mixed speech.";
-                settings.ActiveSpeechEngineHint.Text = $"Active: {neuralAsr.Label} (English + 中文).";
+                settings.ActiveSpeechEngineHint.Text = settings.T($"Active: {neuralAsr.Label} (English + 中文).", $"使用中：{neuralAsr.Label}（中英文）。", $"使用中：{neuralAsr.Label}（中英文）。");
                 items.Add(Make("Microphone & voice dictation", detail, "Neural ASR", "\uE720", green, "Mic privacy", "open_mic"));
             }
             else if (downloadedWhisper != null)
             {
                 string detail = $"Built-in offline {downloadedWhisper.DisplayName} ready. Accurate English, 繁體/簡體中文 & mixed speech.";
-                settings.ActiveSpeechEngineHint.Text = $"Active: Local {downloadedWhisper.DisplayName} (offline English + 中文).";
+                settings.ActiveSpeechEngineHint.Text = settings.T($"Active: Local {downloadedWhisper.DisplayName} (offline English + 中文).", $"本機辨識：{downloadedWhisper.DisplayName}（離線中英文）。", $"本地识别：{downloadedWhisper.DisplayName}（离线中英文）。");
                 items.Add(Make("Microphone & voice dictation", detail, "Whisper Ready", "\uE720", green, "Mic privacy", "open_mic"));
             }
             else
             {
                 string detail = "Built-in Local Whisper (English + 中文) will auto-download on first mic press, or download now in Voice & control.";
-                settings.ActiveSpeechEngineHint.Text = "Built-in Local Whisper ready to download (or connect OpenAI / Groq / Gemini for cloud Whisper).";
+                settings.ActiveSpeechEngineHint.Text = settings.T("Download Whisper or connect OpenAI, Groq, or Gemini.", "下載 Whisper 或連接 OpenAI、Groq 或 Gemini。", "下载 Whisper 或连接 OpenAI、Groq 或 Gemini。");
                 items.Add(Make("Microphone & voice dictation", detail, "Auto-Whisper", "\uE720", green, "Voice settings", "open_voice"));
             }
         }
@@ -386,6 +438,11 @@ public partial class Bar
         string savedId = Preferences.ReadString("ActiveProviderId");
         string savedModel = Preferences.ReadString("ActiveProviderModel");
         string savedUrl = Preferences.ReadString("ActiveProviderUrl");
+        if (savedId == "instabox")
+        {
+            settings.InstaBoxStatus.Text = "Reconnect your GPU machine to resume using " + savedModel + ".";
+            return;
+        }
         if (savedId == "chatgpt")
         {
             if (ChatGPTAccount.TryRestoreSaved(savedModel) is { } restoredGpt)
@@ -460,8 +517,16 @@ public partial class Bar
     {
         if (info.IsChatGpt)
         {
-            // Direct 1-click standalone ChatGPT browser OAuth sign-in flow!
-            ToggleChatGptSignIn(settings.Connect, new RoutedEventArgs());
+            // Selecting a search result must never sign out or cancel a running task.
+            settings.ModelsScroll.ScrollToTop();
+            if (model is ChatGPTAccount or Codex)
+            {
+                if (settings.Models.IsVisible) settings.Models.Focus();
+            }
+            else if (running == null)
+            {
+                ToggleChatGptSignIn(settings.Connect, new RoutedEventArgs());
+            }
             return;
         }
         string savedModel = Preferences.ReadString($"ProviderModel:{info.Id}");
@@ -589,7 +654,7 @@ public partial class Bar
         }
         finally
         {
-            settings.SyncCatalog.Content = "Sync models.dev";
+            settings.SyncCatalog.Content = settings.T("Sync catalog", "同步清單", "同步目录");
             settings.SyncCatalog.IsEnabled = true;
         }
     }
@@ -626,6 +691,48 @@ public partial class Bar
                 throw new InvalidOperationException("Add model button must remain locked until InstaBox server is verified.");
             if (settings.GuideMode.IsChecked == null)
                 throw new InvalidOperationException("GuideMode toggle state is invalid.");
+            // Reproduce the WPF selection events raised by the Laya + ASR machine.
+            if (SkipFirstRunSetup)
+            {
+                const string decision = "convaiinnovations/laya";
+                InstaBoxModelRow[] rows =
+                [
+                    new(decision, "Laya", "loaded"), new("speech", "ASR", "loaded"),
+                    new("cached", "Cached", "installed"), new("vision", "VLM", "loaded")
+                ];
+                try
+                {
+                    instaBoxTunnelPort = 8000;
+                    SetInstaBoxModelsUnlocked(true);
+                    settings.InstaBoxModelList.ItemsSource = rows;
+                    settings.VisionModel.Text = decision;
+                    settings.VisionUrl.Text = "http://127.0.0.1:8000/v1/chat/completions";
+                    SetInstaBoxSpeechAvailable(true);
+                    settings.UseInstaBoxSpeech.IsChecked = true;
+                    if (ResolveAsrUrl() != "http://127.0.0.1:8000/v1/audio/transcriptions")
+                        throw new InvalidOperationException("GPU speech did not use the active tunnel.");
+                    SetInstaBoxSpeechAvailable(false);
+                    if (settings.UseInstaBoxSpeech.IsChecked == true)
+                        throw new InvalidOperationException("GPU speech survived a disconnect.");
+                    ActivateInstaBoxLaya(8000, decision, "L4", "test", null);
+                    UpdateInstaBoxChoices(rows);
+                    if (model is not LayaModel || TryResolveActiveVision(out _, out _) ||
+                        settings.Models.Items.Count != 2 || settings.VisionModel.Text.Length != 0)
+                        throw new InvalidOperationException("Binding changed Laya to a vision planner.");
+                    settings.Models.SelectedItem = "vision";
+                    if (model is not ChatModel) throw new InvalidOperationException("VLM switch failed.");
+                    settings.Models.SelectedItem = decision;
+                    OnUseInstaBoxModelRequested("speech");
+                    if (model is not LayaModel || TryResolveActiveVision(out _, out _))
+                        throw new InvalidOperationException("Laya switch did not preserve System One.");
+                }
+                finally
+                {
+                    instaBoxTunnelPort = null;
+                    SetInstaBoxModelsUnlocked(false);
+                    Disconnect(clearSavedKey: false);
+                }
+            }
             // Verify rapid Light -> Dark -> original theme switch never hangs or throws.
             int origTheme = settings.Theme.SelectedIndex;
             settings.Theme.SelectedIndex = 1;
@@ -644,6 +751,7 @@ public partial class Bar
     private void Connected(ModelClient client, string? providerId = null, string? subtitle = null)
     {
         ForgetAnswer();
+        conversationMemory.PendingQuestion = null;
         var previousModel = model;
         model = client;
         if (previousModel != null && previousModel != client)
@@ -681,6 +789,9 @@ public partial class Bar
         visionUrl = "";
         visionModel = "";
 
+        // A choice-only planner must never receive an image, even with saved VLM settings.
+        if (model is LayaModel) return false;
+
         // 1. Explicit environment override
         string? envUrl = Environment.GetEnvironmentVariable("BLINKDIVE_VISION_URL")
             ?? Environment.GetEnvironmentVariable("BLINKDIVE_CHAT_URL");
@@ -696,6 +807,9 @@ public partial class Bar
         string? url = string.IsNullOrWhiteSpace(settings.VisionUrl.Text) ? null : settings.VisionUrl.Text.Trim();
         string? mdl = string.IsNullOrWhiteSpace(settings.VisionModel.Text) ? null : settings.VisionModel.Text.Trim();
         if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(mdl)) return false;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var local) && local.IsLoopback &&
+            (mdl.Equals("convaiinnovations/laya", StringComparison.OrdinalIgnoreCase) ||
+             (model == null && Preferences.ReadString("VisionProviderId") == "instabox"))) return false;
 
         // 2. Active model IS InstaBox GPU
         if (activeProviderId == "instabox")
@@ -742,6 +856,8 @@ public partial class Bar
         return string.IsNullOrWhiteSpace(settings.VisionModel.Text) ? null : settings.VisionModel.Text.Trim();
     }
 
+    private string InstaBoxBearer() => settings.InstaBoxServerToken.Password.Trim();
+
     private string? ResolveVisionApiKey()
     {
         string? env = Environment.GetEnvironmentVariable("BLINKDIVE_API_KEY");
@@ -779,6 +895,8 @@ public partial class Bar
 
     private string? ResolveAsrUrl()
     {
+        if (settings.UseInstaBoxSpeech.IsChecked == true && instaBoxTunnelPort is { } port && instaBoxVerified)
+            return $"http://127.0.0.1:{port}/v1/audio/transcriptions";
         string? env = Environment.GetEnvironmentVariable("BLINKDIVE_ASR_URL");
         if (!string.IsNullOrWhiteSpace(env)) return env.Trim();
         return string.IsNullOrWhiteSpace(settings.AsrUrl.Text) ? null : settings.AsrUrl.Text.Trim();
@@ -866,11 +984,356 @@ public partial class Bar
         return key;
     }
 
+    private string SelectedInstaBoxTier()
+    {
+        int idx = settings.InstaBoxDeployTier.SelectedIndex;
+        if (idx >= 0 && idx < InstaBoxEvaluator.Presets.Length) return InstaBoxEvaluator.Presets[idx].Tier;
+        return "laya";
+    }
+
+    private string SelectedInstaBoxGpu()
+    {
+        if (settings.InstaBoxCreateGpu.SelectedItem is System.Windows.Controls.ComboBoxItem item)
+        {
+            string id = item.Tag?.ToString()?.Trim() ?? "";
+            if (id.Length > 0) return id;
+        }
+        return "l4";
+    }
+
+    private void AppendInstaBoxLog(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return;
+        settings.InstaBoxInstallLog.Visibility = Visibility.Visible;
+        settings.InstaBoxInstallLog.AppendText(line.TrimEnd() + Environment.NewLine);
+        settings.InstaBoxInstallLog.ScrollToEnd();
+        settings.InstaBoxStatus.Text = line.Trim();
+    }
+
+    private bool instaBoxGpusLoaded;
+
+    private async Task LoadInstaBoxGpusAsync()
+    {
+        if (instaBoxGpusLoaded && settings.InstaBoxCreateGpu.Items.Count > 0) return;
+        string page = "";
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            page = await ChatModel.Client.GetStringAsync("https://instabox.sh/docs/account/pricing", cts.Token);
+        }
+        catch (Exception) { }
+        var gpus = InstaBoxFleet.ParseGpuTypes(page);
+        settings.InstaBoxCreateGpu.Items.Clear();
+        foreach (var gpu in gpus)
+        {
+            settings.InstaBoxCreateGpu.Items.Add(new System.Windows.Controls.ComboBoxItem
+            {
+                Content = gpu.Label,
+                Tag = gpu.Id
+            });
+        }
+        int pick = 0;
+        for (int i = 0; i < gpus.Count; i++)
+            if (gpus[i].Id == "l4") pick = i;
+        if (settings.InstaBoxCreateGpu.Items.Count > 0)
+            settings.InstaBoxCreateGpu.SelectedIndex = pick;
+        instaBoxGpusLoaded = settings.InstaBoxCreateGpu.Items.Count > 0;
+    }
+
+    private void SetInstaBoxFleetBusy(bool busy)
+    {
+        instaBoxFleetBusy = busy;
+        settings.RefreshInstaBoxMachines.IsEnabled = !busy;
+        settings.CreateInstaBoxMachine.IsEnabled = !busy;
+        settings.CreateDeployInstaBox.IsEnabled = !busy;
+        settings.InstallInstaBoxCli.IsEnabled = !busy;
+        settings.LoginInstaBox.IsEnabled = !busy;
+        settings.TestInstaBoxSpeed.IsEnabled = !busy;
+    }
+
+    private async Task RefreshInstaBoxFleetAsync()
+    {
+        string key = ResolveInstaBoxApiKey();
+        SetInstaBoxFleetBusy(true);
+        settings.InstaBoxMachineEmpty.Text = "Loading machines…";
+        await LoadInstaBoxGpusAsync();
+        try
+        {
+            var (exit, stdout, stderr) = await RunInstaBoxCliAsync(["ls", "--json"], key, timeoutSeconds: 20);
+            if (exit != 0)
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? "Could not list InstaBox machines." : stderr.Trim());
+            lastInstaBoxMachines = InstaBoxFleet.ParseMachines(stdout)
+                .Where(machine => !machine.Template.Equals("macos", StringComparison.OrdinalIgnoreCase)).ToArray();
+            settings.InstaBoxMachineEmpty.Text = lastInstaBoxMachines.Count == 0
+                ? "Signed in. No compatible machines found."
+                : "";
+            settings.InstaBoxStatus.Text = lastInstaBoxMachines.Count == 0
+                ? "Signed in. No compatible machines found."
+                : $"{lastInstaBoxMachines.Count} machine{(lastInstaBoxMachines.Count == 1 ? "" : "s")} loaded.";
+            RenderInstaBoxMachines(lastInstaBoxMachines);
+        }
+        catch (Exception err)
+        {
+            settings.InstaBoxMachineEmpty.Text = err.Message;
+            settings.InstaBoxStatus.Text = err.Message;
+        }
+        finally
+        {
+            SetInstaBoxFleetBusy(false);
+            RenderInstaBoxMachines(lastInstaBoxMachines);
+        }
+    }
+
+    private void RenderInstaBoxMachines(IReadOnlyList<InstaBoxMachine> machines)
+    {
+        settings.InstaBoxMachineRows.Children.Clear();
+        settings.InstaBoxMachineEmpty.Visibility = machines.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        string connected = IsInstaBoxTunnelRunning() ? Preferences.ReadString("InstaBoxConnectedID") : "";
+        settings.DisconnectInstaBoxMachine.Visibility = string.IsNullOrWhiteSpace(connected) && !IsInstaBoxTunnelRunning()
+            ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var machine in machines)
+        {
+            bool isConnected = connected == machine.Id || connected == machine.DisplayName
+                || instaBoxTunnelSandbox == machine.DisplayName;
+            var row = new System.Windows.Controls.DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+            var card = new System.Windows.Controls.Border
+            {
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(0, 10, 0, 10),
+                Child = row
+            };
+            card.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "Outline");
+            var actions = new System.Windows.Controls.StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            if (isConnected)
+            {
+                actions.Children.Add(new System.Windows.Controls.TextBlock
+                {
+                    Text = "Connected",
+                    Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(62, 207, 142)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 12,
+                    FontWeight = FontWeights.Medium
+                });
+            }
+            else if (machine.IsRunning)
+            {
+                actions.Children.Add(FleetButton("Deploy & connect", "Install the selected model and connect", async () => await DeployInstaBoxMachineAsync(machine)));
+                actions.Children.Add(FleetButton("Connect", "Connect", () => ConnectNamedInstaBox(machine)));
+            }
+            else
+            {
+                actions.Children.Add(FleetButton("Start", "Start", async () => await StartInstaBoxMachineAsync(machine)));
+            }
+            System.Windows.Controls.DockPanel.SetDock(actions, System.Windows.Controls.Dock.Right);
+            row.Children.Add(actions);
+            var identity = new System.Windows.Controls.DockPanel();
+            var dot = new System.Windows.Controls.Border
+            {
+                Width = 7,
+                Height = 7,
+                CornerRadius = new CornerRadius(4),
+                Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new System.Windows.Media.SolidColorBrush(machine.IsRunning
+                    ? System.Windows.Media.Color.FromRgb(62, 207, 142)
+                    : System.Windows.Media.Color.FromRgb(140, 140, 140))
+            };
+            System.Windows.Controls.DockPanel.SetDock(dot, System.Windows.Controls.Dock.Left);
+            identity.Children.Add(dot);
+            identity.Children.Add(new System.Windows.Controls.StackPanel
+            {
+                Children =
+                {
+                    new System.Windows.Controls.TextBlock { Text = machine.DisplayName, FontSize = 12.5, FontWeight = FontWeights.Medium },
+                    new System.Windows.Controls.TextBlock { Text = machine.Detail, FontSize = 11, Opacity = 0.7 }
+                }
+            });
+            row.Children.Add(identity);
+            settings.InstaBoxMachineRows.Children.Add(card);
+        }
+    }
+
+    private System.Windows.Controls.Button FleetButton(string label, string tip, Action action)
+    {
+        var button = new System.Windows.Controls.Button
+        {
+            Content = label,
+            MinHeight = 30,
+            Padding = new Thickness(10, 4, 10, 4),
+            Margin = new Thickness(8, 0, 0, 0),
+            ToolTip = tip,
+            IsEnabled = !instaBoxFleetBusy
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, tip);
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    private async Task StartInstaBoxMachineAsync(InstaBoxMachine machine)
+    {
+        SetInstaBoxFleetBusy(true);
+        settings.InstaBoxStatus.Text = $"Starting {machine.DisplayName}…";
+        try
+        {
+            var (exit, _, stderr) = await RunInstaBoxCliAsync(["start", machine.DisplayName, "--no-wait"], ResolveInstaBoxApiKey(), 60);
+            if (exit != 0) throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? "Could not start the machine." : stderr.Trim());
+            await RefreshInstaBoxFleetAsync();
+        }
+        catch (Exception err)
+        {
+            settings.InstaBoxStatus.Text = err.Message;
+            SetInstaBoxFleetBusy(false);
+        }
+    }
+
+    private async Task CreateInstaBoxMachineAsync(bool deploy)
+    {
+        string name = settings.InstaBoxCreateName.Text.Trim();
+        string template = SelectedInstaBoxGpu();
+        SetInstaBoxFleetBusy(true);
+        settings.InstaBoxStatus.Text = deploy ? "Creating a GPU machine…" : "Creating InstaBox machine…";
+        try
+        {
+            string[] args = InstaBoxFleet.CreateArguments(name, template);
+            var (exit, stdout, stderr) = await RunInstaBoxCliAsync(args, ResolveInstaBoxApiKey(), 180);
+            if (exit != 0) throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim());
+            var created = InstaBoxFleet.ParseMachines(stdout).FirstOrDefault();
+            if (!deploy)
+            {
+                settings.InstaBoxStatus.Text = created == null ? "Machine created." : $"Created {created.DisplayName}.";
+                await RefreshInstaBoxFleetAsync();
+                return;
+            }
+            if (created == null) throw new InvalidOperationException("InstaBox created the machine but returned no details.");
+            await DeployInstaBoxMachineAsync(created);
+        }
+        catch (Exception err)
+        {
+            settings.InstaBoxStatus.Text = err.Message;
+            SetInstaBoxFleetBusy(false);
+        }
+    }
+
+    private async Task DeployInstaBoxMachineAsync(InstaBoxMachine machine)
+    {
+        string? source = GpuServerDirectory();
+        if (source == null)
+        {
+            settings.InstaBoxStatus.Text = "BlinkDive GPU installer files are missing from this build.";
+            SetInstaBoxFleetBusy(false);
+            return;
+        }
+        string key = ResolveInstaBoxApiKey();
+        string tier = SelectedInstaBoxTier();
+        if (!int.TryParse(settings.InstaBoxPort.Text.Trim(), out int port) || port is < 1 or > 65535) port = 8000;
+        settings.InstaBoxSandbox.Text = machine.DisplayName;
+        settings.InstaBoxInstallLog.Clear();
+        AppendInstaBoxLog($"Installing {tier} on {machine.DisplayName}.");
+        SetInstaBoxFleetBusy(true);
+        try
+        {
+        if (!machine.IsRunning)
+        {
+            AppendInstaBoxLog($"Starting {machine.DisplayName} before install…");
+            var (startExit, _, startErr) = await RunInstaBoxCliAsync(["start", machine.DisplayName], key, 180);
+            if (startExit != 0) throw new InvalidOperationException(string.IsNullOrWhiteSpace(startErr) ? "Could not start the machine." : startErr.Trim());
+        }
+        var push = await RunInstaBoxCliAsync(
+            ["push", machine.DisplayName, source + "/", "/data/blinkdive-ai/src", "-p", "--all"],
+            key, 180);
+        if (push.ExitCode != 0)
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(push.Stderr) ? "Could not upload the installer." : push.Stderr.Trim());
+        string install = $"bash /data/blinkdive-ai/src/install-instabox.sh {tier} {port}";
+        await RunInstaBoxLongCommandAsync(machine.DisplayName, install, key);
+        var env = await RunInstaBoxCliAsync(
+            ["exec", "--timeout", "30", machine.DisplayName, "--", "grep", "^BLINKDIVE_API_KEY=", "/data/blinkdive-ai/.pairing.env"],
+            key, 45);
+        string bearer = env.Stdout.Split('\n').Select(line => line.Trim())
+            .Where(line => line.StartsWith("BLINKDIVE_API_KEY=", StringComparison.Ordinal))
+            .Select(line => line["BLINKDIVE_API_KEY=".Length..].Trim())
+            .FirstOrDefault() ?? "";
+        if (bearer.Length > 0)
+        {
+            SecretStore.Save("InstaBoxServerToken", bearer);
+            settings.LoadSavedInstaBoxServerToken(bearer);
+        }
+        settings.SaveString("InstaBoxConnectedID", machine.Id);
+        SetInstaBoxFleetBusy(false);
+        if (!await ConnectInstaBoxMachineAsync(machine))
+            throw new InvalidOperationException(settings.InstaBoxStatus.Text);
+        }
+        catch (Exception err)
+        {
+            settings.InstaBoxStatus.Text = err.Message;
+            SetInstaBoxFleetBusy(false);
+        }
+    }
+
+    private async Task RunInstaBoxLongCommandAsync(string machine, string command, string key)
+    {
+        var started = await RunInstaBoxCliAsync(
+            ["exec", "--background", "--json", machine, "--", command], key, 60);
+        string? job = started.ExitCode == 0 ? InstaBoxFleet.JobId(started.Stdout) : null;
+        if (job != null)
+        {
+            AppendInstaBoxLog("Install started. Waiting for the machine to finish.");
+            var deadline = DateTime.UtcNow.AddMinutes(30);
+            while (DateTime.UtcNow < deadline)
+            {
+                var logs = await RunInstaBoxCliAsync(["jobs", "logs", machine, job], key, 30);
+                if (!string.IsNullOrWhiteSpace(logs.Stdout))
+                {
+                    settings.InstaBoxInstallLog.Text = logs.Stdout;
+                    settings.InstaBoxInstallLog.ScrollToEnd();
+                }
+                var wait = await RunInstaBoxCliAsync(["jobs", "wait", machine, job, "--timeout", "2s"], key, 15);
+                if (wait.ExitCode == 0)
+                {
+                    AppendInstaBoxLog("Install finished.");
+                    return;
+                }
+                if (wait.ExitCode != 124)
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(wait.Stderr)
+                        ? "Installation failed. Check the machine log before retrying." : wait.Stderr.Trim());
+                await Task.Delay(2000);
+            }
+            throw new InvalidOperationException("The install is still running after 30 minutes. The log above shows how far it got.");
+        }
+        if (started.ExitCode == 0)
+            throw new InvalidOperationException("InstaBox returned no installation job ID. Check the machine before retrying.");
+        var direct = await RunInstaBoxCliAsync(["exec", "--timeout", "600", machine, "--", command], key, 620);
+        if (direct.ExitCode != 0)
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(direct.Stderr) ? "The remote install failed." : direct.Stderr.Trim());
+    }
+
+    private void ConnectNamedInstaBox(InstaBoxMachine machine)
+    {
+        settings.InstaBoxSandbox.Text = machine.DisplayName;
+        _ = ConnectInstaBoxMachineAsync(machine);
+    }
+
+    private static string? GpuServerDirectory()
+    {
+        string bundled = Path.Combine(AppContext.BaseDirectory, "gpu-server");
+        if (File.Exists(Path.Combine(bundled, "install-instabox.sh"))) return bundled;
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (int i = 0; dir != null && i < 8; i++, dir = dir.Parent)
+        {
+            string candidate = Path.Combine(dir.FullName, "scripts", "gpu-server");
+            if (File.Exists(Path.Combine(candidate, "install-instabox.sh"))) return candidate;
+        }
+        return null;
+    }
+
     private async Task<bool> RefreshInstaBoxAuthBadgeAsync()
     {
         if (FindInstaBoxCli() == null)
         {
-            settings.InstaBoxAuthBadge.Text = "InstaBox CLI not found. Run: npm install -g instabox";
+            settings.InstaBoxAuthBadge.Text = "InstaBox CLI is not installed. Click Install CLI, or paste an API key.";
             settings.InstaBoxAuthBadge.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(245, 158, 11));
             return false;
         }
@@ -890,16 +1353,17 @@ public partial class Bar
                         label = $"{label} · {nm.GetString()}";
                 }
                 catch (Exception) { }
-                settings.InstaBoxAuthBadge.Text = $"✓ {label} — click Pair & connect below to get your pairing code.";
+                settings.InstaBoxAuthBadge.Text = label;
                 settings.InstaBoxAuthBadge.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(62, 207, 142));
-                settings.LoginInstaBox.Content = "Re-login";
+                settings.LoginInstaBox.Content = "Sign in again";
+                await RefreshInstaBoxFleetAsync();
                 return true;
             }
         }
         catch (Exception) { }
-        settings.InstaBoxAuthBadge.Text = "Not signed in yet · Click Sign in to InstaBox (or paste an ibk_ API key).";
+        settings.InstaBoxAuthBadge.Text = "Not signed in. Click Sign in, or paste an InstaBox API key.";
         settings.InstaBoxAuthBadge.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(245, 158, 11));
-        settings.LoginInstaBox.Content = "Sign in to InstaBox";
+        settings.LoginInstaBox.Content = "Sign in";
         return false;
     }
 
@@ -908,40 +1372,36 @@ public partial class Bar
         string? cli = FindInstaBoxCli();
         if (cli == null)
         {
-            settings.InstaBoxAuthBadge.Text = "InstaBox CLI not found. Run: npm install -g instabox";
-            settings.InstaBoxStatus.Text = "Install InstaBox CLI first (npm install -g instabox), or paste an ibk_ API key above.";
+            settings.InstaBoxAuthBadge.Text = "InstaBox CLI is not installed. Click Install CLI, or paste an API key.";
+            settings.InstaBoxStatus.Text = "Install the InstaBox CLI first, or paste an API key.";
             return;
         }
         settings.LoginInstaBox.IsEnabled = false;
         try
         {
-            // Check first so already-signed-in users aren't confused by an extra login terminal.
             if (await RefreshInstaBoxAuthBadgeAsync())
             {
                 var reLogin = MessageBox.Show(
                     settings,
-                    "Your PC is already signed in to InstaBox.\n\n" +
-                    "To get your device pairing code (blinkdive pair - XXXX-XXXX), just click 'Pair & connect' below!\n\n" +
-                    "Do you want to open the official `instabox login` terminal to sign in again / switch accounts?",
-                    "InstaBox Already Signed In",
+                    "This PC is already signed in to InstaBox. Sign in again to switch accounts?",
+                    "InstaBox",
                     MessageBoxButton.YesNo,
-                    MessageBoxImage.Information);
+                    MessageBoxImage.Question);
                 if (reLogin != MessageBoxResult.Yes)
                 {
-                    settings.InstaBoxStatus.Text = "Already signed in! Click 'Pair & connect' below to generate `blinkdive pair - XXXX-XXXX`.";
+                    settings.InstaBoxStatus.Text = "Already signed in. Your machines are listed below.";
                     return;
                 }
             }
 
-            // Launches a visible terminal running the official device-code browser sign-in flow.
             var psi = new ProcessStartInfo("cmd.exe")
             {
                 UseShellExecute = true,
                 Arguments = $"/k \"\"{cli}\" login\""
             };
             Process.Start(psi);
-            settings.InstaBoxAuthBadge.Text = "Complete browser sign-in in the terminal window — checking automatically…";
-            settings.InstaBoxStatus.Text = "Started official `instabox login`. After approving in your browser, this badge updates automatically.";
+            settings.InstaBoxAuthBadge.Text = "Finish sign-in in the browser, then return here.";
+            settings.InstaBoxStatus.Text = "Waiting for InstaBox sign-in…";
 
             // Auto-poll whoami so the UI flips to green the moment sign-in completes.
             for (int i = 0; i < 60; i++)
@@ -950,7 +1410,8 @@ public partial class Bar
                 if (!settings.IsVisible) break;
                 if (await RefreshInstaBoxAuthBadgeAsync())
                 {
-                    settings.InstaBoxStatus.Text = "Signed in! Click 'Pair & connect' below to generate `blinkdive pair - XXXX-XXXX`.";
+                    settings.InstaBoxStatus.Text = "Signed in. Loading your machines.";
+                    await RefreshInstaBoxFleetAsync();
                     break;
                 }
             }
@@ -967,24 +1428,129 @@ public partial class Bar
 
     private async Task<(int ExitCode, string Stdout, string Stderr)> RunInstaBoxCliAsync(string[] args, string apiKey, int timeoutSeconds = 15)
     {
-        string cli = FindInstaBoxCli() ?? throw new InvalidOperationException("InstaBox CLI not found. Install with: npm install -g instabox");
-        var info = new ProcessStartInfo(cli)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        foreach (string a in args) info.ArgumentList.Add(a);
-        if (apiKey.Length > 0) info.EnvironmentVariables["INSTABOX_API_KEY"] = apiKey;
-
+        string cli = FindInstaBoxCli() ?? throw new InvalidOperationException("InstaBox CLI not found. Click Install CLI.");
+        var info = CreateInstaBoxStartInfo(cli, args, apiKey, redirect: true);
         using var proc = Process.Start(info) ?? throw new InvalidOperationException("Could not start InstaBox CLI.");
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
-        var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
-        await Task.WhenAll(stdoutTask, stderrTask);
-        await proc.WaitForExitAsync(cts.Token);
-        return (proc.ExitCode, stdoutTask.Result, stderrTask.Result);
+        try
+        {
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
+            await Task.WhenAll(stdoutTask, stderrTask);
+            await proc.WaitForExitAsync(cts.Token);
+            return (proc.ExitCode, stdoutTask.Result, stderrTask.Result);
+        }
+        catch (OperationCanceledException)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch (Exception) { }
+            throw new InvalidOperationException("The InstaBox command timed out.");
+        }
+    }
+
+    private static ProcessStartInfo CreateInstaBoxStartInfo(string cli, IEnumerable<string> args, string apiKey, bool redirect)
+    {
+        bool script = cli.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || cli.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+        var info = new ProcessStartInfo(script ? "cmd.exe" : cli)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = redirect,
+            RedirectStandardError = redirect,
+            CreateNoWindow = true
+        };
+        if (script)
+        {
+            info.ArgumentList.Add("/d");
+            info.ArgumentList.Add("/c");
+            info.ArgumentList.Add(cli);
+        }
+        foreach (string arg in args) info.ArgumentList.Add(arg);
+        if (apiKey.Length > 0) info.EnvironmentVariables["INSTABOX_API_KEY"] = apiKey;
+        info.EnvironmentVariables["INSTABOX_QUIET"] = "1";
+        return info;
+    }
+
+    private async Task InstallInstaBoxCliAsync()
+    {
+        if (FindInstaBoxCli() != null)
+        {
+            settings.InstaBoxStatus.Text = "InstaBox CLI is already installed.";
+            await RefreshInstaBoxAuthBadgeAsync();
+            return;
+        }
+        SetInstaBoxFleetBusy(true);
+        settings.InstaBoxStatus.Text = "Installing InstaBox CLI…";
+        try
+        {
+            var info = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            info.ArgumentList.Add("/d");
+            info.ArgumentList.Add("/c");
+            info.ArgumentList.Add("npm install -g instabox");
+            using var proc = Process.Start(info) ?? throw new InvalidOperationException("Could not start npm.");
+            string stderr = await proc.StandardError.ReadToEndAsync();
+            await proc.WaitForExitAsync();
+            if (proc.ExitCode != 0 || FindInstaBoxCli() == null)
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? "Install Node.js, then try Install CLI again." : stderr.Trim());
+            settings.InstaBoxStatus.Text = "InstaBox CLI is ready.";
+            await RefreshInstaBoxAuthBadgeAsync();
+        }
+        catch (Exception err)
+        {
+            settings.InstaBoxStatus.Text = err.Message;
+        }
+        finally
+        {
+            SetInstaBoxFleetBusy(false);
+        }
+    }
+
+    private async Task TestInstaBoxSpeedAsync()
+    {
+        if (!IsInstaBoxTunnelRunning() || instaBoxTunnelPort is not { } port)
+        {
+            settings.InstaBoxStatus.Text = "Connect a machine before testing speed.";
+            return;
+        }
+        SetInstaBoxFleetBusy(true);
+        settings.InstaBoxStatus.Text = "Testing model speed…";
+        try
+        {
+            string? bearer = InstaBoxBearer();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, $"http://127.0.0.1:{port}/benchmark/throughput");
+            if (!string.IsNullOrWhiteSpace(bearer))
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
+            req.Content = System.Net.Http.Json.JsonContent.Create(new { rounds = 8 });
+            using var resp = await ChatModel.Client.SendAsync(req, cts.Token);
+            string body = await resp.Content.ReadAsStringAsync(cts.Token);
+            if (!resp.IsSuccessStatusCode)
+                throw new InvalidOperationException("The speed test did not return a result.");
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            string family = root.TryGetProperty("family", out var fam) ? fam.GetString() ?? "model" : "model";
+            double p50 = root.TryGetProperty("p50_ms", out var a) && a.TryGetDouble(out double p50v) ? p50v : 0;
+            double p95 = root.TryGetProperty("p95_ms", out var b) && b.TryGetDouble(out double p95v) ? p95v : 0;
+            if (root.TryGetProperty("decisions_per_sec", out var dps) && dps.TryGetDouble(out double decisions))
+                settings.InstaBoxStatus.Text = $"{family} · {decisions:0.0} decisions/s · p50 {p50:0} ms · p95 {p95:0} ms";
+            else
+            {
+                double tokens = root.TryGetProperty("tokens_per_sec", out var tps) && tps.TryGetDouble(out double tok) ? tok : 0;
+                settings.InstaBoxStatus.Text = $"{family} · {tokens:0.0} tok/s · p50 {p50:0} ms · p95 {p95:0} ms";
+            }
+        }
+        catch (Exception err)
+        {
+            settings.InstaBoxStatus.Text = err.Message;
+        }
+        finally
+        {
+            SetInstaBoxFleetBusy(false);
+        }
     }
 
     private void ApplyEvaluationUi(MachineEvaluation eval)
@@ -1075,8 +1641,7 @@ public partial class Bar
         string vlmModel,
         string gpu,
         string sandbox,
-        string? bearer,
-        IReadOnlyList<string>? availableModels = null)
+        string? bearer)
     {
         if (string.IsNullOrWhiteSpace(vlmModel)) return;
         string endpoint = $"http://127.0.0.1:{port}/v1/chat/completions";
@@ -1095,36 +1660,39 @@ public partial class Bar
         settings.VisionUrl.Text = endpoint;
         settings.VisionModel.Text = vlmModel;
 
-        var list = (availableModels ?? [vlmModel])
-            .Where(m => !string.IsNullOrWhiteSpace(m))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (!list.Contains(vlmModel, StringComparer.OrdinalIgnoreCase))
-            list.Insert(0, vlmModel);
-
-        settings.Models.ItemsSource = list;
+        settings.Models.ItemsSource = new[] { vlmModel };
         settings.Models.SelectedItem = vlmModel;
         settings.Models.Visibility = Visibility.Visible;
         settings.InstaBoxQuickSummary.Text = $"Active · {gpu} ({sandbox}) · {vlmModel}";
-        settings.ToggleInstaBox.Content = settings.InstaBoxDetails.Visibility == Visibility.Visible ? "Hide" : "Manage";
     }
 
     private void OnUseInstaBoxModelRequested(string modelId)
     {
         if (!instaBoxVerified || instaBoxTunnelPort is not { } port || string.IsNullOrWhiteSpace(modelId)) return;
-        var existing = (settings.InstaBoxModelList.ItemsSource as IEnumerable<InstaBoxModelRow>)?
-            .Where(r => !r.RoleLabel.Equals("ASR", StringComparison.OrdinalIgnoreCase) && !r.RoleLabel.StartsWith("Install", StringComparison.OrdinalIgnoreCase))
-            .Select(r => r.Name)
-            .ToList();
-        ActivateInstaBoxModel(
-            port,
-            modelId,
-            instaBoxTunnelGpu ?? "GPU",
-            instaBoxTunnelSandbox ?? settings.InstaBoxSandbox.Text.Trim(),
-            ResolveVisionApiKey(),
-            existing);
+        var models = (settings.InstaBoxModelList.ItemsSource as IEnumerable<InstaBoxModelRow>)?
+            .Where(row => row.CanUse).ToArray() ?? [];
+        var selected = models.FirstOrDefault(row => row.Name.Equals(modelId, StringComparison.OrdinalIgnoreCase));
+        if (selected == null) return;
+        string gpu = instaBoxTunnelGpu ?? "GPU";
+        string machine = instaBoxTunnelSandbox ?? settings.InstaBoxSandbox.Text.Trim();
+        if (selected.IsLaya)
+            ActivateInstaBoxLaya(port, selected.Name, gpu, machine, InstaBoxBearer());
+        else
+            ActivateInstaBoxModel(port, selected.Name, gpu, machine, InstaBoxBearer());
+        UpdateInstaBoxChoices(models);
         settings.InstaBoxStatus.Text = $"Active model switched to InstaBox · {modelId}.";
         RefreshDiagnostics();
+    }
+
+    private void UpdateInstaBoxChoices(IEnumerable<InstaBoxModelRow> rows)
+    {
+        if (activeProviderId != "instabox") return;
+        string? current = model switch { LayaModel laya => laya.ModelId, ChatModel chat => chat.ModelId, _ => null };
+        var choices = rows.Where(row => row.CanUse).Select(row => row.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        settings.Models.ItemsSource = choices;
+        settings.Models.SelectedItem = current;
+        settings.Models.Visibility = choices.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void SetInstaBoxModelsUnlocked(bool unlocked)
@@ -1139,13 +1707,24 @@ public partial class Bar
         }
         else
         {
+            SetInstaBoxSpeechAvailable(false);
             settings.InstaBoxModelsCard.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "Outline");
             settings.InstaBoxModelList.ItemsSource = null;
-            settings.InstaBoxModelsHint.Text = "Locked — connect & verify your InstaBox server first to inspect or add models.";
+            settings.InstaBoxModelsHint.Text = "Install a model on a machine to see what is already there.";
             settings.InstaBoxPairBanner.Visibility = Visibility.Collapsed;
             settings.InstaBoxAuditCard.Visibility = Visibility.Collapsed;
             instaBoxAuditTcs?.TrySetResult(false);
             instaBoxAuditTcs = null;
+        }
+    }
+
+    private void SetInstaBoxSpeechAvailable(bool available)
+    {
+        settings.InstaBoxSpeechRow.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        if (!available && settings.UseInstaBoxSpeech.IsChecked == true)
+        {
+            settings.UseInstaBoxSpeech.IsChecked = false;
+            if (liveMic != null || remoteRecorder != null) Cancel("InstaBox speech disconnected.");
         }
     }
 
@@ -1165,14 +1744,14 @@ public partial class Bar
     {
         if (!instaBoxVerified || instaBoxTunnelPort is not { } port)
         {
-            settings.InstaBoxModelsHint.Text = "Locked — connect & verify your InstaBox server first.";
+            settings.InstaBoxModelsHint.Text = "Install a model on a machine to see what is already there.";
             return;
         }
         settings.RefreshInstaBoxModels.IsEnabled = false;
         settings.InstaBoxModelsHint.Text = "Checking installed models on InstaBox…";
         try
         {
-            string? bearer = !string.IsNullOrWhiteSpace(bearerOverride) ? bearerOverride : ResolveVisionApiKey();
+            string? bearer = !string.IsNullOrWhiteSpace(bearerOverride) ? bearerOverride : InstaBoxBearer();
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{port}/models/list");
             if (!string.IsNullOrWhiteSpace(bearer))
@@ -1220,28 +1799,17 @@ public partial class Bar
                 var hr = hDoc.RootElement;
                 if (hr.TryGetProperty("vlm_model", out var vlm) && vlm.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(vlm.GetString()))
                     rows.Add(new InstaBoxModelRow(vlm.GetString()!, "VLM", "loaded"));
+                if (hr.TryGetProperty("laya_model", out var laya) && laya.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(laya.GetString()))
+                    rows.Add(new InstaBoxModelRow(laya.GetString()!, "Laya", "loaded"));
                 if (hr.TryGetProperty("asr_model", out var asr) && asr.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(asr.GetString()))
                     rows.Add(new InstaBoxModelRow(asr.GetString()!, "ASR", "loaded"));
                 settings.InstaBoxModelsHint.Text = $"Verified · {rows.Count} active model(s) (update server.py via install-instabox.sh to inspect cached models & install new ones).";
             }
+            if (!instaBoxVerified || instaBoxTunnelPort != port) return;
             settings.InstaBoxModelList.ItemsSource = rows;
-            if (activeProviderId == "instabox" && rows.Count > 0)
-            {
-                var vlmChoices = rows
-                    .Where(r => !r.RoleLabel.Equals("ASR", StringComparison.OrdinalIgnoreCase) && !r.RoleLabel.StartsWith("Install", StringComparison.OrdinalIgnoreCase))
-                    .Select(r => r.Name)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                if (vlmChoices.Count > 0)
-                {
-                    string current = settings.VisionModel.Text.Trim();
-                    if (!vlmChoices.Contains(current, StringComparer.OrdinalIgnoreCase) && current.Length > 0)
-                        vlmChoices.Insert(0, current);
-                    settings.Models.ItemsSource = vlmChoices;
-                    settings.Models.SelectedItem = current.Length > 0 ? current : vlmChoices[0];
-                    settings.Models.Visibility = Visibility.Visible;
-                }
-            }
+            SetInstaBoxSpeechAvailable(rows.Any(row => row.RoleLabel.Equals("ASR", StringComparison.OrdinalIgnoreCase)
+                && row.StatusLabel.Equals("loaded", StringComparison.OrdinalIgnoreCase)));
+            UpdateInstaBoxChoices(rows);
         }
         catch (Exception err)
         {
@@ -1260,13 +1828,13 @@ public partial class Bar
             settings.InstaBoxStatus.Text = "Connect & verify your InstaBox server before adding models.";
             return;
         }
-        int idx = Math.Clamp(settings.InstaBoxAddModelBox.SelectedIndex, 0, InstaBoxEvaluator.Presets.Length - 1);
+        int idx = Math.Clamp(settings.InstaBoxDeployTier.SelectedIndex, 0, InstaBoxEvaluator.Presets.Length - 1);
         var preset = InstaBoxEvaluator.Presets[idx];
         var confirm = MessageBox.Show(
             settings,
             $"Download and install '{preset.Tier}' on your InstaBox machine?\n\n" +
-            $"• VLM: {(preset.Vlm.Length > 0 ? preset.Vlm : "(disabled)")}\n" +
-            $"• ASR: {preset.Asr}\n" +
+            $"• Desktop: {(preset.Tier.StartsWith("laya") ? "convaiinnovations/laya" : preset.Vlm.Length > 0 ? preset.Vlm : "(disabled)")}\n" +
+            $"• ASR: {(preset.Asr.Length > 0 ? preset.Asr : "(disabled)")}\n" +
             $"• Est. VRAM: {preset.VramLabel}\n" +
             $"• Download: ~{preset.DiskGb:0.#} GB (saved under /data/blinkdive-ai)",
             "BlinkDive · Add Model to InstaBox",
@@ -1278,7 +1846,7 @@ public partial class Bar
         settings.InstaBoxStatus.Text = $"Requesting install of {preset.Tier} on InstaBox…";
         try
         {
-            string? bearer = ResolveVisionApiKey();
+            string? bearer = InstaBoxBearer();
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, $"http://127.0.0.1:{port}/models/install")
             {
@@ -1310,10 +1878,14 @@ public partial class Bar
     internal void StopInstaBoxTunnel()
     {
         var proc = instaBoxTunnel;
+        int? port = instaBoxTunnelPort;
         instaBoxTunnel = null;
         instaBoxTunnelPort = null;
         instaBoxTunnelSandbox = null;
         instaBoxTunnelGpu = null;
+        if (activeProviderId == "instabox") Disconnect(clearSavedKey: false);
+        if (port.HasValue && settings.AsrUrl.Text == $"http://127.0.0.1:{port}/v1/audio/transcriptions")
+            settings.AsrUrl.Clear();
         if (proc != null)
         {
             try
@@ -1327,13 +1899,18 @@ public partial class Bar
                 proc.Dispose();
             }
         }
+        if (port is int tunnelPort)
+            KillLocalTunnelListeners(tunnelPort);
         SetInstaBoxModelsUnlocked(false);
         if (settings.InstaBoxQuickSummary != null)
-            settings.InstaBoxQuickSummary.Text = "Encrypted SSH tunnel to your cloud GPU (RTX 5090 / Vision + ASR).";
-        if (settings.ToggleInstaBox != null && settings.InstaBoxDetails.Visibility != Visibility.Visible)
-            settings.ToggleInstaBox.Content = "Connect";
+            settings.InstaBoxQuickSummary.Text = "Authorize once. BlinkDive then creates the machine, installs the model, opens the tunnel, and connects.";
         if (settings.ToggleInstaBoxTunnel != null)
-            settings.ToggleInstaBoxTunnel.Content = "Pair & connect";
+            settings.ToggleInstaBoxTunnel.Content = "Connect";
+        if (settings.DisconnectInstaBoxMachine != null)
+            settings.DisconnectInstaBoxMachine.Visibility = Visibility.Collapsed;
+        settings.SaveString("InstaBoxConnectedID", "");
+        if (settings.InstaBoxMachineRows != null)
+            RenderInstaBoxMachines(lastInstaBoxMachines);
     }
 
     private async void ToggleInstaBoxTunnelAsync(object sender, RoutedEventArgs e)
@@ -1341,309 +1918,327 @@ public partial class Bar
         if (IsInstaBoxTunnelRunning())
         {
             StopInstaBoxTunnel();
-            settings.InstaBoxStatus.Text = "Encrypted SSH tunnel closed.";
+            settings.InstaBoxStatus.Text = "Disconnected from InstaBox.";
             RefreshDiagnostics();
             return;
         }
+
+        string sandbox = settings.InstaBoxSandbox.Text.Trim();
+        var machine = lastInstaBoxMachines.FirstOrDefault(item =>
+            item.DisplayName.Equals(sandbox, StringComparison.OrdinalIgnoreCase) ||
+            item.Id.Equals(sandbox, StringComparison.OrdinalIgnoreCase));
+        if (machine == null)
+        {
+            settings.InstaBoxStatus.Text = "Pick a machine from the list, or create one.";
+            return;
+        }
+        await ConnectInstaBoxMachineAsync(machine);
+    }
+
+    private async Task<bool> ConnectInstaBoxMachineAsync(InstaBoxMachine machine)
+    {
+        if (IsInstaBoxTunnelRunning() &&
+            string.Equals(instaBoxTunnelSandbox, machine.DisplayName, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (IsInstaBoxTunnelRunning()) StopInstaBoxTunnel();
 
         string? cli = FindInstaBoxCli();
         if (cli == null)
         {
-            settings.InstaBoxStatus.Text = "InstaBox CLI not found. Install with: npm install -g instabox";
-            return;
-        }
-        string sandbox = settings.InstaBoxSandbox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(sandbox) ||
-            !System.Text.RegularExpressions.Regex.IsMatch(sandbox, @"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"))
-        {
-            settings.InstaBoxStatus.Text = "Enter a valid sandbox name (e.g. my-gpu-sandbox; letters, digits, '.', '_' or '-').";
-            return;
+            settings.InstaBoxStatus.Text = "InstaBox CLI is not installed. Click Install CLI.";
+            return false;
         }
         if (!int.TryParse(settings.InstaBoxPort.Text.Trim(), out int port) || port is < 1 or > 65535)
         {
-            settings.InstaBoxStatus.Text = "Enter a valid port (1–65535).";
-            return;
+            settings.InstaBoxStatus.Text = "Enter a valid tunnel port.";
+            return false;
         }
 
-        string key = ResolveInstaBoxApiKey();
-
+        settings.InstaBoxSandbox.Text = machine.DisplayName;
         settings.ToggleInstaBoxTunnel.IsEnabled = false;
+        SetInstaBoxFleetBusy(true);
         Process? proc = null;
         try
         {
-            // Gate 1/5: Mandatory InstaBox Account Login OR DPAPI API Key verification
-            settings.InstaBoxStatus.Text = "Audit 1/5 · Verifying InstaBox account / API key authentication…";
-            var (whoExit, whoOut, _) = await RunInstaBoxCliAsync(["whoami", "--json"], key, timeoutSeconds: 12);
+            string key = ResolveInstaBoxApiKey();
+            settings.InstaBoxStatus.Text = $"Connecting to {machine.DisplayName}…";
+            var (whoExit, _, whoErr) = await RunInstaBoxCliAsync(["whoami", "--json"], key, timeoutSeconds: 12);
             if (whoExit != 0)
-            {
-                settings.InstaBoxAuthBadge.Text = "Not signed in · Click 'Sign in to InstaBox' or paste an ibk_ API key first.";
-                throw new InvalidOperationException("Step 1 required: Please sign in with 'Sign in to InstaBox' (or enter your ibk_ API key) before pairing.");
-            }
-            string authSummary = key.Length > 0 ? "DPAPI API Key" : "Signed-in Account";
-            try
-            {
-                using var whoDoc = System.Text.Json.JsonDocument.Parse(whoOut);
-                if (whoDoc.RootElement.TryGetProperty("email", out var em) && em.ValueKind == System.Text.Json.JsonValueKind.String)
-                    authSummary = $"{authSummary} ({em.GetString()})";
-                else if (whoDoc.RootElement.TryGetProperty("plan", out var pl) && pl.ValueKind == System.Text.Json.JsonValueKind.String)
-                    authSummary = $"{authSummary} · {pl.GetString()}";
-            }
-            catch (Exception) { }
-            settings.InstaBoxAuthBadge.Text = $"✓ Authenticated via {authSummary}";
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(whoErr) ? "Sign in to InstaBox first." : whoErr.Trim());
 
-            // Gate 2/5: Sandbox spec inspection & built-in GPU performance evaluation
-            settings.InstaBoxStatus.Text = $"Audit 2/5 · Evaluating hardware capability of {sandbox}…";
-            var (getExit, getOut, _) = await RunInstaBoxCliAsync(["get", sandbox, "--json"], key, timeoutSeconds: 12);
-            if (getExit != 0)
-                throw new InvalidOperationException($"Sandbox '{sandbox}' could not be read (exit {getExit}). Verify the sandbox name and permissions.");
-            MachineSpecs? specs = InstaBoxEvaluator.ParseMachineJson(getOut);
-            if (specs != null)
-            {
-                var eval = InstaBoxEvaluator.Evaluate(specs);
-                ApplyEvaluationUi(eval);
-                if (!eval.CanRunAnyModel)
-                    throw new InvalidOperationException($"This machine cannot run BlinkDive GPU models: {eval.Detail}");
-            }
+            await ReleaseLocalTunnelPortAsync(port);
 
-            // Gate 3/5: Encrypted SSH tunnel bound strictly to 127.0.0.1
-            settings.InstaBoxStatus.Text = $"Audit 3/5 · Opening encrypted SSH tunnel to {sandbox}:{port} (127.0.0.1 only)…";
-            var info = new ProcessStartInfo(cli)
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            info.ArgumentList.Add("port-forward");
-            info.ArgumentList.Add(sandbox);
-            info.ArgumentList.Add($"{port}:{port}");
-            if (key.Length > 0) info.EnvironmentVariables["INSTABOX_API_KEY"] = key;
+            string bearer = await ReadRemoteServerKeyAsync(machine.DisplayName, key);
+            if (bearer.Length == 0)
+                bearer = settings.InstaBoxServerToken.Password.Trim();
+            if (bearer.Length == 0)
+                bearer = SecretStore.Load("InstaBoxServerToken") ?? "";
 
-            proc = Process.Start(info) ?? throw new InvalidOperationException("Could not start instabox port-forward.");
-            var stderrBuffer = new System.Text.StringBuilder();
-            proc.ErrorDataReceived += (_, ev) =>
-            {
-                if (!string.IsNullOrWhiteSpace(ev.Data) && stderrBuffer.Length < 400)
-                    stderrBuffer.AppendLine(ev.Data);
-            };
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-
+            settings.InstaBoxStatus.Text = $"Opening the tunnel to {machine.DisplayName}…";
+            proc = await StartInstaBoxTunnelAsync(cli, machine.DisplayName, port, key);
             instaBoxTunnel = proc;
             instaBoxTunnelPort = port;
-            instaBoxTunnelSandbox = sandbox;
+            instaBoxTunnelSandbox = machine.DisplayName;
 
-            string? bearer = settings.InstaBoxServerToken.Password.Trim();
-            if (string.IsNullOrWhiteSpace(bearer)) bearer = SecretStore.Load("InstaBoxServerToken");
-            if (string.IsNullOrWhiteSpace(bearer)) bearer = Environment.GetEnvironmentVariable("BLINKDIVE_API_KEY")?.Trim();
-
-            var healthUri = new Uri($"http://127.0.0.1:{port}/health");
-            var pairInfoUri = new Uri($"http://127.0.0.1:{port}/pair/info");
-            var pairVerifyUri = new Uri($"http://127.0.0.1:{port}/pair/verify");
-            string gpu = "GPU";
-            double vramTotal = 0;
-            string vlm = "";
-            string asr = "";
-            string fingerprint = "(legacy server — rerun install-instabox.sh for SHA-256 fingerprint)";
-            bool requiresAuth = false;
-            bool pairingActive = false;
-            bool healthy = false;
-            var sw = Stopwatch.StartNew();
-            while (sw.Elapsed < TimeSpan.FromSeconds(16))
+            settings.InstaBoxStatus.Text = $"Waiting for the model server on {machine.DisplayName}…";
+            var health = await WaitForInstaBoxHealthAsync(proc, port, bearer);
+            if (health == null)
             {
-                if (proc.HasExited)
-                {
-                    string errText = stderrBuffer.ToString().Trim();
-                    throw new InvalidOperationException(errText.Length > 0
-                        ? $"Tunnel exited early: {errText}"
-                        : $"Tunnel exited (code {proc.ExitCode}). Check sandbox state & sign-in.");
-                }
-                try
-                {
-                    using var probeCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                    using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, healthUri);
-                    if (!string.IsNullOrWhiteSpace(bearer))
-                        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
-                    using var resp = await ChatModel.Client.SendAsync(req, probeCts.Token);
-                    if (resp.IsSuccessStatusCode)
-                    {
-                        using var doc = await System.Text.Json.JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(probeCts.Token), cancellationToken: probeCts.Token);
-                        var root = doc.RootElement;
-                        gpu = root.TryGetProperty("gpu", out var g) ? g.GetString() ?? "GPU" : "GPU";
-                        vramTotal = root.TryGetProperty("vram_total_gb", out var vt) && vt.TryGetDouble(out double vtd) ? vtd : 0;
-                        vlm = root.TryGetProperty("vlm_model", out var v) ? v.GetString() ?? "" : "";
-                        asr = root.TryGetProperty("asr_model", out var a) ? a.GetString() ?? "" : "";
-                        healthy = true;
-                        break;
-                    }
-                }
-                catch (Exception) { }
-                await Task.Delay(450);
+                string detail = proc.HasExited ? "The tunnel closed before the model server answered." : "No BlinkDive model server answered on this machine.";
+                throw new InvalidOperationException(detail + " Click Deploy & connect to install the selected model.");
             }
 
-            if (!healthy)
-                throw new InvalidOperationException("Tunnel opened, but /health did not respond on 127.0.0.1:" + port + ". Verify the model server is running inside the sandbox.");
-
-            // Gate 4/5: Fetch server pairing metadata & SHA-256 fingerprint (when running updated server.py)
-            settings.InstaBoxStatus.Text = "Audit 4/5 · Verifying server fingerprint, bearer token & pairing code…";
-            try
+            if (bearer.Length > 0)
             {
-                using var infoCts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-                using var infoResp = await ChatModel.Client.GetAsync(pairInfoUri, infoCts.Token);
-                if (infoResp.IsSuccessStatusCode)
-                {
-                    using var infoDoc = await System.Text.Json.JsonDocument.ParseAsync(await infoResp.Content.ReadAsStreamAsync(infoCts.Token), cancellationToken: infoCts.Token);
-                    var ir = infoDoc.RootElement;
-                    if (ir.TryGetProperty("fingerprint_sha256", out var fp) && fp.ValueKind == System.Text.Json.JsonValueKind.String)
-                        fingerprint = fp.GetString() ?? fingerprint;
-                    requiresAuth = ir.TryGetProperty("requires_auth", out var ra) && ra.ValueKind == System.Text.Json.JsonValueKind.True;
-                    pairingActive = ir.TryGetProperty("pairing_active", out var pa) && pa.ValueKind == System.Text.Json.JsonValueKind.True;
-                }
-            }
-            catch (Exception) { }
-
-            string pairCode = settings.InstaBoxPairCode.Text.Trim();
-            string? issuedToken = null;
-            if (requiresAuth && string.IsNullOrWhiteSpace(bearer))
-            {
-                // Prefer reverse device-code flow (`blinkdive pair - XXXX-XXXX` confirmed with double Y on InstaBox)
-                if (pairCode.Length == 0)
-                {
-                    string generatedCode = GeneratePairingCode();
-                    var pairReqUri = new Uri($"http://127.0.0.1:{port}/pair/request");
-                    using var prCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-                    using var prResp = await ChatModel.Client.PostAsync(
-                        pairReqUri,
-                        System.Net.Http.Json.JsonContent.Create(new { client_name = Environment.MachineName, code = generatedCode }),
-                        prCts.Token);
-                    if (!prResp.IsSuccessStatusCode)
-                        throw new InvalidOperationException("Server requires pairing authorization. Run install-instabox.sh on InstaBox or enter a 6-digit pairing code.");
-                    using var prDoc = await System.Text.Json.JsonDocument.ParseAsync(await prResp.Content.ReadAsStreamAsync(prCts.Token), cancellationToken: prCts.Token);
-                    string sessionId = prDoc.RootElement.GetProperty("session_id").GetString() ?? "";
-                    string displayCmd = prDoc.RootElement.TryGetProperty("command", out var cmdP)
-                        ? cmdP.GetString() ?? $"blinkdive pair - {generatedCode}"
-                        : $"blinkdive pair - {generatedCode}";
-
-                    settings.InstaBoxPairCommandText.Text = displayCmd;
-                    settings.InstaBoxPairBanner.Visibility = Visibility.Visible;
-                    settings.InstaBoxPairBanner.BringIntoView();
-                    settings.InstaBoxStatus.Text = $"Waiting for approval on InstaBox: run `{displayCmd}` and enter Y twice (auto-cancels on any other input).";
-
-                    var pollSw = Stopwatch.StartNew();
-                    var statusUri = new Uri($"http://127.0.0.1:{port}/pair/status/{Uri.EscapeDataString(sessionId)}");
-                    while (pollSw.Elapsed < TimeSpan.FromMinutes(3))
-                    {
-                        await Task.Delay(1200);
-                        if (proc.HasExited)
-                            throw new InvalidOperationException("SSH tunnel closed while waiting for InstaBox approval.");
-                        using var stCts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-                        using var stResp = await ChatModel.Client.GetAsync(statusUri, stCts.Token);
-                        if (!stResp.IsSuccessStatusCode) continue;
-                        using var stDoc = await System.Text.Json.JsonDocument.ParseAsync(await stResp.Content.ReadAsStreamAsync(stCts.Token), cancellationToken: stCts.Token);
-                        var sr = stDoc.RootElement;
-                        string status = sr.TryGetProperty("status", out var stProp) ? stProp.GetString() ?? "pending" : "pending";
-                        if (status == "approved")
-                        {
-                            issuedToken = sr.TryGetProperty("session_token", out var tokProp) ? tokProp.GetString() : null;
-                            if (sr.TryGetProperty("server_fingerprint", out var sfpProp) && sfpProp.ValueKind == System.Text.Json.JsonValueKind.String)
-                                fingerprint = sfpProp.GetString() ?? fingerprint;
-                            break;
-                        }
-                        if (status is "cancelled" or "expired")
-                        {
-                            settings.InstaBoxPairBanner.Visibility = Visibility.Collapsed;
-                            throw new InvalidOperationException($"Pairing {status} on InstaBox.");
-                        }
-                    }
-                    settings.InstaBoxPairBanner.Visibility = Visibility.Collapsed;
-                    if (string.IsNullOrWhiteSpace(issuedToken))
-                        throw new InvalidOperationException("Pairing timed out waiting for `blinkdive pair` confirmation on InstaBox.");
-                }
-                else
-                {
-                    if (!pairingActive)
-                        throw new InvalidOperationException("Server requires pairing token auth, but no active 6-digit code is available. Clear the code box to use `blinkdive pair - XXXX-XXXX`.");
-                    if (pairCode.Length != 6 || !pairCode.All(char.IsDigit))
-                        throw new InvalidOperationException("Enter the 6-digit one-time pairing code, or leave it blank to use `blinkdive pair - XXXX-XXXX`.");
-
-                    using var verifyCts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-                    var verifyContent = System.Net.Http.Json.JsonContent.Create(new { code = pairCode, client_name = Environment.MachineName });
-                    using var verifyResp = await ChatModel.Client.PostAsync(pairVerifyUri, verifyContent, verifyCts.Token);
-                    if (!verifyResp.IsSuccessStatusCode)
-                        throw new InvalidOperationException($"Pairing code verification failed (HTTP {(int)verifyResp.StatusCode}). Check the 6-digit code printed on InstaBox.");
-                    using var vDoc = await System.Text.Json.JsonDocument.ParseAsync(await verifyResp.Content.ReadAsStreamAsync(verifyCts.Token), cancellationToken: verifyCts.Token);
-                    var vr = vDoc.RootElement;
-                    issuedToken = vr.TryGetProperty("session_token", out var st) ? st.GetString() : null;
-                    if (vr.TryGetProperty("server_fingerprint", out var sfp) && sfp.ValueKind == System.Text.Json.JsonValueKind.String)
-                        fingerprint = sfp.GetString() ?? fingerprint;
-                }
+                SecretStore.Save("InstaBoxServerToken", bearer);
+                settings.LoadSavedInstaBoxServerToken(bearer);
             }
 
-            // Gate 5/5: Inline obsidian audit card (never hidden behind windows, matches dark theme)
-            var preset = SelectedInstaBoxPreset();
-            string vramLine = vramTotal > 0
-                ? $"{vramTotal:0.0} GB VRAM ({(vramTotal >= preset.RequiredVramGb ? "✓ fits " + preset.Tier : "⚠ tight for " + preset.Tier)})"
-                : "VRAM unknown";
-            string authLine = (requiresAuth || issuedToken != null)
-                ? "✓ SSH encrypted + 256-bit Bearer token verified (DPAPI)"
-                : "SSH encrypted loopback only (run install-instabox.sh for 256-bit auth)";
-            settings.InstaBoxAuditDetails.Text =
-                $"• Account Auth: {authSummary}\n" +
-                $"• Sandbox: {sandbox} (127.0.0.1:{port} · NO public port)\n" +
-                $"• GPU: {gpu} · {vramLine}\n" +
-                $"• Est. Speed: {preset.LatencyOn5090}\n" +
-                $"• VLM: {(vlm.Length > 0 ? vlm : "(disabled)")}\n" +
-                $"• ASR: {(asr.Length > 0 ? asr : "(disabled)")}\n" +
-                $"• SHA-256 Fingerprint: {fingerprint}\n" +
-                $"• Security: {authLine}";
-            settings.InstaBoxStatus.Text = "Audit 5/5 · Review the verified hardware & fingerprint card below, then click Approve & unlock models.";
-            settings.InstaBoxAuditCard.Visibility = Visibility.Visible;
-            settings.Activate();
-            settings.InstaBoxAuditCard.BringIntoView();
-
-            var auditTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            instaBoxAuditTcs = auditTcs;
-            bool approved = await auditTcs.Task;
-            if (instaBoxAuditTcs == auditTcs) instaBoxAuditTcs = null;
-            settings.InstaBoxAuditCard.Visibility = Visibility.Collapsed;
-            if (!approved)
-                throw new InvalidOperationException("Pairing cancelled by user during security audit.");
-
-            if (!string.IsNullOrWhiteSpace(issuedToken))
-            {
-                SecretStore.Save("InstaBoxServerToken", issuedToken);
-                settings.LoadSavedInstaBoxServerToken(issuedToken);
-                settings.InstaBoxPairCode.Clear();
-            }
-
-            settings.SaveString("VisionProviderId", "instabox");
-            settings.VisionUrl.Text = $"http://127.0.0.1:{port}/v1/chat/completions";
-            if (!string.IsNullOrWhiteSpace(vlm)) settings.VisionModel.Text = vlm;
-            settings.AsrUrl.Text = $"http://127.0.0.1:{port}/v1/audio/transcriptions";
+            string gpu = health.Gpu;
             instaBoxTunnelGpu = gpu;
-            settings.ToggleInstaBoxTunnel.Content = "Disconnect tunnel";
-            settings.InstaBoxStatus.Text = $"Paired & active (127.0.0.1:{port} → {sandbox}) · {gpu}" +
-                (vlm.Length > 0 ? $" · VLM: {vlm}" : "") +
-                (asr.Length > 0 ? $" · ASR: {asr}" : "") +
-                $" · FP: {fingerprint[..Math.Min(8, fingerprint.Length)]}";
-            if (!string.IsNullOrWhiteSpace(vlm))
-                ActivateInstaBoxModel(port, vlm, gpu, sandbox, issuedToken ?? bearer);
+            settings.SaveString("InstaBoxConnectedID", machine.Id);
+            bool hasSpeech = !string.IsNullOrWhiteSpace(health.Asr);
+            SetInstaBoxSpeechAvailable(hasSpeech);
+            // Preserve a previously enabled GPU voice setting without overwriting a custom ASR URL.
+            if (settings.AsrUrl.Text == $"http://127.0.0.1:{port}/v1/audio/transcriptions")
+            {
+                settings.AsrUrl.Clear();
+                settings.UseInstaBoxSpeech.IsChecked = hasSpeech;
+            }
+            settings.DisconnectInstaBoxMachine.Visibility = Visibility.Visible;
+
+            if (!string.IsNullOrWhiteSpace(health.Vlm))
+            {
+                ActivateInstaBoxModel(port, health.Vlm, gpu, machine.DisplayName, bearer);
+            }
+            else if (!string.IsNullOrWhiteSpace(health.Laya))
+            {
+                ActivateInstaBoxLaya(port, health.Laya, gpu, machine.DisplayName, bearer);
+            }
+            else
+            {
+                settings.InstaBoxQuickSummary.Text = $"Connected · {gpu} ({machine.DisplayName}) · speech model";
+            }
+
+            proc.Exited += (_, _) => Dispatcher.InvokeAsync(() =>
+            {
+                if (instaBoxTunnel != proc) return;
+                StopInstaBoxTunnel();
+                settings.InstaBoxStatus.Text = "InstaBox tunnel closed. Reconnect your GPU machine.";
+                RefreshDiagnostics();
+            });
+            proc.EnableRaisingEvents = true;
+            settings.InstaBoxStatus.Text = $"Connected to {machine.DisplayName} on 127.0.0.1:{port}.";
             SetInstaBoxModelsUnlocked(true);
-            await RefreshInstaBoxModelsAsync(issuedToken ?? bearer);
-            settings.InstaBoxModelsCard.BringIntoView();
+            await RefreshInstaBoxModelsAsync(bearer);
+            RenderInstaBoxMachines(lastInstaBoxMachines);
             RefreshDiagnostics();
+            return true;
         }
         catch (Exception err)
         {
             if (proc != null && instaBoxTunnel == proc) StopInstaBoxTunnel();
             settings.InstaBoxStatus.Text = err.Message;
             RefreshDiagnostics();
+            return false;
         }
         finally
         {
             settings.ToggleInstaBoxTunnel.IsEnabled = true;
+            SetInstaBoxFleetBusy(false);
         }
     }
+
+    private void ActivateInstaBoxLaya(int port, string layaModel, string gpu, string sandbox, string? bearer)
+    {
+        // Migrate earlier builds which wrote Laya into the chat-completions fields.
+        if (Preferences.ReadString("VisionProviderId") == "instabox" ||
+            settings.VisionModel.Text.Equals(layaModel, StringComparison.OrdinalIgnoreCase))
+        {
+            settings.VisionModel.Clear();
+            settings.VisionUrl.Clear();
+            settings.SaveString("VisionProviderId", "");
+        }
+        var client = new LayaModel(
+            $"http://127.0.0.1:{port}/v1/systemone",
+            layaModel,
+            bearer,
+            $"InstaBox · {layaModel}");
+        Connected(client, "instabox", $"Encrypted SSH tunnel · {gpu} ({sandbox}) · Laya");
+        settings.SaveString("ActiveProviderId", "instabox");
+        settings.SaveString("ActiveProviderModel", layaModel);
+        settings.Models.ItemsSource = new[] { layaModel };
+        settings.Models.SelectedItem = layaModel;
+        settings.Models.Visibility = Visibility.Visible;
+        settings.InstaBoxQuickSummary.Text = $"Active · {gpu} ({sandbox}) · {layaModel}";
+    }
+
+    private async Task<Process> StartInstaBoxTunnelAsync(string cli, string sandbox, int port, string key)
+    {
+        var info = CreateInstaBoxStartInfo(cli, ["port-forward", sandbox, $"{port}:{port}"], key, redirect: true);
+        var proc = StartTunnelProcess(info);
+        await Task.Delay(200);
+        if (proc.HasExited)
+        {
+            proc.Dispose();
+            await ReleaseLocalTunnelPortAsync(port);
+            proc = StartTunnelProcess(info);
+        }
+        return proc;
+    }
+
+    private static Process StartTunnelProcess(ProcessStartInfo info)
+    {
+        var proc = Process.Start(info) ?? throw new InvalidOperationException("Could not start the InstaBox tunnel.");
+        proc.OutputDataReceived += (_, _) => { };
+        proc.ErrorDataReceived += (_, _) => { };
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+        return proc;
+    }
+
+    private async Task<InstaBoxHealth?> WaitForInstaBoxHealthAsync(Process proc, int port, string bearer)
+    {
+        var healthUri = new Uri($"http://127.0.0.1:{port}/health");
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(18))
+        {
+            if (proc.HasExited) return null;
+            try
+            {
+                using var probeCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, healthUri);
+                if (!string.IsNullOrWhiteSpace(bearer))
+                    req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
+                using var resp = await ChatModel.Client.SendAsync(req, probeCts.Token);
+                if (resp.IsSuccessStatusCode)
+                {
+                    using var doc = await System.Text.Json.JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(probeCts.Token), cancellationToken: probeCts.Token);
+                    var root = doc.RootElement;
+                    return new InstaBoxHealth(
+                        root.TryGetProperty("gpu", out var g) ? g.GetString() ?? "GPU" : "GPU",
+                        root.TryGetProperty("vlm_model", out var v) ? v.GetString() ?? "" : "",
+                        root.TryGetProperty("laya_model", out var l) ? l.GetString() ?? "" : "",
+                        root.TryGetProperty("asr_model", out var a) ? a.GetString() ?? "" : "");
+                }
+            }
+            catch (Exception) { }
+            await Task.Delay(400);
+        }
+        return null;
+    }
+
+    private async Task<string> ReadRemoteServerKeyAsync(string machine, string key)
+    {
+        try
+        {
+            var env = await RunInstaBoxCliAsync(
+                ["exec", "--timeout", "30", machine, "--", "grep", "^BLINKDIVE_API_KEY=", "/data/blinkdive-ai/.pairing.env"],
+                key, 45);
+            return env.Stdout.Split('\n').Select(line => line.Trim())
+                .Where(line => line.StartsWith("BLINKDIVE_API_KEY=", StringComparison.Ordinal))
+                .Select(line => line["BLINKDIVE_API_KEY=".Length..].Trim())
+                .FirstOrDefault() ?? "";
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
+    private void KillLocalTunnelListeners(int port)
+    {
+        try
+        {
+            string netstat = CaptureProcessAsync("netstat", "-ano -p tcp").GetAwaiter().GetResult();
+            foreach (int pid in InstaBoxTunnel.ParseListeningPids(netstat, port))
+            {
+                string name;
+                try { name = Process.GetProcessById(pid).ProcessName; }
+                catch (Exception) { continue; }
+                string command = ReadProcessCommandLineAsync(pid).GetAwaiter().GetResult();
+                if (!InstaBoxTunnel.LooksLikeBlinkDiveTunnel(name, command, port)) continue;
+                try
+                {
+                    var stale = Process.GetProcessById(pid);
+                    if (!stale.HasExited) stale.Kill(entireProcessTree: true);
+                }
+                catch (Exception) { }
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private async Task ReleaseLocalTunnelPortAsync(int port)
+    {
+        if (InstaBoxTunnel.PortIsFree(port)) return;
+        string netstat = await CaptureProcessAsync("netstat", "-ano -p tcp");
+        foreach (int pid in InstaBoxTunnel.ParseListeningPids(netstat, port))
+        {
+            string name = "";
+            try { name = Process.GetProcessById(pid).ProcessName; }
+            catch (Exception) { continue; }
+            string command = await ReadProcessCommandLineAsync(pid);
+            if (!InstaBoxTunnel.LooksLikeBlinkDiveTunnel(name, command, port))
+                throw new InvalidOperationException($"Port {port} is already used by {name} (PID {pid}). Close that program, or choose another tunnel port.");
+            try
+            {
+                var stale = Process.GetProcessById(pid);
+                if (!stale.HasExited) stale.Kill(entireProcessTree: true);
+            }
+            catch (Exception) { }
+            settings.InstaBoxStatus.Text = $"Closed a leftover tunnel on port {port}. Connecting…";
+        }
+        for (int i = 0; i < 20 && !InstaBoxTunnel.PortIsFree(port); i++)
+            await Task.Delay(150);
+        if (!InstaBoxTunnel.PortIsFree(port))
+            throw new InvalidOperationException($"Port {port} is still busy. Close the other program using it, then connect again.");
+    }
+
+    private static async Task<string> CaptureProcessAsync(string file, string arguments)
+    {
+        var info = new ProcessStartInfo(file)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            Arguments = arguments
+        };
+        using var proc = Process.Start(info) ?? throw new InvalidOperationException("Could not inspect local ports.");
+        string output = await proc.StandardOutput.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+        return output;
+    }
+
+    private static async Task<string> ReadProcessCommandLineAsync(int pid)
+    {
+        try
+        {
+            var info = new ProcessStartInfo("powershell.exe")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-Command");
+            info.ArgumentList.Add($"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine");
+            using var proc = Process.Start(info);
+            if (proc == null) return "";
+            string output = await proc.StandardOutput.ReadToEndAsync();
+            await proc.WaitForExitAsync();
+            return output.Trim();
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
+    private sealed record InstaBoxHealth(string Gpu, string Vlm, string Laya, string Asr);
+
 
     private void ApplyInstaBoxLoopbackUrls(object sender, RoutedEventArgs e)
     {
@@ -2018,6 +2613,7 @@ public partial class Bar
     private void Disconnect(bool clearSavedKey = true)
     {
         ForgetAnswer();
+        conversationMemory.PendingQuestion = null;
         bool wasInstaBox = activeProviderId == "instabox";
         if (clearSavedKey)
         {
@@ -2042,13 +2638,13 @@ public partial class Bar
     private void SelectModel(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (settings.Models.SelectedItem is not string selected) return;
-        if (activeProviderId == "instabox" && instaBoxTunnelPort is { } port)
+        if (activeProviderId == "instabox")
         {
-            if (model is ChatModel cm && string.Equals(cm.ModelId, selected, StringComparison.OrdinalIgnoreCase))
+            // WPF raises SelectionChanged for programmatic binding as well as user input.
+            if (model is LayaModel laya && selected.Equals(laya.ModelId, StringComparison.OrdinalIgnoreCase) ||
+                model is ChatModel chat && selected.Equals(chat.ModelId, StringComparison.OrdinalIgnoreCase))
                 return;
-            ForgetAnswer();
-            var list = (settings.Models.ItemsSource as IEnumerable<string>)?.ToList();
-            ActivateInstaBoxModel(port, selected, instaBoxTunnelGpu ?? "GPU", instaBoxTunnelSandbox ?? settings.InstaBoxSandbox.Text.Trim(), ResolveVisionApiKey(), list);
+            OnUseInstaBoxModelRequested(selected);
             return;
         }
         if (model is ChatGPTAccount gpt)
@@ -2076,7 +2672,7 @@ public partial class Bar
         var addresses = PhoneBridge.Addresses();
         if (addresses.Length == 0) { Report("Connect to a Wi-Fi or local network first."); return; }
         settings.Pairing.Visibility = Visibility.Visible;
-        settings.Pair.Content = "Disconnect";
+        settings.Pair.Content = settings.T("Disconnect", "中斷連線", "断开连接");
         settings.Interfaces.ItemsSource = addresses;
         settings.Interfaces.SelectedIndex = 0;
     }
@@ -2085,7 +2681,7 @@ public partial class Bar
     {
         CloseServer();
         settings.Interfaces.ItemsSource = null;
-        settings.Pair.Content = "Pair iPhone";
+        settings.Pair.Content = settings.T("Pair iPhone", "配對 iPhone", "配对 iPhone");
         settings.Pairing.Visibility = Visibility.Collapsed;
     }
 

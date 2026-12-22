@@ -28,7 +28,7 @@ public struct ModelRuntimeProfile: Equatable, Sendable {
                 temperature: 0,
                 requestTimeout: 8,
                 maxAutonomousSteps: 20,
-                sendsScreenshot: true,
+                sendsScreenshot: false,
                 usesTypedChoice: true,
                 supportsConversation: false
             )

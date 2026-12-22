@@ -14,7 +14,7 @@ MODEL_TIER="${1:-qwen3-vl-8b-fp8}"
 PORT="${2:-8000}"
 BASE_DIR="/data/blinkdive-ai"
 REPO_URL="${BLINKDIVE_REPO_URL:-https://github.com/byte271/BlinkDive.git}"
-REPO_BRANCH="${BLINKDIVE_REPO_BRANCH:-cursor/blinkdive-eval-fixes-63c7}"
+REPO_BRANCH="${BLINKDIVE_REPO_BRANCH:-main}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 LAYA_MODEL=""
@@ -113,11 +113,20 @@ fi
 if [ -n "$LAYA_MODEL" ]; then
   "$BASE_DIR/venv/bin/pip" install "laya[fast,vision]" --cache-dir "$BASE_DIR/pip-cache"
 fi
+# laya can upgrade transformers; qwen-asr requires the 4.57 line.
+"$BASE_DIR/venv/bin/pip" install "transformers==4.57.6" "accelerate==1.12.0" "huggingface_hub==0.36.2" --cache-dir "$BASE_DIR/pip-cache"
+"$BASE_DIR/venv/bin/python" -c "import transformers,sys; v=transformers.__version__; sys.exit(0 if v.startswith('4.57.') else f'unexpected transformers {v}')"
 
 echo "==> [4/5] Generating cryptographic bearer token & one-time 6-digit pairing code"
 PAIR_ENV="$BASE_DIR/.pairing.env"
 umask 077
-API_KEY="$(python3 -c 'import secrets; print("bdk_" + secrets.token_urlsafe(32))')"
+API_KEY=""
+if [ -f "$PAIR_ENV" ]; then
+  API_KEY="$(grep '^BLINKDIVE_API_KEY=' "$PAIR_ENV" | head -n 1 | cut -d= -f2- | tr -d '\r')"
+fi
+if [ -z "$API_KEY" ]; then
+  API_KEY="$(python3 -c 'import secrets; print("bdk_" + secrets.token_urlsafe(32))')"
+fi
 PAIR_CODE="$(python3 -c 'import secrets; print(f"{secrets.randbelow(900000) + 100000}")')"
 FINGERPRINT="$(python3 -c "import hashlib, socket; print(hashlib.sha256(('$API_KEY:' + socket.gethostname()).encode()).hexdigest()[:16].upper())")"
 PAIR_EXPIRES="$(( $(date +%s) + 900 ))"
@@ -152,6 +161,25 @@ nohup "$BASE_DIR/venv/bin/uvicorn" server:app \
 PID=$!
 echo "$PID" > "$BASE_DIR/server.pid"
 
+ready=0
+for _ in $(seq 1 90); do
+  if "$BASE_DIR/venv/bin/python" -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$PORT/health', timeout=2)" >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  if ! kill -0 "$PID" 2>/dev/null; then
+    echo "BlinkDive GPU server exited during startup."
+    tail -n 80 "$BASE_DIR/logs/server.log" || true
+    exit 1
+  fi
+  sleep 2
+done
+if [ "$ready" -ne 1 ]; then
+  echo "BlinkDive GPU server did not become ready on 127.0.0.1:$PORT."
+  tail -n 80 "$BASE_DIR/logs/server.log" || true
+  exit 1
+fi
+
 echo ""
 echo "================================================================"
 echo "  BlinkDive GPU Server Ready (Loopback Encrypted Tunnel Only)"
@@ -168,9 +196,5 @@ echo "  Pairing Code : $PAIR_CODE  (one-time, expires in 15 min)"
 echo "  Logs         : $BASE_DIR/logs/server.log"
 echo "----------------------------------------------------------------"
 echo "  Next on your PC:"
-echo "    1. Open BlinkDive -> Settings -> Phone & remote -> InstaBox"
-echo "    2. Click 'Pair & connect' — BlinkDive shows: blinkdive pair - XXXX-XXXX"
-echo "    3. Run that command HERE on InstaBox and enter Y twice to approve"
-echo "       (NEVER enter someone else's pairing code!)"
-echo "    4. Once verified, inspect existing models & click 'Add model' in BlinkDive"
+echo "    Open BlinkDive -> Settings -> Models -> InstaBox, then click Connect."
 echo "================================================================"
