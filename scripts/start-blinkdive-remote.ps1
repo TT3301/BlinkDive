@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($ExePath)) {
-    $ExePath = Join-Path $RepoRoot "dist\windows-0.2.2\release\BlinkDive\BlinkDive.exe"
+    $ExePath = Join-Path $RepoRoot "dist\windows-0.2.3\release\BlinkDive\BlinkDive.exe"
 }
 if (-not (Test-Path $ExePath)) {
     throw "BlinkDive.exe not found at $ExePath. Run ./scripts/publish-windows.ps1 first or pass -ExePath."

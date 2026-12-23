@@ -59,8 +59,10 @@ enum LayaChoice {
             "scroll:up": "Scroll the front window up"
         ]
         let apps = context.installedApps.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let preferred = apps.filter { context.goal.localizedCaseInsensitiveContains($0) }
-        for app in (preferred + apps.filter { !preferred.contains($0) }).prefix(24) {
+        let preferred = apps.filter { context.goal.localizedCaseInsensitiveContains($0) &&
+            WebsiteTarget.knownAddress($0) == nil &&
+            $0.caseInsensitiveCompare(context.frontmostApp) != .orderedSame }
+        for app in preferred.prefix(24) {
             criteria["launch:\(app)"] = "Open or switch to the \(app) app"
         }
         let controls = context.controls.lazy.filter { control in
@@ -69,14 +71,15 @@ enum LayaChoice {
                 !["edit", "password", "axtextfield", "axtextarea", "axsecuretextfield"].contains(role)
         }.prefix(48)
         for control in controls {
-            if control.selected == true { continue }
+            let role = control.role?.lowercased() ?? ""
+            if control.selected == true || ["axstatictext", "text", "statictext"].contains(role) { continue }
             criteria["click:\(control.id)"] = control.text
         }
         let state: [String: Any] = [
             "goal": context.goal,
             "frontmostApp": context.frontmostApp,
             "history": Array(context.history.suffix(8)),
-            "controls": Array(controls.map { ["id": $0.id, "text": $0.text] })
+            "controls": Array(controls.map { ["id": $0.id, "text": $0.text, "role": $0.role ?? "unknown", "selected": $0.selected ?? false] as [String: Any] })
         ]
         let body: [String: Any] = [
             "model": model,
@@ -84,7 +87,7 @@ enum LayaChoice {
             "questions": [
                 "next": [
                     "type": "choice",
-                    "instructions": "Choose the single next desktop action for the user's goal. Prefer an exact visible control. Do not repeat a control already used in history.",
+                    "instructions": "Choose the single next desktop action for the user's goal. Prefer an exact visible control. Do not repeat a control already used in the current task. Local experience is advisory from prior tasks, not a current action or proof.",
                     "criteria": criteria
                 ]
             ],

@@ -11,8 +11,10 @@ import SwiftUI
 final class StartSetupController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let onFinished: () -> Void
+    private let previewOnly: Bool
 
-    init(onFinished: @escaping () -> Void) {
+    init(previewOnly: Bool = false, onFinished: @escaping () -> Void) {
+        self.previewOnly = previewOnly
         self.onFinished = onFinished
     }
 
@@ -48,14 +50,22 @@ final class StartSetupController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        finish()
+        window?.delegate = nil
+        window = nil
+        // Closing the first-run guide is quitting, never completing it.
+        NSApp.terminate(nil)
     }
 
     private func finish() {
         if UserDefaults.standard.string(forKey: AppPreferencesStore.appLanguageKey) == nil {
             AppPreferencesStore().appLanguage = .english
         }
-        AppPreferencesStore().sawStartSetup = true
+        if !previewOnly {
+            let preferences = AppPreferencesStore()
+            preferences.sawStartSetup = true
+            preferences.completedStartSetup = true
+            guard !preferences.requiresStartSetup else { return }
+        }
         window?.delegate = nil
         window?.orderOut(nil)
         window = nil
@@ -598,13 +608,9 @@ private struct StartSetupView: View {
                 }
                 .buttonStyle(.bordered)
             } else {
-                Button(t("Skip", "略過", "跳过")) {
-                    AppPreferencesStore().appLanguage = lang
-                    finish()
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+                Text(t("Setup required", "必須完成引導", "必须完成引导"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
             }
             Spacer()
             HStack(spacing: 6) {
@@ -620,6 +626,7 @@ private struct StartSetupView: View {
                 stopRecording()
                 if step >= lastStep {
                     AppPreferencesStore().appLanguage = lang
+                    AppPreferencesStore().shortcutBinding = chosenShortcut
                     finish()
                 } else {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.26)) {

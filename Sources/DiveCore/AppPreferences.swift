@@ -214,6 +214,7 @@ public struct AppPreferencesStore {
     public static let guideModeKey = "GuideMode"
     public static let sawFirstRunHintKey = "SawFirstRunHint"
     public static let sawStartSetupKey = "SawStartSetup"
+    public static let completedStartSetupKey = "CompletedStartSetup"
 
     public static var customStickerURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -522,5 +523,20 @@ public struct AppPreferencesStore {
     public var sawStartSetup: Bool {
         get { defaults.bool(forKey: Self.sawStartSetupKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.sawStartSetupKey) }
+    }
+
+    public var completedStartSetup: Bool {
+        get { defaults.bool(forKey: Self.completedStartSetupKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.completedStartSetupKey) }
+    }
+
+    public var requiresStartSetup: Bool {
+        guard completedStartSetup,
+              let rawLanguage = defaults.string(forKey: Self.appLanguageKey),
+              AppUILanguage(rawValue: rawLanguage) != nil,
+              let rawShortcut = defaults.string(forKey: Self.shortcutBindingKey),
+              let shortcut = ShortcutBinding.parse(rawShortcut, source: defaults.string(forKey: "ShortcutBindingSource") ?? "custom"),
+              shortcut.isValid else { return true }
+        return false
     }
 }

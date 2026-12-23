@@ -34,8 +34,7 @@ internal static class ScreenVerify
     internal static Rect VisibleRectFor(FrontWindow window)
     {
         var live = window.Refresh() ?? window;
-        var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
-        Rect rect = Rect.Intersect(live.Bounds, new Rect(screen.X, screen.Y, screen.Width, screen.Height));
+        Rect rect = DisplayLayout.VisibleBounds(live.Bounds);
         return rect.IsEmpty || rect.Width < 4 || rect.Height < 4 ? Rect.Empty : rect;
     }
 
@@ -110,13 +109,15 @@ internal static class ScreenVerify
         Bitmap? resized = null;
         try
         {
-            if (full.Width > clampedMax)
+            int longest = Math.Max(full.Width, full.Height);
+            if (longest > clampedMax)
             {
-                int targetH = Math.Max(1, (int)Math.Round(full.Height * (clampedMax / (double)full.Width)));
-                resized = new Bitmap(clampedMax, targetH, PixelFormat.Format32bppArgb);
+                int targetW = Math.Max(1, (int)Math.Round(full.Width * (clampedMax / (double)longest)));
+                int targetH = Math.Max(1, (int)Math.Round(full.Height * (clampedMax / (double)longest)));
+                resized = new Bitmap(targetW, targetH, PixelFormat.Format32bppArgb);
                 using var g = Graphics.FromImage(resized);
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(full, 0, 0, clampedMax, targetH);
+                g.DrawImage(full, 0, 0, targetW, targetH);
                 output = resized;
             }
             using var stream = new MemoryStream();

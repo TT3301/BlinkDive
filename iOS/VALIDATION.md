@@ -1,8 +1,8 @@
-# BlinkDive 0.2.2 · iPhone 安装和验收
+# BlinkDive 0.2.3 · iPhone 安装和验收
 
 本版有两个 iOS 包。**BlinkDive** 是主应用，**BlinkDive Runner** 执行本机语音导航和预览确认后的手动路径。两份包请一起更新，旧 Runner 不支持连续会话。只打开主应用。两份 IPA 都是供开发签名的包，尚未绑定你的 Apple 团队或设备，不能直接点开安装。对话、语音、浏览器、提醒事项和电脑连接可只用主应用。跨应用控制需要下列准备。
 
-从 [v0.2.2 发布页](https://github.com/byte271/BlinkDive/releases/tag/v0.2.2) 下载 `BlinkDive.ipa`、`BlinkDive-Runner.ipa` 和 `SHA256SUMS`。在 Mac 的下载目录运行 `shasum -a 256 BlinkDive.ipa BlinkDive-Runner.ipa`，逐项比对后再签名。首次安装默认显示英文，升级时保留原有语言选择。
+[v0.2.3 发布页](https://github.com/byte271/BlinkDive/releases/tag/v0.2.3) 本次只提供桌面安装包；iPhone 需要使用 Xcode 从同一版本源码构建并签名 BlinkDive 和配套 Runner。若之后某个版本提供 IPA，下载两份同版本 IPA 和 SHA256SUMS 后逐项核验。首次安装默认显示英文，升级时保留原有语言选择。
 
 ## 首次配置
 

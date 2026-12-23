@@ -82,6 +82,15 @@ internal sealed class TileBoard : IArrowTask<int[]>
         return rank;
     }
 
+    internal static bool ProjectedWin(int[] before, string key)
+    {
+        ulong projected = TileSearch.Project(before, key);
+        return Enumerable.Range(0, 16).Any(i => ((projected >> (4 * i)) & 15) >= 11);
+    }
+    internal static bool WinLabel(string label) =>
+        label.Trim().TrimEnd('!', '！', '.', '。').Equals("You win", StringComparison.OrdinalIgnoreCase) ||
+        label.Trim().TrimEnd('!', '！', '.', '。').Equals("You won", StringComparison.OrdinalIgnoreCase);
+
     public string Name => "2048";
     public int[]? Observe(Vision.Frame frame) => Read(frame);
     public string? Completion(int[] state) => state.Contains(11) ? "You won! Reached 2048." : null;

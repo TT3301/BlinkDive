@@ -43,6 +43,21 @@ internal static class ArrowTaskRunner
             // A terminal screen can omit the normal post-move spawn.
             if (state != null && task.Completion(state) is { } message)
                 return new(true, message, moves, trace);
+            if (state == null && task is TileBoard && previous is int[] before &&
+                TileBoard.ProjectedWin(before, lastKey))
+            {
+                // Some game-over overlays obscure the coloured board. Require
+                // both a verified projected winning move AND visible win text.
+                try
+                {
+                    var labels = await window.ReadControlsSnapshotAsync(token);
+                    if (!labels.Any(t => TileBoard.WinLabel(t.Name)))
+                        labels.AddRange(await Vision.WordsAsync(window, new Command(Operation.Find, "You win"), token));
+                    if (InGame() && labels.Any(t => TileBoard.WinLabel(t.Name)))
+                        return new(true, "You won! Reached 2048.", moves, trace);
+                }
+                catch (InvalidOperationException) { /* board remains unverified */ }
+            }
             if (state == null || (previous != null && !task.Advanced(previous, lastKey, state)))
             {
                 if (++retries >= 10) return Stop("Unable to verify the board. Stopped playing.");

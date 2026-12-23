@@ -13,6 +13,11 @@ swift run -c release DiveReplay
 
 The portable replay checks late-result cancellation and times label lookup on a cached list.
 
+## v0.2.3 release checks
+The local release candidate (Mac Build 20) passed independent Swift harnesses for display geometry, speech recovery, Qwen3-VL request shape, and local experience. The native Mac application compiled, was ad hoc signed and launched. The portable Windows suite passed 169 tests; the WPF suite compiled, and the x64 bundle published from the cross-build host. See [release notes](Release-0.2.3.md), [desktop QA](DESKTOP-UPGRADE-QA.md), and [experience tests](desktop-experience.md).
+
+The release workflow runs full native platform tests and Windows executable smoke checks before publishing its artifacts. See the release-associated GitHub Actions job for results. Physical dual displays, actual misrecognized microphone speech, live Qwen3-VL inference, real model gains from experience, and the iPhone build require separate end-to-end validation.
+
 ## v0.2.2 release checks
 
 Use a disposable desktop profile and synthetic window contents. For the [iPhone checks](../iOS/README.md#tests), use full Xcode. Keep simulator results separate from the [physical-device checklist](../iOS/VALIDATION.md).
@@ -99,7 +104,7 @@ Quit the tray app first so the clean launch check can run. Build the self-contai
 Capture rendered PNG screenshots across all Settings tabs (Dark, Light, search focus, InstaBox drawer, provider detail, and System Status) to inspect layout and contrast regressions visually:
 
 ```powershell
-dist\windows-0.2.2\release\BlinkDive\BlinkDive.exe --settings-audit ./audit-out
+dist\windows-0.2.3\release\BlinkDive\BlinkDive.exe --settings-audit ./audit-out
 ```
 
 ## InstaBox desktop checks

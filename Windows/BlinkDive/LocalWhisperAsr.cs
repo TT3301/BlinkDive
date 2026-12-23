@@ -335,7 +335,7 @@ internal static class LocalWhisperAsr
                 token).ConfigureAwait(false);
         }
 
-        if (!isPartial) onStatus?.Invoke("Transcribing…");
+        if (!isPartial) onStatus?.Invoke("One moment…");
 
         // Run ALL audio preprocessing, model loading, and Whisper neural inference strictly off the UI thread!
         return await Task.Run(async () =>

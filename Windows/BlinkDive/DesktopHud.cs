@@ -150,8 +150,9 @@ internal sealed class DesktopHud : Window
     private void PlaceTopRight()
     {
         UpdateLayout();
-        var screen = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea
-            ?? new System.Drawing.Rectangle(0, 0, 1280, 720);
+        var current = FrontWindow.Current() ?? FrontWindow.TopExternal();
+        var screen = current != null ? System.Windows.Forms.Screen.FromHandle(current.Handle).WorkingArea
+            : System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
         var dpi = VisualTreeHelper.GetDpi(this);
         int width = Math.Max(1, (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX));
         int height = Math.Max(1, (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY));

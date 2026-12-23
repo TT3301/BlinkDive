@@ -189,6 +189,12 @@ final class ScreenEdgeGlowController {
         p.setFrame(target.frame, display: true)
     }
 
+    func followPointer(at point: CGPoint) {
+        guard isShowing, let destination = ScreenGeometry.screen(containing: point),
+              panel?.frame != destination.frame else { return }
+        fit(to: destination)
+    }
+
     func showStartupPulse(on screen: NSScreen? = nil) {
         guard AppPreferencesStore().screenEdgeGlow else { return }
         guard !isShowing else { return }
@@ -413,8 +419,9 @@ final class AgentCursorOverlay {
 
     /// Moves the plump rounded AI cursor to a CoreGraphics screen point (top-left origin).
     func move(to cgPoint: CGPoint, caption: String = "BlinkDive", ripple: Bool = false) {
-        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? NSScreen.main?.frame.maxY ?? 900
-        let cocoaY = primaryMaxY - cgPoint.y
+        guard let cocoa = ScreenGeometry.cocoaRect(CGRect(origin: cgPoint, size: .zero)) else { return }
+        ScreenEdgeGlowController.shared.followPointer(at: cgPoint)
+        let cocoaY = cocoa.minY
         let p = ensurePanel()
         // Pointer tip sits at (19, 19) from top-left inside the 240x68 overlay view.
         let origin = CGPoint(x: cgPoint.x - 19, y: cocoaY - (68 - 19))

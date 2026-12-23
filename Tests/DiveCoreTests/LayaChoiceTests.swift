@@ -11,7 +11,7 @@ final class LayaChoiceTests: XCTestCase {
             Planner.DesktopControlSummary(id: $0, text: "Button \($0)", role: "Button", selected: $0 == 2)
         }
         let context = Planner.DesktopAgentContext(
-            goal: "開啟記事本", frontmostApp: "Example", openWindows: [],
+            goal: "開啟 App24", frontmostApp: "Example", openWindows: [],
             installedApps: (1...25).map { "App\($0)" }, controls: controls, history: [])
         let request = LayaChoice.desktopRequest(model: "convaiinnovations/laya", context: context)
         XCTAssertEqual(request.body["lang_guess"] as? String, "zh")

@@ -36,6 +36,7 @@ internal sealed record SearchResultCard(
 internal enum CompoundStepKind
 {
     ClickControl,
+    OpenTarget,
     LaunchApp,
     OpenWebsite,
     SearchSite,
@@ -129,7 +130,10 @@ internal static class TargetClassifier
     internal static SiteTarget? ResolveSite(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        string cleaned = CleanTarget(raw);
+        string original = raw.Trim();
+        string cleaned = original.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                         original.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            ? original : CleanTarget(original);
         if (cleaned.Length == 0) return null;
         if (SiteAliasMap.TryGetValue(cleaned, out var exact)) return exact;
         string compact = Regex.Replace(cleaned, @"[\s\-_]+", "");
@@ -293,14 +297,15 @@ internal static class TargetClassifier
     internal static SiteTarget? InferSiteFromTitle(string? title)
     {
         if (string.IsNullOrWhiteSpace(title)) return null;
-        string lower = title.ToLowerInvariant();
-        foreach (var site in KnownSites)
-        {
-            if (lower.Contains(site.DisplayName.ToLowerInvariant(), StringComparison.Ordinal))
-                return site;
-        }
-        if (lower.Contains("b站", StringComparison.Ordinal) || lower.Contains("bilibili", StringComparison.Ordinal))
-            return SiteAliasMap["bilibili"];
+        // Window titles are weak evidence. Browser names and incidental
+        // substrings (notably "X" in "Example") are never website identities.
+        var segments = Regex.Split(title.Trim(), @"\s+(?:-|—|–|\|)\s+")
+            .Select(x=>x.Trim()).Where(x=>x.Length>0).ToList();
+        if (segments.Count>0 && Regex.IsMatch(segments[^1],
+            @"^(?:Google Chrome|Microsoft Edge|Mozilla Firefox|Firefox|Chromium|Brave|Safari|Opera|Arc)(?:\s.*)?$",Options))
+            segments.RemoveAt(segments.Count-1);
+        foreach(var segment in segments.AsEnumerable().Reverse())
+            if(SiteAliasMap.TryGetValue(segment,out var exact))return exact;
         return null;
     }
 
@@ -412,7 +417,8 @@ internal static class TargetClassifier
         if (trimmed.Length == 0) return null;
 
         // Never split explicit literal typing commands.
-        if (Regex.IsMatch(trimmed, @"^(?:please[,\s]+)?(?:type|enter|write|input|输入|輸入|打字)\s+", Options))
+        if (Command.RequiresAtomicRouting(trimmed) ||
+            Regex.IsMatch(trimmed, @"^(?:please[,\s]+)?(?:enter|write|input)\s+", Options))
             return null;
 
         string[] rawClauses = Regex.Split(
@@ -446,6 +452,8 @@ internal static class TargetClassifier
 
         foreach (string clause in cleanedClauses)
         {
+            if (Command.RequiresAtomicRouting(clause))
+                return null;
             // Further split English "and" only when the right side starts with an explicit action verb.
             var subClauses = Regex.Split(
                 clause,
@@ -546,6 +554,14 @@ internal static class TargetClassifier
         if (openMatch.Success)
         {
             string target = openMatch.Groups[1].Value.Trim();
+            if (OpenRouting.Parse(clause) is { Kind: OpenKind.Application } explicitApp)
+            {
+                if (isKnownApp?.Invoke(explicitApp.Target) == true)
+                    steps.Add(new(CompoundStepKind.LaunchApp, explicitApp.Target));
+                else
+                    steps.Add(new(CompoundStepKind.CommandText, clause));
+                return;
+            }
             if (Command.NormalizeUrl(target) is { } url)
             {
                 var site = ResolveSite(url);
@@ -565,13 +581,10 @@ internal static class TargetClassifier
                     steps.Add(new(CompoundStepKind.OpenWebsite, knownSite.DisplayName, Url: knownSite.HomeUrl, SiteKey: knownSite.Key));
                 return;
             }
-            string appCandidate = CleanAppTarget(target);
-            if (isKnownApp?.Invoke(appCandidate) == true)
-            {
-                steps.Add(new(CompoundStepKind.LaunchApp, appCandidate));
-                return;
-            }
-            steps.Add(new(CompoundStepKind.ClickControl, CleanTarget(target)));
+            if (OpenRouting.Parse(clause) != null)
+                steps.Add(new(CompoundStepKind.OpenTarget, clause));
+            else
+                steps.Add(new(CompoundStepKind.ClickControl, CleanTarget(target)));
             return;
         }
 

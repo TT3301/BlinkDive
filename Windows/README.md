@@ -38,13 +38,13 @@ BlinkDive lives in the Windows system tray. It locates controls with Windows UI 
 
 ## Get started
 
-**Windows 11 or Windows 10 version 2004 and later, x64.** Extract the self-contained release ZIP (`BlinkDive-0.2.2-Windows-x64.zip`) to a permanent folder or [build it from source](#build-and-test). Run `BlinkDive.exe` as a regular user (no `.NET` runtime installation required). Look for the bird in the system tray, including the hidden icons menu.
+**Windows 11 or Windows 10 version 2004 and later, x64.** Extract the self-contained release ZIP (`BlinkDive-0.2.3-Windows-x64.zip`) to a permanent folder or [build it from source](#build-and-test). Run `BlinkDive.exe` as a regular user (no `.NET` runtime installation required). Look for the bird in the system tray, including the hidden icons menu.
 
 On first launch the welcome demo opens in English. Use **EN / 繁 / 简** at the top right to switch languages. Watch the example command, microphone and tray animation. It sends no input and does not start recording. Check microphone access, review the optional Codex permission and choose your global shortcut. The illustrated keyboard highlights the chosen keys. Finish setup to open the command bar. Replay it from **Settings → General → Onboarding guide**. Close the bar to hide it, then use the bird in the system tray to reopen it or choose **Quit BlinkDive**.
 
 **Detected · not read** means the local Codex login file exists. Choose **Allow local Codex read** to use it for ChatGPT planning and answers or **Skip / keep local** to continue with local commands. Codex Voice has a separate audio permission. Review your choice later in **Settings → Models**. [Privacy details](../docs/Models.md#codex-credentials-and-privacy)
 
-For [v0.2.2 downloads](https://github.com/byte271/BlinkDive/releases/tag/v0.2.2), verify the ZIP against `SHA256SUMS`. **Check for updates** in Settings uses the latest stable release and stops installation if the checksum is missing or incorrect.
+For [v0.2.3 downloads](https://github.com/byte271/BlinkDive/releases/tag/v0.2.3), verify the ZIP against `SHA256SUMS`. **Check for updates** in Settings uses the latest stable release and stops installation if the checksum is missing or incorrect.
 
 Try a two-click task in a browser. Clone the repository and open [Benchmarks/Appearance.html](../Benchmarks/Appearance.html) from disk.
 
@@ -56,6 +56,13 @@ Try a two-click task in a browser. Clone the repository and open [Benchmarks/App
 3. If the sequence opens a preview, **Ctrl+Enter** runs it. BlinkDive clicks Settings, waits for Dark to appear and settle, then clicks it and checks the result. Look for **2 received · Settings → Dark** on the page.
 
 When a preview appears, it shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> once to stop. Editing the command or switching windows cancels the preview.
+
+### New in v0.2.3
+- Complete the setup guide before opening the command bar. Local-only setup is available without a provider.
+- Say `switch to second monitor` or `click Project Report on display 2` to scope a request. Display 2 must actually exist; point clicks are rejected in monitor gaps.
+- A spoken, uniquely close control name can be proposed for review when exact matching fails. It is never used as an unreviewed replacement for a sensitive or numeric target.
+- Qwen3-VL sends a current-window image with separate control IDs and relative coordinates; BlinkDive rejects stale image-dependent clicks.
+- [Task experience](../docs/desktop-experience.md) stays local and biases future candidate rankings only. Disable or clear it under Personalization & memory. Incremental speaking/acting is experimental; wait for the complete command when precision matters.
 
 ## Commands
 
@@ -212,7 +219,7 @@ dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 ./scripts/publish-windows.ps1
 ```
 
-`scripts/publish-windows.ps1` builds a compressed self-contained single-file `win-x64` release (`dist/windows-0.2.2/BlinkDive-0.2.2-Windows-x64.zip`), runs `--smoke-test` (including all Settings tabs and Dark ↔ Light theme switching) and verifies `wpfgfx_cor3.dll` and `PresentationNative_cor3.dll` load cleanly. Quit any running tray instance first to include the clean launch check without `dotnet` on `PATH`. You can also capture full Settings screenshots across both themes via:
+`scripts/publish-windows.ps1` builds a compressed self-contained single-file `win-x64` release (`dist/windows-0.2.3/BlinkDive-0.2.3-Windows-x64.zip`), runs `--smoke-test` (including all Settings tabs and Dark ↔ Light theme switching) and verifies `wpfgfx_cor3.dll` and `PresentationNative_cor3.dll` load cleanly. Quit any running tray instance first to include the clean launch check without `dotnet` on `PATH`. You can also capture full Settings screenshots across both themes via:
 
 ```powershell
 BlinkDive.exe --settings-audit ./audit-out

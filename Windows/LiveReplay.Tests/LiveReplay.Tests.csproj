@@ -10,6 +10,7 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
     <Compile Include="../BlinkDive/LiveGate.cs" />
+    <Compile Include="../BlinkDive/SetupGate.cs" />
     <Compile Include="../BlinkDive/TransitionCadence.cs" />
     <Compile Include="../BlinkDive/NativeObservationLane.cs" />
     <Compile Include="../BlinkDive/ContinuousPcmQueue.cs" />
@@ -17,12 +18,21 @@
     <Compile Include="../BlinkDive/SpeechGuidanceGuard.cs" />
     <Compile Include="../BlinkDive/VoiceWindowScope.cs" />
     <Compile Include="../BlinkDive/CommandGrammar.cs" />
+    <Compile Include="../BlinkDive/LayaLiteralAction.cs" />
+    <Compile Include="../BlinkDive/LayaEvidence.cs" />
+    <Compile Include="../BlinkDive/LocalChoiceReasoner.cs" />
+    <Compile Include="../BlinkDive/ChoicePanel.cs" />
     <Compile Include="../BlinkDive/ChineseCommand.cs" />
     <Compile Include="../BlinkDive/TargetClassifier.cs" />
+    <Compile Include="../BlinkDive/OpenRouting.cs" />
+    <Compile Include="../BlinkDive/BrowserNavigationReceipt.cs" />
     <Compile Include="../BlinkDive/SessionContext.cs" />
     <Compile Include="../BlinkDive/AsrCoordinator.cs" />
     <Compile Include="../BlinkDive/InstanceLauncher.cs" />
     <Compile Include="../BlinkDive/ActionReview.cs" />
+    <Compile Include="../BlinkDive/DesktopExperience.cs" />
+    <Compile Include="../BlinkDive/DisplayDirective.cs" />
+    <Compile Include="../BlinkDive/VoiceRecoveryRank.cs" />
     <Compile Include="../BlinkDive/GeminiLive.cs" />
     <Compile Include="../BlinkDive/AppUiLocale.cs" />
     <Compile Include="../BlinkDive/CodexPrivacy.cs" />

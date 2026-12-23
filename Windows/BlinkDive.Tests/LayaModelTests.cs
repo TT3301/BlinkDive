@@ -215,7 +215,7 @@ public class LayaModelTests
             new(9, new Target("Selected", default, "TabItem", true)),
             new(11, new Target("private-value", default, "Edit"))
         ];
-        var action = await model.DecideAsync("點擊儲存", "Test", elements,
+        var action = await model.DecideAsync(choice == "launch:Notes" ? "打開 Notes 然後點擊儲存" : "點擊儲存", "Test", elements,
             Enumerable.Range(0, 12).Select(i => $"step {i}").ToArray(), ["Notes"], default);
         Assert.Equal(expected, action.Action);
         if (choice == "click:7") Assert.Equal(7, action.ElementId);

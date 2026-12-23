@@ -51,7 +51,8 @@ public partial class StartSetup : Window
         InitializeComponent();
         dusk = Sky.Background;
 
-        lang = ShouldShow() ? 1 : Preferences.Read("AppLanguage", 1);
+        lang = Preferences.Read("AppLanguage", 1);
+        if (lang is < 0 or > 3) lang = 1;
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 24);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 24);
         ApplyTheme();
@@ -113,8 +114,16 @@ public partial class StartSetup : Window
         Set("Error", "#B42318", "#FECACA");
     }
 
-    internal static bool ShouldShow() => Preferences.Read("SawStartSetup", 0) != 1;
-    internal static void MarkSeen() => SavePref("SawStartSetup", 1);
+    internal static bool ShouldShow() => SetupGate.RequiresGuide(
+        Preferences.Read("CompletedStartSetup", 0),
+        Preferences.Read("AppLanguage", -1),
+        ShortcutConfig.TryParse(Preferences.ReadString("ShortcutBinding"),
+            Preferences.ReadString("ShortcutBindingSource"), out var binding) && binding?.IsValid == true);
+    private static void MarkCompleted()
+    {
+        SavePref("SawStartSetup", 1);
+        SavePref("CompletedStartSetup", 1);
+    }
 
     private static void SavePref(string name, int value)
     {
@@ -165,7 +174,7 @@ public partial class StartSetup : Window
         LangHansBtn.FontWeight = resolved == 3 ? FontWeights.SemiBold : FontWeights.Normal;
 
         Title = T("Welcome to BlinkDive", "歡迎使用 BlinkDive", "欢迎使用 BlinkDive");
-        CloseBtn.ToolTip = T("Skip setup", "略過引導", "跳过引导");
+        CloseBtn.ToolTip = T("Close setup without finishing", "關閉引導（未完成）", "关闭引导（未完成）");
 
         S0Title.Text = Title;
         S0Subtitle.Text = T("Type a request or say it aloud. Watch BlinkDive work on your desktop.",
@@ -759,8 +768,7 @@ public partial class StartSetup : Window
     {
         StopMicTest();
         try { DialogResult = false; }
-        catch (InvalidOperationException) { }
-        Close();
+        catch (InvalidOperationException) { Close(); }
     }
 
     private void Finish(object sender, RoutedEventArgs e)
@@ -768,23 +776,24 @@ public partial class StartSetup : Window
         StopMicTest();
         if (!previewOnly)
         {
+            SavePref("AppLanguage", lang);
             SavePref("ContinuousVoice", ContinuousToggle.IsChecked == true ? 1 : 0);
             SavePref("LiveVoice", selectedVoiceEngine);
             SavePrefString("ShortcutBinding", chosenShortcut.Serialize());
             SavePrefString("ShortcutBindingSource", chosenShortcut.Source);
+            MarkCompleted();
+            if (ShouldShow())
+            {
+                MessageBox.Show(T("Setup could not be saved. Please try again.", "無法儲存引導設定，請重試。", "无法保存引导设置，请重试。"));
+                return;
+            }
         }
         try { DialogResult = true; }
-        catch (InvalidOperationException) { }
-        Close();
+        catch (InvalidOperationException) { Close(); }
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
-        if (!previewOnly)
-        {
-            SavePref("AppLanguage", lang);
-            MarkSeen();
-        }
         micPollTimer.Stop();
         demoTimer.Stop();
         playback.Stop();

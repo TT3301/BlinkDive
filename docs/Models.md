@@ -53,7 +53,11 @@ Open **Settings → General → Live** (macOS) or **Settings → Voice** (Window
 
 ## Visual grounding & anti-loop guardrails
 
-When a Vision-capable model (such as InstaBox `Qwen3-VL` or an explicitly opted-in Vision provider) drives multi-step desktop control on Windows:
+When a vision-capable model drives multi-step desktop control:
+
+- **Qwen3-VL on Mac and Windows:** a dedicated current-window image path combines a clean screenshot with locally grounded control IDs and normalized coordinates. It re-observes on window changes and rejects stale coordinate plans. See [desktop upgrade QA](DESKTOP-UPGRADE-QA.md). Request formatting and synthetic coordinate handling have been tested; live model accuracy has not been benchmarked.
+- Other Windows vision providers may still receive Set-of-Mark overlays.
+- [Task experience](desktop-experience.md) can supply local advisory current IDs; no raw historical screen data is sent by the experience store.
 
 - BlinkDive supplies a pure-English grounding prompt ([`skills/blinkdive-grounding/SKILL.md`](../skills/blinkdive-grounding/SKILL.md)), Set-of-Mark overlays aligned with per-monitor DPI coordinates, and UI Automation `[SELECTED]` state indicators.
 - Programmatic circuit breakers stop repeat clicks on the same coordinate/control bucket, halt on scroll boundaries or consecutive no-change frames, and refuse "promise without action" replies.

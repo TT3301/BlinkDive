@@ -1117,7 +1117,7 @@ final class Session: ObservableObject {
             guard awaitingFinal == nil else { return }
             guard !text.isEmpty else { stop(); return }
             silence?.cancel()
-            status = "Finishing dictation…"
+            status = "One moment…"
             speech.finishAudio()
             awaitingFinal = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(3))
@@ -1177,6 +1177,10 @@ final class Session: ObservableObject {
         showConnectModelAction = false
         voiceCommand = fromMicrophone
         let submittedRaw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let display = DisplayCommand.parse(submittedRaw) {
+            handleDisplayCommand(display, complete: complete)
+            return
+        }
 
         // Multi-clause commands must run before any single-app launch shortcut.
         // "open map and search brooklyn" is two steps, not one app name.
@@ -1190,21 +1194,10 @@ final class Session: ObservableObject {
             launchDirectFromBar(appName)
             return
         }
-        // "open chrome" parses as a click, but it should launch the installed app
-        // without Screen Recording or OCR. Only a single-clause app name belongs here.
-        if case .click(let query) = intent,
-           Self.looksLikeOpenAppRequest(submittedRaw),
-           Self.isUnambiguousAppLaunch(query),
-           DesktopAgent.splitClauses(submittedRaw).count == 1 {
-            if let resolved = Desktop.resolveApplication(named: query) {
-                launchDirectFromBar(resolved.name)
-                return
-            }
-            finish("Could not find an app named “\(query)”.")
-            return
-        }
+        // Neutral "open <name>" is resolved only after observing the current
+        // window below. The explicit launch and website intents remain direct.
         if case .openAddress(let address) = intent {
-            openAddressDirectFromBar(address)
+            openAddressDirectFromBar(address, pinned: pinnedKeyboardWindow)
             return
         }
 
@@ -1228,7 +1221,7 @@ final class Session: ObservableObject {
                 return
             }
             if let bareUrl = DesktopAgent.normalizeURL(submittedRaw) {
-                openAddressDirectFromBar(bareUrl)
+                openAddressDirectFromBar(bareUrl, pinned: pinnedKeyboardWindow)
                 return
             }
             if !DesktopAgent.isGreetingOrIdentityQuery(submittedRaw),
@@ -1269,7 +1262,8 @@ final class Session: ObservableObject {
         let currentWindow: DiveCore.Window? = {
             if let live = try? Desktop.current() { return live }
             if let pinned = pinnedKeyboardWindow,
-               let liveInfo = Desktop.resolveWindow(windowId: pinned.id) {
+               let liveInfo = Desktop.resolveWindow(windowId: pinned.id),
+               liveInfo.pid == pinned.pid {
                 return liveInfo.window
             }
             return nil
@@ -1277,13 +1271,13 @@ final class Session: ObservableObject {
 
         if currentWindow == nil {
             switch intent {
-            case .click(let query), .point(let query):
+            case .click(let query) where Self.looksLikeOpenAppRequest(submittedRaw):
                 if let resolved = Desktop.resolveApplication(named: query) {
                     launchDirectFromBar(resolved.name)
                     return
                 }
                 if let url = DesktopAgent.normalizeURL(query) {
-                    openAddressDirectFromBar(url)
+                    openAddressDirectFromBar(url, pinned: pinnedKeyboardWindow)
                     return
                 }
             default:
@@ -1298,19 +1292,6 @@ final class Session: ObservableObject {
             text = ""
             finish(DesktopAgent.offlineAssistantReply(for: submittedRaw), reply: nil, succeeded: true)
             return
-        }
-
-        // 5. Even when another app IS open, unambiguous "Open <installed app>" launches immediately
-        //    without running OCR on the unrelated foreground window.
-        if case .click(let query) = intent,
-           Self.looksLikeOpenAppRequest(submittedRaw),
-           Self.isUnambiguousAppLaunch(query),
-           let resolved = Desktop.resolveApplication(named: query) {
-            let currentAppName = NSRunningApplication(processIdentifier: currentWindow!.pid)?.localizedName ?? ""
-            if currentAppName.lowercased() != resolved.name.lowercased() {
-                launchDirectFromBar(resolved.name)
-                return
-            }
         }
 
         Timings.event("submit_resolve_window")
@@ -1480,6 +1461,46 @@ final class Session: ObservableObject {
         }
     }
 
+    private func handleDisplayCommand(_ request: DisplayCommand, complete: Bool) {
+        guard !AppPreferencesStore().guideMode else {
+            finish("Guide mode: switch to display \(request.number) yourself.")
+            return
+        }
+        guard request.number <= ScreenGeometry.orderedScreens.count else {
+            finish("Display \(request.number) is not connected.")
+            return
+        }
+        // Window list is in front-to-back order; only select a visible window
+        // assigned to the explicitly requested display.
+        guard let candidate = Desktop.listExternalWindows().first(where: { $0.display == request.number }) else {
+            finish("No visible application on display \(request.number).")
+            return
+        }
+        let ticket = control.ticket
+        busy = true
+        status = "Switching displays…"
+        showPanel(false)
+        work = Task {
+            do {
+                let selected = try await Desktop.activateWindow(windowId: candidate.windowId)
+                guard ticket == control.ticket, !Task.isCancelled,
+                      selected.display == request.number else { throw WorkflowError.expired }
+                target = selected.window
+                if let command = request.command {
+                    text = command
+                    busy = false
+                    observe(Intent.parse(command), in: selected.window, complete: complete)
+                } else {
+                    text = ""
+                    finish("Switched to display \(request.number).", succeeded: true)
+                }
+            } catch {
+                guard ticket == control.ticket, !Task.isCancelled else { return }
+                finish(error.localizedDescription)
+            }
+        }
+    }
+
     private func launchDirectFromBar(_ appName: String) {
         guard !AppPreferencesStore().guideMode else {
             finish("Guide mode: preview only. Nothing was opened.")
@@ -1508,17 +1529,34 @@ final class Session: ObservableObject {
         }
     }
 
-    private func openAddressDirectFromBar(_ address: String) {
+    private func openAddressDirectFromBar(_ address: String, pinned: DiveCore.Window? = nil) {
         guard !AppPreferencesStore().guideMode else {
             finish("Guide mode: preview only. Nothing was opened.")
             return
         }
-        do {
-            let message = try Desktop.openAddressDirect(address)
-            text = ""
-            finish(message, succeeded: true)
-        } catch {
-            finish(error.localizedDescription)
+        let current = (try? Desktop.current()) ?? pinned
+        let browser = current.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.localizedName }
+        let ticket = control.ticket
+        busy = true
+        autonomousRunning = true
+        work = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let message: String
+                if let browser, BrowserMatch.isBrowser(browser) {
+                    message = try await Desktop.launchApplication(named: browser, url: address)
+                } else {
+                    message = try Desktop.openAddressDirect(address)
+                }
+                guard ticket == self.control.ticket, !Task.isCancelled else { return }
+                self.autonomousRunning = false
+                self.text = ""
+                self.finish(message, succeeded: true)
+            } catch {
+                guard ticket == self.control.ticket, !Task.isCancelled else { return }
+                self.autonomousRunning = false
+                self.finish(error.localizedDescription)
+            }
         }
     }
 
@@ -1684,6 +1722,7 @@ final class Session: ObservableObject {
                 var localGoal: String?
                 var modelGoal: String?
                 var usedModel = false
+                var correctedSpeech = false
                 switch intent {
                 case .type(let value):
                     guard !value.isEmpty, value.utf16.count <= 128,
@@ -1781,7 +1820,20 @@ final class Session: ObservableObject {
                         default: return nil
                         }
                     }
-                    switch TargetPreview.resolve(text, in: labels) {
+                    let resolved = TargetPreview.resolve(text, in: labels)
+                    let recovery: DiveCore.Label?
+                    switch resolved {
+                    case .missing, .unmatched:
+                        recovery = voiceCommand && complete
+                            ? SpeechTargetRecovery.candidate(text, labels: labels) : nil
+                    default: recovery = nil
+                    }
+                    if let recovery {
+                        correctedSpeech = true
+                        action = .click(recovery)
+                        break
+                    }
+                    switch resolved {
                     case .click(let label, let goal):
                         localGoal = goal
                         action = .click(label)
@@ -1801,6 +1853,8 @@ final class Session: ObservableObject {
                     case .unmatched(let goal, let explicitTask):
                         if case .click(let query) = intent,
                            Self.looksLikeOpenAppRequest(text),
+                           !(BrowserMatch.isBrowser(NSRunningApplication(processIdentifier: window.pid)?.localizedName) &&
+                             !Self.isUnambiguousAppLaunch(query)),
                            let resolved = Desktop.resolveApplication(named: query) {
                             guard !AppPreferencesStore().guideMode else {
                                 finish("Guide mode: preview only. Nothing was opened.")
@@ -1835,25 +1889,18 @@ final class Session: ObservableObject {
                 }
                 try Task.checkCancellation()
                 Timings.event("work_past_switch")
-                let liveWindow = (try? Desktop.current()) ?? window
-                let stagingWindow: DiveCore.Window
-                if liveWindow.pid == window.pid && liveWindow.id == window.id {
-                    stagingWindow = liveWindow
-                } else {
-                    switch action {
-                    case .scroll, .type, .key, .shortcut, .openApplication, .openAddress:
-                        stagingWindow = liveWindow
-                    default:
-                        NSRunningApplication(processIdentifier: window.pid)?.activate()
-                        try? await Task.sleep(for: .milliseconds(120))
-                        stagingWindow = (try? Desktop.current()) ?? window
-                    }
+                // A user switching windows during recognition must never cause
+                // an already-planned action to be redirected to the new window.
+                guard let liveWindow = try? Desktop.current(), liveWindow == window else {
+                    throw WorkflowError.expired
                 }
+                let stagingWindow = liveWindow
                 Timings.event("work_window_match")
-                let runDirectly = codexResult == nil && AppPreferencesStore().canRunDirectly(
+                let runDirectly = !correctedSpeech && codexResult == nil && AppPreferencesStore().canRunDirectly(
                     intent, complete: complete, resolvedLocally: !usedModel)
                 stage(action, in: stagingWindow, ticket: ticket, localGoal: localGoal, modelGoal: modelGoal,
                       runDirectly: runDirectly)
+                if correctedSpeech { status = "Did you mean “\(action.description)”? Review before running." }
                 submitted.record("preview")
             } catch {
                 if control.ticket == ticket, !Task.isCancelled {
@@ -2494,7 +2541,28 @@ final class Session: ObservableObject {
             }
             return
         }
-        if Session.looksLikeOpenAppRequest(trimmed) {
+        if case .openApplication(let name) = Intent.parse(trimmed) {
+            text = "launch " + name
+            submit(final: true, fromStreaming: true)
+            await waitForStreamingSubmission()
+            return
+        }
+        if case .openAddress(let address) = Intent.parse(trimmed) {
+            text = "open " + address
+            submit(final: true, fromStreaming: true)
+            await waitForStreamingSubmission()
+            return
+        }
+        if let url = DesktopAgent.normalizeURL(
+            trimmed.replacingOccurrences(
+                of: #"(?i)^(?:please[,\s]+)?(?:(?:open|go to|visit)\s+|(?:打开|打開|访问|訪問)\s*)"#,
+                with: "", options: .regularExpression)
+        ) {
+            _ = try? Desktop.openAddressDirect(url)
+            return
+        }
+        if Session.looksLikeOpenAppRequest(trimmed),
+           ((try? Desktop.current()) == nil || trimmed.range(of: #"(?i)^(?:launch|start)\s+|\s+app$"#, options: .regularExpression) != nil) {
             let query = trimmed.replacingOccurrences(
                 of: #"(?i)^(?:please[,\s]+)?(?:(?:open|launch|start|run|switch to|go to|focus)\s+|(?:打开|打開|启动|啟動|切换到|切換到|开启|開啟)\s*)"#,
                 with: "", options: .regularExpression)
@@ -2509,18 +2577,6 @@ final class Session: ObservableObject {
                 }
                 return
             }
-        }
-        if case .openAddress(let address) = Intent.parse(trimmed) {
-            _ = try? Desktop.openAddressDirect(address)
-            return
-        }
-        if let url = DesktopAgent.normalizeURL(
-            trimmed.replacingOccurrences(
-                of: #"(?i)^(?:please[,\s]+)?(?:(?:open|go to|visit)\s+|(?:打开|打開|访问|訪問)\s*)"#,
-                with: "", options: .regularExpression)
-        ) {
-            _ = try? Desktop.openAddressDirect(url)
-            return
         }
         switch Intent.parse(trimmed) {
         case .scroll(let up, let amount):

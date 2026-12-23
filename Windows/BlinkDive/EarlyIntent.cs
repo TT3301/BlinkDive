@@ -78,6 +78,7 @@ internal static class EarlyIntent
     internal static bool TryExtractCorrection(string text, out string replacement)
     {
         replacement = "";
+        if (Command.TryLiteralText(text, out _) || Command.StartsWithGuidance(text)) return false;
         string trimmed = text.Trim().TrimEnd('。', '.', '!', '！', '?', '？');
         if (trimmed.Length == 0) return false;
         var match = Regex.Match(
@@ -347,6 +348,12 @@ internal static class EarlyIntent
         out string? pendingTail)
     {
         pendingTail = null;
+        if (Command.RequiresAtomicRouting(transcript))
+        {
+            // Wait for the final transcript: a literal or correction cannot be
+            // split on punctuation/connectors and dispatched in pieces.
+            return [];
+        }
         var clauses = SplitStreamingClauses(transcript);
         if (clauses.Count == 0) return [];
 

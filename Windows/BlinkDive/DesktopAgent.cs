@@ -123,6 +123,13 @@ internal static class DesktopAgent
         var hitScrollEdges = new HashSet<string>(StringComparer.Ordinal);
         bool multiStepGoal = GroundingSkill.IsMultiStepGoal(goal);
         bool zhGoal = ContainsCjk(goal);
+        var experience = DesktopExperience.Shared;
+        experience.Enabled = Preferences.Read("ExperienceLearning", 1) == 1;
+        var learned = new HashSet<string>(StringComparer.Ordinal);
+        var transitioned = new List<(DesktopExperience.Observation Observation,int Id)>();
+        string? finalEvidence = DesktopExperience.FinalEvidence(goal);
+        bool? evidenceInitiallyPresent = null;
+        long? evidenceWindow = null;
 
         try
         {
@@ -131,7 +138,9 @@ internal static class DesktopAgent
                 token.ThrowIfCancellationRequested();
                 await UserTakeover.WaitWhilePausedAsync(token);
                 using var interval = UserTakeover.PlanningInterval(token);
+                int beforeHandoff = trace.Count;
                 ConsumePausedHandoff(trace, progress);
+                if (trace.Count != beforeHandoff) { transitioned.Clear(); evidenceInitiallyPresent = null; evidenceWindow = null; }
                 progress("Working…");
 
                 var openWindows = FrontWindow.ListWindows();
@@ -182,6 +191,30 @@ internal static class DesktopAgent
                 var topCandidates = GroundingSkill.RankCandidates(goal, snapshot.Elements, captureRect, maxCount: 8);
                 string? viewportHint = GroundingSkill.BuildViewportHint(goal, snapshot.Elements, topCandidates);
 
+                var observation = !guideMode && current != null
+                    ? experience.Observe(goal, frontmostApp, snapshot.Elements.Select(e =>
+                        new DesktopExperience.Candidate(e.Index, e.Name, e.Role, e.Target.Checked)).ToArray(), frontmostTitle)
+                    : null;
+                if (!guideMode && finalEvidence != null && current != null && snapshot.Elements.Count > 0)
+                {
+                    bool present = snapshot.Elements.Count(e => LayaEvidence.Matches(finalEvidence, [e.Name])) == 1;
+                    evidenceInitiallyPresent ??= present;
+                    if (present && evidenceInitiallyPresent == false && transitioned.Count > 0)
+                    {
+                        if (evidenceWindow == current.Handle.ToInt64())
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (interval.IsCancellationRequested) { step--; continue; }
+                            foreach (var (obs,id) in transitioned) experience.Record(obs,id,DesktopExperience.Outcome.Verified);
+                            return new AgentLoopResult(true,$"Verified “{finalEvidence}”.",step - 1,trace);
+                        }
+                        evidenceWindow = current.Handle.ToInt64();
+                        await Task.Delay(250, token);
+                        continue;
+                    }
+                    evidenceWindow = null;
+                }
+                var priorities = experience.Priorities(observation);
                 var payload = new
                 {
                     goal,
@@ -193,7 +226,7 @@ internal static class DesktopAgent
                     topCandidates = topCandidates.Select(c => new { id = c.Id, text = c.Text, role = c.Role, selected = c.Selected, pos = c.Pos }).ToArray(),
                     openWindows = openWindows.Take(20).Select(w => new { app = w.Process, title = w.Title, active = w.Active }).ToArray(),
                     installedApps = installedApps.Take(100).ToArray(),
-                    controls = snapshot.Elements.Select(e => new
+                    controls = snapshot.Elements.OrderByDescending(e => priorities.GetValueOrDefault(e.Index)).ThenBy(e => e.Index).Select(e => new
                     {
                         id = e.Index,
                         text = e.Name,
@@ -201,7 +234,7 @@ internal static class DesktopAgent
                         selected = e.Target.Checked,
                         pos = GroundingSkill.DescribePosition(captureRect, e.Target.Center)
                     }).ToArray(),
-                    history = trace
+                    history = trace.Concat(new[] { experience.Hint(observation) }.OfType<string>()).ToArray()
                 };
 
                 progress("Thinking…");
@@ -234,6 +267,8 @@ internal static class DesktopAgent
                         return new AgentLoopResult(true, string.IsNullOrWhiteSpace(action.Text) ? "Hi! How can I help you?" : action.Text!.Trim(), step - 1, trace, IsReply: true);
 
                     case "done":
+                        if (!guideMode && finalEvidence != null)
+                            return new AgentLoopResult(false, "The requested final state was not independently verified.", step - 1, trace);
                         return new AgentLoopResult(true, string.IsNullOrWhiteSpace(action.Summary) ? "Done." : action.Summary!, step - 1, trace);
 
                     case "ask":
@@ -252,6 +287,17 @@ internal static class DesktopAgent
                         progress($"Opening {appName}…");
                         try
                         {
+                            if (TargetClassifier.ResolveSite(appName) is { } website)
+                            {
+                                if (!goal.Contains(appName, StringComparison.OrdinalIgnoreCase))
+                                    return new AgentLoopResult(false, "The model proposed an unrelated website.", step - 1, trace);
+                                current = await BrowserNavigation.NavigateAsync(website.HomeUrl, current, token);
+                                setTargetWindow(current);
+                                trace.Add($"step {step}: verified website address {website.HomeUrl}");
+                                break;
+                            }
+                            if (!AppLauncher.CanResolveOrRunning(appName))
+                                return new AgentLoopResult(false, $"No exact installed application named “{appName}”.", step - 1, trace);
                             string? url = string.IsNullOrWhiteSpace(action.Url) ? null : Command.NormalizeUrl(action.Url);
                             var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(appName, url, newWindow: false, TimeSpan.FromSeconds(10), token, current?.Handle.ToInt64());
                             current = opened;
@@ -277,14 +323,16 @@ internal static class DesktopAgent
                         if (guideMode)
                             return new AgentLoopResult(true, $"Guide mode: next step is open {url}.", step - 1, trace);
                         progress($"Opening {url}…");
-                        AppLauncher.OpenUrlDefault(url);
-                        await Task.Delay(600, token);
-                        if (FrontWindow.Current() is { } browserWin)
+                        try
                         {
-                            current = browserWin;
-                            setTargetWindow(browserWin);
+                            current = await BrowserNavigation.NavigateAsync(url,current,token);
+                            setTargetWindow(current);
+                            trace.Add($"step {step}: verified website address {url}");
                         }
-                        trace.Add($"step {step}: opened {url}");
+                        catch (Exception) when (!token.IsCancellationRequested)
+                        {
+                            return new AgentLoopResult(false, "The requested destination could not be verified.", step - 1, trace);
+                        }
                         break;
                     }
 
@@ -359,13 +407,21 @@ internal static class DesktopAgent
                         consecutiveScrolls = 0;
                         hitScrollEdges.Clear();
                         await Task.Delay(350, token);
-                        var clickDiff = ScreenVerify.Compare(beforeClick, ScreenVerify.Capture(current.Refresh() ?? current));
+                        var afterClick = ScreenVerify.Capture(current.Refresh() ?? current);
+                        var clickDiff = ScreenVerify.Compare(beforeClick, afterClick);
+                        if (!interval.IsCancellationRequested && !token.IsCancellationRequested &&
+                            observation is { } observed && observed.Identity(elemId) is { } key &&
+                            beforeClick != null && afterClick != null && learned.Add(key))
+                        {
+                            experience.Record(observed, elemId, clickDiff.ScreenChanged ? DesktopExperience.Outcome.Transition : DesktopExperience.Outcome.Unchanged);
+                            if (clickDiff.ScreenChanged) transitioned.Add((observed, elemId));
+                        }
                         string clickVerdict = clickDiff.ScreenChanged ? $"[changed {clickDiff.PixelDiffPercent}%]" : "[no visual change]";
                         trace.Add($"clicked #{elemId} ({elem.Name}) {clickVerdict}");
                         if (clickDiff.ScreenChanged)
                         {
                             consecutiveNoChange = 0;
-                            if (!multiStepGoal)
+                            if (!multiStepGoal && finalEvidence == null)
                                 return new AgentLoopResult(true, AgentMsg(zhGoal, $"Clicked {elem.Name}.", $"已點擊 {elem.Name}。", $"已点击 {elem.Name}。"), step, trace);
                         }
                         else if (++consecutiveNoChange >= 3)
@@ -523,8 +579,8 @@ internal static class DesktopAgent
         if (trimmed.Length == 0) return null;
 
         // Explicit literal typing commands must never be split into multi-step actions.
-        if (Regex.IsMatch(trimmed, @"^(?:please[,\s]+)?(?:type|enter|write|input|输入|輸入|打字)\s+",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        if (Command.RequiresAtomicRouting(trimmed) ||
+            Regex.IsMatch(trimmed, @"^(?:please[,\s]+)?(?:enter|write|input)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return null;
 
         // "open chatgpt.com in chrome" / "用 Chrome 打开 chatgpt.com"
@@ -568,6 +624,7 @@ internal static class DesktopAgent
 
     internal static string? TrySearchQuery(string clause)
     {
+        if (Command.RequiresAtomicRouting(clause)) return null;
         var match = Regex.Match(
             clause.Trim(),
             @"^(?:please[,\s]+)?(?:search(?:\s+for)?|look\s+up|find|查找|搜索|搜尋|搜一下|搜)\s*(.+)$",
@@ -593,7 +650,8 @@ internal static class DesktopAgent
         var en = Regex.Match(raw, @"^(?:please[,\s]+)?(?:open|visit|go to|load)\s+(\S+)\s+(?:in|with|on|using)\s+(.+)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (en.Success &&
-            Command.NormalizeUrl(en.Groups[1].Value) is { } enUrl &&
+            TargetClassifier.ResolveSite(en.Groups[1].Value)?.HomeUrl is { } enUrl &&
+            AppLauncher.TryBrowserRequest(en.Groups[2].Value, out _) &&
             AppLauncher.CanResolveOrRunning(en.Groups[2].Value))
         {
             app = en.Groups[2].Value.Trim();
@@ -602,7 +660,8 @@ internal static class DesktopAgent
         }
         var zh = Regex.Match(raw, @"^(?:请|請)?(?:用|在)\s*(.+?)\s*(?:打开|打開|访问|訪問|浏览|瀏覽)\s*(\S+)$");
         if (zh.Success &&
-            Command.NormalizeUrl(zh.Groups[2].Value) is { } zhUrl &&
+            TargetClassifier.ResolveSite(zh.Groups[2].Value)?.HomeUrl is { } zhUrl &&
+            AppLauncher.TryBrowserRequest(zh.Groups[1].Value, out _) &&
             AppLauncher.CanResolveOrRunning(zh.Groups[1].Value))
         {
             app = zh.Groups[1].Value.Trim();
@@ -617,7 +676,8 @@ internal static class DesktopAgent
         appName = "";
         string stripped = StripLeadingActionVerb(clause);
         if (stripped.Length == 0) return false;
-        if (!AppLauncher.CanResolveOrRunning(stripped)) return false;
+        if (TargetClassifier.ResolveSite(stripped) != null ||
+            !AppLauncher.CanResolveOrRunning(stripped)) return false;
         appName = stripped;
         return true;
     }

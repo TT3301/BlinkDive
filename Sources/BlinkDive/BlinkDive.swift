@@ -15,6 +15,10 @@ enum BlinkDive {
         }
         let app = NSApplication.shared
         if CommandLine.arguments.dropFirst().first == "--mcp" {
+            if AppPreferencesStore().requiresStartSetup {
+                FileHandle.standardError.write(Data("Open BlinkDive and complete the first-run guide before using MCP.\n".utf8))
+                return
+            }
             app.setActivationPolicy(.accessory)
             let tools = CodexTools()
             tools.start()
@@ -464,7 +468,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             accessibilityTrusted: Desktop.isAccessibilityTrusted(),
             screenRecordingAllowed: Desktop.isScreenRecordingTrusted()
         )
-        if !AppPreferencesStore().sawStartSetup {
+        if AppPreferencesStore().requiresStartSetup {
             let own = Int32(ProcessInfo.processInfo.processIdentifier)
             if let frontmost = NSWorkspace.shared.frontmostApplication,
                frontmost.processIdentifier != own {
@@ -514,6 +518,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func checkUpdatesAction() {
+        if let setup = startSetup { setup.show(); return }
         checkForUpdates(interactive: true)
     }
 
@@ -658,6 +663,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func show() {
+        if let setup = startSetup { setup.show(); return }
         let wasVisible = panel.isVisible
         if let area = activeScreen()?.visibleFrame {
             let snap = AppPreferencesStore().barSnapPosition
@@ -688,6 +694,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentPanel(activate: Bool = true) {
+        if let setup = startSetup { setup.show(); return }
         let own = Int32(ProcessInfo.processInfo.processIdentifier)
         let frontmost = NSWorkspace.shared.frontmostApplication
         if let frontmost, frontmost.processIdentifier != own {
@@ -709,15 +716,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func withdrawPanel() {
+        let ownsForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            == Int32(ProcessInfo.processInfo.processIdentifier)
+        // A visible floating bar can survive switching to another app.
+        // Restore only when this panel actually owns focus; never reactivate
+        // its stale original owner over the user's new foreground app.
+        let restore = ownsForeground ? (lastExternalKeyboardOwner ?? keyboardOwnerBeforePanel) : nil
+        keyboardOwnerBeforePanel = nil
         panel.orderOut(nil)
         panel.alphaValue = 1
         session.noteKeyboardWindow(nil)
         session.setOverlayKeyboardOwnership(false)
         session.noteKeyboardTransition()
-        if let app = keyboardOwnerBeforePanel {
-            keyboardOwnerBeforePanel = nil
-            app.activate()
-        }
+        if let app = restore, !app.isTerminated { app.activate() }
     }
 
     private func resize(to size: CGSize) {
@@ -764,6 +775,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func testModel() {
+        if let setup = startSetup { setup.show(); return }
         if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
             show()
         }
@@ -771,6 +783,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openSettings() {
+        if let setup = startSetup { setup.show(); return }
         if panel.isVisible || session.active {
             session.stop("")
             withdrawPanel()
@@ -857,7 +870,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 private final class SetupPreviewDelegate: NSObject, NSApplicationDelegate {
     private var setup: StartSetupController?
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let controller = StartSetupController { NSApp.terminate(nil) }
+        let controller = StartSetupController(previewOnly: true) { NSApp.terminate(nil) }
         setup = controller
         controller.show()
     }

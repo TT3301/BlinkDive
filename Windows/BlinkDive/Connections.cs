@@ -1574,6 +1574,19 @@ public partial class Bar
             info.ArgumentList.Add(cli);
         }
         foreach (string arg in args) info.ArgumentList.Add(arg);
+        if (script)
+        {
+            // A GUI restarted from an automation session can inherit an old PATH.
+            // Only add the conventional installed Node directory if node.exe exists.
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string nodeDir = Path.Combine(programFiles, "nodejs");
+            if (File.Exists(Path.Combine(nodeDir, "node.exe")))
+            {
+                string existingPath = info.EnvironmentVariables["PATH"] ?? "";
+                if (!existingPath.Split(';').Any(p => p.Trim('"').Equals(nodeDir, StringComparison.OrdinalIgnoreCase)))
+                    info.EnvironmentVariables["PATH"] = nodeDir + ";" + existingPath;
+            }
+        }
         if (apiKey.Length > 0) info.EnvironmentVariables["INSTABOX_API_KEY"] = apiKey;
         info.EnvironmentVariables["INSTABOX_QUIET"] = "1";
         return info;

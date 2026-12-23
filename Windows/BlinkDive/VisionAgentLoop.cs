@@ -45,7 +45,8 @@ internal static class VisionAgentLoop
         IReadOnlyList<string>? priorHistory = null,
         string? firstArrow = null)
     {
-        int maxSteps = stepLimit ?? (planner is LayaModel ? 30 : 25);
+        bool qwenVision = planner is VisionPlanner { IsQwen3Vision: true };
+        int maxSteps = stepLimit ?? (planner is LayaModel ? 30 : qwenVision ? 20 : 25);
         var trace = new List<string>();
         if (priorHistory != null)
             trace.AddRange(priorHistory.TakeLast(6));
@@ -61,6 +62,14 @@ internal static class VisionAgentLoop
         var clickedBuckets = new HashSet<string>(StringComparer.Ordinal);
         var hitScrollEdges = new HashSet<string>(StringComparer.Ordinal);
         bool multiStepGoal = GroundingSkill.IsMultiStepGoal(goal);
+        string? finalEvidence = gameWindow == null ? DesktopExperience.FinalEvidence(goal) ?? (planner is LayaModel ? LayaEvidence.Extract(goal) : null) : null;
+        var experience = DesktopExperience.Shared;
+        experience.Enabled = Preferences.Read("ExperienceLearning", 1) == 1;
+        var learned = new HashSet<string>(StringComparer.Ordinal);
+        var transitioned = new List<(DesktopExperience.Observation Observation, int Id)>();
+        long? evidenceWindow = null;
+        bool? evidenceInitiallyPresent = null;
+        int dispatchedActions = 0;
         bool zhGoal = DesktopAgent.ContainsCjk(goal);
 
         try
@@ -77,7 +86,15 @@ internal static class VisionAgentLoop
                 token.ThrowIfCancellationRequested();
                 await UserTakeover.WaitWhilePausedAsync(token);
                 using var interval = UserTakeover.PlanningInterval(token);
+                int beforeHandoff = trace.Count;
                 ConsumePausedHandoff(trace, progress);
+                if (trace.Count != beforeHandoff)
+                {
+                    transitioned.Clear();
+                    evidenceInitiallyPresent = null;
+                    evidenceWindow = null;
+                    dispatchedActions = 0;
+                }
                 progress("Working…");
 
                 // Keep synced to the real foreground external window when user switches tabs/apps
@@ -102,6 +119,7 @@ internal static class VisionAgentLoop
                     if (current != null) setTargetWindow(current);
                 }
 
+                var observedWindows = qwenVision ? FrontWindow.ListWindows().Where(w => !w.Minimized).Take(20).ToArray() : [];
                 ElementSnapshot snapshot;
                 string pngBase64;
                 Rect captureRect = Rect.Empty;
@@ -122,7 +140,7 @@ internal static class VisionAgentLoop
                     catch (Exception) when (!token.IsCancellationRequested) { }
                     if (interval.IsCancellationRequested) { step--; continue; }
                     int contentControls = targets.Count(t => (t.Box.Top - captureRect.Top) >= 90);
-                    bool needsOcr = gameWindow != null || contentControls < 12 || (GroundingSkill.MentionsVisualColor(goal) &&
+                    bool needsOcr = qwenVision || gameWindow != null || contentControls < 12 || (GroundingSkill.MentionsVisualColor(goal) &&
                         GroundingSkill.RankCandidates(goal, ElementSnapshot.Build(live.Handle.ToInt64(), "", targets, maxElements: 140).Elements, captureRect, 3).Count == 0);
                     if (needsOcr)
                     {
@@ -131,9 +149,9 @@ internal static class VisionAgentLoop
                     }
                     if (interval.IsCancellationRequested) { step--; continue; }
                     snapshot = ElementSnapshot.Build(live.Handle.ToInt64(), "", targets, maxElements: 140, captureRect: captureRect);
-                    var img = !planner.NeedsImage ? null : snapshot.Elements.Count > 0
+                    var img = !planner.NeedsImage ? null : snapshot.Elements.Count > 0 && !qwenVision
                         ? SetOfMark.CaptureAnnotatedPngBase64(live, snapshot, maxWidth: 1600)
-                        : ScreenVerify.CapturePngBase64(live, maxWidth: 1600);
+                        : ScreenVerify.CapturePngBase64(live, maxWidth: qwenVision ? 1920 : 1600);
                     pngBase64 = img?.Base64Png ?? "";
                     if (img != null)
                     {
@@ -157,15 +175,51 @@ internal static class VisionAgentLoop
                     pngBase64 = Convert.ToBase64String(stream.ToArray());
                 }
 
+                var observation = !guideMode && gameWindow == null && current != null
+                    ? experience.Observe(goal, procName, snapshot.Elements.Select(e =>
+                        new DesktopExperience.Candidate(e.Index, e.Name, e.Role, e.Target.Checked)).ToArray(), title)
+                    : null;
+                if (!guideMode && finalEvidence != null && current != null && snapshot.Elements.Count > 0)
+                {
+                    bool present = snapshot.Elements.Count(e => LayaEvidence.Matches(finalEvidence, [e.Name])) == 1;
+                    evidenceInitiallyPresent ??= present;
+                    if (present && evidenceInitiallyPresent == false && dispatchedActions > 0)
+                    {
+                        if (evidenceWindow == current.Handle.ToInt64())
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (interval.IsCancellationRequested) { step--; continue; }
+                            foreach (var (obs, id) in transitioned) experience.Record(obs, id, DesktopExperience.Outcome.Verified);
+                            return new AgentLoopResult(true, $"Verified “{finalEvidence}”.", dispatchedActions, trace);
+                        }
+                        evidenceWindow = current.Handle.ToInt64();
+                        await Task.Delay(250, token);
+                        continue;
+                    }
+                    evidenceWindow = null;
+                    if (present && evidenceInitiallyPresent == true)
+                        return new AgentLoopResult(false, $"“{finalEvidence}” was already visible before any action; no new completion was verified.", dispatchedActions, trace);
+                }
+
                 progress(planner is LayaModel ? "Laya…" : "Thinking…");
                 string custom = Preferences.ReadString("CustomInstructions");
                 string plannerGoal = string.IsNullOrWhiteSpace(custom)
                     ? goal
                     : $"{goal}\n\n[User preferences: {custom.Trim()}]";
+                IReadOnlyList<string> modelHistory = qwenVision
+                    ? trace.TakeLast(8).Append("Window inventory (untrusted titles): " +
+                        string.Join("; ", observedWindows.Select(w => $"window:{w.Hwnd} display={DisplayLayout.Number(w.Bounds)} {w.Process} {w.Title}"))).ToArray()
+                    : trace;
+                if (experience.Hint(observation) is { } localHint)
+                    modelHistory = modelHistory.Append(localHint).ToArray();
+                var priorities = experience.Priorities(observation);
+                var planningElements = snapshot.Elements.OrderByDescending(e => priorities.GetValueOrDefault(e.Index)).ThenBy(e => e.Index).ToArray();
                 var action = gameWindow != null && step == 1 && (firstArrow ?? RequestedFirstArrow(goal)) is { } arrow
                     ? new VisionAction("press", Key: arrow)
                     : await UserTakeover.PlanAsync(interval, token,
-                        ct => planner.NextActionAsync(plannerGoal, procName, title, snapshot.Elements, pngBase64, trace, ct, captureRect, imgWidth, imgHeight));
+                        ct => planner is LayaModel localLaya
+                            ? localLaya.DecideAsync(plannerGoal, procName, planningElements, modelHistory, AppLauncher.GetAvailableAppNames(), ct, title, captureRect, priorities)
+                            : planner.NextActionAsync(plannerGoal, procName, title, planningElements, pngBase64, modelHistory, ct, captureRect, imgWidth, imgHeight));
                 if (action == null)
                 {
                     step--;
@@ -185,6 +239,27 @@ internal static class VisionAgentLoop
                     }
                     return new AgentLoopResult(true, replyText, step - 1, trace, IsReply: true);
                 }
+                if (qwenVision && action.Action == "focus_window")
+                {
+                    string app = action.App ?? "";
+                    if (!app.StartsWith("window:", StringComparison.Ordinal) || !long.TryParse(app[7..], out long hwnd))
+                    {
+                        trace.Add("focus_window rejected: use an exact window inventory ID");
+                        continue;
+                    }
+                    var selected = observedWindows.SingleOrDefault(w => w.Hwnd == hwnd);
+                    if (selected == null || FrontWindow.Read((nint)hwnd) is not { } focusedCandidate || focusedCandidate.Pid != selected.Pid)
+                    {
+                        trace.Add("focus_window rejected: stale window");
+                        continue;
+                    }
+                    if (guideMode) return new AgentLoopResult(true, $"Guide mode: switch to {selected.Title}.", step - 1, trace);
+                    current = await FrontWindow.ActivateWindowAsync((nint)hwnd, token);
+                    setTargetWindow(current);
+                    trace.Add($"Focused window {selected.Title} on display {DisplayLayout.Number(current.Bounds)}");
+                    clickedBuckets.Clear(); lastClickBucket = null; hitScrollEdges.Clear();
+                    continue;
+                }
                 if (action.Action == "open_url")
                 {
                     string? url = Command.NormalizeUrl(action.Text ?? "");
@@ -193,16 +268,23 @@ internal static class VisionAgentLoop
                         if (guideMode)
                             return new AgentLoopResult(true, $"Guide mode: would open {url}.", step - 1, trace);
                         progress($"Opening {url}…");
-                        AppLauncher.OpenUrlDefault(url);
-                        await Task.Delay(500, token);
-                        if (FrontWindow.TopExternal() is { } browserWin) { current = browserWin; setTargetWindow(browserWin); }
+                        current = await BrowserNavigation.NavigateAsync(url, current, token);
+                        setTargetWindow(current);
                         trace.Add($"open_url({url})");
+                        dispatchedActions++;
                         continue;
                     }
                 }
                 if (action.Action == "done")
                 {
                     string summary = string.IsNullOrWhiteSpace(action.Summary) ? "Done." : action.Summary!;
+                    // Laya is a one-choice model, not an independent verifier.
+                    // A high-confidence done prediction is not task completion evidence.
+                    if ((planner is LayaModel || finalEvidence != null) && !guideMode)
+                        return new AgentLoopResult(false, LoopMsg(zhGoal,
+                            "The model selected done, but the requested final state was not independently verified.",
+                            "模型選擇完成，但尚未獨立驗證最終狀態。",
+                            "模型选择完成，但尚未独立验证最终状态。"), step - 1, trace);
                     return new AgentLoopResult(true, summary, step - 1, trace);
                 }
                 if (action.Action == "ask")
@@ -220,6 +302,19 @@ internal static class VisionAgentLoop
                             "The app is already open. What should I do next?",
                             "應用程式已開啟，下一步要做什麼？",
                             "应用已打开，下一步要做什么？"), step - 1, trace, IsQuestion: true);
+                    if (TargetClassifier.ResolveSite(action.App) is { } website)
+                    {
+                        if (!goal.Contains(website.DisplayName, StringComparison.OrdinalIgnoreCase) &&
+                            !goal.Contains(action.App!, StringComparison.OrdinalIgnoreCase))
+                            return new AgentLoopResult(false, "The model proposed an unrelated website. No app was launched.", step - 1, trace);
+                        current = await BrowserNavigation.NavigateAsync(website.HomeUrl, current, token);
+                        setTargetWindow(current);
+                        trace.Add($"open_url({website.HomeUrl})");
+                        dispatchedActions++;
+                        continue;
+                    }
+                    if (!AppLauncher.CanResolveOrRunning(action.App!))
+                        return new AgentLoopResult(false, "The requested application identity is not verified.", step - 1, trace);
                     progress($"Opening {action.App}…");
                     var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
                         action.App!, url: null, newWindow: false, TimeSpan.FromSeconds(18), token, current?.Handle.ToInt64());
@@ -231,6 +326,7 @@ internal static class VisionAgentLoop
                     consecutiveScrolls = 0;
                     consecutiveNoChange = 0;
                     trace.Add($"launch({action.App}) -> {(launched ? "launched" : "focused")} {opened.Title}");
+                    dispatchedActions++;
                     await Task.Delay(350, token);
                     continue;
                 }
@@ -240,6 +336,11 @@ internal static class VisionAgentLoop
 
                 if (gameWindow != null && FrontWindow.Current() is { } foreground && !gameWindow.SameWindow(foreground))
                     return new AgentLoopResult(false, LoopMsg(zhGoal, "Return to the game window to continue.", "請切回遊戲視窗再繼續。", "请切回游戏窗口再继续。"), step - 1, trace);
+                if (qwenVision && !current.SameWindow(FrontWindow.Current()))
+                {
+                    trace.Add("Foreground changed after observing; discarded stale plan.");
+                    continue;
+                }
                 current = await FrontWindow.ActivateWindowAsync(current.Handle, token);
                 setTargetWindow(current);
 
@@ -263,6 +364,7 @@ internal static class VisionAgentLoop
                 }
 
                 var before = ScreenVerify.Capture(current);
+                int? experienceClickId = null;
                 string actionKey;
 
                 if (action.ElementId is { } elemId)
@@ -274,7 +376,7 @@ internal static class VisionAgentLoop
                         trace.Add($"[SYSTEM] Element #{elemId} not found (valid ids: {validRange}). Pick a valid id or scroll.");
                         continue;
                     }
-                    if (planner is LayaModel && ActionReview.Required(target.Name))
+                    if ((planner is LayaModel || qwenVision) && ActionReview.Required(target.Name))
                         return new AgentLoopResult(false, LoopMsg(zhGoal,
                             $"Please confirm “{target.Name}” manually.",
                             $"請手動確認「{target.Name}」。",
@@ -282,7 +384,7 @@ internal static class VisionAgentLoop
                     string bucket = GroundingSkill.ClickElementBucket(target.Name, captureRect, target.Center);
                     if (target.Checked == true || bucket == lastClickBucket || clickedBuckets.Contains(bucket))
                     {
-                        if (!multiStepGoal)
+                        if (!multiStepGoal && planner is not LayaModel)
                             return new AgentLoopResult(true, LoopMsg(zhGoal, $"Selected {target.Name}.", $"已選擇 {target.Name}。", $"已选择 {target.Name}。"), step - 1, trace);
                         duplicateClickGuards++;
                         if (duplicateClickGuards >= 2)
@@ -297,12 +399,21 @@ internal static class VisionAgentLoop
                     progress($"Clicking {target.Name}…");
                     overlay.ShowTarget(target.Box, label, guideMode: false, animate: true, hideAfterMs: 1200);
                     await overlay.GlideCursorAsync(target.Center, label, guideMode: false, ripple: true, token);
+                    // The planning request can outlive the observed element. Refresh after
+                    // the animation, then require the exact same control and geometry.
+                    var freshTargets = await current.ReadControlsSnapshotAsync(token);
+                    if (target.Role == "OCR")
+                        freshTargets.AddRange(await Vision.WordsAsync(current, new Command(Operation.Find, target.Name), token));
+                    var fresh = freshTargets.Where(t => t.Matches(target)).ToArray();
+                    if (fresh.Length != 1)
+                        return new AgentLoopResult(false, "The selected control changed. Observe again before clicking.", step - 1, trace);
                     await current.ClickPointDirectAsync(target.Center, () => token.ThrowIfCancellationRequested(), token);
                     lastClickBucket = bucket;
                     clickedBuckets.Add(bucket);
                     consecutiveScrolls = 0;
                     hitScrollEdges.Clear();
                     actionKey = bucket;
+                    if (observation?.Identity(elemId) != null) experienceClickId = elemId;
                     trace.Add($"click(#{elemId}:{target.Name})");
                 }
                 else if (command.PointX.HasValue && command.PointY.HasValue)
@@ -324,6 +435,24 @@ internal static class VisionAgentLoop
                     Rect crop = !snapshot.CaptureRect.IsEmpty ? snapshot.CaptureRect : ScreenVerify.VisibleRectFor(current);
                     if (crop.IsEmpty) crop = current.Bounds;
                     var pt = ScreenVerify.Norm1000ToScreenPoint(crop, command.PointX.Value, command.PointY.Value);
+                    if (!DisplayLayout.Contains(pt) || !current.Visible(pt))
+                    {
+                        trace.Add("Projected point is outside a visible display or is covered.");
+                        continue;
+                    }
+                    if (qwenVision)
+                    {
+                        var freshImage = ScreenVerify.Capture(current);
+                        if (snapshot.FrameHash.Length == 0 || freshImage == null ||
+                            freshImage.Bounds != snapshot.CaptureRect || freshImage.Hash != snapshot.FrameHash)
+                        {
+                            trace.Add("Window image changed; discarded stale coordinate.");
+                            continue;
+                        }
+                        if (ActionReview.Required(action.Label ?? "") ||
+                            snapshot.Elements.Any(e => e.Target.Box.Contains(pt) && ActionReview.Required(e.Name)))
+                            return new AgentLoopResult(false, "Please confirm this sensitive action manually.", step - 1, trace);
+                    }
                     progress($"Clicking {command.Text}…");
                     overlay.ShowTarget(new Rect(pt.X - 14, pt.Y - 14, 28, 28), command.Text, guideMode: false, animate: true, hideAfterMs: 1200);
                     await overlay.GlideCursorAsync(pt, command.Text, guideMode: false, ripple: true, token);
@@ -379,8 +508,17 @@ internal static class VisionAgentLoop
                     actionKey = action.Action;
                 }
 
+                dispatchedActions++;
                 // Adaptive settle: wait until the frame visibly changes and stops animating, up to 1.4s.
-                var diff = await WaitForSettleAsync(current, before, TimeSpan.FromMilliseconds(1400), token);
+                var (diff, observedAfter) = await WaitForSettleAsync(current, before, TimeSpan.FromMilliseconds(1400), token);
+                if (!interval.IsCancellationRequested && !token.IsCancellationRequested && experienceClickId is { } learnedId &&
+                    observation is { } observed && observed.Identity(learnedId) is { } key &&
+                    before != null && observedAfter && current.SameWindow(FrontWindow.Current()) &&
+                    learned.Add(key))
+                {
+                    experience.Record(observed, learnedId, diff.ScreenChanged ? DesktopExperience.Outcome.Transition : DesktopExperience.Outcome.Unchanged);
+                    if (diff.ScreenChanged) transitioned.Add((observed, learnedId));
+                }
                 trace[^1] += diff.ScreenChanged ? $" [changed {diff.PixelDiffPercent}%]" : " [no visual change]";
 
                 if (diff.TitleChanged)
@@ -394,7 +532,7 @@ internal static class VisionAgentLoop
                 {
                     consecutiveNoChange = 0;
                     lastNoChangeAction = null;
-                    if (!multiStepGoal && (action.ElementId.HasValue || command.PointX.HasValue))
+                    if (finalEvidence == null && planner is not LayaModel && !multiStepGoal && (action.ElementId.HasValue || command.PointX.HasValue))
                         return new AgentLoopResult(true, LoopMsg(zhGoal, "Done.", "已完成點擊。", "已完成点击。"), step, trace);
                 }
                 else
@@ -446,23 +584,25 @@ internal static class VisionAgentLoop
         progress(PauseKeyConfig.ResumedStatus(Preferences.Read("AppLanguage", 1), observedCount));
     }
 
-    private static async Task<FrameDiff> WaitForSettleAsync(FrontWindow window, FrameSnapshot? before, TimeSpan maxWait, CancellationToken token)
+    private static async Task<(FrameDiff Diff, bool Observed)> WaitForSettleAsync(FrontWindow window, FrameSnapshot? before, TimeSpan maxWait, CancellationToken token)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         FrameSnapshot? previous = before;
         FrameDiff lastDiff = ScreenVerify.Compare(before, before);
         bool sawChange = false;
+        bool observed = false;
         while (clock.Elapsed < maxWait)
         {
             await Task.Delay(220, token);
             var snap = ScreenVerify.Capture(window.Refresh() ?? window);
             if (snap == null) continue;
+            observed = true;
             lastDiff = ScreenVerify.Compare(before, snap);
             var stepDiff = ScreenVerify.Compare(previous, snap);
             if (lastDiff.ScreenChanged) sawChange = true;
-            if (sawChange && !stepDiff.ScreenChanged) return lastDiff;
+            if (sawChange && !stepDiff.ScreenChanged) return (lastDiff, observed);
             previous = snap;
         }
-        return lastDiff;
+        return (lastDiff, observed);
     }
 }

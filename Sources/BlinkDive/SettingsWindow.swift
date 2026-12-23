@@ -94,6 +94,10 @@ final class AppPreferences: ObservableObject {
         didSet { store.confirmBeforeRunning = confirmBeforeRunning }
     }
 
+    @Published var experienceLearning: Bool {
+        didSet { DesktopExperience.shared.enabled = experienceLearning }
+    }
+
     @Published var guideMode: Bool {
         didSet { store.guideMode = guideMode }
     }
@@ -197,6 +201,7 @@ final class AppPreferences: ObservableObject {
         self.menuBarIcon = store.menuBarIcon
         self.confirmBeforeRunning = store.confirmBeforeRunning
         self.guideMode = store.guideMode
+        self.experienceLearning = DesktopExperience.shared.enabled
         self.repliesEnabled = store.repliesEnabled
         self.liveVoice = store.liveVoice
         self.geminiScreenVideo = store.geminiScreenVideo
@@ -1652,6 +1657,19 @@ private struct SettingsView: View {
                     .controlSize(.small)
                 }
                 .padding(.horizontal, 20).padding(.vertical, 14)
+                rowDivider
+                rowToggle(title: s.t("Learn from tasks", "從任務學習", "从任务学习"),
+                          desc: s.t("Keep local outcome fingerprints. Future plans still check the screen.",
+                                    "在本機保留結果指紋。下次規劃仍需檢查畫面。", "在本地保留结果指纹。下次规划仍需检查画面。"),
+                          isOn: $preferences.experienceLearning)
+                rowDivider
+                HStack {
+                    Text(s.t("Task experience", "任務經驗", "任务经验")).font(.system(size: 13.5, weight: .medium))
+                    Spacer()
+                    Button(s.t("Clear experience", "清除經驗", "清除经验")) {
+                        DesktopExperience.shared.clear()
+                    }.controlSize(.small)
+                }.padding(.horizontal, 20).padding(.vertical, 14)
             }
 
             sectionHeading(s.t("Live voice engine", "即時語音引擎", "实时语音引擎"))

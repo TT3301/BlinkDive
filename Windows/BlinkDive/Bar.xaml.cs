@@ -26,7 +26,16 @@ public partial class Bar : Window
         {
             return SystemCursorGuard.RunWatchdog(watchdogParent, args[2]);
         }
-        if (args is ["--mcp", ..]) { CodexTools.Run(); return 0; }
+        if (args is ["--mcp", ..])
+        {
+            if (StartSetup.ShouldShow())
+            {
+                Console.Error.WriteLine("Open BlinkDive and complete the first-run guide before using MCP.");
+                return 2;
+            }
+            CodexTools.Run();
+            return 0;
+        }
         bool replaceOlderFlag = args.Any(a => a.Equals("--replace-older", StringComparison.OrdinalIgnoreCase));
         if (args.Length > 0 && args[0].StartsWith("--smoke-test", StringComparison.OrdinalIgnoreCase))
         {
@@ -86,6 +95,18 @@ public partial class Bar : Window
             {
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 StartupLog.InstallHandlers(app, interactive: true);
+                // Run onboarding before constructing or exposing the command bar,
+                // hotkeys, tray menu, or remote connections. Avoid nested modal
+                // reentrancy during WPF's native window initialization.
+                if (StartSetup.ShouldShow())
+                {
+                    var setup = new StartSetup(previewOnly: false);
+                    if (setup.ShowDialog() != true || StartSetup.ShouldShow())
+                    {
+                        app.Shutdown();
+                        return 0;
+                    }
+                }
                 var bar = new Bar();
                 app.MainWindow = bar;
                 app.Run(bar);
@@ -330,19 +351,7 @@ public partial class Bar : Window
         settings.SetupGuideCompleted += OnSetupGuideCompleted;
         Loaded += (_, _) =>
         {
-            if (!SkipFirstRunSetup && !preview && StartSetup.ShouldShow())
-            {
-                Hide();
-                var setup = new StartSetup(previewOnly: false);
-                setup.ShowDialog();
-                OnSetupGuideCompleted();
-                Show();
-                Position();
-                Activate();
-                Input.Focus();
-                screenEdgeGlow.ShowStartupPulse(target?.Handle ?? handle, settings.Animate);
-            }
-            else if (!preview && !SkipFirstRunSetup)
+            if (!preview && !SkipFirstRunSetup)
             {
                 ScheduleLaunchUpdateCheck();
                 Dispatcher.InvokeAsync(() =>
@@ -1614,30 +1623,7 @@ public partial class Bar : Window
         int lang = settings.SelectedAppLanguage;
         if (snap.Phase == AsrPhase.Cancelling)
             return AppUiLocale.T(lang, "Cancelling recognition…", "正在取消辨識…", "正在取消识别…");
-        string sec = $"{snap.Elapsed.TotalSeconds:0.0}s";
-        string engine = string.IsNullOrWhiteSpace(snap.EngineLabel)
-            ? AppUiLocale.T(lang, "Speech", "語音", "语音")
-            : snap.EngineLabel;
-        string main = snap.Phase == AsrPhase.Fallback
-            ? AppUiLocale.T(
-                lang,
-                $"Fallback → {engine} ({snap.Note ?? "retry"}) · {sec}",
-                $"改用 {engine}（{snap.Note ?? "重試"}）· {sec}",
-                $"改用 {engine}（{snap.Note ?? "重试"}）· {sec}")
-            : AppUiLocale.T(
-                lang,
-                $"Transcribing ({engine}) · {sec}",
-                $"辨識語音中（{engine}）· {sec}",
-                $"识别语音中（{engine}）· {sec}");
-        if (snap.PendingCount > 0)
-        {
-            main += AppUiLocale.T(
-                lang,
-                $" · {snap.PendingCount} queued",
-                $" · {snap.PendingCount} 段等待中",
-                $" · {snap.PendingCount} 段等待中");
-        }
-        return main;
+        return AppUiLocale.T(lang, "One moment…", "稍等一下…", "稍等一下…");
     }
 
     private void UpdateAsrProgressUi()
@@ -1897,6 +1883,16 @@ public partial class Bar : Window
         {
             Fill("");
             Cancel("Stopped.");
+            return;
+        }
+
+        if (Command.RequiresAtomicRouting(spoken) || settings.GuideMode.IsChecked == true)
+        {
+            CancelInFlightStepOnly();
+            dispatchedClauseCores.Clear();
+            conversationMemory.PendingQuestion = null;
+            Fill(spoken, requireReview: false, dictatedLocally: true);
+            StartPreview(sender, e, LocalTiming.Begin(), fromRemoteVoice: true, keepVoice: true);
             return;
         }
 
@@ -2835,10 +2831,87 @@ public partial class Bar : Window
         try
         {
             showConnectModelAction = false;
-            string rawInput = Input.Text.Trim();
+            string rawInput = Input.Text.TrimStart();
+            bool atomicRouting = Command.RequiresAtomicRouting(rawInput);
+            bool guideOnly = settings.GuideMode.IsChecked == true;
+            if (EarlyIntent.IsStop(rawInput)) { Cancel("Stopped."); return; }
+            if (DisplayDirective.Parse(rawInput) is { } displayRequest)
+            {
+                if (guideOnly) throw new InvalidOperationException("Guide mode: switch displays manually.");
+                if (displayRequest.Number > DisplayLayout.Ordered().Length)
+                    throw new InvalidOperationException($"Display {displayRequest.Number} is not connected.");
+                var candidate = FrontWindow.ListWindows().FirstOrDefault(w => !w.Minimized &&
+                    DisplayLayout.Number(w.Bounds) == displayRequest.Number);
+                if (candidate == null) throw new InvalidOperationException($"No visible window on display {displayRequest.Number}.");
+                submittedWindow = await FrontWindow.ActivateWindowAsync((nint)candidate.Hwnd, token);
+                if (DisplayLayout.Number(submittedWindow.Bounds) != displayRequest.Number)
+                    throw new InvalidOperationException("The window moved to another display.");
+                target = submittedWindow;
+                if (displayRequest.Command == null)
+                {
+                    running = null; Fill(""); Report($"Switched to display {displayRequest.Number}.");
+                    return;
+                }
+                rawInput = displayRequest.Command;
+                atomicRouting = true;
+            }
             bool hasDesktopPlanner = TryResolveActiveVision(out string visionUrl, out string visionModel) || model is LayaModel;
 
-            if (model is LayaModel && conversationMemory.PendingQuestion is { } pending)
+            // Lock the submitted window before classifying "open". It is a neutral
+            // intent until a site, exact installed app, or visible control is proven.
+            target = submittedWindow;
+            bool strictOpenControl = false;
+            if (!atomicRouting && !guideOnly &&
+                !EarlyIntent.TryBrowserShortcut(rawInput, out _, out _) &&
+                OpenRouting.Parse(rawInput) is { } openRequest)
+            {
+                var labels = new List<string>();
+                bool browser = submittedWindow != null && AppLauncher.IsBrowser(submittedWindow.ProcessName);
+                // Explicit addresses/app requests need no screen read. Ambiguous open
+                // commands must inspect the submitted window before considering an app.
+                if ((openRequest.Kind == OpenKind.Visible || (openRequest.Kind == OpenKind.Automatic &&
+                    TargetClassifier.ResolveSite(openRequest.Target) == null)) && submittedWindow != null)
+                {
+                    try
+                    {
+                        var live = submittedWindow.Refresh() ?? throw new InvalidOperationException("The submitted window changed.");
+                        var controls = await live.ReadControlsSnapshotAsync(token);
+                        labels.AddRange(controls.Where(t => t.Role is "Button" or "Hyperlink" or "MenuItem" or "TabItem" or
+                            "ListItem" or "TreeItem" or "SplitButton" or "ComboBox" or "RadioButton" or "CheckBox")
+                            .Select(t => t.Name));
+                    }
+                    catch (Exception) when (!token.IsCancellationRequested)
+                    {
+                        // An inaccessible observation is not evidence that no control exists.
+                        throw new InvalidOperationException("I couldn't inspect the current window. Use an explicit app name or website address.");
+                    }
+                }
+                var openDecision = OpenRouting.Resolve(openRequest, browser, submittedWindow != null, labels,
+                    name => AppLauncher.CanResolveOrRunning(name), AppLauncher.ResolveFuzzyName,
+                    allowFuzzy: fromRemoteVoice || listenForCorrection);
+                conversationMemory.PendingQuestion = null;
+                StartupLog.Write("action", $"open_route kind={openDecision.Route} window={submittedWindow?.ProcessName ?? "<none>"} visibleCandidates={labels.Count}");
+                if (openDecision.Route == OpenRoute.Website && openDecision.Site is { } site)
+                {
+                    await ExecuteContextualActionAsync(new(ContextualActionKind.OpenWebsite, site.DisplayName, Site: site),
+                        rawInput, submittedWindow, sender, e, work, token, fromRemoteVoice);
+                    return;
+                }
+                if (openDecision.Route == OpenRoute.Application)
+                {
+                    await LaunchAppDirectAsync(openDecision.Target, sender, e, work, token, fromRemoteVoice);
+                    return;
+                }
+                if (openDecision.Route == OpenRoute.Clarify)
+                    throw new InvalidOperationException(openDecision.Reason ?? "Do you mean an app, a website, or a visible control?");
+                // Use the regular exact-control preview/revalidation path. Never
+                // reconsider an open control as an application or fuzzy click.
+                strictOpenControl = true;
+                rawInput = "click " + openDecision.Target;
+                atomicRouting = true;
+            }
+
+            if (!atomicRouting && !guideOnly && model is LayaModel && conversationMemory.PendingQuestion is { } pending)
             {
                 conversationMemory.PendingQuestion = null;
                 if (!EarlyIntent.IsStop(rawInput) && !IsDirectLayaCommand(rawInput))
@@ -2849,16 +2922,26 @@ public partial class Bar : Window
                 }
             }
 
+            string? observedBrowserAddress = null;
+            if (!atomicRouting && !guideOnly && submittedWindow != null && AppLauncher.IsBrowser(submittedWindow.ProcessName) &&
+                System.Text.RegularExpressions.Regex.IsMatch(rawInput,
+                    @"(?i)\b(?:search|look up|find|watch|play|result|video|first|second|third)\b|搜索|搜尋|搜|视频|視頻|影片|结果|結果|第[一二三]"))
+            {
+                try { observedBrowserAddress = await submittedWindow.ReadBrowserAddressAsync(false,token,requireFront:false); }
+                catch (Exception) when (!token.IsCancellationRequested) { }
+            }
+
             // 0. Context-aware & fuzzy ASR intent resolution (active site/browser/topic/pronouns/ordinals)
             //    e.g. "Hello, open Chrome.", "And open YouTube.", "Also I want see OpenAI SkyDive.",
             //         "Search this one.", "Search about OpenAI SkyDrive.", "Uh, check, uh, first one.", "Open one video."
-            if (DesktopAgent.TryDecomposeCompoundPlan(rawInput) is not { Count: >= 2 } &&
+            if (!atomicRouting && !guideOnly && DesktopAgent.TryDecomposeCompoundPlan(rawInput) is not { Count: >= 2 } &&
                 sessionContext.ResolveContextualAction(
                     rawInput,
                     submittedWindow?.ProcessName,
                     submittedWindow?.Title,
                     name => AppLauncher.Resolve(name) != null,
-                    AppLauncher.ResolveFuzzyName) is { } ctxAction)
+                    AppLauncher.ResolveFuzzyName,
+                    observedBrowserAddress) is { } ctxAction)
             {
                 conversationMemory.PendingQuestion = null;
                 StartupLog.Write("action", $"context_route text=\"{(rawInput.Length > 60 ? rawInput[..60] : rawInput)}\" kind={ctxAction.Kind} value=\"{ctxAction.Value}\" note={ctxAction.Note ?? "-"} window={submittedWindow?.ProcessName ?? "<none>"}");
@@ -2869,19 +2952,19 @@ public partial class Bar : Window
             // 1. General compositional multi-clause commands involving apps/websites/search/controls (works offline & with Laya!)
             //    e.g. "選xxx 然後幫我打開Youtube 搜索Openai Skydive發佈視頻打開",
             //         "go to chrome and open chatgpt.com", "用 Chrome 打开 baidu.com"
-            if (DesktopAgent.TryParseCompositionalPlan(rawInput) is { } localPlan &&
+            if (!atomicRouting && !guideOnly && DesktopAgent.TryParseCompositionalPlan(rawInput) is { } localPlan &&
                 DesktopAgent.TryDecomposeCompoundPlan(rawInput) == null)
             {
                 await RunCompositionalPlanAsync(localPlan, sender, e, work, token, fromRemoteVoice);
                 return;
             }
-            if (DesktopAgent.TryDecomposeCompoundPlan(rawInput) is { } compoundPlan)
+            if (!atomicRouting && !guideOnly && DesktopAgent.TryDecomposeCompoundPlan(rawInput) is { } compoundPlan)
             {
                 await RunCompoundPlanAsync(compoundPlan, rawInput, sender, e, work, token, fromRemoteVoice);
                 return;
             }
 
-            if (EarlyIntent.TryBrowserShortcut(rawInput, out string shortcutCmd, out string shortcutLabel))
+            if (!atomicRouting && !guideOnly && EarlyIntent.TryBrowserShortcut(rawInput, out string shortcutCmd, out string shortcutLabel))
             {
                 conversationMemory.PendingQuestion = null;
                 await RunBrowserShortcutDirectAsync(shortcutCmd, shortcutLabel, sender, e, work, token, fromRemoteVoice);
@@ -2893,23 +2976,42 @@ public partial class Bar : Window
             {
                 command = Command.Parse(rawInput);
             }
-            catch (InvalidOperationException) when (hasDesktopPlanner || model is TextModel)
+            catch (InvalidOperationException) when (!atomicRouting && !guideOnly && (hasDesktopPlanner || model is TextModel))
             {
                 command = new Command(Operation.Task, rawInput);
             }
             StartupLog.Write("action", $"route text=\"{(rawInput.Length > 60 ? rawInput[..60] : rawInput)}\" kind={command.Kind} target=\"{command.Text}\" window={submittedWindow?.ProcessName ?? "<none>"}");
             if (command.Kind == Operation.Stop) { Cancel("Stopped."); return; }
+            bool readOnly = command.Kind == Operation.Find &&
+                (Command.StartsWithGuidance(rawInput) || atomicRouting || guideOnly);
+            if (guideOnly)
+            {
+                // Guide mode is a capability boundary, not merely an overlay style.
+                // Only observe one visible target; do not launch, navigate, type, run
+                // a workflow, or fall back to an autonomous executor.
+                if (command.Kind is not (Operation.Find or Operation.Click or Operation.Ask or Operation.FollowUp) ||
+                    command.Steps != null || LooksLikeOpenAppRequest(rawInput) ||
+                    EarlyIntent.TryBrowserShortcut(rawInput, out _, out _))
+                    throw new InvalidOperationException("Guide mode: no actions were performed. Ask to find a visible control.");
+                if (command.Kind == Operation.Click)
+                {
+                    command = new Command(Operation.Find, command.Text) { PointX = command.PointX, PointY = command.PointY };
+                    readOnly = true;
+                }
+            }
+            if (readOnly && string.IsNullOrWhiteSpace(command.Text))
+                throw new InvalidOperationException("Specify a visible control to find.");
 
             // 2. Unified Conversational + Computer-Use Router!
             //    Free-form natural input (e.g. "hello", "你好", "what's on my screen?", "help me ...")
             //    is NEVER misrouted as a literal UI button click or blocked with "No app window is open yet"!
-            bool isFreeFormNatural = command.Kind == Operation.Find && !Command.StartsWithGuidance(rawInput);
+            bool isFreeFormNatural = command.Kind == Operation.Find && !readOnly;
             if (isFreeFormNatural)
             {
                 if (Command.NormalizeUrl(rawInput) is { } bareUrl)
                 {
                     ForgetAnswer();
-                    AppLauncher.OpenUrlDefault(bareUrl);
+                    target = await NavigateOrOpenUrlAsync(bareUrl, token);
                     running = null;
                     LocalTiming.Mark(TimingStage.Completed);
                     activeTiming = null;
@@ -2974,7 +3076,7 @@ public partial class Bar : Window
             }
 
             // 3. Autonomous OS-wide agent (Vision VLM or ANY of the 316 connected TextModels / ChatGPT)
-            bool isMultiClauseNatural = DesktopAgent.SplitClauses(rawInput).Count >= 2 && command.Steps == null &&
+            bool isMultiClauseNatural = !atomicRouting && !guideOnly && DesktopAgent.SplitClauses(rawInput).Count >= 2 && command.Steps == null &&
                 command.Kind is Operation.Click or Operation.Find or Operation.Task;
             if ((command.Kind == Operation.Task || isMultiClauseNatural) && hasDesktopPlanner)
             {
@@ -3009,24 +3111,8 @@ public partial class Bar : Window
             }
             if (command.Kind == Operation.Launch)
             {
-                // If user actually named a website (e.g. "YouTube" / "YuTube") with a launch verb, open it as a website!
-                if (TargetClassifier.ResolveSiteFuzzy(command.Text, out _) is { } siteAsLaunch &&
-                    command.Text is not ("谷歌浏览器" or "谷歌瀏覽器"))
-                {
-                    ForgetAnswer();
-                    int lang = settings.SelectedAppLanguage;
-                    ShowActivity(AppUiLocale.T(lang, $"Opening {siteAsLaunch.DisplayName}…", $"開啟 {siteAsLaunch.DisplayName}…", $"打开 {siteAsLaunch.DisplayName}…"));
-                    var navWin = await NavigateOrOpenUrlAsync(siteAsLaunch.HomeUrl, token);
-                    if (navWin != null) target = navWin;
-                    sessionContext.RecordOpenSite(siteAsLaunch.Key, navWin?.ProcessName);
-                    running = null;
-                    LocalTiming.Mark(TimingStage.Completed);
-                    activeTiming = null;
-                    Fill("");
-                    Report(AppUiLocale.T(lang, $"Opened {siteAsLaunch.DisplayName}.", $"已開啟 {siteAsLaunch.DisplayName}。", $"已打开 {siteAsLaunch.DisplayName}。"));
-                    await ContinueListeningIfEnabledAsync(sender, e, token);
-                    return;
-                }
+                if (!AppLauncher.CanResolveOrRunning(command.Text))
+                    throw new InvalidOperationException($"No installed app exactly matches “{command.Text}”.");
                 await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
                 return;
             }
@@ -3105,6 +3191,8 @@ public partial class Bar : Window
             bool hasTargetWindow = target != null && Native.IsWindow(target.Handle);
             if (!hasTargetWindow)
             {
+                if (readOnly || guideOnly || atomicRouting)
+                    throw new InvalidOperationException("No target window is open.");
                 if (command.Kind is Operation.Click or Operation.Find)
                 {
                     if (AppLauncher.CanResolveOrRunning(command.Text))
@@ -3129,7 +3217,7 @@ public partial class Bar : Window
                     }
                     if (Command.NormalizeUrl(command.Text) is { } bareUrl)
                     {
-                        AppLauncher.OpenUrlDefault(bareUrl);
+                        target = await NavigateOrOpenUrlAsync(bareUrl, token);
                         running = null;
                         LocalTiming.Mark(TimingStage.Completed);
                         activeTiming = null;
@@ -3159,6 +3247,7 @@ public partial class Bar : Window
             // Even when another app IS open, unambiguous "Open <installed app>" launches immediately.
             if (command.Kind == Operation.Click &&
                 command.Steps == null &&
+                !strictOpenControl && !guideOnly && !atomicRouting &&
                 LooksLikeOpenAppRequest(rawInput) &&
                 IsUnambiguousAppLaunch(command.Text) &&
                 AppLauncher.Resolve(command.Text) is { } resolvedApp &&
@@ -3175,10 +3264,11 @@ public partial class Bar : Window
             Review proposal;
             try
             {
-                proposal = await Review.PrepareAsync(command, window, model, token);
+                proposal = await Review.PrepareAsync(command, window, model, token, allowSpeechRecovery: fromRemoteVoice || listenForCorrection);
                 await UserTakeover.WaitWhilePausedAsync(token);
             }
             catch (InvalidOperationException) when (
+                !strictOpenControl && !guideOnly && !atomicRouting &&
                 command.Kind == Operation.Click &&
                 command.Steps == null &&
                 LooksLikeOpenAppRequest(rawInput) &&
@@ -3192,7 +3282,9 @@ public partial class Bar : Window
             catch (InvalidOperationException) when (!UserTakeover.Paused)
             {
                 // Try fuzzy control / media result match on the active window before falling back to an LLM planner.
-                if (command.Kind is Operation.Click or Operation.Find && command.Steps == null)
+                if (readOnly || guideOnly || atomicRouting)
+                    throw;
+                if (command.Kind == Operation.Click && command.Steps == null)
                 {
                     try
                     {
@@ -3209,21 +3301,6 @@ public partial class Bar : Window
                                 activeTiming = null;
                                 Fill("");
                                 Report(AppUiLocale.T(settings.SelectedAppLanguage, $"Opened “{pickedResult}”.", $"已開啟「{pickedResult}」。", $"已打开“{pickedResult}”。"));
-                                return;
-                            }
-                        }
-                        else if (!ActionReview.Required(command.Text))
-                        {
-                            string? fuzzyHit = await TryClickFuzzyControlAsync(window, command.Text, token);
-                            if (fuzzyHit != null)
-                            {
-                                executing = false;
-                                UserTakeover.End();
-                                running = null;
-                                LocalTiming.Mark(TimingStage.Completed);
-                                activeTiming = null;
-                                Fill("");
-                                Report(AppUiLocale.T(settings.SelectedAppLanguage, $"Clicked “{fuzzyHit}”.", $"已點擊「{fuzzyHit}」。", $"已点击“{fuzzyHit}”。"));
                                 return;
                             }
                         }
@@ -3249,7 +3326,7 @@ public partial class Bar : Window
             proposal.ListenForCorrection = listenForCorrection;
             proposal.Timing = timing;
             LocalTiming.Mark(TimingStage.PreviewReady);
-            if (settings.GuideMode.IsChecked != true &&
+            if (!proposal.SpeechRecovered && settings.GuideMode.IsChecked != true &&
                 command.CanRunDirectly(settings.ConfirmBeforeRunning.IsChecked != false, requireInputReview,
                     proposal.Initial?.Name))
             {
@@ -3266,7 +3343,9 @@ public partial class Bar : Window
                 executing = false;
                 UserTakeover.End();
             }
-            string statusMessage = review == null
+            string statusMessage = proposal.SpeechRecovered
+                ? $"Did you mean “{proposal.Initial?.Name}”? Review before running."
+                : review == null
                 ? $"Found “{proposal.Initial!.Name}”"
                 : settings.GuideMode.IsChecked == true
                     ? $"Guide mode · {review.Command.Summary}"
@@ -3441,11 +3520,7 @@ public partial class Bar : Window
     private string FormatSingleShotAsrProgress(string engine, TimeSpan elapsed)
     {
         int lang = settings.SelectedAppLanguage;
-        return AppUiLocale.T(
-            lang,
-            $"Transcribing ({engine}) · {elapsed.TotalSeconds:0.0}s",
-            $"辨識語音中（{engine}）· {elapsed.TotalSeconds:0.0}s",
-            $"识别语音中（{engine}）· {elapsed.TotalSeconds:0.0}s");
+        return AppUiLocale.T(lang, "One moment…", "稍等一下…", "稍等一下…");
     }
 
     private string FormatSingleShotFallbackProgress(string engine, string reason, TimeSpan elapsed)
@@ -3453,9 +3528,7 @@ public partial class Bar : Window
         int lang = settings.SelectedAppLanguage;
         return AppUiLocale.T(
             lang,
-            $"Fallback → {engine} ({reason}) · {elapsed.TotalSeconds:0.0}s",
-            $"改用 {engine}（{reason}）· {elapsed.TotalSeconds:0.0}s",
-            $"改用 {engine}（{reason}）· {elapsed.TotalSeconds:0.0}s");
+            "Still listening to your request…", "正在整理你的指令…", "正在整理你的指令…");
     }
 
     private async Task UpdateSingleShotAsrProgressAsync(Func<string> formatter, CancellationToken workToken, CancellationToken timerToken)
@@ -3477,31 +3550,9 @@ public partial class Bar : Window
 
     private async Task<FrontWindow?> NavigateOrOpenUrlAsync(string url, CancellationToken token)
     {
-        // Prefer navigating the currently targeted or active browser window (preserves selected Chrome profile!).
-        FrontWindow? browserWin = target?.Refresh();
-        if (browserWin == null || !AppLauncher.IsBrowser(browserWin.ProcessName))
-        {
-            var found = FrontWindow.FindWindow(null, "browser", target?.Handle.ToInt64());
-            if (found != null)
-                browserWin = FrontWindow.ReadAllowMinimized((nint)found.Hwnd);
-        }
-        if (browserWin != null && AppLauncher.IsBrowser(browserWin.ProcessName))
-        {
-            browserWin = await FrontWindow.ActivateWindowAsync(browserWin.Handle, token);
-            target = browserWin;
-            await browserWin.SendShortcutAsync(KeyShortcut.Parse("Ctrl+L"), token.ThrowIfCancellationRequested, token);
-            await Task.Delay(120, token);
-            await browserWin.SendShortcutAsync(KeyShortcut.Parse("Ctrl+A"), token.ThrowIfCancellationRequested, token);
-            await Task.Delay(50, token);
-            await browserWin.TypeDirectAsync(url, token.ThrowIfCancellationRequested, token);
-            await Task.Delay(80, token);
-            await browserWin.SendShortcutAsync(KeyShortcut.Parse("Enter"), token.ThrowIfCancellationRequested, token);
-            return browserWin;
-        }
-
-        var knownBefore = FrontWindow.ListWindows().Select(w => w.Hwnd).ToHashSet();
-        AppLauncher.OpenUrlDefault(url);
-        return await WaitForNewOrActiveWindowAsync(null, knownBefore, TimeSpan.FromSeconds(8), token);
+        var opened = await BrowserNavigation.NavigateAsync(url, target, token);
+        target = opened;
+        return opened;
     }
 
     private static async Task<FrontWindow?> WaitForNewOrActiveWindowAsync(
@@ -3559,7 +3610,14 @@ public partial class Bar : Window
                 var step = steps[i];
                 string stepPrefix = $"{i + 1}/{steps.Count} · ";
 
-                if (step.Kind == CompoundStepKind.LaunchApp)
+                if (step.Kind == CompoundStepKind.OpenTarget)
+                {
+                    // Re-observe the actual window after each earlier action.
+                    // A neutral open is never preclassified as an app.
+                    lastMessage = await ExecuteStreamingStepAsync(step.Value,token);
+                    await Task.Delay(180,token);
+                }
+                else if (step.Kind == CompoundStepKind.LaunchApp)
                 {
                     ShowActivity(stepPrefix + AppUiLocale.T(lang, $"Opening {step.Value}…", $"開啟應用程式 {step.Value}…", $"打开应用 {step.Value}…"));
                     var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
@@ -3625,7 +3683,15 @@ public partial class Bar : Window
                 {
                     var currentWin = target?.Refresh() ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
                     string cleanQuery = TargetClassifier.CleanSearchQuery(step.Query!);
-                    string? effectiveSiteKey = step.SiteKey ?? sessionContext.LastSiteKey;
+                    string? actualAddress = null;
+                    if (currentWin != null && AppLauncher.IsBrowser(currentWin.ProcessName))
+                    {
+                        try { actualAddress = await currentWin.ReadBrowserAddressAsync(false,token,requireFront:false); }
+                        catch (Exception) when (!token.IsCancellationRequested) { }
+                    }
+                    string? effectiveSiteKey = step.SiteKey ?? (actualAddress != null
+                        ? TargetClassifier.ResolveSite(actualAddress)?.Key
+                        : TargetClassifier.InferSiteFromTitle(currentWin?.Title)?.Key);
                     string? searchUrl = TargetClassifier.BuildSearchUrl(effectiveSiteKey, currentWin?.Title, cleanQuery);
                     if (searchUrl != null)
                     {
@@ -3819,9 +3885,10 @@ public partial class Bar : Window
             .ToList();
         string? bestName = TargetClassifier.FuzzyPickBest(query, safe.Select(t => t.Name), minSimilarity: 0.70);
         if (bestName == null) return null;
-        var chosen = safe
-            .OrderByDescending(t => t.Role is "Hyperlink" or "Button" or "ListItem" or "MenuItem" ? 2 : 1)
-            .FirstOrDefault(t => string.Equals(t.Name, bestName, StringComparison.Ordinal));
+        var matches = safe.Where(t => string.Equals(t.Name, bestName, StringComparison.Ordinal) &&
+            t.Role is "Hyperlink" or "Button" or "ListItem" or "MenuItem").ToArray();
+        if (matches.Length != 1) return null;
+        var chosen = matches[0];
         if (chosen == null || ActionReview.Required(chosen.Name)) return null;
 
         if (settings.GuideMode.IsChecked == true)
@@ -3914,6 +3981,7 @@ public partial class Bar : Window
         bool fromRemoteVoice)
     {
         ForgetAnswer();
+        target = submittedWindow;
         int lang = settings.SelectedAppLanguage;
         if (action.Kind == ContextualActionKind.LaunchApp)
         {
@@ -4136,7 +4204,7 @@ public partial class Bar : Window
                 else if (step.Kind == LocalStepKind.OpenUrl)
                 {
                     ShowActivity($"Opening {step.Value}…");
-                    AppLauncher.OpenUrlDefault(step.Value);
+                    target = await NavigateOrOpenUrlAsync(step.Value,token);
                     lastMessage = $"Opened {step.Value}.";
                     await Task.Delay(500, token);
                     if (FrontWindow.Current() is { } win) target = win;
@@ -4232,6 +4300,8 @@ public partial class Bar : Window
         CancellationToken token,
         bool fromRemoteVoice)
     {
+        if (settings.GuideMode.IsChecked == true)
+            throw new InvalidOperationException("Guide mode: use the browser shortcut manually.");
         ForgetAnswer();
         int lang = settings.SelectedAppLanguage;
         var sc = Command.Parse(shortcutCmd);
@@ -4839,6 +4909,10 @@ public partial class Bar : Window
 
     private async Task<string> ExecuteStreamingStepAsync(string stepCmd, CancellationToken token)
     {
+        if (settings.GuideMode.IsChecked == true)
+            return "Guide mode: no actions were performed. Find a visible control instead.";
+        if (EarlyIntent.IsStop(stepCmd))
+            throw new OperationCanceledException();
         conversationMemory.Add("action", $"Started: {stepCmd}");
         // 1. Instant native browser/tab shortcuts (10 ms, zero LLM delay)
         if (EarlyIntent.TryBrowserShortcut(stepCmd, out string scCmd, out string scLabel))
@@ -4846,6 +4920,8 @@ public partial class Bar : Window
             desktopHud.ClearSubtitle();
             var sc = Command.Parse(scCmd);
             var win = target?.Refresh() ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
+            if (win != null && !AppLauncher.IsBrowser(win.ProcessName))
+                throw new InvalidOperationException("Browser shortcuts only run in a browser window.");
             if (win != null && sc.Shortcut != null)
             {
                 ShowHudActing($"{scLabel}…", settings.Animate);
@@ -4900,7 +4976,40 @@ public partial class Bar : Window
             return stepCmd;
         }
 
-        // 2. App Launch / Open Website URL
+        // 2. Use the same window-aware open resolver for live/streaming clauses.
+        if (OpenRouting.Parse(stepCmd) is { } openRequest)
+        {
+            var window = FrontWindow.Current() ?? target?.Refresh() ?? FrontWindow.TopExternal();
+            target = window;
+            var labels = new List<string>();
+            if ((openRequest.Kind == OpenKind.Visible || (openRequest.Kind == OpenKind.Automatic &&
+                TargetClassifier.ResolveSite(openRequest.Target) == null)) && window != null)
+            {
+                var controls = await window.ReadControlsSnapshotAsync(token);
+                labels.AddRange(controls.Where(t => t.Role is "Button" or "Hyperlink" or "MenuItem" or "TabItem" or
+                    "ListItem" or "TreeItem" or "SplitButton" or "ComboBox" or "RadioButton" or "CheckBox").Select(t => t.Name));
+            }
+            var decision = OpenRouting.Resolve(openRequest, window != null && AppLauncher.IsBrowser(window.ProcessName),
+                window != null, labels, AppLauncher.CanResolveOrRunning, AppLauncher.ResolveFuzzyName, allowFuzzy: true);
+            if (decision.Route == OpenRoute.Clarify) throw new InvalidOperationException(decision.Reason);
+            if (decision.Route == OpenRoute.Website && decision.Site is { } site)
+            {
+                var nav = await NavigateOrOpenUrlAsync(site.HomeUrl, token);
+                if (nav != null) target = nav;
+                return $"Opened {site.DisplayName}.";
+            }
+            if (decision.Route == OpenRoute.Application)
+            {
+                var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(decision.Target, null, false, TimeSpan.FromSeconds(18), token);
+                target = opened;
+                return launched ? $"Opened {opened.ProcessName}" : $"Switched to {opened.ProcessName}";
+            }
+            // Resolve through the same read/preview/revalidate implementation.
+            if (ActionReview.Required(decision.Target))
+                throw new InvalidOperationException($"“{decision.Target}” requires explicit review. Use the preview command instead.");
+            parsed = new Command(Operation.Click, decision.Target);
+            stepCmd = "click " + decision.Target;
+        }
         if (parsed.Kind == Operation.Open)
         {
             ShowHudActing($"Opening {parsed.Text}…", settings.Animate);
@@ -4909,8 +5018,7 @@ public partial class Bar : Window
             await Task.Delay(350, token);
             return $"Opened {parsed.Text}";
         }
-        if (parsed.Kind == Operation.Launch ||
-            (parsed.Kind == Operation.Click && LooksLikeOpenAppRequest(stepCmd) && IsUnambiguousAppLaunch(parsed.Text)))
+        if (parsed.Kind == Operation.Launch)
         {
             string appName = parsed.Text;
             ShowHudActing($"Opening {appName}…", settings.Animate);
@@ -4922,7 +5030,7 @@ public partial class Bar : Window
         }
 
         // 3. Direct search query in current app
-        if (DesktopAgent.TrySearchQuery(stepCmd) is { } searchQ)
+        if (!Command.RequiresAtomicRouting(stepCmd) && DesktopAgent.TrySearchQuery(stepCmd) is { } searchQ)
         {
             ShowHudActing($"Searching {searchQ}…", settings.Animate);
             return await SearchInFrontAppAsync(searchQ, token);
@@ -4940,6 +5048,12 @@ public partial class Bar : Window
                 await activeWin.SendShortcutAsync(parsed.Shortcut, () => token.ThrowIfCancellationRequested(), token);
                 await Task.Delay(180, token);
                 return $"Pressed {parsed.Shortcut.Label}";
+            }
+            if (parsed.Kind == Operation.Find)
+            {
+                var guide = await Review.PrepareAsync(parsed, activeWin, null, token);
+                Highlight(guide.Initial, $"Guide · {parsed.Text}", true);
+                return $"Located {parsed.Text}.";
             }
             if (parsed.Kind == Operation.Type && !string.IsNullOrWhiteSpace(parsed.Text))
             {
@@ -5024,6 +5138,16 @@ public partial class Bar : Window
         {
             Fill("");
             Cancel("Stopped.");
+            return;
+        }
+
+        if (Command.RequiresAtomicRouting(spoken) || settings.GuideMode.IsChecked == true)
+        {
+            CancelInFlightStepOnly();
+            dispatchedClauseCores.Clear();
+            conversationMemory.PendingQuestion = null;
+            Fill(spoken, requireReview: false, dictatedLocally: true);
+            StartPreview(sender, e, micTiming, fromRemoteVoice);
             return;
         }
 

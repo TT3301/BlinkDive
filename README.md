@@ -47,16 +47,18 @@ BlinkDive runs in the **macOS menu bar**, the **Windows system tray**, and on **
 ## Highlights
 
 - **Cross-platform native apps**: Unified pure-black left-sidebar Settings, instant **App Language** switching (`English / 繁體中文 / 简体中文`), **6 Icon Color themes**, and **Christmas DIY Studio** (Snowfall, perched Snowman/Santa Hat/Tree, and custom freehand drawing sticker on the input bar) across macOS 14+ (SwiftUI), Windows 10/11 (native WPF .NET 10 single-file x64), and Dual-Mode Liquid Glass iPhone (iOS 17–27).
-- **Fast local-first voice**: Predictive on-device Earlybird-29M streaming on macOS & iOS; **BlinkDive Live** (offline Whisper / local ASR), **Codex Live** (ChatGPT Voice over open-mic), and **Gemini Live** on Windows. Hands-free continuous conversation lets you speak mid-task, correct targets, or say `stop`.
+- **Fast local-first voice**: Predictive on-device Earlybird-29M streaming on macOS & iOS; **BlinkDive Live** (offline Whisper / local ASR), **Codex Live** (ChatGPT Voice over open-mic), and **Gemini Live** on Windows. Hands-free continuous listening supports stopping and steering. Incremental execution while still speaking is experimental; for predictable multi-step tasks, finish the command before starting.
 - **Models** — Connect ChatGPT, an InstaBox GPU or a provider from [models.dev](https://models.dev). Both desktops can deploy models, switch loaded planners and use optional GPU speech recognition.
+- **Desktop observation**: Explicit display targeting, more conservative website/app/control routing, speech correction with visible review, and a dedicated Qwen3-VL current-window image path.
+- **Local experience**: Verified outcomes and repeated failures adjust future candidate rankings without retraining a model. Rules are scoped to the same app and goal; they never replay old coordinates.
 - **Visual Grounding & Anti-Loop Safety**: Pure-English grounding skill ([`skills/blinkdive-grounding/SKILL.md`](skills/blinkdive-grounding/SKILL.md)), Set-of-Mark visual annotations with per-monitor DPI alignment, selection-state detection (`[SELECTED]`), and programmatic repeat-click / scroll-edge / no-change circuit breakers.
 - **MCP Server for Coding Agents**: Register BlinkDive with Codex CLI, Claude Desktop, Cursor, or VS Code (`--mcp`) with one-time user-authorized `session_manage` scoping and before/after frame-diff verification.
 
 ## Install
 
-**[Download BlinkDive v0.2.2](https://github.com/byte271/BlinkDive/releases/tag/v0.2.2)** · [Release notes and checksums](docs/Release-0.2.2.md)
+**[Download BlinkDive v0.2.3](https://github.com/byte271/BlinkDive/releases/tag/v0.2.3)** · [Release notes and checksums](docs/Release-0.2.3.md)
 
-The [macOS ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.2/BlinkDive-0.2.2-macOS-arm64.zip) is for Apple silicon. Extract it and move `BlinkDive.app` to Applications. The [Windows ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.2/BlinkDive-0.2.2-Windows-x64.zip) includes the x64 runtime. Extract the whole folder before starting `BlinkDive.exe`.
+The [macOS ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.3/BlinkDive-0.2.3-macOS-arm64.zip) is for Apple silicon. Extract it and move `BlinkDive.app` to Applications. The [Windows ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.3/BlinkDive-0.2.3-Windows-x64.zip) includes the x64 runtime. Extract the whole folder before starting `BlinkDive.exe`.
 
 **macOS 14+** — one command clones, builds, signs, installs, and launches:
 
@@ -70,13 +72,15 @@ curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh |
 
 **iPhone (iOS 17+)** — use the [iOS guide](iOS/README.md) to sign the app and its companion Runner with your Apple development certificate. Install both from the same release for cross-app control.
 
+**Local task experience** — BlinkDive learns from verified visible outcomes and observed failures, retains only local fingerprints and counts, and uses them as a bounded prior for future desktop plans. Turn learning off or clear it in Settings → Voice & control → Personalization & memory. See [experience learning and its limitations](docs/desktop-experience.md).
+
 **InstaBox on Windows and macOS** — [Connect an existing GPU or deploy Laya + ASR on an L4](docs/INSTABOX_REMOTE_SETUP.md).
 
 ## First run
 
-1. Desktop setup opens in English. Use **EN / 繁 / 简** in the upper right to change languages. The welcome animation demonstrates typing and voice control, then shows how to reopen or quit the app. The shortcut page highlights your selected keys.
+1. Complete the desktop setup guide before using the command bar. Desktop setup opens in English. Use **EN / 繁 / 简** in the upper right to change languages. The welcome animation demonstrates typing and voice control, then shows how to reopen or quit the app. The shortcut page highlights your selected keys.
 2. Check permissions. Allow microphone access if you plan to speak. On macOS, grant **Accessibility** and **Screen Recording** when ready to control another app, then reopen BlinkDive if prompted.
-3. Choose whether BlinkDive may read your [local Codex login](docs/Models.md#codex-credentials-and-privacy). **Detected · not read** means it found the file by checking for its existence. You can skip this step and still use local commands.
+3. Configure a model if you need autonomous planning, or choose the local-only setup path. Choose whether BlinkDive may read your [local Codex login](docs/Models.md#codex-credentials-and-privacy). **Detected · not read** means it found the file by checking for its existence. You can skip this step and still use local commands.
 4. Choose a shortcut and finish setup to open the command bar. Closing the bar keeps BlinkDive in the menu bar on Mac or the system tray on Windows. Use the bird icon to reopen it or choose **Quit BlinkDive**.
 5. Open the [Appearance example](Benchmarks/Appearance.html) in your browser, summon the bar and enter `Find Settings`. The pointer marks the match. Try `Click Settings` to select it.
 

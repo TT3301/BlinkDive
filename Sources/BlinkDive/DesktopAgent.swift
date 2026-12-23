@@ -49,12 +49,20 @@ enum DesktopAgent {
         previousExchange: String? = nil,
         record: ((String, DiveCore.Window?) -> Void)? = nil
     ) async -> RunResult {
-        let stepBudget = maxSteps ?? ModelRuntimeProfile.resolve(model: planner.model, api: planner.api).maxAutonomousSteps
+        let profile = ModelRuntimeProfile.resolve(model: planner.model, api: planner.api)
+        let stepBudget = maxSteps ?? profile.maxAutonomousSteps
         var history = [String]()
         var activeWindow: DiveCore.Window? = try? Desktop.current()
         let installedApps = Array(Desktop.installedAppNames().prefix(120))
         var loopGuard = ActionLoopGuard()
         var previousFingerprint = ""
+        let experience = DesktopExperience.shared
+        let finalEvidence = DesktopExperience.finalEvidence(goal)
+        var initialEvidence: Bool? = nil
+        var evidenceWindow: DiveCore.Window? = nil
+        var learned = Set<String>()
+        var transitioned = [(DesktopExperience.Observation, Int)]()
+        var dispatched = 0
 
         var step = 1
         while step <= stepBudget {
@@ -64,7 +72,13 @@ enum DesktopAgent {
             guard let handoff = await waitForTakeover(progress: progress) else {
                 return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow)
             }
-            if !handoff.summary.isEmpty { history.append(handoff.summary) }
+            if !handoff.summary.isEmpty {
+                history.append(handoff.summary)
+                transitioned.removeAll()
+                evidenceWindow = nil
+                initialEvidence = nil
+                dispatched = 0
+            }
             let generation = UserTakeover.pauseGeneration
             progress("Step \(step) · Observing…")
 
@@ -72,8 +86,10 @@ enum DesktopAgent {
             let openWindows = Desktop.listExternalWindows()
             if let live = try? Desktop.current() {
                 activeWindow = live
-            } else if let first = openWindows.first(where: { $0.isFrontmost }) ?? openWindows.first {
-                activeWindow = first.window
+            } else {
+                // Without a live foreground window, the planner may explicitly
+                // focus an application, but must not act on a background window.
+                activeWindow = nil
             }
 
             let frontmostApp = activeWindow.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.localizedName }
@@ -81,36 +97,82 @@ enum DesktopAgent {
                 ?? "Desktop"
 
             var indexedLabels = [DiveCore.Label]()
+            var visualJPEG: Data?
+            var visualDigest: Data?
             if let win = activeWindow {
-                if let ax = try? await Desktop.controls(in: win), !ax.isEmpty {
+                if planner.api == .laya {
+                    if let ax = try? await Desktop.semanticLabels(in: win), !ax.isEmpty {
+                        indexedLabels = Array(ax.prefix(120))
+                    }
+                } else if let ax = try? await Desktop.controls(in: win), !ax.isEmpty {
                     indexedLabels = Array(ax.prefix(80))
                 }
-                if indexedLabels.count < 8, CGPreflightScreenCaptureAccess(),
+                if (indexedLabels.count < 8 || profile.family == .qwenVision), CGPreflightScreenCaptureAccess(),
                    let merged = try? await Desktop.labels(in: win, mode: .fast) {
                     indexedLabels = Array(merged.prefix(80))
                 }
+                if profile.family == .qwenVision, (planner.api == .chat || planner.api == .ollama),
+                   CGPreflightScreenCaptureAccess(), (try? Desktop.current()) == win,
+                   let frame = try? await Desktop.captureFrame(in: win, maxDimension: 1600) {
+                    visualJPEG = Desktop.videoJPEG(frame, maxDimension: 1600, quality: 0.85)
+                    visualDigest = Desktop.bitmapDigest(frame)
+                }
+                if (try? Desktop.current()) != win { step += 1; continue }
             }
 
             // A pause invalidates both a partial observation and any action planned from it.
             guard !UserTakeover.paused, generation == UserTakeover.pauseGeneration, !Task.isCancelled else { continue }
+            let observation = !guideMode && activeWindow != nil ? experience.observe(goal: goal,
+                app: activeWindow.flatMap { Desktop.applicationIdentifier(for: $0) } ?? "",
+                scene: activeWindow.flatMap { win in openWindows.first { $0.windowId == win.id }?.title } ?? "",
+                candidates: indexedLabels.enumerated().map { index, label in
+                    .init(id: index + 1, text: label.text, role: label.actionRole ?? "", checked: label.isChecked)
+                }) : nil
+            if !guideMode, let finalEvidence, let win = activeWindow, !indexedLabels.isEmpty {
+                let visible = indexedLabels.filter { normalize($0.text) == normalize(finalEvidence) }
+                let present = visible.count == 1
+                if initialEvidence == nil { initialEvidence = present }
+                if present && initialEvidence == false && dispatched > 0 {
+                    // Confirm in a second fresh observation before rewarding the route.
+                    if evidenceWindow == win {
+                        for (obs, id) in transitioned { experience.record(obs, id: id, outcome: .verified) }
+                        return RunResult(succeeded: true, message: "Verified “\(finalEvidence)”.", activeWindow: win)
+                    }
+                    evidenceWindow = win
+                    step += 1
+                    try? await Task.sleep(for: .milliseconds(250))
+                    continue
+                }
+                evidenceWindow = nil
+            }
+            let priorities = experience.priorities(observation)
             let context = Planner.DesktopAgentContext(
                 goal: goal,
                 previousExchange: previousExchange,
                 frontmostApp: frontmostApp,
                 openWindows: openWindows.prefix(20).map {
-                    Planner.DesktopWindowSummary(app: $0.app, title: $0.title, isFrontmost: $0.isFrontmost)
+                    Planner.DesktopWindowSummary(app: $0.app, title: $0.title, isFrontmost: $0.isFrontmost,
+                                                 windowId: $0.windowId, display: $0.display)
                 },
                 installedApps: installedApps,
-                controls: indexedLabels.enumerated().map { idx, label in
-                    Planner.DesktopControlSummary(id: idx + 1, text: label.text, role: label.actionRole,
-                                                  selected: label.isChecked)
+                controls: indexedLabels.enumerated().sorted {
+                    let left = priorities[$0.offset + 1, default: 0]
+                    let right = priorities[$1.offset + 1, default: 0]
+                    return left == right ? $0.offset < $1.offset : left > right
+                }.map { idx, label in
+                    let b = activeWindow?.bounds
+                    return Planner.DesktopControlSummary(id: idx + 1, text: label.text, role: label.semanticRole ?? label.actionRole,
+                                                  selected: label.isChecked,
+                                                  x: b.map { max(0, min(1000, Int(label.rect.midX * 1000 / max(1, $0.width)))) },
+                                                  y: b.map { max(0, min(1000, Int(label.rect.midY * 1000 / max(1, $0.height)))) })
                 },
-                history: history
+                history: history + [experience.hint(observation)].compactMap { $0 }
             )
 
             progress(step == 1 ? "Thinking with \(planner.model)…" : "Step \(step) · Planning with \(planner.model)…")
+            let screenshot = visualJPEG
             let planning = Task {
-                try await planner.nextDesktopAction(context) { Timings.recordUsage($0) }
+                try await planner.nextDesktopAction(context, screenJPEG: screenshot) { Timings.recordUsage($0) }
             }
             UserTakeover.cancelPlanning = { planning.cancel() }
             let result = await withTaskCancellationHandler {
@@ -141,6 +203,9 @@ enum DesktopAgent {
             case "done":
                 highlight(nil)
                 let summary = (action.summary?.isEmpty == false ? action.summary! : "Done.")
+                if !guideMode, finalEvidence != nil {
+                    return RunResult(succeeded: false, message: "The requested final state was not independently verified.", activeWindow: activeWindow)
+                }
                 return RunResult(succeeded: true, message: summary, activeWindow: activeWindow)
 
             case "ask":
@@ -161,15 +226,27 @@ enum DesktopAgent {
                 }
                 progress("Opening \(appName)…")
                 do {
+                    if let site = WebsiteTarget.knownAddress(appName), action.url == nil {
+                        guard goal.range(of: appName, options: .caseInsensitive) != nil else {
+                            return RunResult(succeeded: false, message: "Unrelated website suggestion was not executed.", activeWindow: activeWindow)
+                        }
+                        let msg = try Desktop.openAddressDirect(site)
+                        try? await Task.sleep(for: .milliseconds(500))
+                        activeWindow = (try? Desktop.current()) ?? activeWindow
+                        history.append("step \(step): \(msg)")
+                        continue
+                    }
                     if let url = action.url, !url.isEmpty {
                         let msg = try await Desktop.launchApplication(named: appName, url: normalizeURL(url) ?? url)
                         try? await Task.sleep(for: .milliseconds(550))
                         activeWindow = (try? Desktop.current()) ?? activeWindow
                         history.append("step \(step): \(msg)")
+                        dispatched += 1
                         record?("open", activeWindow)
                     } else {
                         let (msg, win) = try await Desktop.launchAndWaitForWindow(named: appName)
                         activeWindow = win ?? activeWindow
+                        dispatched += 1
                         record?("open", activeWindow)
                         history.append("step \(step): \(msg)")
                     }
@@ -196,10 +273,24 @@ enum DesktopAgent {
                 }
 
             case "focus_window":
-                let query = (action.app ?? "").lowercased()
-                if let win = Desktop.listExternalWindows().first(where: {
-                    $0.app.lowercased().contains(query) || $0.title.lowercased().contains(query)
-                }) {
+                let query = (action.app ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let windows = Desktop.listExternalWindows()
+                let exactTitles = windows.filter { !query.isEmpty && $0.title.lowercased() == query }
+                let exactApps = windows.filter { !query.isEmpty && $0.app.lowercased() == query }
+                let partial = windows.filter { !query.isEmpty &&
+                    ($0.app.lowercased().contains(query) || $0.title.lowercased().contains(query)) }
+                let matches: [Desktop.WindowInfo]
+                if query.hasPrefix("window:") {
+                    let id = UInt32(query.dropFirst(7))
+                    matches = windows.filter { candidate in id == candidate.windowId && openWindows.contains(where: { $0.windowId == candidate.windowId && $0.pid == candidate.pid }) }
+                } else {
+                    matches = !exactTitles.isEmpty ? exactTitles : (!exactApps.isEmpty ? exactApps : partial)
+                }
+                if matches.count > 1 {
+                    history.append("step \(step): more than one window matches; select an exact window title")
+                    continue
+                }
+                if let win = matches.first {
                     if guideMode {
                         return RunResult(succeeded: true, message: "Guide mode: next step is switch to \(win.app).", activeWindow: activeWindow)
                     }
@@ -244,22 +335,54 @@ enum DesktopAgent {
                                      message: "Guide mode: click “\(targetLabel.text)”.",
                                      activeWindow: activeWindow)
                 }
-                if planner.api == .laya && AppPreferencesStore.holdsForReview(targetLabel.text) {
+                if AppPreferencesStore.holdsForReview(targetLabel.text) {
                     highlight(nil)
                     return RunResult(succeeded: false, message: "Please confirm “\(targetLabel.text)” manually.",
                                      activeWindow: activeWindow)
                 }
                 progress("Clicking \(targetLabel.text)…")
                 do {
-                    if let fresh = try? Desktop.current() { activeWindow = fresh }
+                    guard (try? Desktop.current()) == win else { throw WorkflowError.expired }
+                    var fresh = targetLabel
+                    if profile.family == .qwenVision {
+                        let refreshed = try await Desktop.labels(in: win, mode: .fast)
+                        guard case .found(let candidate) = LabelIndex(refreshed).match(targetLabel.text, allowSubstring: false),
+                              candidate.actionRole == targetLabel.actionRole,
+                              candidate.rect.insetBy(dx: -3, dy: -3).contains(CGPoint(x: targetLabel.rect.midX, y: targetLabel.rect.midY)),
+                              candidate.isChecked == targetLabel.isChecked
+                        else { throw WorkflowError.expired }
+                        fresh = candidate
+                    }
                     let before = previousFingerprint.isEmpty ? ActionLoopGuard.fingerprint(indexedLabels) : previousFingerprint
-                    try await Desktop.perform(.click(targetLabel), in: activeWindow ?? win)
+                    let experienceBefore = observation?.identity(for: idx) != nil
+                        ? (try? await Desktop.controls(in: win)) : nil
+                    guard !Task.isCancelled, generation == UserTakeover.pauseGeneration,
+                          !UserTakeover.paused, (try? Desktop.current()) == win else { throw WorkflowError.expired }
+                    try await Desktop.perform(.click(fresh), in: win)
+                    dispatched += 1
                     try? await Task.sleep(for: .milliseconds(450))
                     highlight(nil)
                     activeWindow = (try? Desktop.current()) ?? activeWindow
                     var afterLabels = indexedLabels
+                    var independentlyObserved = false
                     if let live = activeWindow, let ax = try? await Desktop.controls(in: live), !ax.isEmpty {
                         afterLabels = Array(ax.prefix(80))
+                        independentlyObserved = true
+                    }
+                    // Match like-for-like native observations; OCR-inclusive snapshots
+                    // are not evidence that a native click changed the UI.
+                    if independentlyObserved, !Task.isCancelled, !UserTakeover.paused,
+                       generation == UserTakeover.pauseGeneration,
+                       let obs = observation, let identity = obs.identity(for: idx),
+                       learned.insert(identity).inserted {
+                        let sameWindow = activeWindow == win
+                        let nativeBefore = (experienceBefore ?? []).filter { $0.actionRole != nil }
+                        let nativeAfter = afterLabels.filter { $0.actionRole != nil }
+                        if !nativeBefore.isEmpty, !nativeAfter.isEmpty {
+                            let nativeChanged = !sameWindow || ActionLoopGuard.fingerprint(nativeBefore) != ActionLoopGuard.fingerprint(nativeAfter)
+                            experience.record(obs, id: idx, outcome: nativeChanged ? .transition : .unchanged)
+                            if nativeChanged { transitioned.append((obs, idx)) }
+                        }
                     }
                     let after = ActionLoopGuard.fingerprint(afterLabels)
                     let changed = after != before
@@ -296,12 +419,26 @@ enum DesktopAgent {
                 }
                 progress("Clicking…")
                 do {
-                    let live = (try? Desktop.current()) ?? win
-                    try await Desktop.perform(.clickPoint(x: x, y: y, target: nil, kind: .single), in: live)
+                    guard (try? Desktop.current()) == win else { throw WorkflowError.expired }
+                    if profile.family == .qwenVision {
+                        guard let digest = visualDigest, let frame = try? await Desktop.captureFrame(in: win, maxDimension: 1600),
+                              Desktop.bitmapDigest(frame) == digest else { throw WorkflowError.expired }
+                        let local = CGPoint(x: win.bounds.width * CGFloat(x) / 1000, y: win.bounds.height * CGFloat(y) / 1000)
+                        if indexedLabels.contains(where: { $0.rect.contains(local) && AppPreferencesStore.holdsForReview($0.text) }) {
+                            return RunResult(succeeded: false, message: "Please confirm this sensitive action manually.", activeWindow: activeWindow)
+                        }
+                    }
+                    try await Desktop.perform(.clickPoint(x: x, y: y, target: nil, kind: .single), in: win)
                     try? await Task.sleep(for: .milliseconds(450))
                     activeWindow = (try? Desktop.current()) ?? activeWindow
-                    history.append("step \(step): clicked point \(x),\(y)")
-                    _ = loopGuard.record(actionKey: actionKey, changed: true)
+                    var changed = activeWindow?.id != win.id
+                    if profile.family == .qwenVision, !changed,
+                       let frame = try? await Desktop.captureFrame(in: win, maxDimension: 1600),
+                       let afterDigest = Desktop.bitmapDigest(frame), let beforeDigest = visualDigest {
+                        changed = afterDigest != beforeDigest
+                    }
+                    history.append("step \(step): clicked point \(x),\(y) \(changed ? "[observed change]" : "[change not verified]")")
+                    _ = loopGuard.record(actionKey: actionKey, changed: changed)
                 } catch {
                     history.append("step \(step): click_point failed: \(error.localizedDescription)")
                 }
@@ -316,7 +453,8 @@ enum DesktopAgent {
                 }
                 progress("Typing…")
                 do {
-                    let live = (try? Desktop.current()) ?? win
+                    guard (try? Desktop.current()) == win else { throw WorkflowError.expired }
+                    let live = win
                     try await Desktop.perform(.type(text), in: live)
                     if action.submit {
                         try await Desktop.perform(.key(.return), in: live)
@@ -338,7 +476,8 @@ enum DesktopAgent {
                 }
                 progress("Pressing \(keys)…")
                 do {
-                    let live = (try? Desktop.current()) ?? win
+                    guard (try? Desktop.current()) == win else { throw WorkflowError.expired }
+                    let live = win
                     try await Desktop.sendShortcutString(keys, in: live)
                     try? await Task.sleep(for: .milliseconds(300))
                     activeWindow = (try? Desktop.current()) ?? activeWindow
@@ -359,7 +498,8 @@ enum DesktopAgent {
                 }
                 progress("Scrolling \(up ? "up" : "down")…")
                 do {
-                    let live = (try? Desktop.current()) ?? win
+                    guard (try? Desktop.current()) == win else { throw WorkflowError.expired }
+                    let live = win
                     try await Desktop.perform(.scroll(up: up, lines: lines), in: live)
                     try? await Task.sleep(for: .milliseconds(300))
                     history.append("step \(step): scrolled \(up ? "up" : "down")")
@@ -536,6 +676,7 @@ enum DesktopAgent {
     }
 
     static func normalizeURL(_ raw: String) -> String? {
+        if let site = WebsiteTarget.knownAddress(raw) { return site }
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "。！？，,!?\"'“”"))
         guard !value.isEmpty, value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,

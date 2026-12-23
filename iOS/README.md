@@ -58,7 +58,7 @@ Direct requests are answered on device by default using **Apple Intelligence** a
 
 ## Install
 
-Fresh installs of v0.2.2 open in English. Existing language choices carry over. Build and sign from source with Xcode using the steps below (prebuilt `BlinkDive.ipa` and `BlinkDive-Runner.ipa` are not attached to the v0.2.2 release because the build host did not have full Xcode). When installing from any release that includes IPAs, download both packages together and verify each against `SHA256SUMS` before re-signing.
+Fresh installs of v0.2.3 open in English. Existing language choices carry over. Build and sign from source with Xcode using the steps below (prebuilt `BlinkDive.ipa` and `BlinkDive-Runner.ipa` are not attached to the v0.2.3 release because the build host did not have full Xcode). When installing from any release that includes IPAs, download both packages together and verify each against `SHA256SUMS` before re-signing.
 
 Re-sign the packages with **your own Apple development certificate** and the same team. Keep the widget and the Runner's embedded `BlinkDiveUITests.xctest` plug-in. If your signing tool strips either component, use Xcode. See the [Chinese installation and validation checklist](VALIDATION.md).
 

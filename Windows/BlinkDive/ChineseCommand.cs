@@ -12,6 +12,7 @@ internal static class ChineseCommand
 
     internal static string? Rewrite(string text)
     {
+        if (Command.TryLiteralText(text, out string literal)) return "type " + literal;
         if (!ContainsChinese(text)) return null;
         string trimmed = StripPolitePrefix(text.Trim());
         // Keep literal text intact even if it contains sequence connectors.

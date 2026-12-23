@@ -14,8 +14,9 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     public int RemainingSeconds =>
         Math.Max(0, (int)Math.Ceiling(12 - (time ?? TimeProvider.System).GetElapsedTime(created).TotalSeconds));
     public bool Expired => RemainingSeconds == 0;
+    public bool SpeechRecovered { get; init; }
 
-    public static async Task<Review> PrepareAsync(Command command, FrontWindow window, ModelClient? model, CancellationToken token)
+    public static async Task<Review> PrepareAsync(Command command, FrontWindow window, ModelClient? model, CancellationToken token, bool allowSpeechRecovery = false)
     {
         window.RequireFront();
         if (command.Kind == Operation.Type) return new(command, window, null, await window.FocusedEditorAsync(token));
@@ -63,7 +64,14 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             labels = await window.ObserveAsync(command, token);
             token.ThrowIfCancellationRequested();
             window.RequireFront();
-            return new(command, window, First(command, labels), null);
+            try { return new(command, window, First(command, labels), null); }
+            catch (InvalidOperationException retry) when (retry.Data.Contains("BlinkDive.NoMatch") &&
+                allowSpeechRecovery && command.Kind == Operation.Click && command.Steps == null &&
+                SpeechTargetRecovery.Candidate(command.Text, labels) is { } recovered)
+            {
+                var corrected = new Command(Operation.Click, recovered.Name);
+                return new(corrected, window, recovered, null) { SpeechRecovered = true };
+            }
         }
     }
 

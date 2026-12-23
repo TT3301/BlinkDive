@@ -208,12 +208,13 @@ internal sealed class SessionContext
         string? frontProcess,
         string? frontTitle,
         Func<string, bool>? isKnownApp = null,
-        Func<string, string?>? fuzzyResolveApp = null)
+        Func<string, string?>? fuzzyResolveApp = null,
+        string? frontAddress = null)
     {
         if (string.IsNullOrWhiteSpace(rawInput)) return null;
         string trimmed = rawInput.Trim();
         // Never hijack explicit literal typing, questions, key presses, clicks, or stop commands.
-        if (ExplicitLiteralPrefix.IsMatch(trimmed)) return null;
+        if (Command.RequiresAtomicRouting(trimmed) || ExplicitLiteralPrefix.IsMatch(trimmed)) return null;
 
         string stripped = TargetClassifier.StripSpokenFillers(trimmed);
         if (stripped.Length == 0) return null;
@@ -223,8 +224,11 @@ internal sealed class SessionContext
             return null;
 
         bool inBrowser = IsBrowserProcess(frontProcess);
-        SiteTarget? inferredSite = TargetClassifier.InferSiteFromTitle(frontTitle)
-            ?? (LastSiteKey is { } lk ? TargetClassifier.ResolveSite(lk) : null);
+        // A previous tab is not the current website. Do not infer a site from
+        // memory when the foreground title gives no site evidence.
+        SiteTarget? inferredSite = inBrowser
+            ? frontAddress != null ? TargetClassifier.ResolveSite(frontAddress) : TargetClassifier.InferSiteFromTitle(frontTitle)
+            : null;
 
         // 1. "Also I want see OpenAI SkyDive." / "我想看 ..." -> record topic and search if on a searchable site!
         var wantMatch = WantToSeeRegex.Match(stripped);
@@ -235,7 +239,7 @@ internal sealed class SessionContext
             {
                 // Keep exact topic intact even before searching.
                 RecordTopic(topic);
-                SiteTarget? site = inferredSite ?? (inBrowser ? TargetClassifier.ResolveSite("youtube") : null);
+                SiteTarget? site = inferredSite;
                 if (site?.SearchUrlTemplate != null)
                     return new(ContextualActionKind.SearchSite, topic, Site: site, Query: topic, Note: "topic_search");
             }
@@ -249,9 +253,11 @@ internal sealed class SessionContext
             string rawQuery = TargetClassifier.CleanSearchQuery(searchMatch.Groups[1].Value);
             if (rawQuery.Length == 0) return null;
 
-            SiteTarget? site = inferredSite ?? TargetClassifier.ResolveSite(inBrowser ? "youtube" : "google");
+            SiteTarget? site = inferredSite?.SearchUrlTemplate != null ? inferredSite : TargetClassifier.ResolveSite("google");
             if (PronounOnlyRegex.IsMatch(rawQuery))
             {
+                if (inferredSite == null || !string.Equals(LastSiteKey, inferredSite.Key, StringComparison.OrdinalIgnoreCase))
+                    return null;
                 string? referent = LastTopic ?? LastSearchQuery;
                 if (!string.IsNullOrWhiteSpace(referent) && site?.SearchUrlTemplate != null)
                     return new(ContextualActionKind.SearchSite, referent!, Site: site, Query: referent, Note: "pronoun_resolved");
@@ -259,7 +265,8 @@ internal sealed class SessionContext
             }
 
             // Fuzzy-align ASR typos against the user's just-mentioned topic (e.g. SkyDrive -> SkyDive).
-            string corrected = FuzzyAlignQueryWithContext(rawQuery, LastTopic);
+            string corrected = inferredSite != null && string.Equals(LastSiteKey, inferredSite.Key, StringComparison.OrdinalIgnoreCase)
+                ? FuzzyAlignQueryWithContext(rawQuery, LastTopic) : rawQuery;
             if (site?.SearchUrlTemplate != null)
             {
                 string? note = !string.Equals(corrected, rawQuery, StringComparison.OrdinalIgnoreCase) ? $"asr_aligned:{rawQuery}->{corrected}" : null;
@@ -269,7 +276,7 @@ internal sealed class SessionContext
 
         // 3. "Uh, check, uh, first one." / "Open one video." / "打开视频。" / "打开第二个视频"
         var ordMatch = OrdinalResultRegex.Match(stripped);
-        if (ordMatch.Success && (inBrowser || LastSearchQuery != null || inferredSite != null))
+        if (ordMatch.Success && inBrowser)
         {
             bool hasSpecificRef = ordMatch.Groups["ord1"].Success || ordMatch.Groups["ord2"].Success || ordMatch.Groups["ord3"].Success || ordMatch.Groups["dem"].Success;
             bool hasVerbOrNoun = Regex.IsMatch(stripped, @"(?:open|check|play|watch|click|select|pick|choose|show|try|video|clip|result|link|item|one|打開|打开|點開|点开|點擊|点击|看|播放|觀看|观看|视频|視頻|影片|結果|结果|链接|連結|個|个|條|条)", Options);
@@ -289,7 +296,7 @@ internal sealed class SessionContext
 
         // 3b. "打开由OpenAI发布的视频。" / "打开OpenAI它刚发布的这个新产品的视频。" / "open video by OpenAI"
         var descVideoMatch = OpenDescriptiveVideoRegex.Match(stripped);
-        if (descVideoMatch.Success && (inBrowser || LastSearchQuery != null || inferredSite != null))
+        if (descVideoMatch.Success && inBrowser)
         {
             string rawDesc = descVideoMatch.Groups["zh"].Success ? descVideoMatch.Groups["zh"].Value
                 : descVideoMatch.Groups["en1"].Success ? descVideoMatch.Groups["en1"].Value
@@ -308,6 +315,9 @@ internal sealed class SessionContext
             string cleanSiteCandidate = TargetClassifier.CleanTarget(targetRaw);
             string cleanAppCandidate = TargetClassifier.CleanAppTarget(targetRaw);
 
+            if (OpenRouting.Parse(stripped) is { Kind: OpenKind.Application } explicitApp)
+                return isKnownApp?.Invoke(explicitApp.Target) == true
+                    ? new(ContextualActionKind.LaunchApp, explicitApp.Target) : null;
             // Check exact app FIRST only for explicit browser/desktop aliases like "谷歌浏览器"
             if (cleanAppCandidate is "谷歌浏览器" or "谷歌瀏覽器" && isKnownApp?.Invoke(cleanAppCandidate) == true)
                 return new(ContextualActionKind.LaunchApp, cleanAppCandidate);
@@ -324,7 +334,7 @@ internal sealed class SessionContext
             }
 
             // If we're NOT matching a control keyword and fuzzy app finds a high-confidence installed app (e.g. "Crumb" -> "Chrome"), launch it.
-            if (!IsGenericMediaOrResultPhrase(targetRaw) && fuzzyResolveApp?.Invoke(cleanAppCandidate) is { } fuzzyApp)
+            if (frontProcess == null && !IsGenericMediaOrResultPhrase(targetRaw) && fuzzyResolveApp?.Invoke(cleanAppCandidate) is { } fuzzyApp)
             {
                 return new(ContextualActionKind.LaunchApp, fuzzyApp, Note: $"fuzzy_app:{cleanAppCandidate}->{fuzzyApp}");
             }

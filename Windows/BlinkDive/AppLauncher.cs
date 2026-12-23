@@ -241,10 +241,8 @@ internal static class AppLauncher
         if (index.TryGetValue(key, out string? exact)) return exact;
         var exactNorm = index.FirstOrDefault(kv => NormalizeAppName(kv.Key).Equals(key, StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrEmpty(exactNorm.Value)) return exactNorm.Value;
-        var starts = index.Where(kv => NormalizeAppName(kv.Key).StartsWith(key, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (starts.Count == 1) return starts[0].Value;
-        var contains = index.Where(kv => NormalizeAppName(kv.Key).Contains(key, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (contains.Count == 1) return contains[0].Value;
+        // An installed-app lookup is exact. Partial/fuzzy matches may only
+        // be surfaced as suggestions by the intent router.
         return null;
     }
 
@@ -333,7 +331,24 @@ internal static class AppLauncher
             if (Resolve(cleaned) != null) return true;
         }
         catch (InvalidOperationException) { return false; }
-        return FrontWindow.FindWindow(null, cleaned) != null;
+        return FindRunningApplication(cleaned, null) != null;
+    }
+
+    // App identity is the installed executable/process, never the title of a
+    // browser tab or document. Window-title matching remains available only
+    // to explicit window-selection tools.
+    private static WindowSummary? FindRunningApplication(string name, AppResolution? resolved, long? preferredHwnd = null)
+    {
+        string normalized = NormalizeAppName(name);
+        var windows = FrontWindow.ListWindows();
+        IEnumerable<WindowSummary> matches;
+        if (TryBrowserRequest(normalized, out var browser))
+            matches = windows.Where(w => browser == null ? IsBrowser(w.Process) : w.Process.Equals(browser, StringComparison.OrdinalIgnoreCase));
+        else
+            matches = windows.Where(w => w.Process.Equals(normalized, StringComparison.OrdinalIgnoreCase) ||
+                resolved != null && w.Process.Equals(resolved.ProcessName, StringComparison.OrdinalIgnoreCase));
+        return matches.OrderByDescending(w => w.Hwnd == preferredHwnd).ThenByDescending(w => w.Active)
+            .ThenBy(w => w.Minimized).FirstOrDefault();
     }
 
     internal static string[] GetAvailableAppNames()
@@ -384,13 +399,18 @@ internal static class AppLauncher
 
         string cleaned = NormalizeAppName(app);
         var resolved = Resolve(cleaned);
-        var existing = FrontWindow.FindWindow(null, cleaned, preferredHwnd);
-        if (existing == null && resolved != null && !TryBrowserRequest(cleaned, out _))
+        var existing = FindRunningApplication(cleaned, resolved, preferredHwnd);
+        if (validUrl != null)
         {
-            foreach (string hint in resolved.WindowHints)
+            bool browserRequest = TryBrowserRequest(cleaned, out _) || resolved != null && IsBrowser(resolved.ProcessName);
+            if (!browserRequest)
+                throw new InvalidOperationException("A URL requires an explicitly named browser application.");
+            if (existing != null && !newWindow)
             {
-                existing = FrontWindow.FindWindow(null, hint);
-                if (existing != null) break;
+                var win = FrontWindow.ReadAllowMinimized((nint)existing.Hwnd)
+                    ?? throw new InvalidOperationException("The requested browser window closed.");
+                var navigated = await BrowserNavigation.NavigateAsync(validUrl, win, token);
+                return (navigated, false);
             }
         }
 
@@ -430,18 +450,18 @@ internal static class AppLauncher
             var allNow = FrontWindow.ListWindows();
             var candidates = allNow
                 .Where(w => w.Process.Equals(resolved.ProcessName, StringComparison.OrdinalIgnoreCase) ||
-                            resolved.WindowHints.Any(h =>
-                                w.Title.Contains(h, StringComparison.OrdinalIgnoreCase) ||
-                                w.Process.Contains(h, StringComparison.OrdinalIgnoreCase)))
+                            resolved.WindowHints.Any(h => w.Process.Equals(h, StringComparison.OrdinalIgnoreCase)) ||
+                            !knownBefore.Contains(w.Hwnd) && resolved.UseShellExecute &&
+                                resolved.WindowHints.Any(h=>w.Title.Equals(h,StringComparison.OrdinalIgnoreCase)))
                 .ToList();
             nint fg = Native.GetForegroundWindow();
             var picked = candidates.FirstOrDefault(w => !knownBefore.Contains(w.Hwnd))
-                         ?? (validUrl == null ? candidates.FirstOrDefault() : null)
-                         // Fallback: if a brand new foreground window appeared right after shell-launching a .lnk
-                         ?? allNow.FirstOrDefault(w => !knownBefore.Contains(w.Hwnd) && (nint)w.Hwnd == fg);
+                         ?? (validUrl == null ? candidates.FirstOrDefault(w=>!newWindow && (nint)w.Hwnd==fg) : null);
             if (picked != null)
             {
                 var activated = await FrontWindow.ActivateWindowAsync((nint)picked.Hwnd, token);
+                if (validUrl != null)
+                    activated = await BrowserNavigation.NavigateAsync(validUrl,activated,token);
                 return (activated, true);
             }
             await Task.Delay(150, token);

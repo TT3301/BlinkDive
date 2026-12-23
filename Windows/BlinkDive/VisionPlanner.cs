@@ -35,6 +35,18 @@ internal interface IDesktopPlanner
 internal sealed class VisionPlanner : IDesktopPlanner
 {
     public bool NeedsImage => true;
+    internal bool IsQwen3Vision => IsQwen3VisionModel(model);
+    internal static bool IsQwen3VisionModel(string name) =>
+        name.Contains("qwen3", StringComparison.OrdinalIgnoreCase) &&
+        (name.Contains("vl", StringComparison.OrdinalIgnoreCase) || name.Contains("vision", StringComparison.OrdinalIgnoreCase));
+    private const string QwenPrompt = """
+        Qwen3-VL receives a clean image of exactly one window. Its relative coordinates
+        are integers 1..999 for each axis, never absolute pixels. Prefer exact #id
+        from the accompanying list; use click_point only for unindexed visual targets.
+        A different display requires focus_window, using app "window:<handle>" from
+        the supplied window inventory; then wait for a new observation.
+        Return a single JSON action. A successful request is not evidence of completion.
+        """;
     private const string SystemPrompt = GroundingSkill.VisionAgentPrompt;
 
     private readonly Uri endpoint;
@@ -97,10 +109,10 @@ internal sealed class VisionPlanner : IDesktopPlanner
             {
                 model,
                 temperature = 0.0,
-                max_tokens = 320,
+                max_tokens = IsQwen3Vision ? (model.Contains("32b", StringComparison.OrdinalIgnoreCase) ? 384 : 256) : 320,
                 messages = new object[]
                 {
-                    new { role = "system", content = SystemPrompt },
+                    new { role = "system", content = IsQwen3Vision ? SystemPrompt + "\n" + QwenPrompt : SystemPrompt },
                     new { role = "user", content = new object[]
                         {
                             new { type = "text", text = userText },
@@ -120,12 +132,12 @@ internal sealed class VisionPlanner : IDesktopPlanner
                 throw new InvalidOperationException($"Vision planner failed (HTTP {(int)response.StatusCode}).");
             var root = await response.Content.ReadFromJsonAsync<JsonElement>(token);
             var reply = ChatModel.ParseReply(root);
-            return ParseAction(reply.Text, imageWidth, imageHeight);
+            return ParseAction(reply.Text, imageWidth, imageHeight, strictNormalized: IsQwen3Vision);
         }
         throw new InvalidOperationException("Vision planner unavailable.");
     }
 
-    internal static VisionAction ParseAction(string raw, int imageWidth = 0, int imageHeight = 0)
+    internal static VisionAction ParseAction(string raw, int imageWidth = 0, int imageHeight = 0, bool strictNormalized = false)
     {
         string text = GroundingSkill.ExtractJsonObject(raw);
         int start = text.IndexOf('{');
@@ -149,6 +161,8 @@ internal sealed class VisionPlanner : IDesktopPlanner
         string action = GroundingSkill.NormalizeVisionActionName(rawAction);
         int? rawX = GroundingSkill.ReadIntFlexible(obj, "x", "px");
         int? rawY = GroundingSkill.ReadIntFlexible(obj, "y", "py");
+        if (strictNormalized && action == "click_point" && (rawX is not (>= 1 and <= 999) || rawY is not (>= 1 and <= 999)))
+            throw new InvalidOperationException("Qwen3-VL must return relative integer coordinates from 1 to 999.");
         var normPt = action == "click_point" ? GroundingSkill.NormalizeVisionPoint(rawX, rawY, imageWidth, imageHeight) : null;
 
         var parsed = new VisionAction(
@@ -173,6 +187,7 @@ internal sealed class VisionPlanner : IDesktopPlanner
             "click_element" when parsed.ElementId is > 0 => parsed,
             "click_point" when parsed.X is >= 0 and <= 1000 && parsed.Y is >= 0 and <= 1000 => parsed,
             "launch" when !string.IsNullOrWhiteSpace(parsed.App) => parsed,
+            "focus_window" when strictNormalized && !string.IsNullOrWhiteSpace(parsed.App) => parsed,
             "type" when !string.IsNullOrEmpty(parsed.Text) && parsed.Text!.Length <= 200 => parsed,
             "press" when !string.IsNullOrWhiteSpace(parsed.Key) => parsed,
             "scroll" when parsed.Direction is "up" or "down" => parsed,

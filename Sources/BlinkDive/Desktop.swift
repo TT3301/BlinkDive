@@ -33,7 +33,7 @@ enum UserTakeover {
         guideMode = isGuideMode
         state = .active
         lockedPointer = isGuideMode ? nil : CGEvent(source: nil)?.location
-        ScreenEdgeGlowController.shared.showActive()
+        ScreenEdgeGlowController.shared.showActive(on: (CGEvent(source: nil)?.location).flatMap { ScreenGeometry.screen(containing: $0) })
         if !isGuideMode {
             SystemCursorGuard.hide()
             if let lockedPointer { AgentCursorOverlay.shared.move(to: lockedPointer) }
@@ -163,6 +163,7 @@ enum Desktop {
             throw Failure.noWindow
         }
         var skippedBadge = false
+        var candidates = [DiveCore.Window]()
         for entry in entries {
             guard number(entry[kCGWindowOwnerPID as String])?.int32Value == pid,
                   let id = number(entry[kCGWindowNumber as String])?.uint32Value,
@@ -173,7 +174,7 @@ enum Desktop {
                   bounds.width >= 8, bounds.height >= 8
             else { continue }
             let window = DiveCore.Window(pid: pid, id: id, bounds: bounds)
-            if !skippedBadge, window == streamBadge {
+            if candidates.isEmpty, !skippedBadge, window == streamBadge {
                 skippedBadge = true
                 continue
             }
@@ -183,9 +184,18 @@ enum Desktop {
                       let target = axWindow(for: window), CFEqual(focused, target)
                 else { throw Failure.windowChanged }
             }
-            return window
+            candidates.append(window)
+            if skippedBadge { return window }
         }
-        throw Failure.noWindow
+        guard let first = candidates.first else { throw Failure.noWindow }
+        // ScreenCaptureKit may insert a small layer-0 capture badge. It is
+        // not the focused app window, and must never become a click target.
+        if let other = candidates.dropFirst().first(where: { first.resemblesCaptureBadge(on: $0) }),
+           let focused = copyElementAttribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
+           let target = axWindow(for: other), CFEqual(focused, target) {
+            return other
+        }
+        return first
     }
 
     static func labels(in window: DiveCore.Window, recognition: Recognition = Recognition(),
@@ -212,10 +222,26 @@ enum Desktop {
         async let recognized = recognition.read(try await capture(window), in: window, mode: mode)
         timing.record("accessibility")
         try Task.checkCancellation()
-        let merged = DiveCore.Label.merge(try await recognized, accessibleLabels)
-        try Task.checkCancellation()
-        timing.record("labels")
-        return merged
+        do {
+            let merged = DiveCore.Label.merge(try await recognized, accessibleLabels)
+            try Task.checkCancellation()
+            timing.record("labels")
+            return merged
+        } catch {
+            try Task.checkCancellation()
+            try validate(window)
+            guard !accessibleLabels.isEmpty else { throw error }
+            // A transient capture failure must not discard verified native controls.
+            return DiveCore.Label.merge([], accessibleLabels)
+        }
+    }
+
+    static func semanticLabels(in window: DiveCore.Window) async throws -> [DiveCore.Label] {
+        try validate(window)
+        try ensureAccessibility()
+        return await Task.detached(priority: .userInitiated) {
+            axLabels(in: window, controlsOnly: false)
+        }.value
     }
 
     static func controls(in window: DiveCore.Window) async throws -> [DiveCore.Label] {
@@ -279,8 +305,8 @@ enum Desktop {
                                  streamBadge: DiveCore.Window? = nil) throws {
         // Query the target window directly. Only require exact pixel bounds right before
         // dispatching a manually previewed click; normal window resizes/scrolls must not abort.
-        _ = streamBadge
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid else {
+        guard let front = try? current(streamBadge: streamBadge),
+              front.pid == window.pid, front.id == window.id else {
             throw Failure.windowChanged
         }
         let options: CGWindowListOption = [.optionIncludingWindow, .excludeDesktopElements]
@@ -383,20 +409,17 @@ enum Desktop {
         _ = CGRequestScreenCaptureAccess()
     }
 
-    /// Authoritative Accessibility trust check that avoids stale process-level false negatives:
-    /// checks the unprompted TCC flag first, then falls back to a live read-only AX probe.
+    /// A read-only accessibility probe does not imply permission to control input.
     nonisolated static func isAccessibilityTrusted() -> Bool {
-        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
-        if AXIsProcessTrustedWithOptions([promptKey: false] as CFDictionary) {
-            return true
-        }
+        AXIsProcessTrusted() && CGPreflightPostEventAccess()
+    }
+
+    nonisolated private static func canReadAccessibility() -> Bool {
+        if AXIsProcessTrusted() { return true }
         var focusedApp: CFTypeRef?
         let systemWide = AXUIElementCreateSystemWide()
-        let err = AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &focusedApp)
-        if err == .success, focusedApp != nil {
-            return true
-        }
-        return false
+        return AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &focusedApp) == .success
+            && focusedApp != nil
     }
 
     nonisolated static func isScreenRecordingTrusted() -> Bool {
@@ -458,8 +481,8 @@ enum Desktop {
         }
     }
 
-    static func captureFrame(in window: DiveCore.Window) async throws -> CGImage {
-        try await capture(window, maxDimension: 1024)
+    static func captureFrame(in window: DiveCore.Window, maxDimension: Int = 1024) async throws -> CGImage {
+        try await capture(window, maxDimension: maxDimension)
     }
 
     static func bitmapDigest(_ image: CGImage) -> Data? {
@@ -595,13 +618,14 @@ enum Desktop {
 
     nonisolated private static func axLabels(in window: DiveCore.Window,
                                              controlsOnly: Bool = false, observingPause: Bool = false) -> [DiveCore.Label] {
-        guard isAccessibilityTrusted(), let target = axWindow(for: window) else { return [] }
+        guard canReadAccessibility(), let target = axWindow(for: window) else { return [] }
         AXUIElementSetMessagingTimeout(target, 0.35)
         AXUIElementSetMessagingTimeout(AXUIElementCreateApplication(window.pid), 0.35)
         var labels = [DiveCore.Label]()
         var budget = 1600
+        var visited = Set<AXUIElement>()
         collectAXLabels(target, window: window, controlsOnly: controlsOnly, observingPause: observingPause,
-                        depth: 0, budget: &budget, labels: &labels)
+                        depth: 0, budget: &budget, visited: &visited, labels: &labels)
         return labels
     }
 
@@ -621,8 +645,9 @@ enum Desktop {
 
     nonisolated private static func collectAXLabels(_ element: AXUIElement,
                                                     window: DiveCore.Window, controlsOnly: Bool, observingPause: Bool, depth: Int,
-                                                    budget: inout Int, labels: inout [DiveCore.Label]) {
-        guard !Task.isCancelled, depth <= 13, budget > 0, labels.count < 700 else { return }
+                                                    budget: inout Int, visited: inout Set<AXUIElement>, labels: inout [DiveCore.Label]) {
+        guard !Task.isCancelled, depth <= 13, budget > 0, labels.count < 700,
+              visited.insert(element).inserted else { return }
         budget -= 1
         let elementRole: String? = copyAttribute(element, kAXRoleAttribute)
         if observingPause {
@@ -649,7 +674,7 @@ enum Desktop {
                 let center = CGPoint(x: visible.midX, y: visible.midY)
                 if !secure, hitElement(at: center).map({ isSameOrDescendant($0, of: element) }) == true {
                     let search = role == kAXTextFieldRole && isSearchField(element, subrole: subrole)
-                    if let text = search ? "Search" : labelText(element, includeValue: !observingPause) {
+                    if let text = search ? "Search" : labelText(element, includeValue: !observingPause && role == "AXStaticText", maxLength: role == "AXStaticText" ? 4096 : 120) {
                         let enabled = boolAttribute(element, kAXEnabledAttribute) == true
                         let actionRole = (actionRoles.contains(role) || search) && enabled ? role : nil
                         let focused = boolAttribute(element, kAXFocusedAttribute)
@@ -668,7 +693,7 @@ enum Desktop {
         guard let children else { return }
         for child in children where budget > 0 && labels.count < 700 {
             collectAXLabels(child, window: window, controlsOnly: controlsOnly, observingPause: observingPause,
-                            depth: depth + 1, budget: &budget, labels: &labels)
+                            depth: depth + 1, budget: &budget, visited: &visited, labels: &labels)
         }
     }
 
@@ -690,13 +715,13 @@ enum Desktop {
         return false
     }
 
-    nonisolated private static func labelText(_ element: AXUIElement, includeValue: Bool = true) -> String? {
+    nonisolated private static func labelText(_ element: AXUIElement, includeValue: Bool = true, maxLength: Int = 120) -> String? {
         let keys = includeValue ? [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute]
                                 : [kAXTitleAttribute, kAXDescriptionAttribute]
         for key in keys {
             guard let value: String = copyAttribute(element, key) else { continue }
             let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty && text.count <= 120 { return text }
+            if !text.isEmpty && text.count <= maxLength { return text }
         }
         return nil
     }
@@ -752,7 +777,55 @@ enum Desktop {
         let center = CGPoint(x: window.bounds.minX + label.rect.midX,
                              y: window.bounds.minY + label.rect.midY)
         guard streamBadge?.bounds.contains(center) != true else { throw Failure.targetNotVisible }
+        // For a named, enabled native control, AXPress avoids pointer injection
+        // issues in virtual machines. A failed or timed-out press is never retried
+        // by mouse because the first action may already have taken effect.
+        if let role = label.actionRole, ["AXButton", "AXLink", "AXRadioButton", "AXCheckBox", "AXTab"].contains(role) {
+            try validate(window, requireExactBounds: true, streamBadge: streamBadge)
+            try ensureActionPoint(center, in: window)
+            if let element = matchingPressControl(at: center, label: label, in: window) {
+                try await UserTakeover.waitWhilePaused()
+                try validate(window, requireExactBounds: true, streamBadge: streamBadge)
+                try ensureActionPoint(center, in: window)
+                guard let fresh = matchingPressControl(at: center, label: label, in: window),
+                      CFEqual(element, fresh) else { throw Failure.targetNotVisible }
+                try Task.checkCancellation()
+                AXUIElementSetMessagingTimeout(fresh, 0.35)
+                let result = AXUIElementPerformAction(fresh, kAXPressAction as CFString)
+                guard result == .success else { throw Failure.targetNotVisible }
+                if UserTakeover.state == .active {
+                    AgentCursorOverlay.shared.move(to: center, ripple: true)
+                }
+                return
+            }
+        }
         try await clickAt(center, in: window, streamBadge: streamBadge)
+    }
+
+    private static func matchingPressControl(at center: CGPoint, label: DiveCore.Label,
+                                             in window: DiveCore.Window) -> AXUIElement? {
+        guard let root = axWindow(for: window) else { return nil }
+        var current = hitElement(at: center)
+        var found: AXUIElement?
+        for _ in 0..<16 {
+            guard let element = current, !CFEqual(element, root) else { break }
+            let role: String? = copyAttribute(element, kAXRoleAttribute)
+            if role == label.actionRole,
+               boolAttribute(element, kAXEnabledAttribute) == true,
+               let text = labelText(element, includeValue: false),
+               normalize(text) == normalize(label.text),
+               isSameOrDescendant(element, of: root) {
+                var actions: CFArray?
+                if AXUIElementCopyActionNames(element, &actions) == .success,
+                   (actions as? [String])?.contains(kAXPressAction as String) == true {
+                    // Nested distinct controls are ambiguous, even with the same label.
+                    guard found == nil else { return nil }
+                    found = element
+                }
+            }
+            current = copyElementAttribute(element, kAXParentAttribute)
+        }
+        return found
     }
 
     private static func clickPoint(x: Int, y: Int, kind: PointClickKind, in window: DiveCore.Window,
@@ -960,7 +1033,7 @@ enum Desktop {
         else if cleaned.count > 2 { candidates.append(String(cleaned.dropLast())) }
 
         for candidate in candidates {
-            if let match = ApplicationMatch.match(candidate, in: names),
+            if let match = ApplicationMatch.exactMatch(candidate, in: names),
                let entry = installed.first(where: { $0.name == match }) {
                 return entry
             }
@@ -984,7 +1057,7 @@ enum Desktop {
               let url = components.url, address.utf16.count <= 2048
         else { throw Failure.invalidText }
         guard NSWorkspace.shared.open(url) else { throw Failure.targetNotVisible }
-        return "Opened \(url.absoluteString)."
+        return "Requested browser navigation to \(url.absoluteString). Destination not yet verified."
     }
 
     private static func openAddress(_ address: String, in window: DiveCore.Window) throws {
@@ -1219,14 +1292,7 @@ enum Desktop {
     }
 
     private static func isOnScreen(_ point: CGPoint) -> Bool {
-        guard let primary = NSScreen.screens.first else { return false }
-        return NSScreen.screens.contains { screen in
-            let quartz = CGRect(x: screen.frame.minX,
-                                y: primary.frame.height - screen.frame.maxY,
-                                width: screen.frame.width,
-                                height: screen.frame.height)
-            return quartz.contains(point)
-        }
+        ScreenGeometry.screen(containing: point) != nil
     }
 
     // MARK: - MCP Multi-Window, Launch, Set-of-Mark & Verification Helpers
@@ -1238,6 +1304,7 @@ enum Desktop {
         let title: String
         let bounds: CGRect
         let isFrontmost: Bool
+        let display: Int?
         var window: DiveCore.Window { DiveCore.Window(pid: pid, id: windowId, bounds: bounds) }
 
         func toJSON() -> [String: Any] {
@@ -1247,6 +1314,7 @@ enum Desktop {
                 "app": app,
                 "title": title,
                 "isFrontmost": isFrontmost,
+                "display": display.map { $0 as Any } ?? NSNull(),
                 "bounds": [
                     "x": Int(bounds.origin.x.rounded()),
                     "y": Int(bounds.origin.y.rounded()),
@@ -1406,7 +1474,7 @@ enum Desktop {
 
     static func listExternalWindows() -> [WindowInfo] {
         let ownPID = Int32(ProcessInfo.processInfo.processIdentifier)
-        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let front = try? current()
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let entries = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return []
@@ -1433,7 +1501,8 @@ enum Desktop {
                 app: ownerName,
                 title: title,
                 bounds: bounds,
-                isFrontmost: pid == frontPID
+                isFrontmost: pid == front?.pid && id == front?.id,
+                display: ScreenGeometry.number(for: bounds)
             ))
         }
         return result
@@ -1448,11 +1517,25 @@ enum Desktop {
         guard let target = resolveWindow(windowId: windowId) else {
             throw Failure.windowUnavailable
         }
-        if let app = NSRunningApplication(processIdentifier: target.pid) {
-            app.activate(options: [.activateAllWindows])
-            await pause(180)
+        guard let app = NSRunningApplication(processIdentifier: target.pid) else {
+            throw Failure.windowUnavailable
         }
-        return resolveWindow(windowId: windowId) ?? target
+        app.activate()
+        if let element = axWindow(for: target.window) {
+            AXUIElementSetMessagingTimeout(element, 0.35)
+            _ = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+        }
+        // Activation alone brings an application forward, not necessarily the
+        // requested window (particularly when it has windows on two monitors).
+        for _ in 0..<12 {
+            try Task.checkCancellation()
+            if let current = try? current(), current.id == target.windowId, current.pid == target.pid,
+               let live = resolveWindow(windowId: windowId), live.pid == target.pid {
+                return live
+            }
+            await pause(50)
+        }
+        throw Failure.windowChanged
     }
 
     static func launchApplication(named rawName: String, url rawURL: String? = nil) async throws -> String {
@@ -1467,14 +1550,16 @@ enum Desktop {
                   let url = components.url else {
                 throw Failure.invalidText
             }
-            if !trimmed.isEmpty, let resolved = resolveApplication(named: trimmed) {
+            if !trimmed.isEmpty {
+                guard let resolved = resolveApplication(named: trimmed), BrowserMatch.isBrowser(resolved.name)
+                else { throw Failure.invalidText }
                 let config = NSWorkspace.OpenConfiguration()
                 config.activates = true
                 _ = try await NSWorkspace.shared.open([url], withApplicationAt: resolved.url, configuration: config)
-                return "Opened \(url.absoluteString) in \(resolved.name)."
+                return "Requested navigation in \(resolved.name). Destination not yet verified."
             }
             guard NSWorkspace.shared.open(url) else { throw Failure.targetNotVisible }
-            return "Opened \(url.absoluteString)."
+            return "Requested browser navigation to \(url.absoluteString). Destination not yet verified."
         }
 
         if let resolved = resolveApplication(named: trimmed) {
@@ -1517,12 +1602,13 @@ enum Desktop {
                 let a = $0.app.lowercased()
                 return a == resolvedName || a.contains(resolvedName) || resolvedName.contains(a)
             }) {
-                let active = try? await activateWindow(windowId: matching.windowId)
-                return (message, active?.window ?? matching.window)
+                if let active = try? await activateWindow(windowId: matching.windowId) {
+                    return (message, active.window)
+                }
             }
             await pause(150)
         }
-        return (message, try? Desktop.current())
+        return (message, nil)
     }
 
     static func frameSignature(_ image: CGImage) -> (grid: [UInt8], hash: String) {

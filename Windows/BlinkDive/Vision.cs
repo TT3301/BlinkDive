@@ -22,8 +22,7 @@ internal static class Vision
     {
         token.ThrowIfCancellationRequested();
         window.RequireFront();
-        var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
-        Rect rect = Rect.Intersect(window.Bounds, new Rect(screen.X, screen.Y, screen.Width, screen.Height));
+        Rect rect = DisplayLayout.VisibleBounds(window.Bounds);
         if (rect.IsEmpty || rect.Width * rect.Height > 32_000_000)
             throw new InvalidOperationException("Resize the window and try again.");
         using var bitmap = new Bitmap((int)rect.Width, (int)rect.Height, PixelFormat.Format32bppArgb);

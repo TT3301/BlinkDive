@@ -270,15 +270,16 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
         if (Read(Handle) == null)
             throw new InvalidOperationException("Target window is no longer visible.");
-        TryForceForeground(Handle);
-        if (!SameWindow(Current()))
-            throw new InvalidOperationException("Could not focus the target window. Try clicking it once.");
+        // A different external foreground window indicates user takeover or
+        // a stale observation. Explicit activation is a separate operation.
+        throw new InvalidOperationException("The foreground window changed. Try again.");
     }
 
     public bool Visible(Point center)
     {
         var point = new Native.Pixel((int)Math.Round(center.X), (int)Math.Round(center.Y));
-        return Bounds.Contains(center) && Native.GetAncestor(Native.WindowFromPoint(point), 2) == Handle;
+        return Bounds.Contains(center) && DisplayLayout.Contains(center) &&
+            Native.GetAncestor(Native.WindowFromPoint(point), 2) == Handle;
     }
 
     private static string? ElementKeyAt(Point center)
@@ -390,11 +391,12 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         {
             token.ThrowIfCancellationRequested();
             var info = item.Cached;
-            if (info.IsOffscreen || info.IsPassword || !info.IsEnabled || string.IsNullOrWhiteSpace(info.Name) || info.Name.Length > 240)
+            if (info.IsOffscreen || info.IsPassword || !info.IsEnabled || string.IsNullOrWhiteSpace(info.Name))
                 continue;
             string role = info.ControlType.ProgrammaticName.Split('.').Last();
+            if (info.Name.Length > (role == "Text" ? 4096 : 240)) continue;
             string cleanName = System.Text.RegularExpressions.Regex.Replace(info.Name.Trim(), @"\s+", " ");
-            if (cleanName.Length > 110) cleanName = cleanName[..110] + "…";
+            if (role != "Text" && cleanName.Length > 110) cleanName = cleanName[..110] + "…";
             if (role == "Image" && cleanName.Length < 2) continue;
             var box = Rect.Intersect(info.BoundingRectangle, Bounds);
             if (box.Width < 2 || box.Height < 2) continue;
@@ -505,10 +507,17 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         token.ThrowIfCancellationRequested();
         RequireFront();
         var element = AutomationElement.FocusedElement;
-        if (element == null || element.Current.IsPassword || element.Current.ControlType != ControlType.Edit ||
-            !element.Current.IsEnabled || element.Current.IsOffscreen ||
-            !element.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) || ((ValuePattern)pattern).Current.IsReadOnly)
+        if (element == null || element.Current.IsPassword ||
+            !element.Current.IsEnabled || element.Current.IsOffscreen || element.Current.ProcessId != Pid ||
+            (element.Current.ControlType != ControlType.Edit && element.Current.ControlType != ControlType.Document))
             throw new InvalidOperationException("Focus an editable, non-password field first.");
+        bool writable = false;
+        if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var value))
+            writable = !((ValuePattern)value).Current.IsReadOnly;
+        else if (element.TryGetCurrentPattern(TextPattern.Pattern, out var text))
+            writable = ((TextPattern)text).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute) is false;
+        if (!writable)
+            throw new InvalidOperationException("The focused editor is not verified writable.");
         var box = element.Current.BoundingRectangle;
         if (box.IsEmpty || !Visible(new Point(box.X + box.Width / 2, box.Y + box.Height / 2)))
             throw new InvalidOperationException("The field is covered.");
@@ -516,6 +525,78 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         token.ThrowIfCancellationRequested();
         RequireFront();
         return new Target("", box, "Edit", Id: id);
+    }
+
+    // Chrome/Edge/Firefox address editor must belong to the outer browser
+    // chrome. A web document can spoof its name but not its ancestry.
+    private bool IsBrowserAddressEditor(AutomationElement edit, bool focused)
+    {
+        var info = edit.Current;
+        var box = info.BoundingRectangle;
+        if (info.ControlType != ControlType.Edit || info.IsPassword || !info.IsEnabled ||
+            info.IsOffscreen || info.ProcessId != Pid || box.IsEmpty ||
+            box.Top < Bounds.Top || box.Top > Bounds.Top + 130 ||
+            focused && !info.HasKeyboardFocus ||
+            !System.Text.RegularExpressions.Regex.IsMatch(info.Name,
+                @"(?i)^(?:address(?: and search)? bar|search or enter (?:web )?address|search or enter (?:a )?url|网址和搜索栏|地址栏|地址列|地址與搜尋列|搜索或输入网址|搜尋或輸入網址)$")) return false;
+        bool reachedWindow = false;
+        var walker = TreeWalker.RawViewWalker;
+        for (AutomationElement? node = edit; node != null; node = walker.GetParent(node))
+        {
+            if (node.Current.ControlType == ControlType.Document) return false;
+            if (node.Current.NativeWindowHandle == Handle.ToInt64()) { reachedWindow = true; break; }
+        }
+        return reachedWindow && edit.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) &&
+            !((ValuePattern)pattern).Current.IsReadOnly;
+    }
+
+    internal Task<string?> ReadBrowserAddressAsync(bool requireFocused, CancellationToken token, bool requireFront = true) =>
+        Reads.ReadAsync(Pid, ct =>
+        {
+            ct.ThrowIfCancellationRequested();
+            if (requireFront) RequireFront();
+            else if (Refresh() is not { } live || !SameWindow(live)) return null;
+            if (!AppLauncher.IsBrowser(ProcessName)) return null;
+            var root = AutomationElement.FromHandle(Handle);
+            var edits = requireFocused
+                ? new[] { AutomationElement.FocusedElement }
+                : root.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)).Cast<AutomationElement>();
+            var candidates = new List<string>();
+            foreach (AutomationElement edit in edits)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    if (edit != null && IsBrowserAddressEditor(edit,requireFocused) &&
+                        edit.TryGetCurrentPattern(ValuePattern.Pattern, out var value))
+                        candidates.Add(((ValuePattern)value).Current.Value);
+                }
+                catch (ElementNotAvailableException) { }
+            }
+            if (requireFront) RequireFront();
+            else if (Refresh() is not { } refreshed || !SameWindow(refreshed)) return null;
+            return candidates.Count == 1 ? candidates[0] : null;
+        }, TimeSpan.FromSeconds(3), token);
+
+    // Keyboard-only: a verified address field can be focused even if
+    // BlinkDive's own status bar overlaps its midpoint. Never click through
+    // overlays or relax the generic editor's visibility check.
+    internal async Task TypeBrowserAddressAsync(string text, CancellationToken token)
+    {
+        foreach (char c in text)
+        {
+            do
+            {
+                await UserTakeover.WaitWhilePausedAsync(token);
+                if (await ReadBrowserAddressAsync(true, token) == null)
+                    throw new InvalidOperationException("The browser address field changed. Navigation stopped.");
+            } while (UserTakeover.Paused);
+            token.ThrowIfCancellationRequested();
+            RequireReady();
+            Native.Send(Native.Input.Unicode(c, false), Native.Input.Unicode(c, true));
+            await Task.Delay(4, token);
+        }
     }
 
     public Task<List<Target>> ReadControlsSnapshotAsync(CancellationToken token) =>
@@ -607,6 +688,10 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             if (targetKey == null || ElementKeyAt(point) != targetKey)
                 throw new InvalidOperationException("Target changed. Preview again.");
         }
+        // Revalidate even when the pointer did not move: hover can replace
+        // a target in place while retaining the same coordinates.
+        if (targetKey == null || ElementKeyAt(point) != targetKey)
+            throw new InvalidOperationException("Target changed. Preview again.");
         admit();
         UserTakeover.AgentClicking = true;
         try
@@ -644,23 +729,8 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
 
     public async Task TypeDirectAsync(string text, Action admit, CancellationToken token)
     {
-        if (await FocusedIsPasswordAsync(token))
-            throw new InvalidOperationException("Typing into password fields is blocked.");
-        bool started = false;
-        foreach (var rune in text.EnumerateRunes())
-        {
-            token.ThrowIfCancellationRequested();
-            await CheckKeyboardTargetAsync(token);
-            if (!started)
-            {
-                admit();
-                started = true;
-            }
-            string seq = rune.ToString();
-            foreach (char c in seq)
-                Native.Send(Native.Input.Unicode(c, false), Native.Input.Unicode(c, true));
-            await Task.Delay(6, token);
-        }
+        var editor = await FocusedEditorAsync(token);
+        await TypeAsync(text, editor, admit, token);
     }
 
     internal static int ResolveActionSpeed()

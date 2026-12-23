@@ -226,6 +226,7 @@ public partial class Preferences : Window
         Speak.IsChecked = Read("Speak", 0) == 1;
         ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 1) != 1;
         GuideMode.IsChecked = Read("GuideMode", 0) == 1;
+        ExperienceLearning.IsChecked = Read("ExperienceLearning", 1) == 1;
         ActionSpeed.SelectedIndex = FrontWindow.ResolveActionSpeed();
         KeepFocusMode.SelectedIndex = Math.Clamp(Read("KeepFocusMode", 0), 0, 2);
         ScreenEdgeGlow.IsChecked = Read("ScreenEdgeGlow", 1) != 0;
@@ -263,6 +264,18 @@ public partial class Preferences : Window
             UpdateDirectHint();
         };
         GuideMode.Click += (_, _) => Save("GuideMode", GuideMode.IsChecked == true ? 1 : 0);
+        ExperienceLearning.Click += (_, _) =>
+        {
+            bool on = ExperienceLearning.IsChecked == true;
+            Save("ExperienceLearning", on ? 1 : 0);
+            if (!preview) DesktopExperience.Shared.Enabled = on;
+        };
+        ClearExperienceBtn.Click += (_, _) =>
+        {
+            if (preview) return;
+            DesktopExperience.Shared.Clear();
+            ExperienceResetTitle.Text = T("Task experience cleared.", "已清除任務經驗。", "已清除任务经验。");
+        };
         ActionSpeed.SelectionChanged += (_, _) =>
         {
             int idx = Math.Clamp(ActionSpeed.SelectedIndex, 0, 2);
@@ -773,6 +786,10 @@ public partial class Preferences : Window
         CustomInstructionsTitle.Text = T("Custom instructions", "自訂指令", "自定义指令");
         CustomInstructionsDesc.Text = T("Extra guidance included when planning desktop actions and answers.", "規劃桌面操作與回答時會附加的個人偏好說明。", "规划桌面操作与回答时会附加的个人偏好说明。");
         ResetMemoryTitle.Text = T("Conversation memory", "本機對話記憶", "本地对话记忆");
+        ExperienceTitle.Text = T("Learn from tasks", "從任務學習", "从任务学习");
+        ExperienceDesc.Text = T("Keep local outcome fingerprints. Future plans still check the screen.", "在本機保留結果指紋。下次規劃仍需檢查畫面。", "在本地保留结果指纹。下次规划仍需检查画面。");
+        ExperienceResetTitle.Text = T("Task experience", "任務經驗", "任务经验");
+        ClearExperienceBtn.Content = T("Clear experience", "清除經驗", "清除经验");
         ResetMemoryStatus.Text = T("Clear short-term follow-up context kept locally in memory.", "清除僅保留於本機記憶體中的短期追問上下文。", "清除仅保留在本地内存中的短期追问上下文。");
         ResetMemoryBtn.Content = T("Reset memory", "重設記憶", "重置记忆");
         CodexPrivacyTitle.Text = T("Local Codex credentials (privacy-first)", "本機 Codex 憑證（隱私優先）", "本地 Codex 凭证（隐私优先）");
@@ -1418,7 +1435,7 @@ public partial class Preferences : Window
     private void OpenSetupGuideClicked(object sender, RoutedEventArgs e)
     {
         var setup = new StartSetup(previewOnly: false) { Owner = this };
-        setup.ShowDialog();
+        if (setup.ShowDialog() != true) return;
         ReloadAfterSetupGuide();
         CustomizationChanged?.Invoke();
         SetupGuideCompleted?.Invoke();
