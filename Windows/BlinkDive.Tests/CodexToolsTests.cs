@@ -79,6 +79,7 @@ public class CodexToolsTests
             {
                 await server.StandardInput.WriteLineAsync(line);
                 var response = await server.StandardOutput.ReadLineAsync(deadline.Token);
+                Assert.False(string.IsNullOrEmpty(response), "MCP must reply over stdio even before first-run setup.");
                 return JsonSerializer.Deserialize<JsonElement>(response!);
             }
 
@@ -109,6 +110,20 @@ public class CodexToolsTests
             var windowsJson = JsonSerializer.Deserialize<JsonElement>(windowsResp.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!);
             Assert.All(windowsJson.GetProperty("windows").EnumerateArray(),
                 w => Assert.DoesNotContain("BlinkDive", w.GetProperty("process").GetString() ?? "", StringComparison.OrdinalIgnoreCase));
+            if (windowsJson.GetProperty("setupRequired").GetBoolean())
+            {
+                Assert.Empty(windowsJson.GetProperty("windows").EnumerateArray());
+                foreach (var call in new[] {
+                    """{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"session_manage","arguments":{"action":"start"}}}""",
+                    """{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"observe_window","arguments":{}}}""",
+                    """{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"desktop_action","arguments":{"command":"Click Save"}}}"""
+                })
+                {
+                    var denied = await Request(call);
+                    Assert.True(denied.GetProperty("result").GetProperty("isError").GetBoolean());
+                    Assert.Contains("first-run guide", denied.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+                }
+            }
 
             var actionStatusResp = await Request("""{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"action_status","arguments":{"historyLimit":5}}}""");
             Assert.False(actionStatusResp.GetProperty("result").GetProperty("isError").GetBoolean());

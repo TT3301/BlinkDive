@@ -319,6 +319,14 @@ internal sealed class CodexTools
     {
         string? name = Text(Field(parameters, "name"));
         var args = Field(parameters, "arguments");
+        // Static discovery and status remain available so MCP clients
+        // receive a structured error rather than a broken stdio handshake.
+        // No window metadata, input, or session authorization before setup.
+        if (StartSetup.ShouldShow() && name is ("select_window" or "launch_app" or "open_url" or "observe_window"))
+        {
+            TextResult(id, "Open BlinkDive and complete the first-run guide before using MCP.", true);
+            return;
+        }
         switch (name)
         {
             case "session_manage":
@@ -337,9 +345,15 @@ internal sealed class CodexTools
                     Error(id, -32602, "Invalid list_windows arguments");
                     return;
                 }
+                if (StartSetup.ShouldShow())
+                {
+                    JsonResult(id, new { windows = Array.Empty<object>(), setupRequired = true });
+                    return;
+                }
                 var windows = FrontWindow.ListWindows(Text(Field(args, "filter")));
                 JsonResult(id, new
                 {
+                    setupRequired = false,
                     windows = windows.Select(w => new
                     {
                         hwnd = w.Hwnd,
@@ -531,7 +545,9 @@ internal sealed class CodexTools
                     Error(id, -32602, "Expected desktop_action with a valid command");
                     return;
                 }
-                if (pending != null) TextResult(id, "Another action is pending.", true);
+                if (StartSetup.ShouldShow())
+                    TextResult(id, "Open BlinkDive and complete the first-run guide before using MCP.", true);
+                else if (pending != null) TextResult(id, "Another action is pending.", true);
                 else if (ToolKey(id) is string key && completed.Seen(key))
                     TextResult(id, "Already completed. Check the window before retrying.", true);
                 else CallDesktopAction(id.Clone(), command, Long(Field(args, "hwnd")), Bool(Field(args, "verify")) ?? true, Bool(Field(args, "includeImage")) ?? false, ToolKey(id));
@@ -586,6 +602,11 @@ internal sealed class CodexTools
         {
             session.End();
             JsonResult(id, session.StatusPayload());
+            return;
+        }
+        if (StartSetup.ShouldShow())
+        {
+            TextResult(id, "Open BlinkDive and complete the first-run guide before using MCP.", true);
             return;
         }
         RunExclusive(id, async ct =>

@@ -28,11 +28,8 @@ public partial class Bar : Window
         }
         if (args is ["--mcp", ..])
         {
-            if (StartSetup.ShouldShow())
-            {
-                Console.Error.WriteLine("Open BlinkDive and complete the first-run guide before using MCP.");
-                return 2;
-            }
+            // Permit the protocol handshake even before setup. CodexTools
+            // gates every desktop observation/action and session grant.
             CodexTools.Run();
             return 0;
         }

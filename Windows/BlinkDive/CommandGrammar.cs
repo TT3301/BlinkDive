@@ -139,17 +139,37 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
         // request cannot be promoted to an action by a correction.
         if (Correction.IsMatch(text))
         {
-            string replacement = Correction.Split(text)[^1].Trim();
+            string[] chain = Correction.Split(text).Select(part => part.Trim()).ToArray();
+            string replacement = chain[^1];
             if (replacement.Length == 0) return new(Operation.Stop, "");
             var revised = Parse(replacement);
             if (revised.Kind == Operation.Stop) return revised;
             if (StartsWithGuidance(text))
                 return revised.Kind == Operation.Find && StartsWithGuidance(replacement)
                     ? revised : new(Operation.Find, "");
-            // Preserve the grammar's bare-label inheritance.
+            // A question in a correction chain remains a question. Later
+            // bare words replace its body but can never silently become clicks.
+            for (int i = chain.Length - 2; i >= 0; i--)
+            {
+                var question = Regex.Match(chain[i], @"^(ask|follow[ -]up)[,:]?\s+(.+)$", Options);
+                if (!question.Success) continue;
+                if (revised.Kind is Operation.Ask or Operation.FollowUp) return revised;
+                return new(question.Groups[1].Value.Equals("ask", StringComparison.OrdinalIgnoreCase)
+                    ? Operation.Ask : Operation.FollowUp, replacement);
+            }
+            // A bare label inherits only the nearest explicit verb, not the
+            // initial verb. In particular "click ... actually find ... I mean"
+            // must remain read-only.
             if (revised.Kind == Operation.Find && !StartsWithGuidance(replacement) &&
-                ClickVerb.IsMatch(text))
-                return new(Operation.Click, replacement);
+                revised.Text == replacement)
+            {
+                foreach (string prior in chain.SkipLast(1).Reverse())
+                {
+                    if (StartsWithGuidance(prior)) return revised;
+                    if (ClickVerb.IsMatch(prior)) return new(Operation.Click, replacement);
+                    if (Regex.IsMatch(prior, @"^(?:ask|follow[ -]up|type|task|follow|scroll)\s+", Options)) break;
+                }
+            }
             return revised;
         }
         if (ChineseFind.Match(text) is { Success: true } zhGuide)

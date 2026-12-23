@@ -11,6 +11,7 @@ This beta focuses on more predictable desktop control, better local decisions, a
 - Speech target recovery proposes a unique close visible control after exact spoken matching fails, with review required. Sensitive or numeric alternatives are excluded; typed commands are unchanged.
 - A dedicated desktop Qwen3-VL path sends the current window's image and control context, uses image-relative coordinates, and rechecks evidence before image-dependent input.
 - Local task experience records verified visible outcomes separately from weak UI transitions and repeated no-change observations. After verified evidence in different layouts, it can prioritize a matching native candidate in another layout of the same app and goal. Counterevidence suppresses this prior. It never executes a saved coordinate or changes model weights. Disable or clear experience in Settings → Personalization & memory.
+- Multi-correction speech chains preserve the latest read-only or question intent instead of promoting it to a click. MCP discovery is available before setup, but window metadata, control and session grants remain blocked until setup is complete.
 - Reduced mechanical post-speech status messages and fixes across desktop onboarding, browser context, and action verification.
 
 ## Downloads
@@ -23,7 +24,7 @@ Verify both desktop archives against [SHA256SUMS](https://github.com/byte271/Bli
 
 ## Verification and known limits
 
-The pre-release candidate passed 169 portable Windows tests; the WPF test project cross-compiled and the self-contained Windows executable published. macOS Build 20 passed standalone Swift checks for task experience, display geometry, voice correction and Qwen3-VL request construction, compiled, was ad hoc signed and launched. The release workflow additionally gates publication on native platform tests and the Windows package smoke check. See its associated Actions run for the actual results.
+The pre-release candidate passed 169 portable Windows tests, with 170 passing after the correction-chain regression test was added; the WPF test project cross-compiled and the self-contained Windows executable published. macOS Build 20 passed standalone Swift checks for task experience, display geometry, voice correction and Qwen3-VL request construction, compiled, was ad hoc signed and launched. The release workflow additionally gates publication on native platform tests and the Windows package smoke check. See its associated Actions run for the actual results.
 
 The 24 held-out synthetic UI layouts exercise candidate ranking with local experience; they are not a real model success-rate benchmark. Actual dual physical monitors, microphone misrecognition, live Qwen3-VL inference, real task learning gains, and end-to-end iOS operation still require separate testing. Speaking and acting concurrently is experimental; improvement of incremental execution and correction is deferred. For important tasks, finish the request before executing, use Guide mode, and press Escape if anything looks wrong.
 

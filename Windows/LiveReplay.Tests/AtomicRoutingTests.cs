@@ -3,6 +3,19 @@ using Xunit;
 
 public sealed class AtomicRoutingTests
 {
+    [Fact]
+    public void MultiCorrectionPreservesNearestGuidanceAndQuestions()
+    {
+        Assert.Equal(new Command(Operation.Find, "Export"),
+            Command.Parse("Click Save actually find Print I mean Export"));
+        Assert.Equal(new Command(Operation.Ask, "what happens"),
+            Command.Parse("Click Save actually ask why I mean what happens"));
+        Assert.Equal(new Command(Operation.Find, ""),
+            Command.Parse("Find Save actually click Print I mean Export"));
+        Assert.Equal(new Command(Operation.Click, "Print"),
+            Command.Parse("Click Save actually Print"));
+    }
+
     [Theory]
     [InlineData("输入你好，世界！", "你好，世界！")]
     [InlineData("输入 打开 Chrome，然后打开 example.org", "打开 Chrome，然后打开 example.org")]
