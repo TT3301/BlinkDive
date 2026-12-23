@@ -5,11 +5,29 @@ GitHub Actions runs these Mac checks on every pull request and on `main`: `swift
 Run these commands from the project root.
 
 ```sh
+swift build
 swift test
+./scripts/build.sh
 swift run -c release DiveReplay
 ```
 
 The portable replay checks late-result cancellation and times label lookup on a cached list.
+
+## v0.2.3 release checks
+The local release candidate (Mac Build 20) passed independent Swift harnesses for display geometry, speech recovery, Qwen3-VL request shape, and local experience. The native Mac application compiled, was ad hoc signed and launched. The portable Windows suite passed 169 tests; the WPF suite compiled, and the x64 bundle published from the cross-build host. See [release notes](Release-0.2.3.md), [desktop QA](DESKTOP-UPGRADE-QA.md), and [experience tests](desktop-experience.md).
+
+The release workflow runs full native platform tests and Windows executable smoke checks before publishing its artifacts. See the release-associated GitHub Actions job for results. Physical dual displays, actual misrecognized microphone speech, live Qwen3-VL inference, real model gains from experience, and the iPhone build require separate end-to-end validation.
+
+## v0.2.2 release checks
+
+Use a disposable desktop profile and synthetic window contents. For the [iPhone checks](../iOS/README.md#tests), use full Xcode. Keep simulator results separate from the [physical-device checklist](../iOS/VALIDATION.md).
+
+1. Launch with no stored language choice. Check that setup starts in English and that EN, 繁 and 简 apply immediately. Complete or skip the guide, reopen the app and verify the saved language. Closing the bar should leave a menu bar or tray icon. Choose **Quit BlinkDive** to exit.
+2. Use an empty test Codex file. Verify **Detected · not read**, no secret-store prompt and no read of the file's contents before consent. Skip access, try a local command, then check that the choice can be changed in **Settings → Models**.
+3. Run a harmless multi-step task with enough time to intervene. Confirm the blue edge and AI pointer. Move the mouse and verify a hint appears without pausing. Ordinary input must not reach the target. Press Space, verify amber, move the cursor and type spaces. Switch between two test windows. Resume and check that the next planning step receives a filtered summary when observation is enabled. Check that the pause observer makes no network requests and never records password fields or typed content.
+4. Verify that Resume restores input locking and a single Esc stops active control. Repeat with a different pause key, then with Guide mode and check that typing and pointer input remain available. Try both clean cancellation and closing the bar during a run.
+5. Check the desktop updater against the latest release. Cover a missing or mismatched checksum, legacy preview tags, a draft, a prerelease, traversal entries and an escaping Mac symlink with offline fixtures. Verify that no failed validation replaces the installed app.
+6. On Windows, follow the [2048 instructions](../Windows/README.md#play-2048-with-laya). Check the initial browser window, the yellow tile colors at 512 and 1024, and the winning screen at 2048. A verified win should display **You won! Reached 2048.** and stop further arrows. Check that an unrelated foreground window receives no keys.
 
 To test the app, open a disposable window with two buttons labelled Save and Print and a separate counter for each button. Start both counters at zero.
 
@@ -77,7 +95,7 @@ dotnet test Windows/LiveReplay.Tests -c Release
 dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 ```
 
-Build the self-contained single-file release and run the automated 8-check `--smoke-test` (all 5 Settings tabs, Dark ↔ Light theme switching, WPF native modules, DPAPI round-trip, ChatGPT OAuth & Whisper runtime, MCP window enumeration & frame diff) plus a clean-environment normal launch verification:
+Quit the tray app first so the clean launch check can run. Build the self-contained release and run `--smoke-test` on the extracted package. It covers Settings and themes, WPF native modules, the updater, shortcuts, ChatGPT OAuth and Whisper runtime, MCP window enumeration and frame differences. The DPAPI round-trip check requires prior credential consent.
 
 ```powershell
 ./scripts/publish-windows.ps1
@@ -86,7 +104,7 @@ Build the self-contained single-file release and run the automated 8-check `--sm
 Capture rendered PNG screenshots across all Settings tabs (Dark, Light, search focus, InstaBox drawer, provider detail, and System Status) to inspect layout and contrast regressions visually:
 
 ```powershell
-dist\windows-0.2.1\release\BlinkDive\BlinkDive.exe --settings-audit ./audit-out
+dist\windows-0.2.3\release\BlinkDive\BlinkDive.exe --settings-audit ./audit-out
 ```
 
 ## InstaBox desktop checks
@@ -94,3 +112,11 @@ dist\windows-0.2.1\release\BlinkDive\BlinkDive.exe --settings-audit ./audit-out
 Follow the [setup guide](INSTABOX_REMOTE_SETUP.md) on each desktop. Connect to an existing Laya + ASR server. Check that Laya is active, the ASR row has no desktop selection action, and cached weights remain inactive. Try a specific visible label and an ambiguous request. Verify that the latter asks for clarification when confidence is low. Check that Laya sends no screenshot or chat request.
 
 Test GPU speech with a short sample. Disconnect and check that the speech switch resets. On macOS verify that the device prompt appears while the CLI waits, then disappears after sign-in. Do not record real device codes.
+
+### v0.2.2 verified build results
+
+- Windows `LiveReplay.Tests` (`-c Release`): **75/75 passed** (includes `AsrCoordinator` coalescing, cancel/resubmit handoff, circuit breaker, `TargetClassifier`, `SessionContext` 7-turn replay, live YouTube `SearchResultCard` grouping & ad filtering, and `InstanceLauncher` checks).
+- Windows `BlinkDive.Tests` (`-c Release`): **405/405 passed** (includes `RemoteAsrTests`, `ChatGptVoiceTests`, and `LayaModelTests` frontmost-app launch guard + transient HTTP retry).
+- Windows single-file package (`dist/windows-0.2.2-release/BlinkDive-0.2.2-Windows-x64.zip`): `--smoke-test` **10/10 PASS**.
+- GPU server script: `python3 -m py_compile scripts/gpu-server/server.py` passed.
+- macOS arm64 (InstaBox `macOS 26.6.2`, Swift 6.4, SDK 26.5): `swift run -c release DiveReplay` passed (`p50 1.08 µs, p95 1.13 µs` cached exact lookup) and `./scripts/build.sh` built & verified `BlinkDive.app` (Build 12, ad-hoc signed). `swift test` requires full Xcode (`XCTest.framework`) and is exercised in GitHub Actions macOS CI.

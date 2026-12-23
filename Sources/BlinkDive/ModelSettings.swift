@@ -29,11 +29,15 @@ enum ModelSettings {
         return "http://127.0.0.1:\(port)/v1/chat/completions"
     }
 
-    static func restored() -> Planner? {
+    static func restored(
+        allowKeychain: Bool = true,
+        allowCodexConsent: Bool = CodexPrivacy.hasCredentialConsent()
+    ) -> Planner? {
+        guard allowKeychain else { return nil }
         let defaults = UserDefaults.standard
         importPreviousSettings(into: defaults)
-        if defaults.string(forKey: "PlannerAPI") == "chatgpt-oauth" ||
-            (defaults.string(forKey: "PlannerModel") == nil && KeychainStore.loadChatGPTSession() != nil) {
+        if (defaults.string(forKey: "PlannerAPI") == "chatgpt-oauth" && !CodexPrivacy.hasDeclinedCredentials(defaults: defaults)) ||
+            (allowCodexConsent && defaults.string(forKey: "PlannerModel") == nil) {
             if let data = KeychainStore.loadChatGPTSession(),
                let session = try? JSONDecoder().decode(ChatGPTSession.self, from: data) {
                 let model = defaults.string(forKey: "ChatGPTModel") ?? ChatGPTClient.defaultModels[0]

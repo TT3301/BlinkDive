@@ -212,7 +212,7 @@ internal static class ProviderCatalog
     public static async Task<int> SyncFromModelsDevAsync(CancellationToken token)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, ModelsDevUrl);
-        req.Headers.UserAgent.ParseAdd("BlinkDive/0.1");
+        req.Headers.UserAgent.ParseAdd($"BlinkDive/{UpdateChecker.CurrentVersion()}");
         using var resp = await CatalogClient.SendAsync(req, token);
         resp.EnsureSuccessStatusCode();
         using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(token), cancellationToken: token);

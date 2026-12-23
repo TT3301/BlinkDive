@@ -12,6 +12,7 @@ internal static class SecretStore
 
     internal static string Load(string name)
     {
+        if (!ChatGPTAccount.HasCodexCredentialConsent()) return "";
         try
         {
             if (Registry.GetValue(RegistryKeyPath, name, null) is not string encoded || encoded.Length == 0)

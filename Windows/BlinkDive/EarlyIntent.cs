@@ -78,6 +78,7 @@ internal static class EarlyIntent
     internal static bool TryExtractCorrection(string text, out string replacement)
     {
         replacement = "";
+        if (Command.TryLiteralText(text, out _) || Command.StartsWithGuidance(text)) return false;
         string trimmed = text.Trim().TrimEnd('。', '.', '!', '！', '?', '？');
         if (trimmed.Length == 0) return false;
         var match = Regex.Match(
@@ -203,6 +204,12 @@ internal static class EarlyIntent
         shortcutCommand = "";
         hudLabel = "";
         string core = StripFillerPrefix(raw);
+        if (core.Length == 0) return false;
+        core = Regex.Replace(
+            core,
+            @"^(?:在(?:我)?(?:当前|當前|现在|現在)?(?:这个|這個)?(?:谷歌|chrome|edge|firefox)?(?:浏览器|瀏覽器)(?:里面|裡面|里|裡)?[，,\s]*|in\s+(?:this|the|my)\s+(?:chrome\s+|edge\s+|firefox\s+)?browser[,\s]*)",
+            "",
+            Options).Trim();
         if (core.Length == 0) return false;
         string compact = Regex.Replace(core, @"\s+", "").ToLowerInvariant();
 
@@ -341,6 +348,12 @@ internal static class EarlyIntent
         out string? pendingTail)
     {
         pendingTail = null;
+        if (Command.RequiresAtomicRouting(transcript))
+        {
+            // Wait for the final transcript: a literal or correction cannot be
+            // split on punctuation/connectors and dispatched in pieces.
+            return [];
+        }
         var clauses = SplitStreamingClauses(transcript);
         if (clauses.Count == 0) return [];
 

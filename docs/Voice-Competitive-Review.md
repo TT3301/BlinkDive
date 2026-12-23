@@ -45,9 +45,9 @@ owed.
 1. **Multilingual depth.** freefall covers Spanish instant commands and any
    language through the planner. BlinkDive parses English and Chinese locally
    on both macOS and iOS, and relies on a connected model otherwise.
-2. **First-run experience.** The command bar now opens before any permission
-   prompt, and a first-run hint explains Accessibility, Screen Recording and
-   Guide mode. A fully permission-free sample window is still missing.
+2. **First-run experience.** The v0.2.2 desktop guide demonstrates how to
+   open and close the bar, check permissions, choose local Codex access
+   and set a shortcut. A fully permission-free sample window is still missing.
 3. **Guide/dry-run modes.** Settings → Guide mode highlights the reviewed
    target and refuses to click, type or scroll after confirmation.
 4. **Real-world validation.** Every BlinkDive number here is synthetic-speech
@@ -62,8 +62,8 @@ owed.
 - Punctuation-flicker folding (endpoint starvation fix).
 - Confidence-gated early execution.
 - System-locale recognition for non-English users.
-- User-takeover detection hardened: synthesized events are tagged and cannot
-  be mistaken for the user grabbing control (physical input stops the session).
+- BlinkDive tags its own input events. In v0.2.2, physical mouse movement
+  displays the takeover hint. Press Space to pause or Esc to stop.
 - Mandarin instant commands on macOS (stop/scroll/pages/repeat/keys/click/type) — coverage freefall does not have.
 
 ## Reproducing the recognition numbers

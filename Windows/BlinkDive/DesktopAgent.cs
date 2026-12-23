@@ -90,6 +90,14 @@ internal static class DesktopAgent
 {
     private const string SystemPrompt = GroundingSkill.DesktopAgentPrompt;
 
+    private static string AgentMsg(bool zhGoal, string en, string hant, string hans)
+    {
+        int lang = AppUiLocale.Resolve(Preferences.Read("AppLanguage", 1));
+        if (lang == 3) return hans;
+        if (lang == 2 || zhGoal) return hant;
+        return en;
+    }
+
     internal static async Task<AgentLoopResult> RunAutonomousAsync(
         string goal,
         TextModel model,
@@ -99,13 +107,12 @@ internal static class DesktopAgent
         Action<FrontWindow> setTargetWindow,
         Action<string> progress,
         CancellationToken token,
-        int maxSteps = 8,
+        int maxSteps = 25,
         Exchange? previousExchange = null,
         ConversationTurn[]? conversationHistory = null)
     {
         var trace = new List<string>();
         FrontWindow? current = getTargetWindow() ?? FrontWindow.TopExternal();
-        Native.Pixel? lastAgentCursor = null;
         string[] installedApps = AppLauncher.GetAvailableAppNames();
         int antiPromiseRetries = 0;
         int duplicateClickGuards = 0;
@@ -116,18 +123,24 @@ internal static class DesktopAgent
         var hitScrollEdges = new HashSet<string>(StringComparer.Ordinal);
         bool multiStepGoal = GroundingSkill.IsMultiStepGoal(goal);
         bool zhGoal = ContainsCjk(goal);
+        var experience = DesktopExperience.Shared;
+        experience.Enabled = Preferences.Read("ExperienceLearning", 1) == 1;
+        var learned = new HashSet<string>(StringComparer.Ordinal);
+        var transitioned = new List<(DesktopExperience.Observation Observation,int Id)>();
+        string? finalEvidence = DesktopExperience.FinalEvidence(goal);
+        bool? evidenceInitiallyPresent = null;
+        long? evidenceWindow = null;
 
         try
         {
             for (int step = 1; step <= maxSteps; step++)
             {
                 token.ThrowIfCancellationRequested();
-                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
-                {
-                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
-                    step--;
-                    continue;
-                }
+                await UserTakeover.WaitWhilePausedAsync(token);
+                using var interval = UserTakeover.PlanningInterval(token);
+                int beforeHandoff = trace.Count;
+                ConsumePausedHandoff(trace, progress);
+                if (trace.Count != beforeHandoff) { transitioned.Clear(); evidenceInitiallyPresent = null; evidenceWindow = null; }
                 progress("Working…");
 
                 var openWindows = FrontWindow.ListWindows();
@@ -140,6 +153,17 @@ internal static class DesktopAgent
                 {
                     current = refreshed;
                 }
+                else if (current != null)
+                {
+                    // Survive transient window replacement (e.g., Chrome profile picker -> browser window).
+                    var replacement = openWindows.FirstOrDefault(w => !w.Minimized && w.Process.Equals(current.ProcessName, StringComparison.OrdinalIgnoreCase))
+                        ?? openWindows.FirstOrDefault(w => !w.Minimized);
+                    if (replacement != null && FrontWindow.Read((nint)replacement.Hwnd) is { } readReplacement)
+                    {
+                        current = readReplacement;
+                        setTargetWindow(readReplacement);
+                    }
+                }
 
                 string frontmostApp = current?.ProcessName ?? "Desktop";
                 string frontmostTitle = current?.Title ?? "";
@@ -149,22 +173,48 @@ internal static class DesktopAgent
                 var targets = new List<Target>();
                 if (current != null && !Native.IsIconic(current.Handle))
                 {
-                    try { targets.AddRange(await current.ReadControlsSnapshotAsync(token)); }
+                    try { targets.AddRange(await current.ReadControlsSnapshotAsync(interval.Token)); }
                     catch (Exception) when (!token.IsCancellationRequested) { }
 
+                    if (interval.IsCancellationRequested) { step--; continue; }
                     int contentControls = targets.Count(t => captureRect.IsEmpty || (t.Box.Top - captureRect.Top) >= 90);
                     bool needsOcr = contentControls < 12 || (GroundingSkill.MentionsVisualColor(goal) &&
                         GroundingSkill.RankCandidates(goal, ElementSnapshot.Build(current.Handle.ToInt64(), "", targets, maxElements: 140).Elements, captureRect, 3).Count == 0);
                     if (needsOcr)
                     {
-                        try { targets.AddRange(await Vision.WordsAsync(current, new Command(Operation.Find, ""), token)); }
+                        try { targets.AddRange(await Vision.WordsAsync(current, new Command(Operation.Find, ""), interval.Token)); }
                         catch (Exception) when (!token.IsCancellationRequested) { }
                     }
                 }
+                if (interval.IsCancellationRequested) { step--; continue; }
                 var snapshot = ElementSnapshot.Build(current?.Handle.ToInt64() ?? 0, "", targets, maxElements: 140, captureRect: captureRect);
                 var topCandidates = GroundingSkill.RankCandidates(goal, snapshot.Elements, captureRect, maxCount: 8);
                 string? viewportHint = GroundingSkill.BuildViewportHint(goal, snapshot.Elements, topCandidates);
 
+                var observation = !guideMode && current != null
+                    ? experience.Observe(goal, frontmostApp, snapshot.Elements.Select(e =>
+                        new DesktopExperience.Candidate(e.Index, e.Name, e.Role, e.Target.Checked)).ToArray(), frontmostTitle)
+                    : null;
+                if (!guideMode && finalEvidence != null && current != null && snapshot.Elements.Count > 0)
+                {
+                    bool present = snapshot.Elements.Count(e => LayaEvidence.Matches(finalEvidence, [e.Name])) == 1;
+                    evidenceInitiallyPresent ??= present;
+                    if (present && evidenceInitiallyPresent == false && transitioned.Count > 0)
+                    {
+                        if (evidenceWindow == current.Handle.ToInt64())
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (interval.IsCancellationRequested) { step--; continue; }
+                            foreach (var (obs,id) in transitioned) experience.Record(obs,id,DesktopExperience.Outcome.Verified);
+                            return new AgentLoopResult(true,$"Verified “{finalEvidence}”.",step - 1,trace);
+                        }
+                        evidenceWindow = current.Handle.ToInt64();
+                        await Task.Delay(250, token);
+                        continue;
+                    }
+                    evidenceWindow = null;
+                }
+                var priorities = experience.Priorities(observation);
                 var payload = new
                 {
                     goal,
@@ -176,7 +226,7 @@ internal static class DesktopAgent
                     topCandidates = topCandidates.Select(c => new { id = c.Id, text = c.Text, role = c.Role, selected = c.Selected, pos = c.Pos }).ToArray(),
                     openWindows = openWindows.Take(20).Select(w => new { app = w.Process, title = w.Title, active = w.Active }).ToArray(),
                     installedApps = installedApps.Take(100).ToArray(),
-                    controls = snapshot.Elements.Select(e => new
+                    controls = snapshot.Elements.OrderByDescending(e => priorities.GetValueOrDefault(e.Index)).ThenBy(e => e.Index).Select(e => new
                     {
                         id = e.Index,
                         text = e.Name,
@@ -184,15 +234,18 @@ internal static class DesktopAgent
                         selected = e.Target.Checked,
                         pos = GroundingSkill.DescribePosition(captureRect, e.Target.Center)
                     }).ToArray(),
-                    history = trace
+                    history = trace.Concat(new[] { experience.Hint(observation) }.OfType<string>()).ToArray()
                 };
 
                 progress("Thinking…");
-                string rawReply = await model.CompleteAgentAsync(SystemPrompt, JsonSerializer.Serialize(payload), token);
-                token.ThrowIfCancellationRequested();
-                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
+                string custom = Preferences.ReadString("CustomInstructions");
+                string effectivePrompt = string.IsNullOrWhiteSpace(custom)
+                    ? SystemPrompt
+                    : $"{SystemPrompt}\n\nUser custom instructions:\n{custom.Trim()}";
+                var rawReply = await UserTakeover.PlanAsync(interval, token,
+                    ct => model.CompleteAgentAsync(effectivePrompt, JsonSerializer.Serialize(payload), ct));
+                if (rawReply == null)
                 {
-                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
                     step--;
                     continue;
                 }
@@ -214,6 +267,8 @@ internal static class DesktopAgent
                         return new AgentLoopResult(true, string.IsNullOrWhiteSpace(action.Text) ? "Hi! How can I help you?" : action.Text!.Trim(), step - 1, trace, IsReply: true);
 
                     case "done":
+                        if (!guideMode && finalEvidence != null)
+                            return new AgentLoopResult(false, "The requested final state was not independently verified.", step - 1, trace);
                         return new AgentLoopResult(true, string.IsNullOrWhiteSpace(action.Summary) ? "Done." : action.Summary!, step - 1, trace);
 
                     case "ask":
@@ -232,11 +287,21 @@ internal static class DesktopAgent
                         progress($"Opening {appName}…");
                         try
                         {
+                            if (TargetClassifier.ResolveSite(appName) is { } website)
+                            {
+                                if (!goal.Contains(appName, StringComparison.OrdinalIgnoreCase))
+                                    return new AgentLoopResult(false, "The model proposed an unrelated website.", step - 1, trace);
+                                current = await BrowserNavigation.NavigateAsync(website.HomeUrl, current, token);
+                                setTargetWindow(current);
+                                trace.Add($"step {step}: verified website address {website.HomeUrl}");
+                                break;
+                            }
+                            if (!AppLauncher.CanResolveOrRunning(appName))
+                                return new AgentLoopResult(false, $"No exact installed application named “{appName}”.", step - 1, trace);
                             string? url = string.IsNullOrWhiteSpace(action.Url) ? null : Command.NormalizeUrl(action.Url);
-                            var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(appName, url, newWindow: false, TimeSpan.FromSeconds(10), token);
+                            var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(appName, url, newWindow: false, TimeSpan.FromSeconds(10), token, current?.Handle.ToInt64());
                             current = opened;
                             setTargetWindow(opened);
-                            lastAgentCursor = null;
                             trace.Add($"step {step}: {(launched ? "opened" : "switched to")} {opened.ProcessName}" + (url != null ? $" ({url})" : ""));
                             await Task.Delay(400, token);
                         }
@@ -258,22 +323,23 @@ internal static class DesktopAgent
                         if (guideMode)
                             return new AgentLoopResult(true, $"Guide mode: next step is open {url}.", step - 1, trace);
                         progress($"Opening {url}…");
-                        AppLauncher.OpenUrlDefault(url);
-                        await Task.Delay(600, token);
-                        if (FrontWindow.Current() is { } browserWin)
+                        try
                         {
-                            current = browserWin;
-                            setTargetWindow(browserWin);
+                            current = await BrowserNavigation.NavigateAsync(url,current,token);
+                            setTargetWindow(current);
+                            trace.Add($"step {step}: verified website address {url}");
                         }
-                        lastAgentCursor = null;
-                        trace.Add($"step {step}: opened {url}");
+                        catch (Exception) when (!token.IsCancellationRequested)
+                        {
+                            return new AgentLoopResult(false, "The requested destination could not be verified.", step - 1, trace);
+                        }
                         break;
                     }
 
                     case "focus_window":
                     {
                         string query = action.App ?? "";
-                        var found = FrontWindow.FindWindow(null, query);
+                        var found = FrontWindow.FindWindow(null, query, current?.Handle.ToInt64());
                         if (found != null)
                         {
                             if (guideMode)
@@ -281,7 +347,6 @@ internal static class DesktopAgent
                             progress($"Switching to {found.Process}…");
                             current = await FrontWindow.ActivateWindowAsync((nint)found.Hwnd, token);
                             setTargetWindow(current);
-                            lastAgentCursor = null;
                             trace.Add($"step {step}: focused {found.Process} ({found.Title})");
                             await Task.Delay(250, token);
                         }
@@ -290,7 +355,6 @@ internal static class DesktopAgent
                             var (opened, _) = await AppLauncher.LaunchOrSwitchAsync(query, null, false, TimeSpan.FromSeconds(10), token);
                             current = opened;
                             setTargetWindow(opened);
-                            lastAgentCursor = null;
                             trace.Add($"step {step}: launched {opened.ProcessName}");
                         }
                         else
@@ -315,12 +379,13 @@ internal static class DesktopAgent
                         if (elem.Checked == true || bucket == lastClickBucket || clickedBuckets.Contains(bucket))
                         {
                             if (!multiStepGoal)
-                                return new AgentLoopResult(true, zhGoal ? $"已選擇 {elem.Name}。" : $"Selected {elem.Name}.", step - 1, trace);
+                                return new AgentLoopResult(true, AgentMsg(zhGoal, $"Selected {elem.Name}.", $"已選擇 {elem.Name}。", $"已选择 {elem.Name}。"), step - 1, trace);
                             duplicateClickGuards++;
                             if (duplicateClickGuards >= 2)
-                                return new AgentLoopResult(false, zhGoal
-                                    ? "頁面上還有必選項目尚未決定，請告訴我你想選哪些選項？"
-                                    : "Some required options still need your choice before continuing. Which options would you like?", step - 1, trace, IsQuestion: true);
+                                return new AgentLoopResult(false, AgentMsg(zhGoal,
+                                    "Some required options still need your choice before continuing. Which options would you like?",
+                                    "頁面上還有必選項目尚未決定，請告訴我你想選哪些選項？",
+                                    "页面上还有必选项目尚未决定，请告诉我你想选哪些选项？"), step - 1, trace, IsQuestion: true);
                             trace.Add($"[SYSTEM] \"{elem.Name}\" is already selected or clicked. Do NOT click it again. Move to the next unselected option, scroll, or ask the user.");
                             continue;
                         }
@@ -337,26 +402,34 @@ internal static class DesktopAgent
                         overlay.ShowTarget(elem.Box, elem.Name, guideMode: false, animate: true, hideAfterMs: 1200);
                         await overlay.GlideCursorAsync(elem.Center, elem.Name, guideMode: false, ripple: true, token);
                         await current.ClickPointDirectAsync(elem.Center, () => token.ThrowIfCancellationRequested(), token);
-                        lastAgentCursor = new Native.Pixel((int)Math.Round(elem.Center.X), (int)Math.Round(elem.Center.Y));
                         lastClickBucket = bucket;
                         clickedBuckets.Add(bucket);
                         consecutiveScrolls = 0;
                         hitScrollEdges.Clear();
                         await Task.Delay(350, token);
-                        var clickDiff = ScreenVerify.Compare(beforeClick, ScreenVerify.Capture(current.Refresh() ?? current));
+                        var afterClick = ScreenVerify.Capture(current.Refresh() ?? current);
+                        var clickDiff = ScreenVerify.Compare(beforeClick, afterClick);
+                        if (!interval.IsCancellationRequested && !token.IsCancellationRequested &&
+                            observation is { } observed && observed.Identity(elemId) is { } key &&
+                            beforeClick != null && afterClick != null && learned.Add(key))
+                        {
+                            experience.Record(observed, elemId, clickDiff.ScreenChanged ? DesktopExperience.Outcome.Transition : DesktopExperience.Outcome.Unchanged);
+                            if (clickDiff.ScreenChanged) transitioned.Add((observed, elemId));
+                        }
                         string clickVerdict = clickDiff.ScreenChanged ? $"[changed {clickDiff.PixelDiffPercent}%]" : "[no visual change]";
                         trace.Add($"clicked #{elemId} ({elem.Name}) {clickVerdict}");
                         if (clickDiff.ScreenChanged)
                         {
                             consecutiveNoChange = 0;
-                            if (!multiStepGoal)
-                                return new AgentLoopResult(true, zhGoal ? $"已點擊 {elem.Name}。" : $"Clicked {elem.Name}.", step, trace);
+                            if (!multiStepGoal && finalEvidence == null)
+                                return new AgentLoopResult(true, AgentMsg(zhGoal, $"Clicked {elem.Name}.", $"已點擊 {elem.Name}。", $"已点击 {elem.Name}。"), step, trace);
                         }
                         else if (++consecutiveNoChange >= 3)
                         {
-                            return new AgentLoopResult(false, zhGoal
-                                ? "畫面沒有再變化，可能有必選項目未完成。要選哪一項？"
-                                : "No visual change detected. Which remaining option would you like to select?", step, trace, IsQuestion: true);
+                            return new AgentLoopResult(false, AgentMsg(zhGoal,
+                                "No visual change detected. Which remaining option would you like to select?",
+                                "畫面沒有再變化，可能有必選項目未完成。要選哪一項？",
+                                "画面没有再变化，可能有必选项目未完成。要选哪一项？"), step, trace, IsQuestion: true);
                         }
                         break;
                     }
@@ -403,9 +476,10 @@ internal static class DesktopAgent
                         if (current == null) { trace.Add("scroll skipped"); continue; }
                         string dir = action.Direction == "up" ? "up" : "down";
                         if (hitScrollEdges.Contains(dir) || consecutiveScrolls >= 4)
-                            return new AgentLoopResult(false, zhGoal
-                                ? "已捲動到頁面邊界，仍找不到對應選項。請告訴我你要選哪一項？"
-                                : "Reached the page boundary without finding the requested option. Which option should I pick?", step - 1, trace, IsQuestion: true);
+                            return new AgentLoopResult(false, AgentMsg(zhGoal,
+                                "Reached the page boundary without finding the requested option. Which option should I pick?",
+                                "已捲動到頁面邊界，仍找不到對應選項。請告訴我你要選哪一項？",
+                                "已滚动到页面边界，仍找不到对应选项。请告诉我你要选哪一项？"), step - 1, trace, IsQuestion: true);
                         int amount = Math.Clamp(action.Amount ?? 5, 1, 12);
                         if (guideMode)
                             return new AgentLoopResult(true, $"Guide mode: scroll {dir}.", step - 1, trace);
@@ -416,7 +490,6 @@ internal static class DesktopAgent
                         if (scrollRect.IsEmpty) scrollRect = current.Bounds;
                         var center = new Point(Math.Round(scrollRect.X + scrollRect.Width / 2.0), Math.Round(scrollRect.Y + scrollRect.Height / 2.0));
                         await current.PointAsync(center, dir, token, () => { token.ThrowIfCancellationRequested(); return Task.CompletedTask; }, wheelDelta: amount * 150);
-                        lastAgentCursor = new Native.Pixel((int)center.X, (int)center.Y);
                         consecutiveScrolls++;
                         lastClickBucket = null;
                         await Task.Delay(320, token);
@@ -497,14 +570,17 @@ internal static class DesktopAgent
 
     // MARK: - General Compositional Offline Multi-Clause Pipeline (Zero Hardcoding)
 
+    internal static List<CompoundStep>? TryDecomposeCompoundPlan(string raw) =>
+        TargetClassifier.TryDecompose(raw, name => AppLauncher.Resolve(name) != null);
+
     internal static List<LocalCompositionalStep>? TryParseCompositionalPlan(string raw)
     {
         string trimmed = raw.Trim();
         if (trimmed.Length == 0) return null;
 
         // Explicit literal typing commands must never be split into multi-step actions.
-        if (Regex.IsMatch(trimmed, @"^(?:please[,\s]+)?(?:type|enter|write|input|输入|輸入|打字)\s+",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        if (Command.RequiresAtomicRouting(trimmed) ||
+            Regex.IsMatch(trimmed, @"^(?:please[,\s]+)?(?:enter|write|input)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return null;
 
         // "open chatgpt.com in chrome" / "用 Chrome 打开 chatgpt.com"
@@ -513,6 +589,10 @@ internal static class DesktopAgent
 
         var clauses = SplitClauses(trimmed);
         if (clauses.Count < 2) return null;
+        // A verified workflow belongs to one preview. A label such as "Settings"
+        // must not launch an application before that preview is confirmed.
+        if (clauses[^1].StartsWith("verify ", StringComparison.OrdinalIgnoreCase))
+            return null;
 
         var steps = new List<LocalCompositionalStep>();
         bool hasDesktopLaunch = false;
@@ -544,6 +624,7 @@ internal static class DesktopAgent
 
     internal static string? TrySearchQuery(string clause)
     {
+        if (Command.RequiresAtomicRouting(clause)) return null;
         var match = Regex.Match(
             clause.Trim(),
             @"^(?:please[,\s]+)?(?:search(?:\s+for)?|look\s+up|find|查找|搜索|搜尋|搜一下|搜)\s*(.+)$",
@@ -569,7 +650,8 @@ internal static class DesktopAgent
         var en = Regex.Match(raw, @"^(?:please[,\s]+)?(?:open|visit|go to|load)\s+(\S+)\s+(?:in|with|on|using)\s+(.+)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (en.Success &&
-            Command.NormalizeUrl(en.Groups[1].Value) is { } enUrl &&
+            TargetClassifier.ResolveSite(en.Groups[1].Value)?.HomeUrl is { } enUrl &&
+            AppLauncher.TryBrowserRequest(en.Groups[2].Value, out _) &&
             AppLauncher.CanResolveOrRunning(en.Groups[2].Value))
         {
             app = en.Groups[2].Value.Trim();
@@ -578,7 +660,8 @@ internal static class DesktopAgent
         }
         var zh = Regex.Match(raw, @"^(?:请|請)?(?:用|在)\s*(.+?)\s*(?:打开|打開|访问|訪問|浏览|瀏覽)\s*(\S+)$");
         if (zh.Success &&
-            Command.NormalizeUrl(zh.Groups[2].Value) is { } zhUrl &&
+            TargetClassifier.ResolveSite(zh.Groups[2].Value)?.HomeUrl is { } zhUrl &&
+            AppLauncher.TryBrowserRequest(zh.Groups[1].Value, out _) &&
             AppLauncher.CanResolveOrRunning(zh.Groups[1].Value))
         {
             app = zh.Groups[1].Value.Trim();
@@ -593,7 +676,8 @@ internal static class DesktopAgent
         appName = "";
         string stripped = StripLeadingActionVerb(clause);
         if (stripped.Length == 0) return false;
-        if (!AppLauncher.CanResolveOrRunning(stripped)) return false;
+        if (TargetClassifier.ResolveSite(stripped) != null ||
+            !AppLauncher.CanResolveOrRunning(stripped)) return false;
         appName = stripped;
         return true;
     }
@@ -648,15 +732,24 @@ internal static class DesktopAgent
         bool zh = ContainsCjk(raw);
         if (IsGreetingOrIdentityQuery(raw))
         {
-            return zh
-                ? "你好！我是 BlinkDive 桌面 AI 助手。\n目前離線狀態已支援打開任意 App／網站、滾動、點擊與輸入；點擊右側「Connect AI model」登入 ChatGPT 或連接任意 AI 模型後，就能直接自然對話並全自動幫你操作整台電腦。"
-                : "Hi! I’m BlinkDive, your desktop AI assistant.\nOffline I can launch any app or website, scroll, click, and type right away. Click “Connect AI model” to sign in with ChatGPT or connect any of 300+ providers for full natural conversation and autonomous computer control.";
+            return AgentMsg(zh,
+                "Hi! I’m BlinkDive, your desktop AI assistant.\nOffline I can launch any app or website, scroll, click, and type right away. Click “Connect AI model” to sign in with ChatGPT or connect any of 300+ providers for full natural conversation and autonomous computer control.",
+                "你好！我是 BlinkDive 桌面 AI 助手。\n目前離線狀態已支援打開任意 App／網站、滾動、點擊與輸入；點擊右側「Connect AI model」登入 ChatGPT 或連接任意 AI 模型後，就能直接自然對話並全自動幫你操作整台電腦。",
+                "你好！我是 BlinkDive 桌面 AI 助手。\n当前离线状态已支持打开任意应用／网站、滚动、点击与输入；点击右侧“Connect AI model”登录 ChatGPT 或连接任意 AI 模型后，就能直接自然对话并全自动帮你操作整台电脑。");
         }
-        return zh
-            ? "目前尚未連接 AI 模型。點擊右側「Connect AI model」登入 ChatGPT 或連接任意提供商後，即可直接自然對話、看懂螢幕並全自動跨視窗操作電腦。"
-            : "No AI model is connected yet. Click “Connect AI model” to sign in with ChatGPT or connect any provider so BlinkDive can chat naturally, see your screen, and control apps autonomously.";
+        return AgentMsg(zh,
+            "No AI model is connected yet. Click “Connect AI model” to sign in with ChatGPT or connect any provider so BlinkDive can chat naturally, see your screen, and control apps autonomously.",
+            "目前尚未連接 AI 模型。點擊右側「Connect AI model」登入 ChatGPT 或連接任意提供商後，即可直接自然對話、看懂螢幕並全自動跨視窗操作電腦。",
+            "当前尚未连接 AI 模型。点击右侧“Connect AI model”登录 ChatGPT 或连接任意提供商后，即可直接自然对话、看懂屏幕并全自动跨窗口操作电脑。");
     }
 
-    private static Task<bool> CheckPointerTakeover(Native.Pixel? lastAgentCursor, Action<string> progress, CancellationToken token) =>
-        UserTakeover.PauseIfUserMovedAsync(lastAgentCursor, token, progress);
+    private static void ConsumePausedHandoff(List<string> trace, Action<string> progress)
+    {
+        if (UserTakeover.Paused || UserTakeover.ActivityLog.Count == 0) return;
+        string pausedDelta = UserTakeover.ConsumePausedContext(out int observedCount);
+        if (string.IsNullOrEmpty(pausedDelta)) return;
+        trace.Add(pausedDelta);
+        progress(PauseKeyConfig.ResumedStatus(Preferences.Read("AppLanguage", 1), observedCount));
+    }
+
 }

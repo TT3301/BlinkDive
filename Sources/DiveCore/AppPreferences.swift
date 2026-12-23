@@ -46,6 +46,46 @@ public enum AppUILanguage: String, CaseIterable, Codable, Sendable, Identifiable
     }
 }
 
+public enum ActionSpeed: String, CaseIterable, Codable, Sendable, Identifiable {
+    case deliberate
+    case balanced
+    case fast
+
+    public var id: String { rawValue }
+
+    public var pointerSteps: Int {
+        switch self {
+        case .deliberate: return 14
+        case .balanced: return 6
+        case .fast: return 1
+        }
+    }
+
+    public var stepDelayMilliseconds: UInt64 {
+        switch self {
+        case .deliberate: return 16
+        case .balanced: return 8
+        case .fast: return 0
+        }
+    }
+}
+
+public enum KeepFocusMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case automatic
+    case always
+    case never
+
+    public var id: String { rawValue }
+}
+
+public enum BarSnapPosition: String, CaseIterable, Codable, Sendable, Identifiable {
+    case topLeft
+    case topCenter
+    case topRight
+
+    public var id: String { rawValue }
+}
+
 public enum IconColorTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     case obsidian
     case polarWhite
@@ -156,10 +196,25 @@ public struct AppPreferencesStore {
     public static let geminiScreenVideoKey = "GeminiScreenVideo"
     public static let actWhileSpeakingKey = "ActWhileSpeaking"
     public static let slowPointerKey = "SlowPointer"
+    public static let actionSpeedKey = "ActionSpeed"
+    public static let keepFocusModeKey = "KeepFocusMode"
+    public static let barSnapPositionKey = "BarSnapPosition"
+    public static let customInstructionsKey = "CustomInstructions"
+    public static let launchAtLoginKey = "LaunchAtLogin"
+    public static let checkUpdatesOnLaunchKey = "CheckUpdatesOnLaunch"
+    public static let skippedUpdateVersionKey = "SkippedUpdateVersion"
+    public static let lastUpdateCheckKey = "LastUpdateCheck"
+    public static let allowChatGPTShortcutImportKey = "AllowChatGPTShortcutImport"
+    public static let shortcutBindingKey = "ShortcutBinding"
+    public static let screenEdgeGlowKey = "ScreenEdgeGlow"
+    public static let hideUserCursorKey = "HideUserCursorWhileControlling"
+    public static let pauseKeyKey = "PauseControlKey"
+    public static let observeWhilePausedKey = "ObserveScreenWhilePaused"
     public static let codexVoiceAssistKey = "CodexVoiceAssist"
     public static let guideModeKey = "GuideMode"
     public static let sawFirstRunHintKey = "SawFirstRunHint"
     public static let sawStartSetupKey = "SawStartSetup"
+    public static let completedStartSetupKey = "CompletedStartSetup"
 
     public static var customStickerURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -192,7 +247,7 @@ public struct AppPreferencesStore {
         get {
             guard let raw = defaults.string(forKey: Self.appLanguageKey),
                   let lang = AppUILanguage(rawValue: raw) else {
-                return .system
+                return .english
             }
             return lang
         }
@@ -263,10 +318,137 @@ public struct AppPreferencesStore {
         return key.hasPrefix("delete") || key.hasPrefix("erase")
     }
 
+    /// Three-tier mouse/action speed matching Skydive (Deliberate / Balanced / Fast).
+    /// Backward-compatible with legacy SlowPointer boolean.
+    public var actionSpeed: ActionSpeed {
+        get {
+            if let raw = defaults.string(forKey: Self.actionSpeedKey),
+               let speed = ActionSpeed(rawValue: raw) {
+                return speed
+            }
+            return defaults.bool(forKey: Self.slowPointerKey) ? .deliberate : .balanced
+        }
+        nonmutating set {
+            defaults.set(newValue.rawValue, forKey: Self.actionSpeedKey)
+            defaults.set(newValue == .deliberate, forKey: Self.slowPointerKey)
+        }
+    }
+
     /// Slow the pointer so a person can follow each click, matching Skydive's mouse-speed control.
     public var slowPointer: Bool {
-        get { defaults.bool(forKey: Self.slowPointerKey) }
-        nonmutating set { defaults.set(newValue, forKey: Self.slowPointerKey) }
+        get { actionSpeed == .deliberate }
+        nonmutating set {
+            defaults.set(newValue, forKey: Self.slowPointerKey)
+            defaults.set((newValue ? ActionSpeed.deliberate : ActionSpeed.balanced).rawValue, forKey: Self.actionSpeedKey)
+        }
+    }
+
+    public var keepFocusMode: KeepFocusMode {
+        get {
+            guard let raw = defaults.string(forKey: Self.keepFocusModeKey),
+                  let mode = KeepFocusMode(rawValue: raw) else {
+                return .automatic
+            }
+            return mode
+        }
+        nonmutating set {
+            defaults.set(newValue.rawValue, forKey: Self.keepFocusModeKey)
+        }
+    }
+
+    public var barSnapPosition: BarSnapPosition {
+        get {
+            guard let raw = defaults.string(forKey: Self.barSnapPositionKey),
+                  let pos = BarSnapPosition(rawValue: raw) else {
+                return .topCenter
+            }
+            return pos
+        }
+        nonmutating set {
+            defaults.set(newValue.rawValue, forKey: Self.barSnapPositionKey)
+        }
+    }
+
+    public var customInstructions: String {
+        get { defaults.string(forKey: Self.customInstructionsKey) ?? "" }
+        nonmutating set { defaults.set(newValue, forKey: Self.customInstructionsKey) }
+    }
+
+    public var launchAtLogin: Bool {
+        get { defaults.bool(forKey: Self.launchAtLoginKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.launchAtLoginKey) }
+    }
+
+    public var checkUpdatesOnLaunch: Bool {
+        get {
+            if defaults.object(forKey: Self.checkUpdatesOnLaunchKey) == nil { return true }
+            return defaults.bool(forKey: Self.checkUpdatesOnLaunchKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.checkUpdatesOnLaunchKey) }
+    }
+
+    public var skippedUpdateVersion: String {
+        get { defaults.string(forKey: Self.skippedUpdateVersionKey) ?? "" }
+        nonmutating set { defaults.set(newValue, forKey: Self.skippedUpdateVersionKey) }
+    }
+
+    public var lastUpdateCheck: Date? {
+        get { defaults.object(forKey: Self.lastUpdateCheckKey) as? Date }
+        nonmutating set { defaults.set(newValue, forKey: Self.lastUpdateCheckKey) }
+    }
+
+    public var allowChatGPTShortcutImport: Bool {
+        get { defaults.bool(forKey: Self.allowChatGPTShortcutImportKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.allowChatGPTShortcutImportKey) }
+    }
+
+    public var shortcutBinding: ShortcutBinding {
+        get {
+            if let raw = defaults.string(forKey: Self.shortcutBindingKey),
+               let parsed = ShortcutBinding.parse(raw, source: defaults.string(forKey: "ShortcutBindingSource") ?? "custom") {
+                return parsed
+            }
+            return .blinkDiveDefault
+        }
+        nonmutating set {
+            defaults.set(newValue.serialized, forKey: Self.shortcutBindingKey)
+            defaults.set(newValue.source, forKey: "ShortcutBindingSource")
+        }
+    }
+
+    public var screenEdgeGlow: Bool {
+        get {
+            if defaults.object(forKey: Self.screenEdgeGlowKey) == nil { return true }
+            return defaults.bool(forKey: Self.screenEdgeGlowKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.screenEdgeGlowKey) }
+    }
+
+    public var hideUserCursor: Bool {
+        get {
+            if defaults.object(forKey: Self.hideUserCursorKey) == nil { return true }
+            return defaults.bool(forKey: Self.hideUserCursorKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.hideUserCursorKey) }
+    }
+
+    public var pauseKey: PauseKeyOption {
+        get {
+            guard let raw = defaults.string(forKey: Self.pauseKeyKey),
+                  let parsed = PauseKeyOption(rawValue: raw) else {
+                return .space
+            }
+            return parsed
+        }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.pauseKeyKey) }
+    }
+
+    public var observeWhilePaused: Bool {
+        get {
+            if defaults.object(forKey: Self.observeWhilePausedKey) == nil { return true }
+            return defaults.bool(forKey: Self.observeWhilePausedKey)
+        }
+        nonmutating set { defaults.set(newValue, forKey: Self.observeWhilePausedKey) }
     }
 
     public func canRunDirectly(_ intent: Intent, complete: Bool, resolvedLocally: Bool) -> Bool {
@@ -341,5 +523,20 @@ public struct AppPreferencesStore {
     public var sawStartSetup: Bool {
         get { defaults.bool(forKey: Self.sawStartSetupKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.sawStartSetupKey) }
+    }
+
+    public var completedStartSetup: Bool {
+        get { defaults.bool(forKey: Self.completedStartSetupKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.completedStartSetupKey) }
+    }
+
+    public var requiresStartSetup: Bool {
+        guard completedStartSetup,
+              let rawLanguage = defaults.string(forKey: Self.appLanguageKey),
+              AppUILanguage(rawValue: rawLanguage) != nil,
+              let rawShortcut = defaults.string(forKey: Self.shortcutBindingKey),
+              let shortcut = ShortcutBinding.parse(rawShortcut, source: defaults.string(forKey: "ShortcutBindingSource") ?? "custom"),
+              shortcut.isValid else { return true }
+        return false
     }
 }

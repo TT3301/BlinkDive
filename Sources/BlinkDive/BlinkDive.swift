@@ -7,8 +7,18 @@ import DiveCore
 @main
 enum BlinkDive {
     @MainActor static func main() {
+        if let idx = CommandLine.arguments.firstIndex(of: "--cursor-watchdog"), idx + 1 < CommandLine.arguments.count,
+           let parentPID = Int32(CommandLine.arguments[idx + 1]) {
+            let marker = idx + 2 < CommandLine.arguments.count ? CommandLine.arguments[idx + 2] : ""
+            SystemCursorGuard.runWatchdog(parentPID: parentPID, markerPath: marker)
+            return
+        }
         let app = NSApplication.shared
         if CommandLine.arguments.dropFirst().first == "--mcp" {
+            if AppPreferencesStore().requiresStartSetup {
+                FileHandle.standardError.write(Data("Open BlinkDive and complete the first-run guide before using MCP.\n".utf8))
+                return
+            }
             app.setActivationPolicy(.accessory)
             let tools = CodexTools()
             tools.start()
@@ -98,17 +108,52 @@ private struct TargetMarker: View {
 
 private struct ActivityHud: View {
     @ObservedObject var session: Session
+    @ObservedObject var preferences: AppPreferences
+    let pause: () -> Void
+    let resume: () -> Void
     let stop: () -> Void
+
+    private func t(_ en: String, _ zhHant: String, _ zhHans: String) -> String {
+        switch preferences.appLanguage.resolved {
+        case .zhHant: return zhHant
+        case .zhHans: return zhHans
+        default: return en
+        }
+    }
 
     var body: some View {
         HStack(spacing: 10) {
             Circle()
-                .fill(Color(red: 62 / 255, green: 207 / 255, blue: 142 / 255))
-                .frame(width: 7, height: 7)
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+                .shadow(color: dotColor.opacity(0.6), radius: 4)
             Text(label)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
+                .minimumScaleFactor(0.8)
                 .foregroundStyle(.white)
                 .lineLimit(1)
+            if session.controlState == .paused {
+                Button(action: resume) {
+                    Text(t("Resume", "繼續", "继续"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color(red: 15 / 255, green: 23 / 255, blue: 42 / 255))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            } else if session.controlState == .active {
+                Button(action: pause) {
+                    Text(t("Pause", "暫停", "暂停"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255).opacity(0.28), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255).opacity(0.65), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
             Button(action: stop) {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(Color.white)
@@ -121,13 +166,38 @@ private struct ActivityHud: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 7)
-        .padding(.vertical, 7)
-        .background(Color(red: 5 / 255, green: 5 / 255, blue: 7 / 255).opacity(0.95), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        .padding(.vertical, 6)
+        .background(Color(red: 9 / 255, green: 12 / 255, blue: 20 / 255).opacity(0.95), in: Capsule())
+        .overlay(Capsule().strokeBorder(borderColor, lineWidth: 1))
+    }
+
+    private var dotColor: Color {
+        if session.controlState == .paused || session.status == "Paused" {
+            return Color(red: 245 / 255, green: 158 / 255, blue: 11 / 255)
+        }
+        if session.controlState == .active || !session.controlHint.isEmpty {
+            return Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255)
+        }
+        return Color(red: 62 / 255, green: 207 / 255, blue: 142 / 255)
+    }
+
+    private var borderColor: Color {
+        if session.controlState == .paused || session.status == "Paused" {
+            return Color(red: 245 / 255, green: 158 / 255, blue: 11 / 255).opacity(0.55)
+        }
+        if !session.controlHint.isEmpty {
+            return Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255).opacity(0.65)
+        }
+        return Color.white.opacity(0.14)
     }
 
     private var label: String {
-        if session.status == "Paused" { return "Paused" }
+        if session.controlState == .paused || session.status == "Paused" {
+            return PauseKeyOption.pausedHint(language: preferences.appLanguage)
+        }
+        if !session.controlHint.isEmpty {
+            return session.controlHint
+        }
         if !session.status.isEmpty, session.status != "Listening…" { return session.status }
         let live = !session.text.isEmpty ? session.text : session.heard
         if !live.isEmpty { return live }
@@ -154,9 +224,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let activityPanel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 38),
                                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var lastMark: CGRect?
-    private var lastEscapeAt: TimeInterval = 0
-    private var resumeWork: DispatchWorkItem?
     private var startSetup: StartSetupController?
+    private var updateWindow: UpdateWindowController?
+    private var updateCheckInFlight = false
+    private var launchUpdateCheckScheduled = false
+    private var isRecordingShortcut = false
     var item: NSStatusItem!
     var monitors = [Any]()
     var timer: Timer?
@@ -165,8 +237,28 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // Like OpenAI Skydive, closing windows hides BlinkDive to the menu bar instead of quitting.
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if startSetup == nil { show() }
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        session.endActiveControl()
+        updateWindow?.close()
         settingsWindow?.closeInstaBox()
+    }
+
+    private func t(_ en: String, _ zhHant: String, _ zhHans: String) -> String {
+        switch preferences.appLanguage.resolved {
+        case .zhHant: return zhHant
+        case .zhHans: return zhHans
+        default: return en
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -190,23 +282,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.setAccessibilityLabel("BlinkDive")
         item.button?.toolTip = "BlinkDive"
 
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Show BlinkDive", action: #selector(show), keyEquivalent: "").target = self
         session.playReply = replies.play
         session.stopPlayback = replies.stop
         session.repliesEnabled = preferences.repliesEnabled
-        let voice = menu.addItem(withTitle: "Speak Replies", action: #selector(toggleReplies(_:)), keyEquivalent: "")
-        voice.target = self
-        voice.state = preferences.repliesEnabled ? .on : .off
-        repliesMenuItem = voice
-
-        let settingsItem = menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(withTitle: "Test Model with Sample Labels", action: #selector(testModel), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Stop", action: #selector(stop), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit BlinkDive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        item.menu = menu
+        rebuildStatusMenu()
 
         preferences.onIconChanged = { [weak self] style in
             self?.updateStatusBarIcon(style)
@@ -214,6 +293,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         preferences.onRepliesChanged = { [weak self] enabled in
             self?.session.repliesEnabled = enabled
             self?.repliesMenuItem?.state = enabled ? .on : .off
+        }
+        preferences.onCheckUpdates = { [weak self] in
+            self?.checkForUpdates(interactive: true)
+        }
+        preferences.onShortcutRecordingChanged = { [weak self] recording in
+            self?.isRecordingShortcut = recording
+        }
+        preferences.onLanguageChanged = { [weak self] in
+            self?.rebuildStatusMenu()
         }
         settingsWindow = SettingsWindowController(
             preferences: preferences,
@@ -231,6 +319,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.level = .floating
         panel.hasShadow = false
         panel.isMovableByWindowBackground = true
+        let moveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.persistPanelSnapPosition()
+            }
+        }
+        monitors.append(moveObserver)
         let host = NSHostingView(rootView: CommandBar(session: session,
                                                       layout: layout,
                                                       dismiss: { [weak self] in self?.hide() },
@@ -244,11 +342,25 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         markerPanel.contentView = marker
         activityPanel.level = .statusBar
         activityPanel.hasShadow = false
-        activityPanel.contentView = NSHostingView(rootView: ActivityHud(session: session, stop: { [weak self] in self?.stop() }))
+        let activityHost = NSHostingView(rootView: ActivityHud(
+            session: session,
+            preferences: preferences,
+            pause: { [weak self] in self?.session.pauseForUserTakeover() },
+            resume: { [weak self] in self?.session.resumeFromUserTakeover() },
+            stop: { [weak self] in self?.stop() }
+        ))
+        activityPanel.contentView = activityHost
         session.mark = { [weak self] in self?.mark($0) }
         session.statusDidChange = { [weak self] in
-            guard let self, let mark = self.lastMark else { return }
-            self.mark(mark)
+            guard let self else { return }
+            if self.session.controlState == .paused || !self.session.controlHint.isEmpty {
+                self.showActivityHud()
+            } else if self.panel.isVisible || self.session.controlState == .idle && !self.session.active {
+                self.hideActivityHud()
+            } else if self.activityPanel.isVisible {
+                self.layoutActivityHud()
+            }
+            if let mark = self.lastMark { self.mark(mark) }
         }
         session.avoid = { [weak self] box in
             guard let primary = NSScreen.screens.first else { return }
@@ -257,7 +369,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         session.showPanel = { [weak self] visible in
             guard let self else { return }
+            if self.session.controlState == .paused { self.showActivityHud(); return }
             if visible {
+                self.hideActivityHud()
+                if !self.panel.isVisible {
+                    let mode = AppPreferencesStore().keepFocusMode
+                    self.presentPanel(activate: mode != .never)
+                }
+            } else if AppPreferencesStore().keepFocusMode == .always {
                 self.hideActivityHud()
                 if !self.panel.isVisible { self.presentPanel() }
             } else {
@@ -273,9 +392,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard let self else { return event }
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if self.isRecordingShortcut { return event }
+            let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
             if flags == .command, event.charactersIgnoringModifiers == "," {
                 self.openSettings()
+                return nil
+            }
+            if flags == .command, event.charactersIgnoringModifiers == "w" {
+                if self.panel.isKeyWindow { self.hide() }
+                else { NSApp.keyWindow?.performClose(nil) }
                 return nil
             }
             if self.isShortcut(event) {
@@ -293,9 +418,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return event
         }) { monitors.append(monitor) }
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel, .mouseMoved],
-                                                            handler: { [weak self] event in
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard let self else { return }
+            if self.isRecordingShortcut { return }
             let cg = event.cgEvent
             if cg?.getIntegerValueField(.eventSourceUserData) == SynthesizedEventTag.value
                 || cg?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) {
@@ -303,27 +428,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if self.isShortcut(event) {
                 if self.panel.isVisible { self.hide() } else { self.show() }
-            } else if event.type == .keyDown, event.keyCode == 53 {
-                let now = ProcessInfo.processInfo.systemUptime
-                if now - self.lastEscapeAt <= 1 {
-                    self.stop()
-                }
-                self.lastEscapeAt = now
-            } else if self.session.active {
-                if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
-                    UserTakeover.buttonHeld = true
-                }
-                if event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp {
-                    UserTakeover.buttonHeld = false
-                }
-                self.session.noteUserTakeover()
-                self.resumeWork?.cancel()
-                guard !UserTakeover.buttonHeld else { return }
-                let work = DispatchWorkItem { [weak self] in
-                    self?.session.resumeAfterUserPause()
-                }
-                self.resumeWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+                return
+            }
+            if event.keyCode == 53 && (self.session.active || self.session.controlState != .idle) {
+                self.stop()
             }
         }) { monitors.append(monitor) }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -345,7 +453,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.startSetup == nil else { return }
                 let own = Int32(ProcessInfo.processInfo.processIdentifier)
                 if let frontmost = NSWorkspace.shared.frontmostApplication,
                    frontmost.processIdentifier != own {
@@ -360,7 +468,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             accessibilityTrusted: Desktop.isAccessibilityTrusted(),
             screenRecordingAllowed: Desktop.isScreenRecordingTrusted()
         )
-        if !AppPreferencesStore().sawStartSetup {
+        if AppPreferencesStore().requiresStartSetup {
             let own = Int32(ProcessInfo.processInfo.processIdentifier)
             if let frontmost = NSWorkspace.shared.frontmostApplication,
                frontmost.processIdentifier != own {
@@ -368,16 +476,127 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let window = try? Desktop.current() { lastExternalWindow = window }
             }
             let setup = StartSetupController { [weak self] in
-                self?.startSetup = nil
+                guard let self else { return }
+                self.startSetup = nil
+                self.preferences.reloadAfterSetup()
+                self.rebuildStatusMenu()
+                self.session.restoreSavedConnectionsIfAllowed()
                 if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
-                    self?.show()
+                    self.show()
                 }
+                self.scheduleLaunchUpdateCheck()
             }
             startSetup = setup
             setup.show()
-        } else if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
-            show()
+        } else {
+            session.restoreSavedConnectionsIfAllowed()
+            if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
+                show()
+                scheduleLaunchUpdateCheck()
+            }
         }
+    }
+
+    private func rebuildStatusMenu() {
+        let menu = NSMenu()
+        let showItem = menu.addItem(withTitle: t("Show BlinkDive", "顯示 BlinkDive", "显示 BlinkDive"), action: #selector(show), keyEquivalent: "")
+        showItem.target = self
+        let voice = menu.addItem(withTitle: t("Speak Replies", "朗讀回覆", "朗读回复"), action: #selector(toggleReplies(_:)), keyEquivalent: "")
+        voice.target = self
+        voice.state = preferences.repliesEnabled ? .on : .off
+        repliesMenuItem = voice
+
+        let settingsItem = menu.addItem(withTitle: t("Settings…", "設定…", "设置…"), action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        let updateItem = menu.addItem(withTitle: t("Check for updates…", "檢查更新…", "检查更新…"), action: #selector(checkUpdatesAction), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(withTitle: t("Test Model with Sample Labels", "測試模型", "测试模型"), action: #selector(testModel), keyEquivalent: "").target = self
+        menu.addItem(withTitle: t("Stop", "停止", "停止"), action: #selector(stop), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: t("Quit BlinkDive", "結束 BlinkDive", "退出 BlinkDive"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = menu
+    }
+
+    @objc private func checkUpdatesAction() {
+        if let setup = startSetup { setup.show(); return }
+        checkForUpdates(interactive: true)
+    }
+
+    private func scheduleLaunchUpdateCheck() {
+        guard !launchUpdateCheckScheduled else { return }
+        launchUpdateCheckScheduled = true
+        guard AppPreferencesStore().checkUpdatesOnLaunch else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            self?.checkForUpdates(interactive: false)
+        }
+    }
+
+    private func checkForUpdates(interactive: Bool) {
+        guard !updateCheckInFlight else { return }
+        updateCheckInFlight = true
+        if interactive {
+            preferences.updateStatusText = t("Checking GitHub Releases…", "正在檢查 GitHub Releases…", "正在检查 GitHub Releases…")
+            preferences.updateCheckBusy = true
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.updateCheckInFlight = false
+                self.preferences.updateCheckBusy = false
+            }
+            let store = AppPreferencesStore()
+            let skip = interactive ? "" : store.skippedUpdateVersion
+            let status = await AppUpdater.checkLatest(skippedTag: skip)
+            store.lastUpdateCheck = Date()
+            let current = AppUpdater.currentVersion()
+            switch status {
+            case .updateAvailable(let release):
+                self.preferences.updateStatusText = self.t(
+                    "Update available: \(release.tagName)",
+                    "有可用更新：\(release.tagName)",
+                    "发现新版本：\(release.tagName)"
+                )
+                let ctrl = UpdateWindowController(
+                    release: release,
+                    currentVersion: current,
+                    language: self.preferences.appLanguage,
+                    onSkipVersion: { tag in
+                        AppPreferencesStore().skippedUpdateVersion = tag
+                    },
+                    onQuitForInstall: {
+                        NSApp.terminate(nil)
+                    }
+                )
+                self.updateWindow = ctrl
+                ctrl.show()
+            case .skipped(let release):
+                self.preferences.updateStatusText = self.t(
+                    "Skipped \(release.tagName) (current v\(current.description)).",
+                    "已略過 \(release.tagName)（目前 v\(current.description)）。",
+                    "已跳过 \(release.tagName)（当前 v\(current.description)）。"
+                )
+            case .upToDate:
+                self.preferences.updateStatusText = self.t(
+                    "Up to date (v\(current.description)).",
+                    "已是最新版本（v\(current.description)）。",
+                    "已是最新版本（v\(current.description)）。"
+                )
+            case .failed(let msg):
+                self.preferences.updateStatusText = self.t(
+                    "Could not check updates: \(msg)",
+                    "無法檢查更新：\(msg)",
+                    "无法检查更新：\(msg)"
+                )
+            }
+        }
+    }
+
+    private func persistPanelSnapPosition() {
+        guard panel.isVisible, let area = panel.screen?.visibleFrame else { return }
+        let rel = (panel.frame.midX - area.minX) / max(1, area.width)
+        let snap: BarSnapPosition = rel < 0.33 ? .topLeft : (rel > 0.67 ? .topRight : .topCenter)
+        AppPreferencesStore().barSnapPosition = snap
     }
 
     private func installMainMenu() {
@@ -430,14 +649,31 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func isShortcut(_ event: NSEvent) -> Bool {
-        event.type == .keyDown && event.keyCode == 49 &&
-            event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.control, .option]
+        guard event.type == .keyDown, !isRecordingShortcut else { return false }
+        let binding = AppPreferencesStore().shortcutBinding
+        guard let wantedCode = binding.keyCode, event.keyCode == wantedCode else { return false }
+        // Mask strictly to primary modifiers so Caps Lock / Function / Numeric Pad never break the hotkey.
+        let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        var expected: NSEvent.ModifierFlags = []
+        if binding.modifiers.contains(.control) { expected.insert(.control) }
+        if binding.modifiers.contains(.option) { expected.insert(.option) }
+        if binding.modifiers.contains(.shift) { expected.insert(.shift) }
+        if binding.modifiers.contains(.command) { expected.insert(.command) }
+        return flags == expected
     }
 
     @objc func show() {
+        if let setup = startSetup { setup.show(); return }
         let wasVisible = panel.isVisible
         if let area = activeScreen()?.visibleFrame {
-            let targetOrigin = CGPoint(x: area.midX - panel.frame.width / 2, y: area.maxY - 18 - panel.frame.height)
+            let snap = AppPreferencesStore().barSnapPosition
+            let x: CGFloat
+            switch snap {
+            case .topLeft: x = area.minX + 16
+            case .topRight: x = area.maxX - panel.frame.width - 16
+            case .topCenter: x = area.midX - panel.frame.width / 2
+            }
+            let targetOrigin = CGPoint(x: x, y: area.maxY - 18 - panel.frame.height)
             if !wasVisible && !reduceMotion {
                 panel.setFrameOrigin(CGPoint(x: targetOrigin.x, y: targetOrigin.y + 6))
                 panel.alphaValue = 0
@@ -454,9 +690,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         presentPanel()
+        ScreenEdgeGlowController.shared.showStartupPulse(on: activeScreen())
     }
 
-    private func presentPanel() {
+    private func presentPanel(activate: Bool = true) {
+        if let setup = startSetup { setup.show(); return }
         let own = Int32(ProcessInfo.processInfo.processIdentifier)
         let frontmost = NSWorkspace.shared.frontmostApplication
         if let frontmost, frontmost.processIdentifier != own {
@@ -467,22 +705,30 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         session.noteKeyboardWindow((try? Desktop.current()) ?? lastExternalWindow)
         session.setOverlayKeyboardOwnership(true)
         session.noteKeyboardTransition()
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-        panel.orderFrontRegardless()
-        layout.focusRequest += 1
+        if activate {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            panel.orderFrontRegardless()
+            layout.focusRequest += 1
+        } else {
+            panel.orderFrontRegardless()
+        }
     }
 
     private func withdrawPanel() {
+        let ownsForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            == Int32(ProcessInfo.processInfo.processIdentifier)
+        // A visible floating bar can survive switching to another app.
+        // Restore only when this panel actually owns focus; never reactivate
+        // its stale original owner over the user's new foreground app.
+        let restore = ownsForeground ? (lastExternalKeyboardOwner ?? keyboardOwnerBeforePanel) : nil
+        keyboardOwnerBeforePanel = nil
         panel.orderOut(nil)
         panel.alphaValue = 1
         session.noteKeyboardWindow(nil)
         session.setOverlayKeyboardOwnership(false)
         session.noteKeyboardTransition()
-        if let app = keyboardOwnerBeforePanel {
-            keyboardOwnerBeforePanel = nil
-            app.activate()
-        }
+        if let app = restore, !app.isTerminated { app.activate() }
     }
 
     private func resize(to size: CGSize) {
@@ -529,6 +775,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func testModel() {
+        if let setup = startSetup { setup.show(); return }
         if ProcessInfo.processInfo.environment["BLINKDIVE_AUTOVOICE"] == nil {
             show()
         }
@@ -536,6 +783,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openSettings() {
+        if let setup = startSetup { setup.show(); return }
         if panel.isVisible || session.active {
             session.stop("")
             withdrawPanel()
@@ -599,11 +847,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         if lastMark == nil { markerPanel.orderOut(nil) }
     }
 
-    private func showActivityHud() {
+    private func layoutActivityHud() {
         guard let area = activeScreen()?.visibleFrame else { return }
-        let width: CGFloat = 320
-        let height: CGFloat = 38
+        activityPanel.contentView?.layoutSubtreeIfNeeded()
+        let fitted = activityPanel.contentView?.fittingSize.width ?? 320
+        let width = min(max(fitted + 8, 220), area.width - 32)
+        let height: CGFloat = 40
         activityPanel.setFrame(NSRect(x: area.maxX - width - 16, y: area.maxY - 18 - height, width: width, height: height), display: true)
+    }
+
+    private func showActivityHud() {
+        layoutActivityHud()
         activityPanel.orderFrontRegardless()
     }
 
@@ -616,7 +870,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 private final class SetupPreviewDelegate: NSObject, NSApplicationDelegate {
     private var setup: StartSetupController?
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let controller = StartSetupController { NSApp.terminate(nil) }
+        let controller = StartSetupController(previewOnly: true) { NSApp.terminate(nil) }
         setup = controller
         controller.show()
     }

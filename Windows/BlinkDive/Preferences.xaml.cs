@@ -52,6 +52,110 @@ public partial class Preferences : Window
     internal event Action<string>? DiagnosticActionClicked;
     internal event Action<string>? InstaBoxModelUseRequested;
     internal event Action? CustomizationChanged;
+    internal event Func<ShortcutBinding, (bool Ok, string Message)>? ShortcutChangeRequested;
+    internal event Action<bool>? RecordingShortcutChanged;
+    internal event Action? CheckUpdatesRequested;
+    internal event Action? ResetMemoryRequested;
+    internal event Action<bool>? LaunchAtLoginChanged;
+    internal event Action? QuitRequested;
+    internal event Action? SetupGuideCompleted;
+    internal event Action? CodexConsentChanged;
+
+    private bool isRecordingShortcut;
+    private ShortcutBinding currentShortcut = ShortcutBinding.BlinkDiveDefault;
+
+    internal void UpdateShortcutDisplay(ShortcutBinding binding, string? status = null)
+    {
+        currentShortcut = binding;
+        BarShortcutValue.Text = binding.Format();
+        Sections.ApplyTemplate();
+        if (Sections.Template?.FindName("SidebarShortcutText", Sections) is TextBlock sidebar)
+            sidebar.Text = $"{binding.Format(spaced: false)} · Ctrl+D";
+        if (status != null)
+        {
+            ShortcutStatusText.Text = status;
+            ShortcutStatusText.Visibility = status.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    internal void SetUpdateStatus(string text, bool busy = false)
+    {
+        UpdateStatusText.Text = text;
+        CheckUpdatesBtn.IsEnabled = !busy;
+    }
+
+    private void SetShortcutRecording(bool recording)
+    {
+        isRecordingShortcut = recording;
+        RecordingShortcutChanged?.Invoke(recording);
+        RecordShortcutBtn.Content = recording
+            ? T("Press keys…", "請按快捷鍵…", "请按快捷键…")
+            : T("Record", "錄製", "录制");
+        if (recording)
+        {
+            ShortcutStatusText.Text = T(
+                "Press a modifier (Ctrl/Alt/Shift/Win) + key. Press Esc to cancel.",
+                "請按下修飾鍵（Ctrl/Alt/Shift/Win）搭配按鍵，按 Esc 取消。",
+                "请按下修饰键（Ctrl/Alt/Shift/Win）搭配按键，按 Esc 取消。");
+            ShortcutStatusText.Visibility = Visibility.Visible;
+        }
+    }
+
+    internal void RefreshCodexPrivacyUi()
+    {
+        int lang = SelectedAppLanguage;
+        bool consented = ChatGPTAccount.HasCodexCredentialConsent();
+        bool voiceConsented = ChatGPTAccount.HasCodexVoiceConsent();
+        bool hasFile = CodexPrivacy.AuthFileExists();
+        CodexVoiceConsent.IsChecked = voiceConsented;
+        if (consented)
+        {
+            CodexPrivacyStatus.Text = AppUiLocale.T(
+                lang,
+                "Allowed · Local ~/.codex/auth.json read enabled. Tokens stay in Windows DPAPI and are never uploaded to BlinkDive.",
+                "已授權 · 可讀取本機 ~/.codex/auth.json。憑證只會保存在 Windows DPAPI，絕不會上傳至 BlinkDive。",
+                "已授权 · 可读取本地 ~/.codex/auth.json。凭证仅保存在 Windows DPAPI，绝不会上传到 BlinkDive。");
+            CodexAllowBtn.Visibility = Visibility.Collapsed;
+            CodexRevokeBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            CodexPrivacyStatus.Text = hasFile
+                ? AppUiLocale.T(
+                    lang,
+                    "Off (local Codex login detected, not read). Never uploaded to BlinkDive. Used only for ChatGPT login & Codex Voice if allowed.",
+                    "未授權（偵測到本機 Codex 登入檔，尚未讀取）。絕不上傳至 BlinkDive；僅在允許後用於 ChatGPT 登入與 Codex 語音。",
+                    "未授权（检测到本地 Codex 登录文件，尚未读取）。绝不上传到 BlinkDive；仅在允许后用于 ChatGPT 登录与 Codex 语音。")
+                : AppUiLocale.T(
+                    lang,
+                    "Off · Never uploaded to BlinkDive. Allow only if you sign in via Codex CLI (~/.codex/auth.json).",
+                    "未授權 · 絕不上傳至 BlinkDive。若使用 Codex CLI 登入（~/.codex/auth.json），可在此允許讀取。",
+                    "未授权 · 绝不上传到 BlinkDive。若使用 Codex CLI 登录（~/.codex/auth.json），可在此允许读取。");
+            CodexAllowBtn.Visibility = Visibility.Visible;
+            CodexRevokeBtn.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    internal void ReloadAfterSetupGuide()
+    {
+        AppLanguage.SelectedIndex = Math.Clamp(Read("AppLanguage", 1), 0, 3);
+        ContinuousVoice.IsChecked = Read("ContinuousVoice", 1) == 1;
+        LiveVoice.SelectedIndex = Math.Clamp(Read("LiveVoice", 0), 0, 2);
+        ActionSpeed.SelectedIndex = FrontWindow.ResolveActionSpeed();
+        KeepFocusMode.SelectedIndex = Math.Clamp(Read("KeepFocusMode", 0), 0, 2);
+        ScreenEdgeGlow.IsChecked = Read("ScreenEdgeGlow", 1) != 0;
+        HideUserCursor.IsChecked = Read("HideUserCursorWhileControlling", 1) != 0;
+        PauseControlKey.SelectedIndex = Math.Clamp(Read("PauseControlKey", 0), 0, 4);
+        ObserveWhilePaused.IsChecked = Read("ObserveScreenWhilePaused", 1) != 0;
+        CustomInstructions.Text = ReadString("CustomInstructions");
+        ChristmasSnow.IsChecked = Read("ChristmasSnow", 0) == 1;
+        Snow.IsEnabledSnow = ChristmasSnow.IsChecked == true;
+        AutoCheckUpdates.IsChecked = Read("CheckUpdatesOnLaunch", 1) != 0;
+        LaunchAtLogin.IsChecked = Read("LaunchAtLogin", 0) == 1;
+        ApplyAppLanguage();
+        RefreshCodexPrivacyUi();
+        ShowLiveChoice(requestConsent: false);
+    }
 
     internal void LoadSavedGeminiKey(string key)
     {
@@ -110,7 +214,7 @@ public partial class Preferences : Window
         Width = Math.Min(Width, work.Width);
         Height = Math.Min(Height, work.Height);
         Theme.SelectedIndex = Math.Clamp(Read("Theme", 0), 0, 2);
-        AppLanguage.SelectedIndex = Math.Clamp(Read("AppLanguage", 0), 0, 3);
+        AppLanguage.SelectedIndex = Math.Clamp(Read("AppLanguage", 1), 0, 3);
         selectedIconColor = Math.Clamp(Read("IconColor", 0), 0, IconColorPalette.Swatches.Length - 1);
         BarTopper.SelectedIndex = Math.Clamp(Read("BarTopper", 0), 0, 4);
         ChristmasSnow.IsChecked = Read("ChristmasSnow", 0) == 1;
@@ -122,7 +226,17 @@ public partial class Preferences : Window
         Speak.IsChecked = Read("Speak", 0) == 1;
         ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 1) != 1;
         GuideMode.IsChecked = Read("GuideMode", 0) == 1;
-        SlowPointer.IsChecked = Read("SlowPointer", 0) == 1;
+        ExperienceLearning.IsChecked = Read("ExperienceLearning", 1) == 1;
+        ActionSpeed.SelectedIndex = FrontWindow.ResolveActionSpeed();
+        KeepFocusMode.SelectedIndex = Math.Clamp(Read("KeepFocusMode", 0), 0, 2);
+        ScreenEdgeGlow.IsChecked = Read("ScreenEdgeGlow", 1) != 0;
+        HideUserCursor.IsChecked = Read("HideUserCursorWhileControlling", 1) != 0;
+        PauseControlKey.SelectedIndex = Math.Clamp(Read("PauseControlKey", 0), 0, 4);
+        ObserveWhilePaused.IsChecked = Read("ObserveScreenWhilePaused", 1) != 0;
+        CustomInstructions.Text = ReadString("CustomInstructions");
+        LaunchAtLogin.IsChecked = Read("LaunchAtLogin", 0) == 1;
+        AutoCheckUpdates.IsChecked = Read("CheckUpdatesOnLaunch", 1) != 0;
+        UpdateVersionText.Text = $"BlinkDive v{UpdateChecker.CurrentVersion()}";
         ContinuousVoice.IsChecked = Read("ContinuousVoice", 1) == 1;
         SingleButton.IsChecked = Read("SingleButton", 0) == 1;
         VisionUrl.Text = ReadString("VisionUrl");
@@ -140,6 +254,7 @@ public partial class Preferences : Window
         SeedInstaBoxGpuChoices();
         ApplyAppLanguage();
         RefreshWhisperStatus();
+        RefreshCodexPrivacyUi();
         ShowLiveChoice(requestConsent: false);
         UpdateDirectHint();
 
@@ -149,7 +264,95 @@ public partial class Preferences : Window
             UpdateDirectHint();
         };
         GuideMode.Click += (_, _) => Save("GuideMode", GuideMode.IsChecked == true ? 1 : 0);
-        SlowPointer.Click += (_, _) => Save("SlowPointer", SlowPointer.IsChecked == true ? 1 : 0);
+        ExperienceLearning.Click += (_, _) =>
+        {
+            bool on = ExperienceLearning.IsChecked == true;
+            Save("ExperienceLearning", on ? 1 : 0);
+            if (!preview) DesktopExperience.Shared.Enabled = on;
+        };
+        ClearExperienceBtn.Click += (_, _) =>
+        {
+            if (preview) return;
+            DesktopExperience.Shared.Clear();
+            ExperienceResetTitle.Text = T("Task experience cleared.", "已清除任務經驗。", "已清除任务经验。");
+        };
+        ActionSpeed.SelectionChanged += (_, _) =>
+        {
+            int idx = Math.Clamp(ActionSpeed.SelectedIndex, 0, 2);
+            Save("ActionSpeed", idx);
+            Save("SlowPointer", idx == 1 ? 1 : 0); // Keep legacy key synced
+        };
+        KeepFocusMode.SelectionChanged += (_, _) => Save("KeepFocusMode", Math.Clamp(KeepFocusMode.SelectedIndex, 0, 2));
+        ScreenEdgeGlow.Click += (_, _) => Save("ScreenEdgeGlow", ScreenEdgeGlow.IsChecked == true ? 1 : 0);
+        HideUserCursor.Click += (_, _) => Save("HideUserCursorWhileControlling", HideUserCursor.IsChecked == true ? 1 : 0);
+        PauseControlKey.SelectionChanged += (_, _) => Save("PauseControlKey", Math.Clamp(PauseControlKey.SelectedIndex, 0, 4));
+        ObserveWhilePaused.Click += (_, _) => Save("ObserveScreenWhilePaused", ObserveWhilePaused.IsChecked == true ? 1 : 0);
+        CustomInstructions.TextChanged += (_, _) => SaveString("CustomInstructions", CustomInstructions.Text);
+        ResetMemoryBtn.Click += (_, _) =>
+        {
+            ResetMemoryRequested?.Invoke();
+            ResetMemoryStatus.Text = T("Local conversation memory cleared.", "已清除本機對話記憶。", "已清除本地对话记忆。");
+        };
+        LaunchAtLogin.Click += (_, _) =>
+        {
+            bool on = LaunchAtLogin.IsChecked == true;
+            Save("LaunchAtLogin", on ? 1 : 0);
+            LaunchAtLoginChanged?.Invoke(on);
+        };
+        AutoCheckUpdates.Click += (_, _) => Save("CheckUpdatesOnLaunch", AutoCheckUpdates.IsChecked == true ? 1 : 0);
+        CheckUpdatesBtn.Click += (_, _) => CheckUpdatesRequested?.Invoke();
+        QuitAppBtn.Click += (_, _) => QuitRequested?.Invoke();
+        RecordShortcutBtn.Click += (_, _) => SetShortcutRecording(!isRecordingShortcut);
+        SkydivePresetBtn.Click += (_, _) => ApplyShortcutPreset(ShortcutBinding.SkydiveDefault);
+        BlinkDivePresetBtn.Click += (_, _) => ApplyShortcutPreset(ShortcutBinding.BlinkDiveDefault);
+        ImportChatGPTShortcutBtn.Click += (_, _) =>
+        {
+            Save("AllowChatGPTShortcutImport", 1);
+            var imported = ShortcutConfig.TryImportFromChatGPT(SelectedAppLanguage);
+            if (imported.Found && imported.Binding != null)
+                ApplyShortcutPreset(imported.Binding, imported.Message);
+            else
+                UpdateShortcutDisplay(currentShortcut, imported.Message);
+        };
+        CodexConsentAllowBtn.Click += (_, _) =>
+        {
+            ChatGPTAccount.GrantCodexCredentialConsent();
+            RefreshCodexPrivacyUi();
+            ShowLiveChoice(requestConsent: false);
+            CodexConsentChanged?.Invoke();
+        };
+        CodexConsentDeclineBtn.Click += (_, _) =>
+        {
+            ChatGPTAccount.DeclineCodexCredentials();
+            ChatGPTAccount.RevokeCodexVoiceConsent();
+            RefreshCodexPrivacyUi();
+            LiveVoice.SelectedIndex = 0; // Fall back gently to local offline voice
+            ShowLiveChoice(requestConsent: false);
+        };
+        CodexVoiceConsent.Click += (_, _) =>
+        {
+            if (CodexVoiceConsent.IsChecked == true) ChatGPTAccount.GrantCodexVoiceConsent();
+            else ChatGPTAccount.RevokeCodexVoiceConsent();
+            RefreshCodexPrivacyUi();
+            ShowLiveChoice(requestConsent: false);
+            DiagnosticsRequested?.Invoke();
+        };
+        CodexAllowBtn.Click += (_, _) =>
+        {
+            ChatGPTAccount.GrantCodexCredentialConsent();
+            RefreshCodexPrivacyUi();
+            ShowLiveChoice(requestConsent: false);
+            CodexConsentChanged?.Invoke();
+        };
+        CodexRevokeBtn.Click += (_, _) =>
+        {
+            ChatGPTAccount.RevokeCodexCredentialConsent();
+            ChatGPTAccount.RevokeCodexVoiceConsent();
+            RefreshCodexPrivacyUi();
+            ShowLiveChoice(requestConsent: false);
+            CodexConsentChanged?.Invoke();
+        };
+        Deactivated += (_, _) => { if (isRecordingShortcut) SetShortcutRecording(false); };
         ContinuousVoice.Click += (_, _) => Save("ContinuousVoice", ContinuousVoice.IsChecked == true ? 1 : 0);
         SingleButton.Click += (_, _) => Save("SingleButton", SingleButton.IsChecked == true ? 1 : 0);
         VisionUrl.TextChanged += (_, _) => SaveString("VisionUrl", VisionUrl.Text.Trim());
@@ -167,6 +370,7 @@ public partial class Preferences : Window
         {
             Save("AppLanguage", AppLanguage.SelectedIndex);
             ApplyAppLanguage();
+            RefreshCodexPrivacyUi();
             ShowLiveChoice(requestConsent: false);
             if (WhisperModelTier.IsEnabled) RefreshWhisperStatus();
             RefreshProviderList();
@@ -201,7 +405,7 @@ public partial class Preferences : Window
         {
             Save("LiveVoice", LiveVoice.SelectedIndex);
             if (LiveVoice.SelectedIndex != 1) ClearGeminiKeyFromMemory();
-            ShowLiveChoice();
+            ShowLiveChoice(requestConsent: false);
         };
         SpeechLanguage.SelectionChanged += (_, _) => Save("SpeechLanguage", SpeechLanguage.SelectedIndex);
         WhisperModelTier.SelectionChanged += (_, _) =>
@@ -489,6 +693,21 @@ public partial class Preferences : Window
     internal string T(string en, string traditional, string simplified) =>
         AppUiLocale.T(SelectedAppLanguage, en, traditional, simplified);
 
+    private void ApplyShortcutPreset(ShortcutBinding binding, string? successOverride = null)
+    {
+        if (ShortcutChangeRequested != null)
+        {
+            var (ok, msg) = ShortcutChangeRequested.Invoke(binding);
+            UpdateShortcutDisplay(ok ? binding : currentShortcut, ok && successOverride != null ? successOverride : msg);
+        }
+        else
+        {
+            SaveString("ShortcutBinding", binding.Serialize());
+            SaveString("ShortcutBindingSource", binding.Source);
+            UpdateShortcutDisplay(binding, successOverride ?? T($"Shortcut set to {binding.Format()}.", $"已設定快捷鍵為 {binding.Format()}。", $"已设置快捷键为 {binding.Format()}。"));
+        }
+    }
+
     private void ApplyAppLanguage()
     {
         int lang = SelectedAppLanguage;
@@ -501,7 +720,7 @@ public partial class Preferences : Window
             ((TabItem)Sections.Items[4]).Header = AppUiLocale.T(lang, "Status", "系統狀態", "系统状态");
         }
         GeneralTitle.Text = AppUiLocale.T(lang, "General", "一般", "通用");
-        GeneralSubtitle.Text = AppUiLocale.T(lang, "Appearance, language, and a few optional extras.", "外觀、語言，以及少量可選裝飾。", "外观、语言，以及少量可选装饰。");
+        GeneralSubtitle.Text = AppUiLocale.T(lang, "Appearance, language, shortcuts, updates, and startup.", "外觀、語言、快捷鍵、更新與啟動行為。", "外观、语言、快捷键、更新与启动行为。");
         AppearanceHeading.Text = AppUiLocale.T(lang, "Appearance & Language", "外觀與語言", "外观与语言");
         ThemeRowTitle.Text = AppUiLocale.T(lang, "Theme", "主題外觀", "主题外观");
         ThemeRowDesc.Text = AppUiLocale.T(lang, "Choose light, dark, or match Windows.", "選擇淺色、深色或跟隨 Windows。", "选择浅色、深色或跟随 Windows。");
@@ -514,7 +733,7 @@ public partial class Preferences : Window
         MotionTitle.Text = AppUiLocale.T(lang, "Animations", "流暢動畫", "流畅动画");
         MotionDesc.Text = AppUiLocale.T(lang, "Smooth transitions and pointer glide.", "流暢轉場與游標滑動效果。", "流畅转场与光标滑动效果。");
         GuideRowTitle.Text = AppUiLocale.T(lang, "Onboarding guide", "開始引導", "开始引导");
-        GuideRowDesc.Text = AppUiLocale.T(lang, "Replay mic test, permission guide, and voice picker.", "重新開啟麥克風測試、權限檢查與語音選擇。", "重新打开麦克风测试、权限检查与语音选择。");
+        GuideRowDesc.Text = AppUiLocale.T(lang, "Replay animated walkthrough, mic test, permissions, and privacy consent.", "重新開啟互動引導動畫、麥克風測試、權限與隱私授權。", "重新打开互动引导动画、麦克风测试、权限与隐私授权。");
         ChristmasHeading.Text = AppUiLocale.T(lang, "Seasonal extras", "季節裝飾", "季节装饰");
         ToggleSeasonalExtras.Content = SeasonalExtrasPanel.Visibility == Visibility.Visible
             ? AppUiLocale.T(lang, "Hide", "收起", "收起")
@@ -524,6 +743,64 @@ public partial class Preferences : Window
         TopperRowTitle.Text = AppUiLocale.T(lang, "Command bar topper", "輸入框上方掛件", "输入框上方挂件");
         TopperRowDesc.Text = AppUiLocale.T(lang, "Place a snowman, Santa hat, tree, or your own drawing above the input box.", "在輸入框與語音浮窗上方放置小雪人、聖誕帽、小聖誕樹或自己畫的貼紙。", "在输入框与语音浮窗上方放置小雪人、圣诞帽、小圣诞树或自己画的贴纸。");
         ShortcutsHeading.Text = AppUiLocale.T(lang, "Shortcuts", "快捷鍵", "快捷键");
+        RecordShortcutBtn.Content = isRecordingShortcut
+            ? T("Press keys…", "請按快捷鍵…", "请按快捷键…")
+            : T("Record", "錄製", "录制");
+        SkydivePresetBtn.Content = T("Skydive default (Ctrl+Shift+Space)", "Skydive 預設（Ctrl+Shift+Space）", "Skydive 默认（Ctrl+Shift+Space）");
+        BlinkDivePresetBtn.Content = T("BlinkDive default (Ctrl+Alt+Space)", "BlinkDive 預設（Ctrl+Alt+Space）", "BlinkDive 默认（Ctrl+Alt+Space）");
+        ImportChatGPTShortcutBtn.Content = T("Import from ChatGPT", "從 ChatGPT 匯入", "从 ChatGPT 导入");
+        StartupHeading.Text = T("Behavior & Startup", "行為與啟動", "行为与启动");
+        LaunchAtLoginTitle.Text = T("Launch at login", "開機自動啟動", "开机自动启动");
+        LaunchAtLoginDesc.Text = T("Start BlinkDive quietly in the system tray when you sign in to Windows.", "登入 Windows 時自動在右下角系統匣待命。", "登录 Windows 时自动在右下角托盘待命。");
+        TrayResidentTitle.Text = T("Always ready in system tray", "關閉時常駐系統匣", "关闭时常驻托盘");
+        TrayResidentDesc.Text = T("Closing the bar hides it instead of quitting. Right-click the tray icon → Quit to exit.", "關閉視窗只會縮小至系統匣；在右下角圖示按右鍵「結束」才會真正退出。", "关闭窗口只会最小化到托盘；右键右下角图标选择“退出”才会真正退出。");
+        QuitAppBtn.Content = T("Quit BlinkDive", "結束 BlinkDive", "退出 BlinkDive");
+        UpdatesHeading.Text = T("Software updates", "軟體更新", "软件更新");
+        CheckUpdatesBtn.Content = T("Check for updates", "檢查更新", "检查更新");
+        AutoCheckUpdatesTitle.Text = T("Check on launch", "啟動時自動檢查更新", "启动时自动检查更新");
+        AutoCheckUpdatesDesc.Text = T("Notify you when a new stable GitHub Release is available (never preview tags).", "有新的穩定版 GitHub Release 時通知並支援自動下載安裝（絕不偵測預覽版 tag）。", "有新的稳定版 GitHub Release 时通知并支持自动下载安装（绝不检测预览版 tag）。");
+        ActionSpeedTitle.Text = T("Mouse & action speed", "滑鼠與操作速度", "鼠标与操作速度");
+        ActionSpeedDesc.Text = T("Choose how smoothly the pointer glides before clicking.", "選擇游標移動到目標點擊前的滑動節奏。", "选择光标移动到目标点击前的滑动节奏。");
+        ((ComboBoxItem)ActionSpeed.Items[0]).Content = T("Balanced", "平衡", "平衡");
+        ((ComboBoxItem)ActionSpeed.Items[1]).Content = T("Deliberate", "沉穩易讀", "沉稳易读");
+        ((ComboBoxItem)ActionSpeed.Items[2]).Content = T("Fast", "快速", "快速");
+        KeepFocusTitle.Text = T("Keep focus in BlinkDive", "保持焦點在 BlinkDive", "保持焦点在 BlinkDive");
+        KeepFocusDesc.Text = T("Control whether focus stays in the command bar while replying.", "設定回覆時是否將焦點留在浮動輸入列。", "设置回复时是否将焦点留在浮动输入栏。");
+        ((ComboBoxItem)KeepFocusMode.Items[0]).Content = T("Automatic", "自動", "自动");
+        ((ComboBoxItem)KeepFocusMode.Items[1]).Content = T("Always in bar", "留在輸入列", "留在输入栏");
+        ((ComboBoxItem)KeepFocusMode.Items[2]).Content = T("Return to app", "回到原應用程式", "返回原应用");
+        ScreenEdgeGlowTitle.Text = T("Screen-edge sky-blue glow", "螢幕邊框淺藍光", "屏幕边框浅蓝光");
+        ScreenEdgeGlowDesc.Text = T("Show a soft blue glow around the screen while launching or controlling, and amber when paused.", "啟動或控制時在螢幕邊框顯示柔和淺藍光，暫停接管時轉為琥珀色。", "启动或控制时在屏幕边框显示柔和浅蓝光，暂停接管时转为琥珀色。");
+        HideUserCursorTitle.Text = T("Hide real cursor while AI controls", "AI 操作時隱藏實體滑鼠", "AI 操作时隐藏真实鼠标");
+        HideUserCursorDesc.Text = T("Temporarily hide your OS cursor and show the rounded AI pointer instead. Always restored on pause or exit.", "AI 操作期間暫時隱藏系統滑鼠，改顯示圓潤專屬小滑鼠；暫停或退出時立即恢復。", "AI 操作期间暂时隐藏系统鼠标，改显示圆润专属小鼠标；暂停或退出时立即恢复。");
+        PauseControlKeyTitle.Text = T("Pause & take over key", "暫停並接管按鍵", "暂停并接管按键");
+        PauseControlKeyDesc.Text = T("Single press pauses AI and returns your mouse (no chord needed). Press Esc to exit.", "單鍵即可立即暫停並歸還滑鼠（無需組合鍵）；按 Esc 退出。", "单键即可立即暂停并归还鼠标（无需组合键）；按 Esc 退出。");
+        ((ComboBoxItem)PauseControlKey.Items[0]).Content = T("Space (Recommended)", "Space 空白鍵（推薦）", "Space 空格键（推荐）");
+        ((ComboBoxItem)PauseControlKey.Items[1]).Content = T("Pause", "Pause 鍵", "Pause 键");
+        ((ComboBoxItem)PauseControlKey.Items[2]).Content = "F8";
+        ((ComboBoxItem)PauseControlKey.Items[3]).Content = "F9";
+        ((ComboBoxItem)PauseControlKey.Items[4]).Content = "F6";
+        ObserveWhilePausedTitle.Text = T("Watch screen locally while paused", "暫停期間背景辨識畫面", "暂停期间后台识别屏幕");
+        ObserveWhilePausedDesc.Text = T("Observe window switches and visible text locally (never passwords) so AI resumes seamlessly without asking.", "在暫停由你操作時於本機辨識視窗切換與可見文字（跳過密碼欄），繼續時無縫銜接。", "在暂停由你操作时于本地识别窗口切换与可见文字（跳过密码框），继续时无缝衔接。");
+        InstructionsHeading.Text = T("Personalization & memory", "個人化與記憶", "个性化与记忆");
+        CustomInstructionsTitle.Text = T("Custom instructions", "自訂指令", "自定义指令");
+        CustomInstructionsDesc.Text = T("Extra guidance included when planning desktop actions and answers.", "規劃桌面操作與回答時會附加的個人偏好說明。", "规划桌面操作与回答时会附加的个人偏好说明。");
+        ResetMemoryTitle.Text = T("Conversation memory", "本機對話記憶", "本地对话记忆");
+        ExperienceTitle.Text = T("Learn from tasks", "從任務學習", "从任务学习");
+        ExperienceDesc.Text = T("Keep local outcome fingerprints. Future plans still check the screen.", "在本機保留結果指紋。下次規劃仍需檢查畫面。", "在本地保留结果指纹。下次规划仍需检查画面。");
+        ExperienceResetTitle.Text = T("Task experience", "任務經驗", "任务经验");
+        ClearExperienceBtn.Content = T("Clear experience", "清除經驗", "清除经验");
+        ResetMemoryStatus.Text = T("Clear short-term follow-up context kept locally in memory.", "清除僅保留於本機記憶體中的短期追問上下文。", "清除仅保留在本地内存中的短期追问上下文。");
+        ResetMemoryBtn.Content = T("Reset memory", "重設記憶", "重置记忆");
+        CodexPrivacyTitle.Text = T("Local Codex credentials (privacy-first)", "本機 Codex 憑證（隱私優先）", "本地 Codex 凭证（隐私优先）");
+        CodexAllowBtn.Content = T("Allow local read", "允許本機讀取", "允许本地读取");
+        CodexRevokeBtn.Content = T("Revoke", "撤銷授權", "撤销授权");
+        CodexConsentBannerTitle.Text = CodexPrivacy.CredentialTitle(lang);
+        CodexConsentBannerDesc.Text = CodexPrivacy.CredentialSummary(lang);
+        CodexConsentAllowBtn.Content = T("Allow local read", "允許本機讀取", "允许本地读取");
+        CodexConsentDeclineBtn.Content = T("Keep off", "暫不讀取", "暂不读取");
+        CodexVoiceConsentTitle.Text = T("Send mic audio to ChatGPT Voice", "將麥克風音訊送至 ChatGPT 語音", "将麦克风音频送至 ChatGPT 语音");
+        CodexVoiceConsentDesc.Text = CodexPrivacy.VoiceStatement(lang);
         Resources["SponsorLabel"] = T("Compute by InstaBox ↗", "算力贊助 InstaBox ↗", "算力赞助 InstaBox ↗");
         Title = T("BlinkDive Settings", "BlinkDive 設定", "BlinkDive 设置");
         ((ComboBoxItem)Theme.Items[0]).Content = T("System", "跟隨系統", "跟随系统");
@@ -956,7 +1233,7 @@ public partial class Preferences : Window
         }
     }
 
-    private void ShowLiveChoice(bool requestConsent = true)
+    private void ShowLiveChoice(bool requestConsent = false)
     {
         bool gemini = LiveVoice.SelectedIndex == 1;
         bool codex = LiveVoice.SelectedIndex == 2;
@@ -964,41 +1241,62 @@ public partial class Preferences : Window
         BlinkDiveLiveHint.Visibility = gemini ? Visibility.Collapsed : Visibility.Visible;
         if (codex)
         {
-            if (requestConsent && !preview && IsVisible && !ChatGPTAccount.HasCodexCredentialConsent() && ChatGPTAccount.HasCodexAuthFile())
-            {
-                var consent = MessageBox.Show(
-                    this,
-                    "BlinkDive can read the Codex login already stored on this PC (~/.codex/auth.json). Tokens stay in Windows DPAPI and are never uploaded to BlinkDive. Allow this local read?",
-                    "BlinkDive · Codex privacy",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Information);
-                if (consent == MessageBoxResult.Yes)
-                {
-                    ChatGPTAccount.GrantCodexCredentialConsent();
-                    _ = ChatGPTAccount.TryRestoreSaved();
-                }
-            }
+            bool consented = ChatGPTAccount.HasCodexCredentialConsent();
+            bool hasAuthFile = CodexPrivacy.AuthFileExists();
             bool hasSession = ChatGPTAccount.HasCodexOrSavedSession();
-            bool hasCli = IsCodexCliInstalled();
-            CodexInstallPanel.Visibility = hasCli ? Visibility.Collapsed : Visibility.Visible;
-            if (hasSession)
+            bool hasVoiceConsent = ChatGPTAccount.HasCodexVoiceConsent();
+
+            CodexConsentBanner.Visibility = (!consented && !hasSession) ? Visibility.Visible : Visibility.Collapsed;
+            CodexVoiceConsentPanel.Visibility = (consented || hasSession) ? Visibility.Visible : Visibility.Collapsed;
+            CodexInstallPanel.Visibility = (!hasSession && !IsCodexCliInstalled()) ? Visibility.Visible : Visibility.Collapsed;
+
+            if (hasSession && hasVoiceConsent)
             {
-                BlinkDiveLiveHint.Text = T("Codex Live transcribes microphone audio using ChatGPT Voice.", "Codex Live 會使用 ChatGPT 語音服務將麥克風音訊轉成文字。", "Codex Live 会使用 ChatGPT 语音服务将麦克风音频转成文字。");
+                CodexVoiceConsentTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+                BlinkDiveLiveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                BlinkDiveLiveHint.Text = T(
+                    "Codex Live transcribes microphone audio directly via ChatGPT Voice. Never saved or uploaded to BlinkDive.",
+                    "Codex Live 會將麥克風音訊直接送至 ChatGPT 語音轉寫，絕不會儲存或上傳至 BlinkDive。",
+                    "Codex Live 会将麦克风音频直接送至 ChatGPT 语音转写，绝不会保存或上传到 BlinkDive。");
             }
-            else if (hasCli)
+            else if (hasSession)
             {
-                BlinkDiveLiveHint.Text = T("Sign in with ChatGPT or run codex login to activate Codex Live.", "登入 ChatGPT 或執行 codex login 以啟用 Codex Live。", "登录 ChatGPT 或运行 codex login 以启用 Codex Live。");
+                var amber = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                CodexVoiceConsentTitle.Foreground = amber;
+                BlinkDiveLiveHint.Foreground = amber;
+                BlinkDiveLiveHint.Text = T(
+                    "Action needed: turn on “Send mic audio to ChatGPT Voice” below to activate ChatGPT Voice (otherwise BlinkDive uses local Whisper).",
+                    "需要開啟授權：請開啟下方的「將麥克風音訊送至 ChatGPT 語音」，才會真正啟用 ChatGPT 語音（否則會退回本機 Whisper）。",
+                    "需要开启授权：请打开下方的“将麦克风音频送至 ChatGPT 语音”，才会真正启用 ChatGPT 语音（否则会退回本地 Whisper）。");
+            }
+            else if (hasAuthFile && !consented)
+            {
+                CodexVoiceConsentTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+                BlinkDiveLiveHint.Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                BlinkDiveLiveHint.Text = T(
+                    "Local Codex login detected, not read yet. Choose below whether to allow local read.",
+                    "偵測到本機 Codex 登入檔，尚未讀取。請在下方選擇是否允許本機讀取。",
+                    "检测到本地 Codex 登录文件，尚未读取。请在下方选择是否允许本地读取。");
             }
             else
             {
-                BlinkDiveLiveHint.Text = T("Install Codex CLI below to use Codex Live.", "請在下方安裝 Codex CLI 以使用 Codex Live。", "请在下方安装 Codex CLI 以使用 Codex Live。");
+                CodexVoiceConsentTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+                BlinkDiveLiveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                BlinkDiveLiveHint.Text = T(
+                    "Sign in with ChatGPT in Models (no Codex CLI required) or allow local Codex credentials below.",
+                    "可在「AI 模型」直接登入 ChatGPT（無需安裝 Codex CLI），或在下方允許讀取本機 Codex 憑證。",
+                    "可在「AI 模型」直接登录 ChatGPT（无需安装 Codex CLI），或在下方允许读取本地 Codex 凭证。");
             }
         }
         else
         {
+            CodexVoiceConsentTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            BlinkDiveLiveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            CodexConsentBanner.Visibility = Visibility.Collapsed;
+            CodexVoiceConsentPanel.Visibility = Visibility.Collapsed;
             CodexInstallPanel.Visibility = Visibility.Collapsed;
             if (!gemini)
-                BlinkDiveLiveHint.Text = T("Local dictation stays on this PC. Press Esc twice to stop.", "本機聽寫只在這台電腦上處理。按兩次 Esc 停止。", "本地听写只在这台电脑上处理。按两次 Esc 停止。");
+                BlinkDiveLiveHint.Text = T("Local dictation stays on this PC. Press Esc to stop.", "本機聽寫只在這台電腦上處理。按 Esc 停止。", "本地听写只在这台电脑上处理。按 Esc 停止。");
         }
     }
 
@@ -1137,12 +1435,10 @@ public partial class Preferences : Window
     private void OpenSetupGuideClicked(object sender, RoutedEventArgs e)
     {
         var setup = new StartSetup(previewOnly: false) { Owner = this };
-        setup.ShowDialog();
-        ContinuousVoice.IsChecked = Read("ContinuousVoice", 1) == 1;
-        LiveVoice.SelectedIndex = Math.Clamp(Read("LiveVoice", 0), 0, 2);
-        ChristmasSnow.IsChecked = Read("ChristmasSnow", 0) == 1;
-        Snow.IsEnabledSnow = ChristmasSnow.IsChecked == true;
-        ShowLiveChoice();
+        if (setup.ShowDialog() != true) return;
+        ReloadAfterSetupGuide();
+        CustomizationChanged?.Invoke();
+        SetupGuideCompleted?.Invoke();
     }
 
     public void ShowFeedback(string message)
@@ -1217,7 +1513,8 @@ public partial class Preferences : Window
             var handle = new WindowInteropHelper(this).Handle;
             int dark = light ? 0 : 1;
             int roundCorners = 2; // DWMWCP_ROUND
-            int captionColor = light ? 0x00F7F5F5 : 0x00181616; // #161618 canvas
+            // Win32 COLORREF is 0x00BBGGRR: #F4F4F5 -> 0x00F5F4F4, #1C1C1F -> 0x001F1C1C
+            int captionColor = light ? 0x00F5F4F4 : 0x001F1C1C;
             if (handle != 0)
             {
                 DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
@@ -1254,8 +1551,69 @@ public partial class Preferences : Window
         }
     }
 
+    internal static string? KeyToShortcutName(Key key) => key switch
+    {
+        Key.Space => "Space",
+        Key.Return => "Enter",
+        Key.Tab => "Tab",
+        Key.OemQuestion => "/",
+        Key.OemBackslash or Key.OemPipe => "\\",
+        Key.OemTilde => "`",
+        Key.OemComma => ",",
+        Key.OemPeriod => ".",
+        Key.OemSemicolon => ";",
+        Key.Delete => "Delete",
+        >= Key.A and <= Key.Z => key.ToString(),
+        >= Key.D0 and <= Key.D9 => ((int)(key - Key.D0)).ToString(),
+        >= Key.F1 and <= Key.F12 => key.ToString(),
+        _ => null
+    };
+
     private void OnKey(object sender, KeyEventArgs e)
     {
+        if (isRecordingShortcut)
+        {
+            Key actualKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            e.Handled = true;
+            if (actualKey == Key.Escape)
+            {
+                SetShortcutRecording(false);
+                ShortcutStatusText.Text = T("Recording cancelled.", "已取消錄製。", "已取消录制。");
+                return;
+            }
+            if (actualKey is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or
+                Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin or Key.System)
+            {
+                return;
+            }
+            var mods = ShortcutModifiers.None;
+            var kbMods = Keyboard.Modifiers;
+            if (kbMods.HasFlag(ModifierKeys.Control)) mods |= ShortcutModifiers.Ctrl;
+            if (kbMods.HasFlag(ModifierKeys.Alt)) mods |= ShortcutModifiers.Alt;
+            if (kbMods.HasFlag(ModifierKeys.Shift)) mods |= ShortcutModifiers.Shift;
+            if (kbMods.HasFlag(ModifierKeys.Windows)) mods |= ShortcutModifiers.Win;
+            string? keyName = KeyToShortcutName(actualKey);
+            if (mods == ShortcutModifiers.None || keyName == null)
+            {
+                ShortcutStatusText.Text = T(
+                    "Hold Ctrl, Alt, Shift, or Win and press a letter, digit, Space, or F-key.",
+                    "請按住 Ctrl、Alt、Shift 或 Win，再搭配英數鍵、空白鍵或 F1-F12。",
+                    "请按住 Ctrl、Alt、Shift 或 Win，再搭配字母数字、空格或 F1-F12。");
+                return;
+            }
+            var candidate = new ShortcutBinding(mods, keyName, "custom");
+            if (!candidate.IsValid)
+            {
+                ShortcutStatusText.Text = T(
+                    "That system shortcut is reserved. Try another combination.",
+                    "這個系統快捷鍵已被保留，請改用其他組合。",
+                    "该系统快捷键已被保留，请换用其他组合。");
+                return;
+            }
+            SetShortcutRecording(false);
+            ApplyShortcutPreset(candidate);
+            return;
+        }
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (e.Key is >= Key.D1 and <= Key.D5)
@@ -1323,6 +1681,7 @@ public partial class Preferences : Window
         WindowState = state;
         beforeFullScreen = null;
         ShortcutHint.Text = Shortcut;
+        ApplyTheme();
     }
 
     [DllImport("dwmapi.dll")]

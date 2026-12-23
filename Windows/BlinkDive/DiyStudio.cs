@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -7,30 +6,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
 namespace BlinkDive;
-
-internal static class AppUiLocale
-{
-    /// 0 = Auto (System), 1 = English, 2 = 繁體中文, 3 = 简体中文
-    public static int Resolve(int index)
-    {
-        if (index is >= 1 and <= 3) return index;
-        var name = CultureInfo.CurrentUICulture.Name.ToLowerInvariant();
-        if (name.StartsWith("zh"))
-        {
-            if (name.Contains("hant") || name.Contains("tw") || name.Contains("hk") || name.Contains("mo"))
-                return 2;
-            return 3;
-        }
-        return 1;
-    }
-
-    public static string T(int index, string en, string zhHant, string zhHans) => Resolve(index) switch
-    {
-        2 => zhHant,
-        3 => zhHans,
-        _ => en
-    };
-}
 
 internal static class IconColorPalette
 {

@@ -35,9 +35,13 @@ Use **HTTPS** for remote servers; **HTTP** is permitted on loopback (`127.0.0.1`
 
 ## Codex credentials and privacy
 
-BlinkDive can read a Codex login already stored on the computer (`~/.codex/auth.json`) so you do not have to sign in twice. That file is read only after you accept the privacy statement in Settings. Access and refresh tokens stay in the local Keychain or Windows DPAPI. BlinkDive never uploads Codex credentials to BlinkDive servers, analytics, or any third party. Tokens are sent only as Authorization headers to OpenAI / ChatGPT endpoints when you use that account.
+On first desktop setup, **Detected · not read** means BlinkDive checked that `~/.codex/auth.json` exists. Choose **Allow local Codex read** to reuse your existing login for ChatGPT planning and answers. You can skip access and keep using local commands. Manage access later in **Settings → Models**. Stored account secrets use the local Keychain or Windows DPAPI. ChatGPT authentication goes to OpenAI. You can also sign in directly through a browser.
 
 Codex voice inside BlinkDive Live is a second recognition path: on-device speech still starts local actions while you talk, and ChatGPT transcription can refine the finished phrase after you opt in. Microphone audio for that pass goes to ChatGPT and is not stored by BlinkDive. On Windows, if ChatGPT transcription fails or returns no text, the same audio may be sent to the custom ASR endpoint configured in Settings.
+
+## Pause and resume
+
+During active desktop control, press **Space** (or your chosen pause key) once. With observation enabled, the pause observer tracks app and window switches and changes to selected visible control labels locally. It skips password fields and editable content. It does not log keystrokes or upload screenshots during the pause. On **Resume**, the next planning request can include a filtered summary. If you use a remote planner, the summary can go to that provider. Disable observation in Settings before a task if you prefer to leave this context out.
 
 ## Live voice engines
 
@@ -49,7 +53,11 @@ Open **Settings → General → Live** (macOS) or **Settings → Voice** (Window
 
 ## Visual grounding & anti-loop guardrails
 
-When a Vision-capable model (such as InstaBox `Qwen3-VL` or an explicitly opted-in Vision provider) drives multi-step desktop control on Windows:
+When a vision-capable model drives multi-step desktop control:
+
+- **Qwen3-VL on Mac and Windows:** a dedicated current-window image path combines a clean screenshot with locally grounded control IDs and normalized coordinates. It re-observes on window changes and rejects stale coordinate plans. See [desktop upgrade QA](DESKTOP-UPGRADE-QA.md). Request formatting and synthetic coordinate handling have been tested; live model accuracy has not been benchmarked.
+- Other Windows vision providers may still receive Set-of-Mark overlays.
+- [Task experience](desktop-experience.md) can supply local advisory current IDs; no raw historical screen data is sent by the experience store.
 
 - BlinkDive supplies a pure-English grounding prompt ([`skills/blinkdive-grounding/SKILL.md`](../skills/blinkdive-grounding/SKILL.md)), Set-of-Mark overlays aligned with per-monitor DPI coordinates, and UI Automation `[SELECTED]` state indicators.
 - Programmatic circuit breakers stop repeat clicks on the same coordinate/control bucket, halt on scroll boundaries or consecutive no-change frames, and refuse "promise without action" replies.

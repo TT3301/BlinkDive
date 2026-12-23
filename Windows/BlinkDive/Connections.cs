@@ -107,6 +107,8 @@ public partial class Bar
         settings.AddInstaBoxModelBtn.Click += AddInstaBoxModelAsync;
         settings.UseInstaBoxSpeech.Click += (_, _) =>
         {
+            asrCoordinator?.ResetRemoteCircuit();
+            RemoteAsr.ResetLanguageCompatibilityCache();
             if (liveMic != null || remoteRecorder != null)
             {
                 StopHandsFreeLoop();
@@ -176,33 +178,51 @@ public partial class Bar
             return;
         }
 
-        // Restore saved Gemini & InstaBox keys safely without triggering persistence writeback
-        string savedGeminiKey = SecretStore.Load("GeminiApiKey");
-        if (savedGeminiKey.Length > 0) settings.LoadSavedGeminiKey(savedGeminiKey);
         settings.GeminiKey.PasswordChanged += (_, _) =>
         {
             if (settings.SuppressKeyPersistence) return;
             SecretStore.Save("GeminiApiKey", settings.GeminiKey.Password);
         };
-        string savedInstaBoxKey = SecretStore.Load("InstaBoxApiKey");
-        if (savedInstaBoxKey.Length > 0) settings.LoadSavedInstaBoxKey(savedInstaBoxKey);
         settings.InstaBoxKey.PasswordChanged += (_, _) =>
         {
             if (settings.SuppressKeyPersistence) return;
             SecretStore.Save("InstaBoxApiKey", settings.InstaBoxKey.Password);
         };
-        string savedInstaBoxToken = SecretStore.Load("InstaBoxServerToken");
-        if (savedInstaBoxToken.Length > 0) settings.LoadSavedInstaBoxServerToken(savedInstaBoxToken);
         settings.InstaBoxServerToken.PasswordChanged += (_, _) =>
         {
             if (settings.SuppressKeyPersistence) return;
             SecretStore.Save("InstaBoxServerToken", settings.InstaBoxServerToken.Password);
         };
 
-        RestoreLastModel();
-        LocalWhisperAsr.WarmLoadInBackground(settings.WhisperModelTier.SelectedIndex);
-        RefreshDiagnostics();
         ApplyCustomizationToBarAndHud();
+        if (SkipFirstRunSetup || !StartSetup.ShouldShow())
+        {
+            RestoreDeferredConnections();
+        }
+    }
+
+    private bool deferredConnectionsRestored;
+
+    internal void RestoreDeferredConnections()
+    {
+        if (deferredConnectionsRestored || !ChatGPTAccount.HasCodexCredentialConsent()) return;
+        deferredConnectionsRestored = true;
+        try
+        {
+            string savedGeminiKey = SecretStore.Load("GeminiApiKey");
+            if (savedGeminiKey.Length > 0) settings.LoadSavedGeminiKey(savedGeminiKey);
+            string savedInstaBoxKey = SecretStore.Load("InstaBoxApiKey");
+            if (savedInstaBoxKey.Length > 0) settings.LoadSavedInstaBoxKey(savedInstaBoxKey);
+            string savedInstaBoxToken = SecretStore.Load("InstaBoxServerToken");
+            if (savedInstaBoxToken.Length > 0) settings.LoadSavedInstaBoxServerToken(savedInstaBoxToken);
+            RestoreLastModel();
+            LocalWhisperAsr.WarmLoadInBackground(settings.WhisperModelTier.SelectedIndex);
+            RefreshDiagnostics();
+        }
+        catch (Exception err)
+        {
+            StartupLog.Write("restore_connections", err);
+        }
     }
 
     private void ApplyCustomizationToBarAndHud()
@@ -229,12 +249,13 @@ public partial class Bar
             System.Windows.Automation.AutomationProperties.SetName(button, label);
         }
         SetAction(OptionsButton, AppUiLocale.T(lang, "Settings", "設定", "设置"), "Ctrl+,");
-        SetAction(CloseButton, AppUiLocale.T(lang, "Hide", "隱藏", "隐藏"), "Esc");
+        SetAction(CloseButton, AppUiLocale.T(lang, "Hide to tray", "縮小至系統匣", "最小化到托盘"), shortcut);
         SetAction(Voice, AppUiLocale.T(lang, "Dictate", "聽寫", "听写"), "Ctrl+D");
         SetAction(Submit, AppUiLocale.T(lang, "Submit", "送出", "提交"), "Enter");
         SetAction(Halt, AppUiLocale.T(lang, "Stop", "停止", "停止"), "Esc");
         SetAction(Confirm, (string)Confirm.Content, "Ctrl+Enter");
         SetAction(InlineConfirm, (string)Confirm.Content, "Ctrl+Enter");
+        UpdateTrayLocalization();
         UpdateTrayIcon();
     }
 
@@ -311,7 +332,7 @@ public partial class Bar
         if (shortcut == "Tray icon")
         {
             warns++;
-            items.Add(Make("Global hotkey", "Ctrl+Alt+Space and Ctrl+Alt+B are already claimed by another app. Open BlinkDive from the system tray.", "Conflict", "\uE765", amber));
+            items.Add(Make("Global hotkey", $"{activeShortcut.Format()} and fallback Ctrl+Alt+B are already claimed by another app. Open BlinkDive from the system tray.", "Conflict", "\uE765", amber));
         }
         else
         {
@@ -326,7 +347,39 @@ public partial class Bar
             var downloadedWhisper = LocalWhisperAsr.IsModelDownloaded(whisperTier)
                 ? LocalWhisperAsr.GetSpec(whisperTier)
                 : LocalWhisperAsr.FindAnyDownloadedModel();
-            if (neuralAsr != null)
+            if (settings.LiveVoice.SelectedIndex == 2)
+            {
+                if (!ChatGPTAccount.HasCodexVoiceConsent())
+                {
+                    warns++;
+                    string detail = settings.T(
+                        "ChatGPT Voice is selected, but mic audio consent is OFF. Turn on “Send mic audio to ChatGPT Voice” in Settings → Voice.",
+                        "已選擇 ChatGPT 語音，但尚未開啟麥克風音訊授權。請至「設定 → 語音與控制」開啟「將麥克風音訊送至 ChatGPT 語音」。",
+                        "已选择 ChatGPT 语音，但尚未开启麦克风音频授权。请到「设置 → 语音与控制」打开“将麦克风音频送至 ChatGPT 语音”。");
+                    settings.ActiveSpeechEngineHint.Text = detail;
+                    items.Add(Make("Microphone & voice dictation", detail, "Consent off", "\uE720", amber, "Voice settings", "open_voice"));
+                }
+                else if (!ChatGPTAccount.HasCodexOrSavedSession())
+                {
+                    warns++;
+                    string detail = settings.T(
+                        "ChatGPT Voice is selected, but no ChatGPT session is signed in. Sign in in Settings → Models.",
+                        "已選擇 ChatGPT 語音，但尚未登入 ChatGPT 帳號。請至「設定 → AI 模型」登入。",
+                        "已选择 ChatGPT 语音，但尚未登录 ChatGPT 账号。请到「设置 → AI 模型」登录。");
+                    settings.ActiveSpeechEngineHint.Text = detail;
+                    items.Add(Make("Microphone & voice dictation", detail, "Sign in needed", "\uE720", amber, "Configure model", "open_models"));
+                }
+                else
+                {
+                    string detail = "Codex Live (ChatGPT Voice) ready via signed-in ChatGPT session.";
+                    settings.ActiveSpeechEngineHint.Text = settings.T(
+                        "Active: ChatGPT Voice (with local Whisper fallback).",
+                        "使用中：ChatGPT 語音（失敗時自動退回本機 Whisper）。",
+                        "使用中：ChatGPT 语音（失败时自动退回本地 Whisper）。");
+                    items.Add(Make("Microphone & voice dictation", detail, "ChatGPT Voice", "\uE720", green, "Mic privacy", "open_mic"));
+                }
+            }
+            else if (neuralAsr != null)
             {
                 string detail = $"Neural speech active: {neuralAsr.Label}. Supports English, Chinese & mixed speech.";
                 settings.ActiveSpeechEngineHint.Text = settings.T($"Active: {neuralAsr.Label} (English + 中文).", $"使用中：{neuralAsr.Label}（中英文）。", $"使用中：{neuralAsr.Label}（中英文）。");
@@ -368,8 +421,9 @@ public partial class Bar
         }
 
         // 7. DPAPI Vault & Codex CLI
+        bool allowed = ChatGPTAccount.HasCodexCredentialConsent();
         bool dpapiOk = false;
-        try
+        if (allowed) try
         {
             const string probeKey = "DiagTempProbe";
             SecretStore.Save(probeKey, "ok");
@@ -382,7 +436,11 @@ public partial class Bar
         try { _ = Codex.Locate(); codexFound = true; }
         catch (Exception) { codexFound = false; }
 
-        if (!dpapiOk)
+        if (!allowed)
+        {
+            items.Add(Make("DPAPI vault & Codex CLI", "Local credential access is off. Vault check skipped.", "Off", "\uE72E", amber));
+        }
+        else if (!dpapiOk)
         {
             fails++;
             items.Add(Make("DPAPI vault & Codex CLI", "Windows DPAPI secret encryption probe failed.", "Error", "\uE72E", red));
@@ -395,6 +453,46 @@ public partial class Bar
         else
         {
             items.Add(Make("DPAPI vault & Codex CLI", "Windows DPAPI vault healthy · Codex CLI detected on PATH.", "Ready", "\uE72E", green));
+        }
+
+        // 8. Version & Codex MCP Alignment
+        try
+        {
+            var selfVersion = InstanceLauncher.ReadAssemblyVersion();
+            string selfExe = Environment.ProcessPath ?? AppContext.BaseDirectory;
+            string codexConfig = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "config.toml");
+            var mcpCheck = InstanceLauncher.InspectCodexMcpPath(codexConfig, selfExe);
+            var olderRunning = InstanceLauncher.FindOtherDesktopInstances(Environment.ProcessId);
+            if (olderRunning.Count > 0)
+            {
+                warns++;
+                string list = string.Join(", ", olderRunning.Select(o => $"v{o.Version} (PID {o.Pid})"));
+                items.Add(Make(
+                    "Running BlinkDive version",
+                    $"Current v{selfVersion} ({selfExe}). Other desktop instance(s) detected: {list}.",
+                    "Multiple", "\uE895", amber));
+            }
+            else if (mcpCheck.Found && mcpCheck.IsStaleOrDifferent)
+            {
+                warns++;
+                string cfgVer = mcpCheck.ConfiguredVersion != null ? $"v{mcpCheck.ConfiguredVersion}" : "unknown version";
+                items.Add(Make(
+                    "Version & Codex MCP path",
+                    $"Running v{selfVersion}, but Codex MCP points to {cfgVer} ({mcpCheck.ConfiguredPath}).",
+                    "Outdated MCP", "\uE895", amber, "Update MCP", "update_codex_mcp"));
+            }
+            else
+            {
+                items.Add(Make(
+                    "Version & Codex MCP path",
+                    $"Running v{selfVersion} ({selfExe})" + (mcpCheck.Found ? " · Codex MCP matches." : "."),
+                    "Latest", "\uE895", green));
+            }
+        }
+        catch (Exception err)
+        {
+            warns++;
+            items.Add(Make("Version & Codex MCP path", $"Check warning: {err.Message}", "Warning", "\uE895", amber));
         }
 
         settings.SetDiagnostics(items, fails, warns);
@@ -422,6 +520,9 @@ public partial class Bar
             case "copy_codex":
                 Clipboard.SetText("npm install -g @openai/codex");
                 settings.ShowFeedback("Copied: npm install -g @openai/codex");
+                break;
+            case "update_codex_mcp":
+                ToggleCodex(settings.AddCodex, new RoutedEventArgs());
                 break;
         }
     }
@@ -657,6 +758,15 @@ public partial class Bar
             settings.SyncCatalog.Content = settings.T("Sync catalog", "同步清單", "同步目录");
             settings.SyncCatalog.IsEnabled = true;
         }
+    }
+
+    internal void VerifyActivityReturnSmoke()
+    {
+        ShowActivity("Working");
+        Report("");
+        UpdateLayout();
+        if (!OptionsButton.IsVisible || !Actions.IsVisible || !Voice.IsVisible || !CloseButton.IsVisible)
+            throw new InvalidOperationException("Command bar controls did not return after activity.");
     }
 
     internal void VerifyPreferencesSmoke()
@@ -1464,6 +1574,19 @@ public partial class Bar
             info.ArgumentList.Add(cli);
         }
         foreach (string arg in args) info.ArgumentList.Add(arg);
+        if (script)
+        {
+            // A GUI restarted from an automation session can inherit an old PATH.
+            // Only add the conventional installed Node directory if node.exe exists.
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string nodeDir = Path.Combine(programFiles, "nodejs");
+            if (File.Exists(Path.Combine(nodeDir, "node.exe")))
+            {
+                string existingPath = info.EnvironmentVariables["PATH"] ?? "";
+                if (!existingPath.Split(';').Any(p => p.Trim('"').Equals(nodeDir, StringComparison.OrdinalIgnoreCase)))
+                    info.EnvironmentVariables["PATH"] = nodeDir + ";" + existingPath;
+            }
+        }
         if (apiKey.Length > 0) info.EnvironmentVariables["INSTABOX_API_KEY"] = apiKey;
         info.EnvironmentVariables["INSTABOX_QUIET"] = "1";
         return info;
@@ -1883,6 +2006,8 @@ public partial class Bar
         instaBoxTunnelPort = null;
         instaBoxTunnelSandbox = null;
         instaBoxTunnelGpu = null;
+        asrCoordinator?.ResetRemoteCircuit();
+        RemoteAsr.ResetLanguageCompatibilityCache();
         if (activeProviderId == "instabox") Disconnect(clearSavedKey: false);
         if (port.HasValue && settings.AsrUrl.Text == $"http://127.0.0.1:{port}/v1/audio/transcriptions")
             settings.AsrUrl.Clear();
@@ -1899,8 +2024,6 @@ public partial class Bar
                 proc.Dispose();
             }
         }
-        if (port is int tunnelPort)
-            KillLocalTunnelListeners(tunnelPort);
         SetInstaBoxModelsUnlocked(false);
         if (settings.InstaBoxQuickSummary != null)
             settings.InstaBoxQuickSummary.Text = "Authorize once. BlinkDive then creates the machine, installs the model, opens the tunnel, and connects.";
@@ -1966,7 +2089,7 @@ public partial class Bar
             if (whoExit != 0)
                 throw new InvalidOperationException(string.IsNullOrWhiteSpace(whoErr) ? "Sign in to InstaBox first." : whoErr.Trim());
 
-            await ReleaseLocalTunnelPortAsync(port);
+            int remotePort = port;
 
             string bearer = await ReadRemoteServerKeyAsync(machine.DisplayName, key);
             if (bearer.Length == 0)
@@ -1975,14 +2098,15 @@ public partial class Bar
                 bearer = SecretStore.Load("InstaBoxServerToken") ?? "";
 
             settings.InstaBoxStatus.Text = $"Opening the tunnel to {machine.DisplayName}…";
-            proc = await StartInstaBoxTunnelAsync(cli, machine.DisplayName, port, key);
+            port = InstaBoxTunnel.SelectLocalPort(remotePort);
+            proc = StartInstaBoxTunnel(cli, machine.DisplayName, port, remotePort, key);
             instaBoxTunnel = proc;
             instaBoxTunnelPort = port;
             instaBoxTunnelSandbox = machine.DisplayName;
 
             settings.InstaBoxStatus.Text = $"Waiting for the model server on {machine.DisplayName}…";
-            var health = await WaitForInstaBoxHealthAsync(proc, port, bearer);
-            if (health == null)
+            var health = await WaitForInstaBoxHealthAsync(proc, port);
+            if (health == null || proc.HasExited)
             {
                 string detail = proc.HasExited ? "The tunnel closed before the model server answered." : "No BlinkDive model server answered on this machine.";
                 throw new InvalidOperationException(detail + " Click Deploy & connect to install the selected model.");
@@ -2000,7 +2124,8 @@ public partial class Bar
             bool hasSpeech = !string.IsNullOrWhiteSpace(health.Asr);
             SetInstaBoxSpeechAvailable(hasSpeech);
             // Preserve a previously enabled GPU voice setting without overwriting a custom ASR URL.
-            if (settings.AsrUrl.Text == $"http://127.0.0.1:{port}/v1/audio/transcriptions")
+            if (settings.AsrUrl.Text == $"http://127.0.0.1:{port}/v1/audio/transcriptions" ||
+                settings.AsrUrl.Text == $"http://127.0.0.1:{remotePort}/v1/audio/transcriptions")
             {
                 settings.AsrUrl.Clear();
                 settings.UseInstaBoxSpeech.IsChecked = hasSpeech;
@@ -2028,7 +2153,7 @@ public partial class Bar
                 RefreshDiagnostics();
             });
             proc.EnableRaisingEvents = true;
-            settings.InstaBoxStatus.Text = $"Connected to {machine.DisplayName} on 127.0.0.1:{port}.";
+            settings.InstaBoxStatus.Text = $"Connected · 127.0.0.1:{port} → {machine.DisplayName}:{remotePort}";
             SetInstaBoxModelsUnlocked(true);
             await RefreshInstaBoxModelsAsync(bearer);
             RenderInstaBoxMachines(lastInstaBoxMachines);
@@ -2073,22 +2198,9 @@ public partial class Bar
         settings.InstaBoxQuickSummary.Text = $"Active · {gpu} ({sandbox}) · {layaModel}";
     }
 
-    private async Task<Process> StartInstaBoxTunnelAsync(string cli, string sandbox, int port, string key)
+    private static Process StartInstaBoxTunnel(string cli, string sandbox, int localPort, int remotePort, string key)
     {
-        var info = CreateInstaBoxStartInfo(cli, ["port-forward", sandbox, $"{port}:{port}"], key, redirect: true);
-        var proc = StartTunnelProcess(info);
-        await Task.Delay(200);
-        if (proc.HasExited)
-        {
-            proc.Dispose();
-            await ReleaseLocalTunnelPortAsync(port);
-            proc = StartTunnelProcess(info);
-        }
-        return proc;
-    }
-
-    private static Process StartTunnelProcess(ProcessStartInfo info)
-    {
+        var info = CreateInstaBoxStartInfo(cli, ["port-forward", sandbox, $"{localPort}:{remotePort}"], key, redirect: true);
         var proc = Process.Start(info) ?? throw new InvalidOperationException("Could not start the InstaBox tunnel.");
         proc.OutputDataReceived += (_, _) => { };
         proc.ErrorDataReceived += (_, _) => { };
@@ -2097,7 +2209,7 @@ public partial class Bar
         return proc;
     }
 
-    private async Task<InstaBoxHealth?> WaitForInstaBoxHealthAsync(Process proc, int port, string bearer)
+    private async Task<InstaBoxHealth?> WaitForInstaBoxHealthAsync(Process proc, int port)
     {
         var healthUri = new Uri($"http://127.0.0.1:{port}/health");
         var sw = Stopwatch.StartNew();
@@ -2107,9 +2219,8 @@ public partial class Bar
             try
             {
                 using var probeCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                // The public health endpoint needs no bearer while the tunnel starts.
                 using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, healthUri);
-                if (!string.IsNullOrWhiteSpace(bearer))
-                    req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
                 using var resp = await ChatModel.Client.SendAsync(req, probeCts.Token);
                 if (resp.IsSuccessStatusCode)
                 {
@@ -2146,97 +2257,6 @@ public partial class Bar
         }
     }
 
-    private void KillLocalTunnelListeners(int port)
-    {
-        try
-        {
-            string netstat = CaptureProcessAsync("netstat", "-ano -p tcp").GetAwaiter().GetResult();
-            foreach (int pid in InstaBoxTunnel.ParseListeningPids(netstat, port))
-            {
-                string name;
-                try { name = Process.GetProcessById(pid).ProcessName; }
-                catch (Exception) { continue; }
-                string command = ReadProcessCommandLineAsync(pid).GetAwaiter().GetResult();
-                if (!InstaBoxTunnel.LooksLikeBlinkDiveTunnel(name, command, port)) continue;
-                try
-                {
-                    var stale = Process.GetProcessById(pid);
-                    if (!stale.HasExited) stale.Kill(entireProcessTree: true);
-                }
-                catch (Exception) { }
-            }
-        }
-        catch (Exception) { }
-    }
-
-    private async Task ReleaseLocalTunnelPortAsync(int port)
-    {
-        if (InstaBoxTunnel.PortIsFree(port)) return;
-        string netstat = await CaptureProcessAsync("netstat", "-ano -p tcp");
-        foreach (int pid in InstaBoxTunnel.ParseListeningPids(netstat, port))
-        {
-            string name = "";
-            try { name = Process.GetProcessById(pid).ProcessName; }
-            catch (Exception) { continue; }
-            string command = await ReadProcessCommandLineAsync(pid);
-            if (!InstaBoxTunnel.LooksLikeBlinkDiveTunnel(name, command, port))
-                throw new InvalidOperationException($"Port {port} is already used by {name} (PID {pid}). Close that program, or choose another tunnel port.");
-            try
-            {
-                var stale = Process.GetProcessById(pid);
-                if (!stale.HasExited) stale.Kill(entireProcessTree: true);
-            }
-            catch (Exception) { }
-            settings.InstaBoxStatus.Text = $"Closed a leftover tunnel on port {port}. Connecting…";
-        }
-        for (int i = 0; i < 20 && !InstaBoxTunnel.PortIsFree(port); i++)
-            await Task.Delay(150);
-        if (!InstaBoxTunnel.PortIsFree(port))
-            throw new InvalidOperationException($"Port {port} is still busy. Close the other program using it, then connect again.");
-    }
-
-    private static async Task<string> CaptureProcessAsync(string file, string arguments)
-    {
-        var info = new ProcessStartInfo(file)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            Arguments = arguments
-        };
-        using var proc = Process.Start(info) ?? throw new InvalidOperationException("Could not inspect local ports.");
-        string output = await proc.StandardOutput.ReadToEndAsync();
-        await proc.WaitForExitAsync();
-        return output;
-    }
-
-    private static async Task<string> ReadProcessCommandLineAsync(int pid)
-    {
-        try
-        {
-            var info = new ProcessStartInfo("powershell.exe")
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            info.ArgumentList.Add("-NoProfile");
-            info.ArgumentList.Add("-Command");
-            info.ArgumentList.Add($"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine");
-            using var proc = Process.Start(info);
-            if (proc == null) return "";
-            string output = await proc.StandardOutput.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-            return output.Trim();
-        }
-        catch (Exception)
-        {
-            return "";
-        }
-    }
-
     private sealed record InstaBoxHealth(string Gpu, string Vlm, string Laya, string Asr);
 
 
@@ -2247,12 +2267,15 @@ public partial class Bar
             settings.InstaBoxStatus.Text = "Enter a valid port (1–65535).";
             return;
         }
+        int remotePort = port;
+        // A manually forwarded port can already be listening when the user fills these URLs.
+        port = instaBoxTunnelPort ?? remotePort;
         settings.VisionUrl.Text = $"http://127.0.0.1:{port}/v1/chat/completions";
         settings.AsrUrl.Text = $"http://127.0.0.1:{port}/v1/audio/transcriptions";
         string sandbox = settings.InstaBoxSandbox.Text.Trim();
         settings.InstaBoxStatus.Text = string.IsNullOrWhiteSpace(sandbox)
             ? $"Filled loopback URLs for port {port}. Start your tunnel, then test in Models."
-            : $"Filled loopback URLs for port {port}. Forward with: instabox port-forward {sandbox} {port}:{port}";
+            : $"Filled loopback URLs for port {port}. Forward with: instabox port-forward {sandbox} {port}:{remotePort}";
     }
 
     private async void VerifyInstaBoxAsync(object sender, RoutedEventArgs e)

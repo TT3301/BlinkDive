@@ -191,7 +191,7 @@ final class CodexTools {
             ],
             [
                 "name": "launch_app",
-                "description": "Launch or activate an application (or open a validated http/https URL).",
+                "description": "Launch or activate an exact installed application. Use open_url for a website; do not pass website names as app.",
                 "inputSchema": [
                     "type": "object",
                     "additionalProperties": false,
@@ -200,6 +200,15 @@ final class CodexTools {
                         "app": ["type": "string", "maxLength": 120],
                         "url": ["type": "string", "maxLength": 2048]
                     ] as Object
+                ] as Object
+            ],
+            [
+                "name": "open_url",
+                "description": "Request navigation to a validated HTTP(S) address or exact known website without treating the site as an app. Address load is not independently verified.",
+                "inputSchema": [
+                    "type": "object", "additionalProperties": false,
+                    "required": ["url"],
+                    "properties": ["url": ["type": "string", "maxLength": 2048]]
                 ] as Object
             ],
             [
@@ -373,6 +382,24 @@ final class CodexTools {
                 do {
                     let message = try await Desktop.launchApplication(named: app, url: url)
                     jsonResult(id, ["ok": true, "message": message])
+                } catch {
+                    textResult(id, error.localizedDescription, failed: true)
+                }
+            }
+
+        case "open_url":
+            guard let raw = args["url"] as? String, let url = DesktopAgent.normalizeURL(raw) else {
+                error(id, -32602, "Expected a validated website address")
+                return
+            }
+            guard controlSession.isActive, controlSession.scope == "desktop", !AppPreferencesStore().guideMode else {
+                textResult(id, "Start a desktop-scoped session outside Guide mode before navigating.", failed: true)
+                return
+            }
+            Task { @MainActor in
+                do {
+                    _ = try Desktop.openAddressDirect(url)
+                    jsonResult(id, ["ok": true, "navigationRequested": true, "verifiedAddress": false, "url": url])
                 } catch {
                     textResult(id, error.localizedDescription, failed: true)
                 }

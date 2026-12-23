@@ -7,6 +7,41 @@ namespace BlinkDive.Tests;
 
 public class LayaModelTests
 {
+    [Theory]
+    [InlineData("play", 0.95, true)]
+    [InlineData("ask", 0.95, false)]
+    [InlineData("play", 0.40, false)]
+    public async Task ContinuousPlayRequiresAnAffirmativeModelDecision(string choice, double confidence, bool expected)
+    {
+        var server = new Server(JsonSerializer.Serialize(new { type = "choice", choice, confidence }));
+        using var client = new HttpClient(server);
+        using var model = new LayaModel(Endpoint, Model, "test-token", "Laya", client);
+        Assert.Equal(expected, await model.ChooseContinuousPlayAsync("Play 2048", "chrome", [], default));
+        var options = server.Body.GetProperty("questions").GetProperty("next").GetProperty("criteria");
+        Assert.Equal(2, options.GetPropertyCount());
+        Assert.False(options.TryGetProperty("launch:Browser", out _));
+        Assert.DoesNotContain("image", server.Body.ToString());
+    }
+
+    [Theory]
+    [InlineData("Play 2048 with the arrow keys starting with left.", "left")]
+    [InlineData("Play with the arrow keys. Do not start with left.", null)]
+    [InlineData("Play with the arrow keys.", null)]
+    [InlineData("Play with the arrow keys starting with right.\n[Clarification — Assistant asked: Left? | User answered: Maybe.]", null)]
+    public void GameMoveUsesOnlyExplicitDirections(string goal, string? expected)
+    {
+        Assert.Equal(expected, VisionAgentLoop.RequestedFirstArrow(goal));
+    }
+
+    [Theory]
+    [InlineData("Go left.", "left")]
+    [InlineData("DOWN!", "down")]
+    [InlineData("向上", "up")]
+    [InlineData("Right arrow", "right")]
+    [InlineData("Don't go left", null)]
+    [InlineData("Go left and open mail", null)]
+    public void GameFollowUpAcceptsOnlyOneExplicitArrow(string speech, string? expected) =>
+        Assert.Equal(expected, VisionAgentLoop.SpokenArrow(speech));
     private const string Endpoint = "http://127.0.0.1:8000/v1/systemone";
     private const string Model = "convaiinnovations/laya";
     private const string Selected = """
@@ -40,6 +75,48 @@ public class LayaModelTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
             timeout ? throw new TaskCanceledException() :
                 Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+    }
+
+    [Fact]
+    public async Task LayaDoesNotOfferAlreadyOpenBrowserWhenControlsAreVisible()
+    {
+        var server = new Server("""{"type":"choice","choice":"click:1","confidence":0.95}""");
+        using var client = new HttpClient(server);
+        using var model = new LayaModel(Endpoint, Model, "test-token", "Laya", client);
+        IndexedElement[] elements = Enumerable.Range(1, 8)
+            .Select(i => new IndexedElement(i, new Target($"Video {i}", default, "Hyperlink")))
+            .ToArray();
+        var action = await model.DecideAsync("打开视频。", "chrome", elements, [], ["Google Chrome", "Browser", "Notepad"], default);
+        Assert.Equal("click_element", action.Action);
+        var criteria = server.Body.GetProperty("questions").GetProperty("next").GetProperty("criteria");
+        Assert.False(criteria.TryGetProperty("launch:Google Chrome", out _));
+        Assert.False(criteria.TryGetProperty("launch:Browser", out _));
+        Assert.False(criteria.TryGetProperty("launch:Notepad", out _));
+    }
+
+    private sealed class FlakyOnceHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            if (Calls == 1) throw new HttpRequestException("transient reset");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"answers":{"next":{"type":"choice","choice":"done","confidence":0.95}}}""")
+            });
+        }
+    }
+
+    [Fact]
+    public async Task LayaRetriesOnceOnTransientHttpRequestException()
+    {
+        var handler = new FlakyOnceHandler();
+        using var client = new HttpClient(handler);
+        using var model = new LayaModel(Endpoint, Model, "test-token", "Laya", client);
+        var action = await model.DecideAsync("Done check", "chrome", [], [], [], default);
+        Assert.Equal("done", action.Action);
+        Assert.Equal(2, handler.Calls);
     }
 
     [Theory]
@@ -138,7 +215,7 @@ public class LayaModelTests
             new(9, new Target("Selected", default, "TabItem", true)),
             new(11, new Target("private-value", default, "Edit"))
         ];
-        var action = await model.DecideAsync("點擊儲存", "Test", elements,
+        var action = await model.DecideAsync(choice == "launch:Notes" ? "打開 Notes 然後點擊儲存" : "點擊儲存", "Test", elements,
             Enumerable.Range(0, 12).Select(i => $"step {i}").ToArray(), ["Notes"], default);
         Assert.Equal(expected, action.Action);
         if (choice == "click:7") Assert.Equal(7, action.ElementId);
@@ -154,6 +231,39 @@ public class LayaModelTests
     }
 
     [Theory]
+    [InlineData("ask", 0.99)]
+    [InlineData("press:Left", 0.4)]
+    public async Task AmbiguousGameMoveAsksForDirection(string choice, double confidence)
+    {
+        var server = new Server(JsonSerializer.Serialize(new { type = "choice", choice, confidence }));
+        using var client = new HttpClient(server);
+        using var model = new LayaModel(Endpoint, Model, "test-token", "Laya", client);
+        var action = await model.DecideAsync("Play this game using the arrow keys", "chrome", [], [], [], default);
+        Assert.Equal("ask", action.Action);
+        Assert.Contains("left, right, up, or down", action.Question);
+        Assert.False(LayaModel.IsArrowGame("Display arrow keys", "chrome"));
+        Assert.False(LayaModel.IsArrowGame("Play using arrow keys", "notepad"));
+    }
+
+    [Fact]
+    public async Task ArrowGameOffersNavigationWithoutLaunchingOrClickingBrowserChrome()
+    {
+        var server = new Server("""{"type":"choice","choice":"press:Left","confidence":0.97}""");
+        using var client = new HttpClient(server);
+        using var model = new LayaModel(Endpoint, Model, "test-token", "Laya", client);
+        var action = await model.DecideAsync("Play the game using arrow keys", "chrome",
+            [new(1, new Target("Menu", default, "Button"))], [], ["Browser"], default);
+        Assert.Equal("press", action.Action);
+        Assert.Equal("Left", action.Key);
+        Assert.Equal(Operation.Press, VisionPlanner.ToCommand(action).Kind);
+        var options = server.Body.GetProperty("questions").GetProperty("next").GetProperty("criteria");
+        Assert.Equal(4, options.EnumerateObject().Count(p => p.Name.StartsWith("press:")));
+        Assert.False(options.TryGetProperty("launch:Browser", out _));
+        Assert.False(options.TryGetProperty("click:1", out _));
+    }
+
+    [Theory]
+    [InlineData("press:Left")]
     [InlineData("launch:unlisted")]
     [InlineData("click:77")]
     public async Task DesktopChoiceRejectsInventedActions(string choice)
@@ -168,9 +278,36 @@ public class LayaModelTests
     [InlineData("點擊儲存", true)]
     [InlineData("press Enter", true)]
     [InlineData("type Hello", true)]
+    [InlineData("帮我打开Chrome浏览器。", true)]
+    [InlineData("帮我打开谷歌浏览器。", true)]
+    [InlineData("打开一个新的标签页", true)]
+    [InlineData("在我現在這個瀏覽器裡面打開新的標籤頁。", true)]
+    [InlineData("Chrome", true)]
+    [InlineData("YouTube", true)]
     [InlineData("arrange my tabs by topic", false)]
     public void ExplicitVoiceCommandsUseNormalPreview(string speech, bool direct) =>
         Assert.Equal(direct, Bar.IsDirectLayaCommand(speech));
+
+    [Fact]
+    public void BasicChineseBrowserAndAppRequestsRouteCleanly()
+    {
+        Assert.True(Bar.LooksLikeOpenAppRequest("帮我打开Chrome浏览器。"));
+        Assert.True(Bar.LooksLikeOpenAppRequest("幫我打開谷歌瀏覽器。"));
+        Assert.True(Bar.IsStandaloneInterruptingCommand("帮我打开谷歌浏览器。"));
+        Assert.True(Bar.IsStandaloneInterruptingCommand("打开一个新的标签页"));
+        Assert.False(Bar.IsStandaloneInterruptingCommand("Product A"));
+
+        Assert.NotNull(AppLauncher.Resolve("Chrome浏览器"));
+        Assert.NotNull(AppLauncher.Resolve("谷歌浏览器"));
+        Assert.NotNull(AppLauncher.Resolve("Chrome"));
+        Assert.True(AppLauncher.TryBrowserRequest("Chrome浏览器", out string? chromeProc));
+        Assert.Equal("chrome", chromeProc);
+        Assert.True(AppLauncher.TryBrowserRequest("谷歌浏览器", out string? googleChromeProc));
+        Assert.Equal("chrome", googleChromeProc);
+
+        Assert.True(EarlyIntent.TryBrowserShortcut("在我現在這個瀏覽器裡面打開新的標籤頁。", out string tabSc, out _));
+        Assert.Equal("Press Ctrl+T", tabSc);
+    }
 
     [Theory]
     [InlineData("刪除檔案")]

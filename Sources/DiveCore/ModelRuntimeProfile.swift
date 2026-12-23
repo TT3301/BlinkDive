@@ -45,12 +45,12 @@ public struct ModelRuntimeProfile: Equatable, Sendable {
                 supportsConversation: false
             )
         }
-        if name.contains("qwen") && (name.contains("vl") || name.contains("vision")) {
+        if name.contains("qwen3") && (name.contains("vl") || name.contains("vision")) {
             let compact = name.contains("4b")
             let large = name.contains("32b")
             return ModelRuntimeProfile(
                 family: .qwenVision,
-                maxTokens: compact ? 128 : (large ? 256 : 192),
+                maxTokens: compact ? 192 : (large ? 384 : 256),
                 temperature: 0,
                 requestTimeout: large ? 24 : 16,
                 maxAutonomousSteps: compact ? 18 : 16,

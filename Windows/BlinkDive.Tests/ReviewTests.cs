@@ -77,6 +77,17 @@ public class ReviewTests
         Assert.Equal(Operation.Find, Command.Parse(command).Kind);
 
     [Fact]
+    public void VerifiedControlSequenceStaysInSubmittedWindow()
+    {
+        const string input = "Open Settings then choose Dark then verify Dark mode enabled";
+        Assert.Null(DesktopAgent.TryParseCompositionalPlan(input));
+        var command = Command.Parse(input);
+        Assert.Equal(new[] { "Settings", "Dark" }, command.Steps);
+        Assert.Equal("Dark mode enabled", command.Evidence);
+        Assert.False(command.CanRunDirectly(false, false));
+    }
+
+    [Fact]
     public void ClickChainsUseLocalReviewAndMalformedChainsNeverReachModel()
     {
         foreach (var prefix in new[] { "Task ", "Local task ", "Local task: " })

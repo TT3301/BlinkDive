@@ -114,42 +114,77 @@ internal sealed class ChatGPTAccount : TextModel
 
     internal const string TranscribeEndpoint = "https://chatgpt.com/backend-api/transcribe";
 
-    internal static bool HasCodexAuthFile()
+    internal static bool HasCodexAuthFile() => CodexPrivacy.AuthFileExists();
+
+    internal static bool HasSavedOAuthSession()
     {
         try
         {
-            string codexAuth = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "auth.json");
-            return File.Exists(codexAuth);
+            string raw = SecretStore.Load(SecretKeyName);
+            return !string.IsNullOrWhiteSpace(raw);
         }
         catch (Exception) { return false; }
     }
 
     internal static bool HasCodexOrSavedSession()
     {
-        try
-        {
-            string raw = SecretStore.Load(SecretKeyName);
-            if (!string.IsNullOrWhiteSpace(raw)) return true;
-        }
-        catch (Exception) { }
-        try
-        {
-            if (!HasCodexCredentialConsent()) return false;
-            string codexAuth = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "auth.json");
-            return File.Exists(codexAuth);
-        }
-        catch (Exception) { return false; }
+        if (HasSavedOAuthSession()) return true;
+        return HasCodexCredentialConsent() && HasCodexAuthFile();
     }
 
     internal static bool HasCodexCredentialConsent()
     {
-        try { return Preferences.ReadString("CodexCredentialConsent") == "1"; }
+        try { return Preferences.ReadString(CodexPrivacy.ConsentKey) == "1"; }
+        catch (Exception) { return false; }
+    }
+
+    internal static bool HasDeclinedCodexCredentials()
+    {
+        try { return Preferences.ReadString("CodexCredentialDeclined") == "1"; }
         catch (Exception) { return false; }
     }
 
     internal static void GrantCodexCredentialConsent()
     {
-        try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", "CodexCredentialConsent", "1"); }
+        try
+        {
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.ConsentKey, "1");
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", "CodexCredentialDeclined", "0");
+        }
+        catch (Exception) { }
+    }
+
+    internal static void RevokeCodexCredentialConsent()
+    {
+        try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.ConsentKey, "0"); }
+        catch (Exception) { }
+    }
+
+    internal static void DeclineCodexCredentials()
+    {
+        try
+        {
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.ConsentKey, "0");
+            Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", "CodexCredentialDeclined", "1");
+        }
+        catch (Exception) { }
+    }
+
+    internal static bool HasCodexVoiceConsent()
+    {
+        try { return Preferences.ReadString(CodexPrivacy.VoiceConsentKey) == "1"; }
+        catch (Exception) { return false; }
+    }
+
+    internal static void GrantCodexVoiceConsent()
+    {
+        try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.VoiceConsentKey, "1"); }
+        catch (Exception) { }
+    }
+
+    internal static void RevokeCodexVoiceConsent()
+    {
+        try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", CodexPrivacy.VoiceConsentKey, "0"); }
         catch (Exception) { }
     }
 
@@ -167,35 +202,83 @@ internal sealed class ChatGPTAccount : TextModel
         }
     }
 
-    private static async Task<string> SendTranscribeAsync(ChatGptSession active, byte[] wavBytes, CancellationToken token)
+    internal static HttpContent BuildTranscribeMultipartContent(byte[] wavBytes, string? boundary = null)
     {
+        string b = string.IsNullOrWhiteSpace(boundary)
+            ? $"BlinkDive{Guid.NewGuid():N}"
+            : boundary;
+        // Build RFC-exact multipart headers matching macOS ChatGPTAccount.swift
+        // (avoids .NET MultipartFormDataContent's unquoted name=file / filename*=utf-8'' trailer).
+        byte[] head = Encoding.UTF8.GetBytes(
+            $"--{b}\r\n" +
+            "Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n" +
+            "Content-Type: audio/wav\r\n\r\n");
+        byte[] tail = Encoding.UTF8.GetBytes($"\r\n--{b}--\r\n");
+        byte[] payload = new byte[head.Length + wavBytes.Length + tail.Length];
+        Buffer.BlockCopy(head, 0, payload, 0, head.Length);
+        Buffer.BlockCopy(wavBytes, 0, payload, head.Length, wavBytes.Length);
+        Buffer.BlockCopy(tail, 0, payload, head.Length + wavBytes.Length, tail.Length);
+        var content = new ByteArrayContent(payload);
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse($"multipart/form-data; boundary={b}");
+        return content;
+    }
+
+    internal static async Task<string> SendTranscribeAsync(
+        ChatGptSession active,
+        byte[] wavBytes,
+        CancellationToken token,
+        HttpClient? clientOverride = null,
+        string? endpointOverride = null)
+    {
+        var httpClient = clientOverride ?? Http;
+        string url = endpointOverride ?? TranscribeEndpoint;
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            using var form = new MultipartFormDataContent();
-            var file = new ByteArrayContent(wavBytes);
-            file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
-            form.Add(file, "file", "audio.wav");
-
-            using var req = new HttpRequestMessage(HttpMethod.Post, TranscribeEndpoint) { Content = form };
+            using var content = BuildTranscribeMultipartContent(wavBytes);
+            using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", active.AccessToken);
-            req.Headers.Add("originator", "codex_cli_rs");
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            req.Headers.TryAddWithoutValidation("originator", "codex_cli_rs");
             if (!string.IsNullOrWhiteSpace(active.AccountId))
-                req.Headers.Add("ChatGPT-Account-ID", active.AccountId);
+                req.Headers.TryAddWithoutValidation("ChatGPT-Account-ID", active.AccountId);
 
-            using var resp = await Http.SendAsync(req, token);
-            if (resp.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
-                throw new UnauthorizedAccessException("ChatGPT voice session expired.");
-            if ((int)resp.StatusCode is 502 or 503 or 504 && attempt == 0)
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(12));
+            HttpResponseMessage resp;
+            try
             {
-                await Task.Delay(300, token);
-                continue;
+                resp = await httpClient.SendAsync(req, timeoutCts.Token);
             }
-            if (!resp.IsSuccessStatusCode)
-                throw new InvalidOperationException($"Codex voice transcription failed (HTTP {(int)resp.StatusCode}).");
-            var root = await resp.Content.ReadFromJsonAsync<JsonElement>(token);
-            return root.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String
-                ? t.GetString()!.Trim()
-                : "";
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new TimeoutException("ChatGPT Voice request timed out after 12s.");
+            }
+            using (resp)
+            {
+                int status = (int)resp.StatusCode;
+                if (resp.StatusCode == HttpStatusCode.Unauthorized)
+                    throw new UnauthorizedAccessException("ChatGPT voice session expired (HTTP 401).");
+                if (status is 502 or 503 or 504 && attempt == 0)
+                {
+                    await Task.Delay(300, token);
+                    continue;
+                }
+                if (!resp.IsSuccessStatusCode)
+                {
+                    string errBody = "";
+                    try { errBody = await resp.Content.ReadAsStringAsync(timeoutCts.Token); } catch (Exception) { }
+                    string detail = ExtractErrorMessage(errBody);
+                    if (string.IsNullOrEmpty(detail)) detail = RemoteAsr.ExtractErrorDetail(errBody);
+                    throw new InvalidOperationException(
+                        string.IsNullOrEmpty(detail)
+                            ? $"ChatGPT Voice failed (HTTP {status})."
+                            : $"ChatGPT Voice failed (HTTP {status}): {detail}");
+                }
+                var root = await resp.Content.ReadFromJsonAsync<JsonElement>(timeoutCts.Token);
+                return root.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String
+                    ? t.GetString()!.Trim()
+                    : "";
+            }
         }
         return "";
     }

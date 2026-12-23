@@ -102,7 +102,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="BlinkDive Multimodal Server (OpenAI-compatible)",
-    version="0.2.1",
+    version="0.2.3",
     lifespan=lifespan,
 )
 
@@ -592,6 +592,102 @@ def chat_completions(req: ChatRequest) -> dict[str, Any]:
     }
 
 
+ASR_LANGUAGE_ALIASES: dict[str, str] = {
+    "zh": "Chinese",
+    "zh-cn": "Chinese",
+    "zh-tw": "Chinese",
+    "zh-hk": "Chinese",
+    "zh-sg": "Chinese",
+    "zh-hans": "Chinese",
+    "zh-hant": "Chinese",
+    "cmn": "Chinese",
+    "chinese": "Chinese",
+    "mandarin": "Chinese",
+    "yue": "Cantonese",
+    "zh-yue": "Cantonese",
+    "cantonese": "Cantonese",
+    "en": "English",
+    "en-us": "English",
+    "en-gb": "English",
+    "en-au": "English",
+    "en-ca": "English",
+    "english": "English",
+    "ar": "Arabic",
+    "arabic": "Arabic",
+    "de": "German",
+    "german": "German",
+    "fr": "French",
+    "french": "French",
+    "es": "Spanish",
+    "spanish": "Spanish",
+    "pt": "Portuguese",
+    "pt-br": "Portuguese",
+    "pt-pt": "Portuguese",
+    "portuguese": "Portuguese",
+    "id": "Indonesian",
+    "indonesian": "Indonesian",
+    "it": "Italian",
+    "italian": "Italian",
+    "ko": "Korean",
+    "korean": "Korean",
+    "ru": "Russian",
+    "russian": "Russian",
+    "th": "Thai",
+    "thai": "Thai",
+    "vi": "Vietnamese",
+    "vietnamese": "Vietnamese",
+    "ja": "Japanese",
+    "jp": "Japanese",
+    "japanese": "Japanese",
+    "tr": "Turkish",
+    "turkish": "Turkish",
+    "hi": "Hindi",
+    "hindi": "Hindi",
+    "ms": "Malay",
+    "malay": "Malay",
+    "nl": "Dutch",
+    "dutch": "Dutch",
+    "sv": "Swedish",
+    "swedish": "Swedish",
+    "da": "Danish",
+    "danish": "Danish",
+    "fi": "Finnish",
+    "finnish": "Finnish",
+    "pl": "Polish",
+    "polish": "Polish",
+    "cs": "Czech",
+    "czech": "Czech",
+    "fil": "Filipino",
+    "tl": "Filipino",
+    "filipino": "Filipino",
+    "fa": "Persian",
+    "persian": "Persian",
+    "el": "Greek",
+    "greek": "Greek",
+    "ro": "Romanian",
+    "romanian": "Romanian",
+    "hu": "Hungarian",
+    "hungarian": "Hungarian",
+    "mk": "Macedonian",
+    "macedonian": "Macedonian",
+}
+
+
+def normalize_asr_language(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip().lower().replace("_", "-")
+    if not cleaned or cleaned == "auto":
+        return None
+    if cleaned in ASR_LANGUAGE_ALIASES:
+        return ASR_LANGUAGE_ALIASES[cleaned]
+    base = cleaned.split("-", 1)[0]
+    if base in ASR_LANGUAGE_ALIASES:
+        return ASR_LANGUAGE_ALIASES[base]
+    print(f"[asr] Unrecognized language '{raw}', falling back to auto-detect.", flush=True)
+    return None
+
+
 @app.post("/v1/audio/transcriptions", dependencies=[Depends(verify_auth)])
 def transcribe(
     file: UploadFile = File(...),
@@ -605,6 +701,8 @@ def transcribe(
 
     os.makedirs(TMP_DIR, exist_ok=True)
     data = file.file.read(MAX_AUDIO_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="Audio payload is empty.")
     if len(data) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="Audio payload too large.")
     suffix = os.path.splitext(file.filename or "audio.wav")[1] or ".wav"
@@ -612,13 +710,38 @@ def transcribe(
         tmp.write(data)
         tmp_path = tmp.name
 
+    lang = normalize_asr_language(language)
     try:
-        lang = None if not language or language.lower() == "auto" else language
         with asr_lock:
-            results = asr.transcribe(audio=tmp_path, language=lang)
+            try:
+                results = asr.transcribe(audio=tmp_path, language=lang)
+            except ValueError as err:
+                if lang is not None and "unsupported language" in str(err).lower():
+                    print(
+                        f"[asr] Rejected language raw={language!r} normalized={lang!r}; retrying with auto-detect.",
+                        flush=True,
+                    )
+                    results = asr.transcribe(audio=tmp_path, language=None)
+                else:
+                    raise
         first = results[0]
         text = (first.text or "").strip()
         detected_lang = getattr(first, "language", None)
+    except HTTPException:
+        raise
+    except ValueError as err:
+        print(
+            f"[asr] Invalid audio/request bytes={len(data)} raw_lang={language!r} norm_lang={lang!r}: {err}",
+            flush=True,
+        )
+        raise HTTPException(status_code=400, detail=f"ASR invalid request: {err}") from err
+    except Exception as err:
+        elapsed_err_ms = round((time.perf_counter() - t0) * 1000, 1)
+        print(
+            f"[asr] Failed after {elapsed_err_ms}ms bytes={len(data)} raw_lang={language!r} norm_lang={lang!r}: {type(err).__name__}: {err}",
+            flush=True,
+        )
+        raise HTTPException(status_code=500, detail=f"ASR transcription failed: {type(err).__name__}: {err}") from err
     finally:
         try:
             os.remove(tmp_path)

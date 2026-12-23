@@ -65,7 +65,8 @@ internal sealed class ElementSnapshot
                 if (likelyChrome) chrome.Add(target);
                 else primary.Add(target);
             }
-            else if (target.Role is "OCR" or "Text" && target.Name.Length <= 80)
+            else if ((target.Role == "OCR" && target.Name.Length <= 80) ||
+                     (target.Role == "Text" && target.Name.Length <= 4096))
             {
                 secondary.Add(target);
             }
@@ -73,7 +74,7 @@ internal sealed class ElementSnapshot
 
         // Deduplicate closely overlapping items, prioritizing page-level actionable nodes > chrome > OCR/text captions.
         var picked = new List<Target>();
-        foreach (var candidate in primary.Concat(chrome).Concat(secondary))
+        foreach (var candidate in primary.Concat(secondary.Where(t => t.Role == "Text")).Concat(chrome).Concat(secondary.Where(t => t.Role != "Text")))
         {
             if (picked.Count >= maxElements) break;
             bool duplicatesExisting = picked.Any(existing =>
@@ -117,7 +118,7 @@ internal static class SetOfMark
         catch (System.Runtime.InteropServices.ExternalException) { return null; }
 
         string hash = ScreenVerify.HashBitmap(full);
-        double scale = full.Width > clampedMax ? clampedMax / (double)full.Width : 1.0;
+        double scale = Math.Min(1.0, clampedMax / (double)Math.Max(full.Width, full.Height));
         int outW = Math.Max(1, (int)Math.Round(full.Width * scale));
         int outH = Math.Max(1, (int)Math.Round(full.Height * scale));
 

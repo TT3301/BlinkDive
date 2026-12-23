@@ -73,8 +73,35 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
 
     private static readonly Regex ExplicitFind = new(@"^(find|point to|where is|where['’]s|show me)\b[,:]?\s*", Options);
 
+    private static readonly Regex LiteralPrefix = new(
+        @"^(?:(?:please[,\s]+)|(?:请帮我|請幫我|帮我|幫我|请|請)[，,、:\s]*)*(?:(?:type)\s|(?:输\s*入|輸\s*入|打\s*字)\s?)", Options);
+    private static readonly Regex ChineseFind = new(
+        @"^(?:(?:请帮我|請幫我|帮我|幫我|请|請)[，,、:\s]*)*(?:查\s*找|找到|尋找|寻找)", Options);
+    private static readonly Regex Correction = new(
+        @"(?:^|[,，、;；\s]+)(?:actually\b|i\s+mean\b|no[,，]?\s*wait\b|sorry[,，]?\s+instead\b|不对|不對|改成|换成|換成|算了)[,，、:：\s]*", Options);
+
+    internal static bool TryLiteralText(string input, out string payload)
+    {
+        string text = input.TrimStart();
+        var match = LiteralPrefix.Match(text);
+        payload = match.Success ? text[match.Length..] : "";
+        return match.Success;
+    }
+
     internal static bool StartsWithGuidance(string text) =>
-        ExplicitFind.IsMatch(Regex.Replace(text.TrimStart(), @"^(?:please[,\s]+)", "", Options));
+        ExplicitFind.IsMatch(Regex.Replace(text.TrimStart(), @"^(?:please[,\s]+)", "", Options)) ||
+        ChineseFind.IsMatch(text.TrimStart());
+
+    // These intents own the entire utterance, not substrings inside it.
+    internal static bool RequiresAtomicRouting(string text) =>
+        TryLiteralText(text, out _) || StartsWithGuidance(text) || Correction.IsMatch(text) || EndsWithStopClause(text) ||
+        Regex.IsMatch(text.TrimStart(), @"^(?:please[,\s]+)?(?:stop|cancel)(?:[.!?。！？\s]|$)|^(?:停止|取消)(?:[。！？\s]|$)", Options);
+
+    private static bool EndsWithStopClause(string text) =>
+        Regex.IsMatch(text, @"(?:[,，;；]\s*|\s+(?:and\s+)?then\s+|然后\s*|然後\s*)(?:stop|cancel|停止|取消)[.!?。！？\s]*$", Options);
+
+    internal static bool IsExplicitCorrection(string text) =>
+        !TryLiteralText(text, out _) && Correction.IsMatch(text);
 
     internal string? LocalGoal { get; init; }
     internal int? ElementIndex { get; init; }
@@ -92,7 +119,7 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
             ? value
             : "https://" + value;
         return Uri.TryCreate(candidate, UriKind.Absolute, out var uri) &&
-               uri.Scheme is "http" or "https" && !string.IsNullOrWhiteSpace(uri.Host)
+               uri.Scheme is "http" or "https" && !string.IsNullOrWhiteSpace(uri.Host) && string.IsNullOrEmpty(uri.UserInfo)
             ? uri.AbsoluteUri
             : null;
     }
@@ -100,6 +127,53 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
     public static Command Parse(string input)
     {
         string text = Regex.Replace(input.TrimStart(), @"^(?:please[,\s]+)", "", Options);
+        if (TryLiteralText(text, out string literal))
+        {
+            if (literal.Length is < 1 or > 128 || literal.Any(char.IsControl))
+                throw new InvalidOperationException("Type 1 to 128 characters on one line.");
+            return new(Operation.Type, literal);
+        }
+        if (!StartsWithGuidance(text) && EndsWithStopClause(text))
+            return new(Operation.Stop, "");
+        // Corrections are resolved before app/site/sequence parsing. A read-only
+        // request cannot be promoted to an action by a correction.
+        if (Correction.IsMatch(text))
+        {
+            string[] chain = Correction.Split(text).Select(part => part.Trim()).ToArray();
+            string replacement = chain[^1];
+            if (replacement.Length == 0) return new(Operation.Stop, "");
+            var revised = Parse(replacement);
+            if (revised.Kind == Operation.Stop) return revised;
+            if (StartsWithGuidance(text))
+                return revised.Kind == Operation.Find && StartsWithGuidance(replacement)
+                    ? revised : new(Operation.Find, "");
+            // A question in a correction chain remains a question. Later
+            // bare words replace its body but can never silently become clicks.
+            for (int i = chain.Length - 2; i >= 0; i--)
+            {
+                var question = Regex.Match(chain[i], @"^(ask|follow[ -]up)[,:]?\s+(.+)$", Options);
+                if (!question.Success) continue;
+                if (revised.Kind is Operation.Ask or Operation.FollowUp) return revised;
+                return new(question.Groups[1].Value.Equals("ask", StringComparison.OrdinalIgnoreCase)
+                    ? Operation.Ask : Operation.FollowUp, replacement);
+            }
+            // A bare label inherits only the nearest explicit verb, not the
+            // initial verb. In particular "click ... actually find ... I mean"
+            // must remain read-only.
+            if (revised.Kind == Operation.Find && !StartsWithGuidance(replacement) &&
+                revised.Text == replacement)
+            {
+                foreach (string prior in chain.SkipLast(1).Reverse())
+                {
+                    if (StartsWithGuidance(prior)) return revised;
+                    if (ClickVerb.IsMatch(prior)) return new(Operation.Click, replacement);
+                    if (Regex.IsMatch(prior, @"^(?:ask|follow[ -]up|type|task|follow|scroll)\s+", Options)) break;
+                }
+            }
+            return revised;
+        }
+        if (ChineseFind.Match(text) is { Success: true } zhGuide)
+            return new(Operation.Find, text[zhGuide.Length..].Trim().TrimEnd('。','！','？'));
         if (ChineseCommand.Rewrite(text) is { } chinese) text = chinese;
         if (text.Length == 0 || text.Length > 2000 || text.Any(char.IsControl))
             throw new InvalidOperationException("Enter one line of up to 2,000 characters.");
@@ -151,17 +225,26 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
             int idx = int.Parse(indexMatch.Groups[1].Value);
             return new Command(Operation.Click, $"#{idx}") { ElementIndex = idx };
         }
+        if (OpenRouting.Parse(text) is { } openRequest)
+        {
+            if (openRequest.Kind == OpenKind.Application)
+                return new(Operation.Launch, openRequest.Target);
+            if (openRequest.Kind != OpenKind.Visible && TargetClassifier.ResolveSite(openRequest.Target) is { } openSite)
+                return new(Operation.Open, openSite.HomeUrl);
+            if (openRequest.Kind == OpenKind.Visible)
+                return new(Operation.Click, openRequest.Target);
+        }
         if (LaunchAppRegex.Match(text) is { Success: true } launchMatch)
         {
             string targetApp = launchMatch.Groups[1].Value.Trim().TrimEnd('.', '!', '?');
             if (targetApp.Length > 0 && targetApp.Length <= 120)
                 return new(Operation.Launch, targetApp);
         }
-        if (Regex.Match(text, @"^(?:open|go to)\s+(?:the\s+)?(google chrome|chrome|microsoft edge|edge|firefox|notepad|file explorer|explorer|calculator|calc)(?:\s+app)?\.?$", Options) is { Success: true } knownAppMatch)
+        if (Regex.Match(text, @"^(?:open|go to)\s+(?:the\s+)?(google chrome|chrome|microsoft edge|edge|firefox|notepad|file explorer|explorer|calculator|calc|windows terminal|terminal|vs code|vscode|browser|web browser)(?:\s+(?:app|browser))?\.?$", Options) is { Success: true } knownAppMatch)
         {
-            return new(Operation.Launch, knownAppMatch.Groups[1].Value);
+            return new(Operation.Launch, TargetClassifier.CleanAppTarget(knownAppMatch.Groups[1].Value));
         }
-        if (PressKeyRegex.Match(text) is { Success: true } pressMatch)
+        if (PressKeyRegex.Match(text.TrimEnd('.', '!', '?', '。', '！', '？')) is { Success: true } pressMatch)
         {
             var shortcut = KeyShortcut.Parse(pressMatch.Groups[1].Value);
             return new Command(Operation.Press, shortcut.Label) { Shortcut = shortcut };
@@ -175,10 +258,13 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
             string label = pointMatch.Groups[3].Success ? pointMatch.Groups[3].Value.Trim() : $"point ({px}, {py})";
             return new Command(Operation.Click, label) { PointX = px, PointY = py };
         }
-        if (Regex.Match(text, @"^(?:open|go to)\s+(\S+)$", Options) is { Success: true } openMatch &&
-            NormalizeUrl(openMatch.Groups[1].Value) is { } url)
+        if (Regex.Match(text, @"^(?:open|go to|visit)\s+(\S+(?:\s+\S+)?)$", Options) is { Success: true } openSiteMatch)
         {
-            return new(Operation.Open, url);
+            string rawOpenTarget = openSiteMatch.Groups[1].Value.Trim().TrimEnd('.', '!', '?');
+            if (NormalizeUrl(rawOpenTarget) is { } url)
+                return new(Operation.Open, url);
+            if (TargetClassifier.ResolveSite(rawOpenTarget) is { } site)
+                return new(Operation.Open, site.HomeUrl);
         }
         var follow = Regex.Match(text, @"^follow (.+) for ([1-9]|[1-5][0-9]|60) seconds?\.?$", Options);
         if (follow.Success) return new(Operation.Follow, follow.Groups[1].Value, Seconds: int.Parse(follow.Groups[2].Value));

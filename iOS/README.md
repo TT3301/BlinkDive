@@ -58,14 +58,9 @@ Direct requests are answered on device by default using **Apple Intelligence** a
 
 ## Install
 
-BlinkDive for iPhone is distributed as source. You sign the two IPA packages
-with **your own Apple development certificate** — the same flow as any
-sideloaded app. Nothing is uploaded; the certificate never leaves your keychain.
+Fresh installs of v0.2.3 open in English. Existing language choices carry over. Build and sign from source with Xcode using the steps below (prebuilt `BlinkDive.ipa` and `BlinkDive-Runner.ipa` are not attached to the v0.2.3 release because the build host did not have full Xcode). When installing from any release that includes IPAs, download both packages together and verify each against `SHA256SUMS` before re-signing.
 
-```
-Device          BlinkDive.ipa               the app you use
-                BlinkDiveUITests-Runner.ipa the automation runner
-```
+Re-sign the packages with **your own Apple development certificate** and the same team. Keep the widget and the Runner's embedded `BlinkDiveUITests.xctest` plug-in. If your signing tool strips either component, use Xcode. See the [Chinese installation and validation checklist](VALIDATION.md).
 
 ### Requirements
 
@@ -85,8 +80,8 @@ Device          BlinkDive.ipa               the app you use
    cargo build --locked --manifest-path DeviceHost/Cargo.toml --target aarch64-apple-ios --release
    ```
 
-4. Archive or build for your device, then install both `BlinkDive.app` and `BlinkDiveUITests-Runner.app` — Xcode's *Devices and Simulators* window, Apple Configurator, or your preferred signer all work. `bash scripts/ios-ipa.sh` produces unsigned IPAs if you sign with an external tool.
-5. Prefer automation? `bash scripts/ios-install.sh` walks through team detection, device detection, signing and installation interactively.
+4. Build for your device, then install `BlinkDive.app` and `BlinkDiveUITests-Runner.app` with Xcode's *Devices and Simulators* window. To package both for external signing instead, run `bash scripts/ios-ipa.sh` from the repository root. The resulting IPAs require your development signature.
+5. For interactive installation, run `bash scripts/ios-install.sh` from the repository root to select a team and device, sign and install.
 
 > [!IMPORTANT]
 > Both packages must carry the **same team** and be installed together. The
@@ -145,9 +140,14 @@ rebuilding.
 
 ## Tests
 
+From the repository root on a Mac with Xcode and Rust installed, run the core tests, device host tests and simulator build.
+
 ```sh
-cd iOS && swift test
+cd iOS
+swift test
 cargo test --locked --manifest-path DeviceHost/Cargo.toml
+xcodebuild -project BlinkDive.xcodeproj -scheme BlinkDiveiOS -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
 The simulator suite exercises the reviewed automation paths end to end with

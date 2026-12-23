@@ -8,21 +8,23 @@ import Foundation
 public enum CodexPrivacy {
     public static let consentKey = "CodexCredentialConsent"
     public static let voiceConsentKey = "CodexVoiceAudioConsent"
+    public static let declinedKey = "CodexCredentialDeclined"
 
     public static let credentialTitle = "Codex credentials stay on this Mac"
 
     public static let credentialStatement = """
     BlinkDive can read the Codex login already stored on this computer \
     (~/.codex/auth.json) or a ChatGPT session you create in Settings. \
-    Reading the file is only so BlinkDive can reuse that sign-in.
+    Reading the file is only so BlinkDive can reuse that sign-in for \
+    ChatGPT login (multi-step planning) and Codex voice transcription.
 
     Access tokens and refresh tokens stay in the local Keychain. BlinkDive \
     never uploads Codex credentials to BlinkDive servers, analytics, or any \
     other third party. Tokens are sent only as Authorization headers to \
     OpenAI / ChatGPT endpoints when you ask BlinkDive to use that account.
 
-    You can refuse this and sign in with the browser instead. Disconnect \
-    clears the local session BlinkDive stored.
+    You can refuse this and keep BlinkDive fully local or sign in with \
+    the browser instead. Disconnect clears the local session BlinkDive stored.
     """
 
     public static let voiceStatement = """
@@ -36,12 +38,22 @@ public enum CodexPrivacy {
         defaults.bool(forKey: consentKey)
     }
 
+    public static func hasDeclinedCredentials(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: declinedKey)
+    }
+
     public static func grantCredentialConsent(defaults: UserDefaults = .standard) {
         defaults.set(true, forKey: consentKey)
+        defaults.set(false, forKey: declinedKey)
     }
 
     public static func revokeCredentialConsent(defaults: UserDefaults = .standard) {
         defaults.set(false, forKey: consentKey)
+    }
+
+    public static func declineCredentials(defaults: UserDefaults = .standard) {
+        defaults.set(false, forKey: consentKey)
+        defaults.set(true, forKey: declinedKey)
     }
 
     public static func hasVoiceConsent(defaults: UserDefaults = .standard) -> Bool {

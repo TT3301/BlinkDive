@@ -121,10 +121,20 @@ public enum Intent: Equatable {
                 return .click(label)
             }
         }
-        if let label = chineseRemainder(after: "打开", in: trimmed), !label.isEmpty {
-            // Same contract as English "open": resolve as an on-screen label
-            // first and fall back to launching the application of that name.
-            return .click(label)
+        for marker in ["启动", "啟動"] {
+            if let name = chineseRemainder(after: marker, in: trimmed), ApplicationMatch.validRequest(name) {
+                return .openApplication(name)
+            }
+        }
+        for marker in ["打开", "打開", "开启", "開啟", "访问", "訪問"] {
+            if let label = chineseRemainder(after: marker, in: trimmed), !label.isEmpty {
+                for suffix in ["应用", "應用", "软件", "軟體"] where label.hasSuffix(suffix) {
+                    let name = String(label.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return ApplicationMatch.validRequest(name) ? .openApplication(name) : .stop
+                }
+                if let address = parseOpenAddress("open " + label) { return address }
+                return .click(label)
+            }
         }
         if flat == "打印" { return .click("打印") }
         if let label = chineseRemainder(after: "打印", in: trimmed), !label.isEmpty {
@@ -346,6 +356,7 @@ public enum Intent: Equatable {
             value = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             break
         }
+        if let name = value, let site = WebsiteTarget.knownAddress(name) { return .openAddress(site) }
         guard var address = value, !address.isEmpty, address.utf16.count <= 2048,
               address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
               address.rangeOfCharacter(from: .controlCharacters) == nil,

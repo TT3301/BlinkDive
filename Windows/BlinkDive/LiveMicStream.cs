@@ -16,9 +16,9 @@ internal sealed class LiveMicStream : IDisposable
     private const int BufferMs = 80;
     private const int BufferBytes = SampleRate * 2 * BufferMs / 1000; // 2560 bytes
     private const int PreRollBuffers = 6; // 480 ms pre-roll
-    private const int EndSilenceMs = 780;
+    private const int EndSilenceMs = 950;
     private const int MinSpeechMs = 160;
-    private const int MaxSegmentMs = 15_000;
+    private const int MaxSegmentMs = 20_000;
     private const int PartialEmitMs = 450;
     private const double MaxNoiseFloor = 260.0;
     private const uint WhdrDone = 0x00000001;
@@ -75,6 +75,11 @@ internal sealed class LiveMicStream : IDisposable
 
     private void CaptureLoop()
     {
+        if (!running)
+        {
+            try { wakeEvent.Dispose(); } catch (Exception) { }
+            return;
+        }
         IntPtr wave = IntPtr.Zero;
         var headers = new IntPtr[BufferCount];
         var dataPtrs = new IntPtr[BufferCount];

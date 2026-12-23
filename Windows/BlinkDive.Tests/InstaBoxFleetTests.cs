@@ -46,16 +46,16 @@ public class InstaBoxFleetTests
     }
 
     [Fact]
-    public void FindsTheProcessListeningOnTheTunnelPort()
+    public void BusyPortFallsBackWithoutDisturbingExistingListener()
     {
-        const string netstat = """
-              TCP    127.0.0.1:8000         0.0.0.0:0              LISTENING       32560
-              TCP    127.0.0.1:18000        0.0.0.0:0              LISTENING       11
-              TCP    [::1]:8000             [::]:0                 LISTENING       32560
-            """;
-        var pids = InstaBoxTunnel.ParseListeningPids(netstat, 8000);
-        Assert.Equal([32560], pids);
-        Assert.True(InstaBoxTunnel.LooksLikeBlinkDiveTunnel("ssh.exe", "ssh -L 8000:127.0.0.1:8000", 8000));
-        Assert.False(InstaBoxTunnel.LooksLikeBlinkDiveTunnel("chrome.exe", "chrome.exe", 8000));
+        using var existing = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        existing.Start();
+        int remote = ((System.Net.IPEndPoint)existing.LocalEndpoint).Port;
+        int local = InstaBoxTunnel.SelectLocalPort(remote);
+        Assert.NotEqual(remote, local);
+        Assert.InRange(local, 1, 65535);
+        Assert.True(existing.Server.IsBound);
+        existing.Stop();
+        Assert.Equal(remote, InstaBoxTunnel.SelectLocalPort(remote));
     }
 }

@@ -22,11 +22,11 @@ Follow the [desktop setup guide](INSTABOX_REMOTE_SETUP.md) for installation and 
 dotnet test Windows/LiveReplay.Tests -c Release
 dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 
-# 2. Publish the self-contained single file, then run the 8-check --smoke-test and black-box launch check in a clean environment
+# 2. Quit the tray app, then publish the self-contained package and run the smoke and clean launch checks
 ./scripts/publish-windows.ps1
 
 # 3. Visually audit all 5 Settings tabs and dark / light switching
-dist\windows-0.2.1\release\BlinkDive\BlinkDive.exe --settings-audit .\audit-out
+dist\windows-0.2.3\release\BlinkDive\BlinkDive.exe --settings-audit .\audit-out
 ```
 
 ## Common InstaBox CLI checks

@@ -60,7 +60,8 @@
         </Grid>
 
         <Border x:Name="Surface" Margin="26,16,26,28" CornerRadius="14" Background="{DynamicResource GlassPanel}"
-                BorderThickness="1" BorderBrush="{DynamicResource GlassBorder}" RenderTransformOrigin="0.5,0.5">
+                BorderThickness="1" BorderBrush="{DynamicResource GlassBorder}" RenderTransformOrigin="0.5,0.5"
+                MouseLeftButtonDown="BarDrag">
             <Border.RenderTransform>
                 <TransformGroup>
                     <ScaleTransform ScaleX="1" ScaleY="1"/>
@@ -95,7 +96,7 @@
                                 ToolTip="Submit (Enter)" AutomationProperties.Name="Submit" FontFamily="Segoe MDL2 Assets" Content="&#xE74A;"/>
                         <Button x:Name="InlineConfirm" Click="Execute" Style="{StaticResource Primary}" Margin="0,0,6,0"
                                 ToolTip="Confirm (Ctrl+Enter)" Visibility="Collapsed" Content="Confirm" AutomationProperties.Name="Confirm (Ctrl+Enter)"/>
-                        <Button x:Name="Halt" Click="Stop" Visibility="Collapsed" ToolTip="Stop (Esc twice)"
+                        <Button x:Name="Halt" Click="Stop" Visibility="Collapsed" ToolTip="Stop (Esc)"
                                 MinWidth="32" MinHeight="32" Width="32" Height="32" Padding="0"
                                 AutomationProperties.Name="Stop" Background="{DynamicResource PrimaryBg}">
                             <Rectangle Width="9" Height="9" RadiusX="2" RadiusY="2" Fill="{DynamicResource PrimaryFg}"/>

@@ -52,6 +52,21 @@ final class PreferencesTests: XCTestCase {
         XCTAssertTrue(store.sawFirstRunHint)
     }
 
+    func testStartSetupRequiresCompletionAndPersistedConfiguration() {
+        let defaults = makeIsolatedDefaults()
+        let store = AppPreferencesStore(defaults: defaults)
+        XCTAssertTrue(store.requiresStartSetup)
+        store.sawStartSetup = true
+        XCTAssertTrue(store.requiresStartSetup)
+        store.completedStartSetup = true
+        XCTAssertTrue(store.requiresStartSetup)
+        store.appLanguage = .english
+        store.shortcutBinding = .blinkDiveDefault
+        XCTAssertFalse(store.requiresStartSetup)
+        defaults.removeObject(forKey: AppPreferencesStore.shortcutBindingKey)
+        XCTAssertTrue(store.requiresStartSetup)
+    }
+
     func testOnlyCompleteDirectCommandsCanSkipConfirmationAfterOptIn() {
         let defaults = makeIsolatedDefaults()
         let store = AppPreferencesStore(defaults: defaults)

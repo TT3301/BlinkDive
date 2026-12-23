@@ -2,7 +2,7 @@ name: Mac
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/mac-*"]
   pull_request:
 
 permissions:
@@ -22,3 +22,14 @@ jobs:
         run: ./scripts/build.sh
       - name: Replay
         run: swift run -c release DiveReplay
+      - name: Package the verified app
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)
+          lipo dist/BlinkDive.app/Contents/MacOS/BlinkDive -verify_arch arm64
+          ditto -c -k --keepParent dist/BlinkDive.app "dist/BlinkDive-$version-macOS-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-package
+          path: dist/BlinkDive-*-macOS-arm64.zip
+          if-no-files-found: error
+          retention-days: 7

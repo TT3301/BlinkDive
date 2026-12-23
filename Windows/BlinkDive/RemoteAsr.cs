@@ -25,6 +25,19 @@ internal sealed record NeuralAsrConfig(
 /// </summary>
 internal sealed class RemoteAsr
 {
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(12);
+    internal static readonly HttpClient AsrClient = new(new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(20),
+        MaxResponseContentBufferSize = 2 * 1024 * 1024
+    };
+    private static readonly object LangCompatGate = new();
+    private static readonly HashSet<string> EndpointsRejectingIsoLanguage = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly Uri endpoint;
     private readonly string model;
     private readonly string? fallbackModel;
@@ -44,7 +57,22 @@ internal sealed class RemoteAsr
         this.fallbackModel = fallbackModel;
         this.apiKey = apiKey;
         this.kind = kind;
-        this.client = client ?? ChatModel.Client;
+        this.client = client ?? AsrClient;
+    }
+
+    internal static void ResetLanguageCompatibilityCache()
+    {
+        lock (LangCompatGate) EndpointsRejectingIsoLanguage.Clear();
+    }
+
+    private bool EndpointRejectsLanguageCode()
+    {
+        lock (LangCompatGate) return EndpointsRejectingIsoLanguage.Contains(endpoint.AbsoluteUri);
+    }
+
+    private void RememberEndpointRejectsLanguageCode()
+    {
+        lock (LangCompatGate) EndpointsRejectingIsoLanguage.Add(endpoint.AbsoluteUri);
     }
 
     public async Task<string> TranscribeWavAsync(byte[] wavBytes, string? language = null, CancellationToken token = default)
@@ -56,7 +84,11 @@ internal sealed class RemoteAsr
         {
             return await TranscribeOpenAiCompatibleAsync(wavBytes, model, language, token);
         }
-        catch (InvalidOperationException) when (!string.IsNullOrWhiteSpace(fallbackModel) && fallbackModel != model)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (InvalidOperationException) when (!token.IsCancellationRequested && !string.IsNullOrWhiteSpace(fallbackModel) && fallbackModel != model)
         {
             return await TranscribeOpenAiCompatibleAsync(wavBytes, fallbackModel!, language, token);
         }
@@ -64,25 +96,127 @@ internal sealed class RemoteAsr
 
     private async Task<string> TranscribeOpenAiCompatibleAsync(byte[] wavBytes, string modelId, string? language, CancellationToken token)
     {
-        using var form = new MultipartFormDataContent();
-        var file = new ByteArrayContent(wavBytes);
-        file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
-        form.Add(file, "file", "speech.wav");
-        form.Add(new StringContent(modelId), "model");
-        if (!string.IsNullOrWhiteSpace(language))
-            form.Add(new StringContent(language), "language");
+        string? effectiveLang = !string.IsNullOrWhiteSpace(language) && !EndpointRejectsLanguageCode()
+            ? language.Trim()
+            : null;
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = form };
-        if (!string.IsNullOrWhiteSpace(apiKey))
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            using var form = new MultipartFormDataContent();
+            var file = new ByteArrayContent(wavBytes);
+            file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+            form.Add(file, "file", "speech.wav");
+            form.Add(new StringContent(modelId), "model");
+            if (!string.IsNullOrWhiteSpace(effectiveLang))
+                form.Add(new StringContent(effectiveLang), "language");
 
-        using var response = await client.SendAsync(request, token);
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"ASR request failed (HTTP {(int)response.StatusCode}).");
-        var root = await response.Content.ReadFromJsonAsync<JsonElement>(token);
-        return root.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String
-            ? text.GetString()!.Trim()
-            : "";
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = form };
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeoutCts.CancelAfter(DefaultTimeout);
+            HttpResponseMessage response;
+            try
+            {
+                response = await client.SendAsync(request, timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new TimeoutException($"ASR request timed out after {(int)DefaultTimeout.TotalSeconds}s.");
+            }
+            catch (Exception err) when (attempt == 0 && !token.IsCancellationRequested && err is HttpRequestException or IOException)
+            {
+                await Task.Delay(200, token);
+                continue;
+            }
+            using (response)
+            {
+                if (!response.IsSuccessStatusCode)
+                {
+                    int status = (int)response.StatusCode;
+                    string detail = await ReadErrorDetailAsync(response, timeoutCts.Token);
+                    if (attempt == 0 &&
+                        effectiveLang != null &&
+                        status is 400 or 422 or 500 &&
+                        detail.Contains("unsupported language", StringComparison.OrdinalIgnoreCase))
+                    {
+                        RememberEndpointRejectsLanguageCode();
+                        effectiveLang = null;
+                        continue;
+                    }
+                    throw new InvalidOperationException(
+                        string.IsNullOrEmpty(detail)
+                            ? $"ASR request failed (HTTP {status})."
+                            : $"ASR request failed (HTTP {status}): {detail}");
+                }
+                var root = await response.Content.ReadFromJsonAsync<JsonElement>(timeoutCts.Token);
+                return root.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String
+                    ? text.GetString()!.Trim()
+                    : "";
+            }
+        }
+        return "";
+    }
+
+    internal static async Task<string> ReadErrorDetailAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        try
+        {
+            string body = await response.Content.ReadAsStringAsync(token);
+            return ExtractErrorDetail(body);
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
+    internal static string ExtractErrorDetail(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return "";
+        string detail = "";
+        string trimmed = body.Trim();
+        if (trimmed.StartsWith('{'))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("detail", out var d))
+                    detail = d.ValueKind == JsonValueKind.String ? d.GetString() ?? "" : d.GetRawText();
+                else if (root.TryGetProperty("error", out var err))
+                {
+                    if (err.ValueKind == JsonValueKind.String) detail = err.GetString() ?? "";
+                    else if (err.ValueKind == JsonValueKind.Object && err.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String)
+                        detail = m.GetString() ?? "";
+                }
+                else if (root.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
+                    detail = msg.GetString() ?? "";
+            }
+            catch (JsonException) { detail = trimmed; }
+        }
+        else
+        {
+            detail = trimmed;
+        }
+        var clean = new StringBuilder(Math.Min(detail.Length, 200));
+        bool lastSpace = false;
+        foreach (char c in detail)
+        {
+            if (char.IsControl(c) || char.IsWhiteSpace(c))
+            {
+                if (!lastSpace && clean.Length > 0) clean.Append(' ');
+                lastSpace = true;
+            }
+            else
+            {
+                clean.Append(c);
+                lastSpace = false;
+            }
+            if (clean.Length >= 200) break;
+        }
+        return clean.ToString().Trim();
     }
 
     private async Task<string> TranscribeWithGeminiAsync(byte[] wavBytes, string? language, CancellationToken token)

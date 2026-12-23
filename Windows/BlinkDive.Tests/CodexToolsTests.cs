@@ -7,6 +7,45 @@ namespace BlinkDive.Tests;
 
 public class CodexToolsTests
 {
+    [Theory]
+    [InlineData("BlinkDive", true)]
+    [InlineData("20261222-220510-BlinkDive.exe.bak", true)]
+    [InlineData("BlinkDive.Tests", true)]
+    [InlineData("BlinkDiveNotes", false)]
+    public void UpdatedAppCannotTargetItsPreviousHost(string name, bool excluded) =>
+        Assert.Equal(excluded, FrontWindow.IsBlinkDiveHost(name));
+
+    [Theory]
+    [InlineData("Browser")]
+    [InlineData("the web browser")]
+    [InlineData("瀏覽器")]
+    [InlineData("浏览器")]
+    [InlineData("Google Chrome")]
+    public void BrowserRequestsReuseTheTargetProcessInsteadOfMatchingPageTitles(string query)
+    {
+        WindowSummary[] windows = [
+            new(1, 10, "notepad", query, Rect.Empty, false, true),
+            new(2, 11, "chrome", "Other tab", Rect.Empty, false, false),
+            new(3, 11, "chrome", "2048", Rect.Empty, false, false)
+        ];
+        Assert.Equal(3L, FrontWindow.MatchWindow(windows, query, 3)?.Hwnd);
+        Assert.Equal(2L, FrontWindow.MatchWindow(windows, query, 1)?.Hwnd);
+        Assert.Null(FrontWindow.MatchWindow(windows[..1], query, 1));
+    }
+
+    [Fact]
+    public void BrowserFallbackPrefersVisibleWindowsAndRespectsExplicitBrowserNames()
+    {
+        WindowSummary[] windows = [
+            new(1, 10, "chrome", "2048", Rect.Empty, true, false),
+            new(2, 11, "msedge", "Chrome help", Rect.Empty, false, true)
+        ];
+        Assert.Equal(2L, FrontWindow.MatchWindow(windows, "Browser")?.Hwnd);
+        Assert.Equal(1L, FrontWindow.MatchWindow(windows, "Chrome", 2)?.Hwnd);
+        Assert.Null(FrontWindow.MatchWindow(windows, "Firefox"));
+        Assert.Equal(2L, FrontWindow.MatchWindow(windows, "Chrome help")?.Hwnd);
+    }
+
     [Fact]
     public void TallConfirmationUsesTheOtherSideWhenBothRightCornersCoverTheTarget()
     {
@@ -40,6 +79,7 @@ public class CodexToolsTests
             {
                 await server.StandardInput.WriteLineAsync(line);
                 var response = await server.StandardOutput.ReadLineAsync(deadline.Token);
+                Assert.False(string.IsNullOrEmpty(response), "MCP must reply over stdio even before first-run setup.");
                 return JsonSerializer.Deserialize<JsonElement>(response!);
             }
 
@@ -70,6 +110,20 @@ public class CodexToolsTests
             var windowsJson = JsonSerializer.Deserialize<JsonElement>(windowsResp.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!);
             Assert.All(windowsJson.GetProperty("windows").EnumerateArray(),
                 w => Assert.DoesNotContain("BlinkDive", w.GetProperty("process").GetString() ?? "", StringComparison.OrdinalIgnoreCase));
+            if (windowsJson.GetProperty("setupRequired").GetBoolean())
+            {
+                Assert.Empty(windowsJson.GetProperty("windows").EnumerateArray());
+                foreach (var call in new[] {
+                    """{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"session_manage","arguments":{"action":"start"}}}""",
+                    """{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"observe_window","arguments":{}}}""",
+                    """{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"desktop_action","arguments":{"command":"Click Save"}}}"""
+                })
+                {
+                    var denied = await Request(call);
+                    Assert.True(denied.GetProperty("result").GetProperty("isError").GetBoolean());
+                    Assert.Contains("first-run guide", denied.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+                }
+            }
 
             var actionStatusResp = await Request("""{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"action_status","arguments":{"historyLimit":5}}}""");
             Assert.False(actionStatusResp.GetProperty("result").GetProperty("isError").GetBoolean());

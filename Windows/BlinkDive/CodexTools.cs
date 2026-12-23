@@ -11,7 +11,7 @@ internal sealed class CodexTools
     private const string GuideUri = "blinkdive://commands";
     private const string Guide =
         "Workflow: (1) Call session_manage with action='start' (scope='desktop' or 'window') so the user authorizes once. " +
-        "(2) Use list_windows, select_window, or launch_app to target an app such as chrome. " +
+        "(2) Use list_windows, select_window, or launch_app to target an installed application such as Chrome; website addresses belong in the url parameter. Observe the current window before opening an on-screen control. " +
         "(3) Use observe_window to inspect title, controls, OCR text, and a PNG screenshot. " +
         "(4) Use desktop_action with commands like 'Click New tab', 'Press Ctrl+L', 'Type https://example.com', 'Press Enter', " +
         "'Scroll down', 'Scroll up', 'Click point 500 250', or 'Click Settings then click Dark then verify Dark mode enabled'. " +
@@ -231,7 +231,7 @@ internal sealed class CodexTools
         new
         {
             name = "launch_app",
-            description = "Launch or switch to an application (e.g. chrome, edge, firefox, notepad, explorer) and optionally open an http/https URL.",
+            description = "Launch or switch to an exact installed application (e.g. Chrome, Edge, Firefox, Notepad). Do not pass a website name as app. Use open_url for websites, or supply URL with an explicit browser app.",
             inputSchema = new
             {
                 type = "object",
@@ -244,6 +244,21 @@ internal sealed class CodexTools
                     newWindow = new { type = "boolean" },
                     timeoutMs = new { type = "integer", minimum = 1000, maximum = 30000 },
                     select = new { type = "boolean" }
+                }
+            }
+        },
+        new
+        {
+            name = "open_url",
+            description = "Open a validated HTTP(S) address or exact known website in the selected/current browser; verify the actual destination address. Never launches a website as a desktop app.",
+            inputSchema = new
+            {
+                type = "object",
+                additionalProperties = false,
+                required = new[] { "url" },
+                properties = new
+                {
+                    url = new { type = "string", maxLength = 2048 }
                 }
             }
         },
@@ -304,6 +319,14 @@ internal sealed class CodexTools
     {
         string? name = Text(Field(parameters, "name"));
         var args = Field(parameters, "arguments");
+        // Static discovery and status remain available so MCP clients
+        // receive a structured error rather than a broken stdio handshake.
+        // No window metadata, input, or session authorization before setup.
+        if (StartSetup.ShouldShow() && name is ("select_window" or "launch_app" or "open_url" or "observe_window"))
+        {
+            TextResult(id, "Open BlinkDive and complete the first-run guide before using MCP.", true);
+            return;
+        }
         switch (name)
         {
             case "session_manage":
@@ -322,9 +345,15 @@ internal sealed class CodexTools
                     Error(id, -32602, "Invalid list_windows arguments");
                     return;
                 }
+                if (StartSetup.ShouldShow())
+                {
+                    JsonResult(id, new { windows = Array.Empty<object>(), setupRequired = true });
+                    return;
+                }
                 var windows = FrontWindow.ListWindows(Text(Field(args, "filter")));
                 JsonResult(id, new
                 {
+                    setupRequired = false,
                     windows = windows.Select(w => new
                     {
                         hwnd = w.Hwnd,
@@ -359,6 +388,33 @@ internal sealed class CodexTools
                 });
                 break;
 
+            case "open_url":
+                if (!ValidateAllowedKeys(args, ["url"]) ||
+                    Text(Field(args, "url")) is not { Length: > 0 and <= 2048 } destination)
+                {
+                    Error(id, -32602, "Expected open_url with a website name or HTTP(S) URL.");
+                    return;
+                }
+                RunExclusive(id.Clone(), async ct =>
+                {
+                    if (!session.IsActive)
+                        throw new InvalidOperationException("Start a control session before navigating.");
+                    if (Preferences.Read("GuideMode",0)==1)
+                        throw new InvalidOperationException("Guide mode does not navigate.");
+                    string url = TargetClassifier.ResolveSite(destination)?.HomeUrl ??
+                        throw new InvalidOperationException("Give a valid HTTP(S) website address.");
+                    var front = session.ResolveTargetWindow(null);
+                    if (session.Scope != "desktop" && (front == null || !session.Allows(front) || !AppLauncher.IsBrowser(front.ProcessName)))
+                        throw new InvalidOperationException("Current session is restricted to a non-browser window.");
+                    var opened = await BrowserNavigation.NavigateAsync(url,front,ct);
+                    if (!session.Allows(opened) && session.Scope != "desktop")
+                        throw new InvalidOperationException("Navigation left the authorized window.");
+                    session.SelectWindow(opened);
+                    lastSnapshot = null;
+                    return (new { ok = true, verifiedAddress = true, window = WindowPayload(opened,true) }, null);
+                });
+                break;
+
             case "launch_app":
                 if (!ValidateAllowedKeys(args, ["app", "url", "newWindow", "timeoutMs", "select"]) ||
                     Text(Field(args, "app")) is not { Length: > 0 and <= 300 } appName)
@@ -372,6 +428,10 @@ internal sealed class CodexTools
                         throw new InvalidOperationException("Start a desktop control session first via session_manage(action='start', scope='desktop').");
                     if (session.Scope != "desktop")
                         throw new InvalidOperationException("Current session is window-scoped; start a desktop session to launch apps.");
+                    if (Preferences.Read("GuideMode",0)==1)
+                        throw new InvalidOperationException("Guide mode does not launch apps.");
+                    if (!AppLauncher.CanResolveOrRunning(appName))
+                        throw new InvalidOperationException("No exact installed app matches this name; use open_url for websites.");
                     int timeoutMs = (int)Math.Clamp(Long(Field(args, "timeoutMs")) ?? 10000, 1000, 30000);
                     var (win, launched) = await AppLauncher.LaunchOrSwitchAsync(
                         appName,
@@ -485,7 +545,9 @@ internal sealed class CodexTools
                     Error(id, -32602, "Expected desktop_action with a valid command");
                     return;
                 }
-                if (pending != null) TextResult(id, "Another action is pending.", true);
+                if (StartSetup.ShouldShow())
+                    TextResult(id, "Open BlinkDive and complete the first-run guide before using MCP.", true);
+                else if (pending != null) TextResult(id, "Another action is pending.", true);
                 else if (ToolKey(id) is string key && completed.Seen(key))
                     TextResult(id, "Already completed. Check the window before retrying.", true);
                 else CallDesktopAction(id.Clone(), command, Long(Field(args, "hwnd")), Bool(Field(args, "verify")) ?? true, Bool(Field(args, "includeImage")) ?? false, ToolKey(id));
@@ -540,6 +602,11 @@ internal sealed class CodexTools
         {
             session.End();
             JsonResult(id, session.StatusPayload());
+            return;
+        }
+        if (StartSetup.ShouldShow())
+        {
+            TextResult(id, "Open BlinkDive and complete the first-run guide before using MCP.", true);
             return;
         }
         RunExclusive(id, async ct =>
@@ -661,17 +728,20 @@ internal sealed class CodexTools
             {
                 var beforeWin = session.ResolveTargetWindow(hwnd);
                 var beforeSnap = beforeWin != null ? ScreenVerify.Capture(beforeWin) : null;
-                AppLauncher.OpenUrlDefault(command.Text);
-                await Task.Delay(500, request.Token);
-                var afterWin = FrontWindow.Current() ?? beforeWin;
+                if (session.Scope != "desktop" && (beforeWin == null || !session.Allows(beforeWin) || !AppLauncher.IsBrowser(beforeWin.ProcessName)))
+                    throw new InvalidOperationException("Current session is restricted to a non-browser window.");
+                if (Preferences.Read("GuideMode",0)==1)
+                    throw new InvalidOperationException("Guide mode does not navigate.");
+                var afterWin = await BrowserNavigation.NavigateAsync(command.Text,beforeWin,request.Token);
+                session.SelectWindow(afterWin);
                 var afterSnap = afterWin != null ? ScreenVerify.Capture(afterWin) : null;
                 var diff = ScreenVerify.Compare(beforeSnap, afterSnap);
                 succeeded = true;
                 var record = new ActionRecord(
-                    Guid.NewGuid().ToString("N")[..8], text, true, diff.ScreenChanged, diff.ScreenChanged,
+                    Guid.NewGuid().ToString("N")[..8], text, true, true, diff.ScreenChanged,
                     diff.PixelDiffPercent, diff.TitleChanged, diff.TitleBefore, diff.TitleAfter,
-                    diff.BeforeHash, diff.AfterHash, $"Opened {command.Text}.",
-                    diff.ScreenChanged ? null : "URL sent, but no visible window change was detected yet.",
+                    diff.BeforeHash, diff.AfterHash, $"Verified destination address {command.Text}.",
+                    diff.ScreenChanged ? null : "Address verified; page loading was not independently verified.",
                     watch.ElapsedMilliseconds, afterWin?.Handle.ToInt64(), afterWin?.ProcessName, DateTimeOffset.UtcNow);
                 session.Record(record);
                 JsonResult(id, record, isError: false, pngBase64: includeImage && afterWin != null ? ScreenVerify.CapturePngBase64(afterWin)?.Base64Png : null);
@@ -731,7 +801,7 @@ internal sealed class CodexTools
                     proposal = await Review.PrepareAsync(command, activeWindow, null, request.Token);
                 }
                 catch (InvalidOperationException error) when (command.Kind == Operation.Click &&
-                    error.Message.StartsWith("No match", StringComparison.Ordinal) &&
+                    error.Data.Contains("BlinkDive.NoMatch") &&
                     FrontWindow.FindWindow(null, command.Text) != null)
                 {
                     throw new InvalidOperationException(
