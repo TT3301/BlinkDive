@@ -1,0 +1,70 @@
+name: Publish verified BlinkDive v0.2.3 artifacts
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/publish-verified-v0.2.3.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MAC_SHA: b70bfc10fdca34a320aa4afa975b527254c34544
+      RELEASE_SHA: 98aabe7599dd80d1fb2ce7b69c2d0f326123bdb3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 98aabe7599dd80d1fb2ce7b69c2d0f326123bdb3
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm unchanged Mac inputs and successful native builds
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          git merge-base --is-ancestor "$MAC_SHA" "$RELEASE_SHA"
+          unexpected="$(git diff --name-only "$MAC_SHA" "$RELEASE_SHA" | grep -Ev '^(Windows/|docs/Release-0\.2\.3\.md$)' || true)"
+          test -z "$unexpected"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51366431408" --jq '.conclusion + " " + .head_sha')" = "success $MAC_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51367444226" --jq '.conclusion + " " + .head_sha')" = "success $RELEASE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17678425498" --jq '.name + " " + .workflow_run.head_sha + " " + .digest')" = "macos-package $MAC_SHA sha256:768e3d587c1a052c706f8e5e8d41244a654dc5e8a1dcd7e323f21223632ef282"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17677043135" --jq '.name + " " + .workflow_run.head_sha + " " + .digest')" = "windows-package $RELEASE_SHA sha256:6422cfeb0d734fc36c555a75c5160bce5345534da34618e43804ecdb27ed19da"
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-package
+          run-id: 51366431408
+          repository: byte271/BlinkDive
+          github-token: ${{ github.token }}
+          path: artifacts/mac
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-package
+          run-id: 51367444226
+          repository: byte271/BlinkDive
+          github-token: ${{ github.token }}
+          path: artifacts/windows
+      - name: Verify archives and publish tested release
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          for name in BlinkDive-0.2.3-macOS-arm64.zip BlinkDive-0.2.3-Windows-x64.zip; do
+            mapfile -t matches < <(find artifacts -type f -name "$name")
+            test "${#matches[@]}" -eq 1
+            cp "${matches[0]}" "release/$name"
+            unzip -tq "release/$name"
+          done
+          (cd release && sha256sum BlinkDive-0.2.3-macOS-arm64.zip BlinkDive-0.2.3-Windows-x64.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+          if gh release view v0.2.3 >/dev/null 2>&1; then
+            echo "v0.2.3 already exists; refusing to overwrite"
+            exit 1
+          fi
+          cp docs/Release-0.2.3.md release/notes.md
+          printf '\nThe Mac artifact is from native CI on b70bfc1. Its source and build inputs are unchanged in the release commit 98aabe7. The Windows artifact is from the successful native CI run on 98aabe7.\n' >> release/notes.md
+          gh release create v0.2.3 release/BlinkDive-0.2.3-macOS-arm64.zip release/BlinkDive-0.2.3-Windows-x64.zip release/SHA256SUMS --target "$RELEASE_SHA" --title "BlinkDive 0.2.3" --notes-file release/notes.md --latest
