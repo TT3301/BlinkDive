@@ -85,7 +85,8 @@ public partial class StartSetup : Window
         PlayPauseDemoBtn.Visibility = Animate ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private bool Animate => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+    private bool Animate { get; } = Preferences.Read("Motion", 1) == 1 &&
+        SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
 
     private void ApplyTheme()
     {

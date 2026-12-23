@@ -214,35 +214,37 @@
                             <StackPanel x:Name="KeyRows" Width="596"/>
                         </Border>
                     </Viewbox>
-                    <Canvas x:Name="Landing" Visibility="Collapsed" Width="240" Height="250" RenderTransformOrigin=".5,.35">
-                        <Canvas.RenderTransform><TransformGroup><RotateTransform x:Name="Sway"/><TranslateTransform x:Name="LandingOffset"/></TransformGroup></Canvas.RenderTransform>
-                        <Canvas x:Name="Canopy" Width="240" Height="200" RenderTransformOrigin=".5,1">
-                            <Canvas.RenderTransform><ScaleTransform x:Name="Inflate"/></Canvas.RenderTransform>
-                            <Path Stroke="#D5EAFF" StrokeThickness="1.5" Data="M5,107 L108,196 49,96 M93,92 L115,196 M147,92 L125,196 M191,96 L132,196 235,107"/>
-                            <Path Data="M5,107 C-3,-8 243,-8 235,107 Q216,91 191,96 Q171,83 147,92 Q120,80 93,92 Q69,83 49,96 Q24,91 5,107">
-                                <Path.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.2,1">
-                                        <GradientStop Color="#FFAA59" Offset="0"/>
-                                        <GradientStop Color="#FF6338" Offset="0.53"/>
-                                        <GradientStop Color="#C92A27" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Path.Fill>
-                            </Path>
-                            <Path Data="M49,96 Q42,30 103,22 Q84,38 93,92 Q69,83 49,96 M191,96 Q198,30 137,22 Q156,38 147,92 Q171,83 191,96">
-                                <Path.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#FFF9C0" Offset="0"/>
-                                        <GradientStop Color="#FFCA36" Offset="0.8"/>
-                                        <GradientStop Color="#FE941A" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Path.Fill>
-                            </Path>
+                    <Viewbox x:Name="Landing" Visibility="Collapsed" Margin="12" StretchDirection="DownOnly">
+                        <Canvas Width="240" Height="250" RenderTransformOrigin=".5,.35">
+                            <Canvas.RenderTransform><TransformGroup><RotateTransform x:Name="Sway"/><TranslateTransform x:Name="LandingOffset"/></TransformGroup></Canvas.RenderTransform>
+                            <Canvas x:Name="Canopy" Width="240" Height="200" RenderTransformOrigin=".5,1">
+                                <Canvas.RenderTransform><ScaleTransform x:Name="Inflate"/></Canvas.RenderTransform>
+                                <Path Stroke="#D5EAFF" StrokeThickness="1.5" Data="M5,107 L108,196 49,96 M93,92 L115,196 M147,92 L125,196 M191,96 L132,196 235,107"/>
+                                <Path Data="M5,107 C-3,-8 243,-8 235,107 Q216,91 191,96 Q171,83 147,92 Q120,80 93,92 Q69,83 49,96 Q24,91 5,107">
+                                    <Path.Fill>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0.2,1">
+                                            <GradientStop Color="#FFAA59" Offset="0"/>
+                                            <GradientStop Color="#FF6338" Offset="0.53"/>
+                                            <GradientStop Color="#C92A27" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Path.Fill>
+                                </Path>
+                                <Path Data="M49,96 Q42,30 103,22 Q84,38 93,92 Q69,83 49,96 M191,96 Q198,30 137,22 Q156,38 147,92 Q171,83 191,96">
+                                    <Path.Fill>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Color="#FFF9C0" Offset="0"/>
+                                            <GradientStop Color="#FFCA36" Offset="0.8"/>
+                                            <GradientStop Color="#FE941A" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Path.Fill>
+                                </Path>
+                            </Canvas>
+                            <Border Canvas.Left="83" Canvas.Top="174" Width="74" Height="74" CornerRadius="37" Background="#111931" BorderThickness="3" BorderBrush="#CEEDFF">
+                                <Border.Effect><DropShadowEffect BlurRadius="26" Color="#68E6FF" ShadowDepth="0"/></Border.Effect>
+                                <Rectangle Width="44" Height="44" Fill="White"><Rectangle.OpacityMask><ImageBrush ImageSource="BirdMark.png"/></Rectangle.OpacityMask></Rectangle>
+                            </Border>
                         </Canvas>
-                        <Border Canvas.Left="83" Canvas.Top="174" Width="74" Height="74" CornerRadius="37" Background="#111931" BorderThickness="3" BorderBrush="#CEEDFF">
-                            <Border.Effect><DropShadowEffect BlurRadius="26" Color="#68E6FF" ShadowDepth="0"/></Border.Effect>
-                            <Rectangle Width="44" Height="44" Fill="White"><Rectangle.OpacityMask><ImageBrush ImageSource="BirdMark.png"/></Rectangle.OpacityMask></Rectangle>
-                        </Border>
-                    </Canvas>
+                    </Viewbox>
                 </Grid>
             </Border>
 
