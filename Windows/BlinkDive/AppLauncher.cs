@@ -248,17 +248,8 @@ internal static class AppLauncher
         return null;
     }
 
-    private static string NormalizeAppName(string raw)
-    {
-        string s = raw.Trim().TrimEnd('.', '!', '?', '。', '！', '？').Trim();
-        if (s.StartsWith("the ", StringComparison.OrdinalIgnoreCase)) s = s[4..].Trim();
-        foreach (string suffix in new[] { " app", " application", " program", "应用", "應用", "软件", "軟體", "程序", "程式" })
-        {
-            if (s.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && s.Length > suffix.Length)
-                s = s[..^suffix.Length].Trim();
-        }
-        return s.ToLowerInvariant() is "web browser" or "浏览器" or "瀏覽器" ? "browser" : s;
-    }
+    private static string NormalizeAppName(string raw) =>
+        TargetClassifier.CleanAppTarget(raw);
 
     internal static bool TryBrowserRequest(string query, out string? process)
     {
@@ -315,6 +306,22 @@ internal static class AppLauncher
         }
 
         return null;
+    }
+
+    internal static string? ResolveFuzzyName(string app)
+    {
+        string cleaned = NormalizeAppName(app);
+        if (cleaned.Length < 3 || cleaned.Length > 40) return null;
+        if (Resolve(cleaned) != null) return cleaned;
+        string lower = cleaned.ToLowerInvariant();
+        // Common ASR homophones for browsers
+        if (lower is "crumb" or "crome" or "chome" or "google crumb" or "google crome")
+            return "Chrome";
+        if (lower is "note pad" or "notepd")
+            return "Notepad";
+        var candidates = Builtins.Keys.Concat(GetStartMenuIndex().Keys).Distinct(StringComparer.OrdinalIgnoreCase);
+        string? best = TargetClassifier.FuzzyPickBest(cleaned, candidates, minSimilarity: 0.78);
+        return best != null && Resolve(best) != null ? best : null;
     }
 
     internal static bool CanResolveOrRunning(string app)

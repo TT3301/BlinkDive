@@ -8,6 +8,14 @@ internal sealed record AgentLoopResult(bool Succeeded, string Message, int Steps
 /// </summary>
 internal static class VisionAgentLoop
 {
+    private static string LoopMsg(bool zhGoal, string en, string hant, string hans)
+    {
+        int lang = AppUiLocale.Resolve(Preferences.Read("AppLanguage", 1));
+        if (lang == 3) return hans;
+        if (lang == 2 || zhGoal) return hant;
+        return en;
+    }
+
     internal static string? SpokenArrow(string text) => text.Trim().TrimEnd('.', '!', '。', '！').ToLowerInvariant() switch
     {
         "left" or "go left" or "left arrow" or "press left" or "左" or "向左" => "left",
@@ -37,7 +45,7 @@ internal static class VisionAgentLoop
         IReadOnlyList<string>? priorHistory = null,
         string? firstArrow = null)
     {
-        int maxSteps = stepLimit ?? (planner is LayaModel ? 20 : 8);
+        int maxSteps = stepLimit ?? (planner is LayaModel ? 30 : 25);
         var trace = new List<string>();
         if (priorHistory != null)
             trace.AddRange(priorHistory.TakeLast(6));
@@ -77,16 +85,21 @@ internal static class VisionAgentLoop
                 {
                     current = gameWindow.Refresh();
                     if (current == null || (FrontWindow.Current() is { } active && !gameWindow.SameWindow(active)))
-                        return new AgentLoopResult(false, zhGoal ? "請切回遊戲視窗再繼續。" : "Return to the game window to continue.", step - 1, trace);
+                        return new AgentLoopResult(false, LoopMsg(zhGoal, "Return to the game window to continue.", "請切回遊戲視窗再繼續。", "请切回游戏窗口再继续。"), step - 1, trace);
                 }
                 else if (FrontWindow.Current() is { } liveFg)
                 {
                     current = liveFg;
                     setTargetWindow(liveFg);
                 }
-                else if (current == null)
+                else if (current != null && current.Refresh() is { } refreshedCurrent)
+                {
+                    current = refreshedCurrent;
+                }
+                else
                 {
                     current = FrontWindow.TopExternal();
+                    if (current != null) setTargetWindow(current);
                 }
 
                 ElementSnapshot snapshot;
@@ -203,8 +216,10 @@ internal static class VisionAgentLoop
                     if (guideMode)
                         return new AgentLoopResult(true, $"Guide mode: would open {action.App}.", step - 1, trace);
                     if (planner is LayaModel && trace.LastOrDefault()?.StartsWith($"launch({action.App}) ->", StringComparison.Ordinal) == true)
-                        return new AgentLoopResult(false, zhGoal ? "應用程式已開啟，下一步要做什麼？" :
-                            "The app is already open. What should I do next?", step - 1, trace, IsQuestion: true);
+                        return new AgentLoopResult(false, LoopMsg(zhGoal,
+                            "The app is already open. What should I do next?",
+                            "應用程式已開啟，下一步要做什麼？",
+                            "应用已打开，下一步要做什么？"), step - 1, trace, IsQuestion: true);
                     progress($"Opening {action.App}…");
                     var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
                         action.App!, url: null, newWindow: false, TimeSpan.FromSeconds(18), token, current?.Handle.ToInt64());
@@ -224,7 +239,7 @@ internal static class VisionAgentLoop
                     return new AgentLoopResult(false, "No target window active. Say which app to open first.", step - 1, trace);
 
                 if (gameWindow != null && FrontWindow.Current() is { } foreground && !gameWindow.SameWindow(foreground))
-                    return new AgentLoopResult(false, zhGoal ? "請切回遊戲視窗再繼續。" : "Return to the game window to continue.", step - 1, trace);
+                    return new AgentLoopResult(false, LoopMsg(zhGoal, "Return to the game window to continue.", "請切回遊戲視窗再繼續。", "请切回游戏窗口再继续。"), step - 1, trace);
                 current = await FrontWindow.ActivateWindowAsync(current.Handle, token);
                 setTargetWindow(current);
 
@@ -260,18 +275,21 @@ internal static class VisionAgentLoop
                         continue;
                     }
                     if (planner is LayaModel && ActionReview.Required(target.Name))
-                        return new AgentLoopResult(false, zhGoal ? $"請手動確認「{target.Name}」。" :
-                            $"Please confirm “{target.Name}” manually.", step - 1, trace);
+                        return new AgentLoopResult(false, LoopMsg(zhGoal,
+                            $"Please confirm “{target.Name}” manually.",
+                            $"請手動確認「{target.Name}」。",
+                            $"请手动确认“{target.Name}”。"), step - 1, trace);
                     string bucket = GroundingSkill.ClickElementBucket(target.Name, captureRect, target.Center);
                     if (target.Checked == true || bucket == lastClickBucket || clickedBuckets.Contains(bucket))
                     {
                         if (!multiStepGoal)
-                            return new AgentLoopResult(true, zhGoal ? $"已選擇 {target.Name}。" : $"Selected {target.Name}.", step - 1, trace);
+                            return new AgentLoopResult(true, LoopMsg(zhGoal, $"Selected {target.Name}.", $"已選擇 {target.Name}。", $"已选择 {target.Name}。"), step - 1, trace);
                         duplicateClickGuards++;
                         if (duplicateClickGuards >= 2)
-                            return new AgentLoopResult(false, zhGoal
-                                ? "頁面上還有必選項目尚未決定，請告訴我你想選哪些選項（例如以舊換新、電信商、AppleCare）？"
-                                : "Some required options still need your choice before continuing. Which options would you like?", step - 1, trace, IsQuestion: true);
+                            return new AgentLoopResult(false, LoopMsg(zhGoal,
+                                "Some required options still need your choice before continuing. Which options would you like?",
+                                "頁面上還有必選項目尚未決定，請告訴我你想選哪些選項？",
+                                "页面上还有必选项目尚未决定，请告诉我你想选哪些选项？"), step - 1, trace, IsQuestion: true);
                         trace.Add($"[SYSTEM] \"{target.Name}\" is already selected or clicked. Do NOT click it again. Move to the next unselected option, scroll, or ask the user.");
                         continue;
                     }
@@ -293,12 +311,13 @@ internal static class VisionAgentLoop
                     if (bucket == lastClickBucket || clickedBuckets.Contains(bucket))
                     {
                         if (!multiStepGoal)
-                            return new AgentLoopResult(true, zhGoal ? "已完成點選。" : "Selection completed.", step - 1, trace);
+                            return new AgentLoopResult(true, LoopMsg(zhGoal, "Selection completed.", "已完成點選。", "已完成点选。"), step - 1, trace);
                         duplicateClickGuards++;
                         if (duplicateClickGuards >= 2)
-                            return new AgentLoopResult(false, zhGoal
-                                ? "這個位置已經點過了，頁面上可能有尚未選擇的必選項目。請告訴我接下來要選什麼？"
-                                : "That target was already clicked and the page did not advance. Which remaining option would you like to choose?", step - 1, trace, IsQuestion: true);
+                            return new AgentLoopResult(false, LoopMsg(zhGoal,
+                                "That target was already clicked and the page did not advance. Which remaining option would you like to choose?",
+                                "這個位置已經點過了，頁面上可能有尚未選擇的必選項目。請告訴我接下來要選什麼？",
+                                "这个位置已经点过了，页面上可能有尚未选择的必选项目。请告诉我接下来要选什么？"), step - 1, trace, IsQuestion: true);
                         trace.Add($"[SYSTEM] Point ({command.PointX},{command.PointY}) was already clicked. Do NOT click it again. Pick a different unselected option, scroll, or ask the user.");
                         continue;
                     }
@@ -339,9 +358,10 @@ internal static class VisionAgentLoop
                     string dir = command.Text == "up" ? "up" : "down";
                     if (hitScrollEdges.Contains(dir) || consecutiveScrolls >= 4)
                     {
-                        return new AgentLoopResult(false, zhGoal
-                            ? "已經捲動到頁面邊界，仍找不到對應選項。請告訴我你要選哪一項或先捲到該區塊？"
-                            : "Reached the page boundary without finding the requested option. Which visible option would you like me to select?", step - 1, trace, IsQuestion: true);
+                        return new AgentLoopResult(false, LoopMsg(zhGoal,
+                            "Reached the page boundary without finding the requested option. Which visible option would you like me to select?",
+                            "已經捲動到頁面邊界，仍找不到對應選項。請告訴我你要選哪一項或先捲到該區塊？",
+                            "已经滚动到页面边界，仍找不到对应选项。请告诉我你要选哪一项或先滚到该区域？"), step - 1, trace, IsQuestion: true);
                     }
                     progress(dir == "up" ? "Scrolling up…" : "Scrolling down…");
                     Rect scrollRect = !snapshot.CaptureRect.IsEmpty ? snapshot.CaptureRect : ScreenVerify.VisibleRectFor(current);
@@ -375,7 +395,7 @@ internal static class VisionAgentLoop
                     consecutiveNoChange = 0;
                     lastNoChangeAction = null;
                     if (!multiStepGoal && (action.ElementId.HasValue || command.PointX.HasValue))
-                        return new AgentLoopResult(true, zhGoal ? "已完成點擊。" : "Done.", step, trace);
+                        return new AgentLoopResult(true, LoopMsg(zhGoal, "Done.", "已完成點擊。", "已完成点击。"), step, trace);
                 }
                 else
                 {
@@ -393,19 +413,23 @@ internal static class VisionAgentLoop
                     if (actionKey == lastNoChangeAction || consecutiveNoChange >= 3)
                     {
                         if (gameWindow != null)
-                            return new AgentLoopResult(false, zhGoal ? "棋盤沒有變化。換哪個方向？" :
-                                "The board hasn't changed. Which direction should I try?", step, trace, IsQuestion: true);
-                        return new AgentLoopResult(false, zhGoal
-                            ? "畫面沒有再變化，可能有未填的必選項目或該按鈕目前無法點擊。要我幫你選哪一個？"
-                            : "The page stopped changing—some required options may still be unselected or the target is disabled. How would you like to proceed?", step, trace, IsQuestion: true);
+                            return new AgentLoopResult(false, LoopMsg(zhGoal,
+                                "The board hasn't changed. Which direction should I try?",
+                                "棋盤沒有變化。換哪個方向？",
+                                "棋盘没有变化。换哪个方向？"), step, trace, IsQuestion: true);
+                        return new AgentLoopResult(false, LoopMsg(zhGoal,
+                            "The page stopped changing—some required options may still be unselected or the target is disabled. How would you like to proceed?",
+                            "畫面沒有再變化，可能有未填的必選項目或該按鈕目前無法點擊。要我幫你選哪一個？",
+                            "画面没有再变化，可能有未填的必选项目或该按钮目前无法点击。要我帮你选哪一个？"), step, trace, IsQuestion: true);
                     }
                     lastNoChangeAction = actionKey;
                 }
             }
 
-            return new AgentLoopResult(false, zhGoal
-                ? "已暫停以避免重複操作。請告訴我接下來要選哪個項目？"
-                : "Paused to avoid looping. What would you like me to select next?", maxSteps, trace, IsQuestion: true);
+            return new AgentLoopResult(false, LoopMsg(zhGoal,
+                "Paused to avoid looping. What would you like me to select next?",
+                "已暫停以避免重複操作。請告訴我接下來要選哪個項目？",
+                "已暂停以避免重复操作。请告诉我接下来要选哪个项目？"), maxSteps, trace, IsQuestion: true);
         }
         finally
         {

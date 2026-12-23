@@ -157,9 +157,9 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
             if (targetApp.Length > 0 && targetApp.Length <= 120)
                 return new(Operation.Launch, targetApp);
         }
-        if (Regex.Match(text, @"^(?:open|go to)\s+(?:the\s+)?(google chrome|chrome|microsoft edge|edge|firefox|notepad|file explorer|explorer|calculator|calc)(?:\s+app)?\.?$", Options) is { Success: true } knownAppMatch)
+        if (Regex.Match(text, @"^(?:open|go to)\s+(?:the\s+)?(google chrome|chrome|microsoft edge|edge|firefox|notepad|file explorer|explorer|calculator|calc|windows terminal|terminal|vs code|vscode|browser|web browser)(?:\s+(?:app|browser))?\.?$", Options) is { Success: true } knownAppMatch)
         {
-            return new(Operation.Launch, knownAppMatch.Groups[1].Value);
+            return new(Operation.Launch, TargetClassifier.CleanAppTarget(knownAppMatch.Groups[1].Value));
         }
         if (PressKeyRegex.Match(text) is { Success: true } pressMatch)
         {
@@ -175,10 +175,13 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
             string label = pointMatch.Groups[3].Success ? pointMatch.Groups[3].Value.Trim() : $"point ({px}, {py})";
             return new Command(Operation.Click, label) { PointX = px, PointY = py };
         }
-        if (Regex.Match(text, @"^(?:open|go to)\s+(\S+)$", Options) is { Success: true } openMatch &&
-            NormalizeUrl(openMatch.Groups[1].Value) is { } url)
+        if (Regex.Match(text, @"^(?:open|go to|visit)\s+(\S+(?:\s+\S+)?)$", Options) is { Success: true } openSiteMatch)
         {
-            return new(Operation.Open, url);
+            string rawOpenTarget = openSiteMatch.Groups[1].Value.Trim().TrimEnd('.', '!', '?');
+            if (NormalizeUrl(rawOpenTarget) is { } url)
+                return new(Operation.Open, url);
+            if (TargetClassifier.ResolveSite(rawOpenTarget) is { } site)
+                return new(Operation.Open, site.HomeUrl);
         }
         var follow = Regex.Match(text, @"^follow (.+) for ([1-9]|[1-5][0-9]|60) seconds?\.?$", Options);
         if (follow.Success) return new(Operation.Follow, follow.Groups[1].Value, Seconds: int.Parse(follow.Groups[2].Value));

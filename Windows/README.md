@@ -38,9 +38,13 @@ BlinkDive lives in the Windows system tray. It locates controls with Windows UI 
 
 ## Get started
 
-**Windows 11 or Windows 10 version 2004 and later, x64.** Extract the self-contained release ZIP (`BlinkDive-0.2.1-Windows-x64.zip`) to a permanent folder or [build it from source](#build-and-test). Run `BlinkDive.exe` as a regular user (no `.NET` runtime installation required). Look for the bird in the system tray, including the hidden icons menu.
+**Windows 11 or Windows 10 version 2004 and later, x64.** Extract the self-contained release ZIP (`BlinkDive-0.2.2-Windows-x64.zip`) to a permanent folder or [build it from source](#build-and-test). Run `BlinkDive.exe` as a regular user (no `.NET` runtime installation required). Look for the bird in the system tray, including the hidden icons menu.
 
-On first launch, BlinkDive walks through a quick onboarding guide (microphone check, speech engine selection, and permission check). You can replay it anytime from **Settings → General → Onboarding guide**.
+On first launch the welcome demo opens in English. Use **EN / 繁 / 简** at the top right to switch languages. Watch the example command, microphone and tray animation. It sends no input and does not start recording. Check microphone access, review the optional Codex permission and choose your global shortcut. The illustrated keyboard highlights the chosen keys. Finish setup to open the command bar. Replay it from **Settings → General → Onboarding guide**. Close the bar to hide it, then use the bird in the system tray to reopen it or choose **Quit BlinkDive**.
+
+**Detected · not read** means the local Codex login file exists. Choose **Allow local Codex read** to use it for ChatGPT planning and answers or **Skip / keep local** to continue with local commands. Codex Voice has a separate audio permission. Review your choice later in **Settings → Models**. [Privacy details](../docs/Models.md#codex-credentials-and-privacy)
+
+For [v0.2.2 downloads](https://github.com/byte271/BlinkDive/releases/tag/v0.2.2), verify the ZIP against `SHA256SUMS`. **Check for updates** in Settings uses the latest stable release and stops installation if the checksum is missing or incorrect.
 
 Try a two-click task in a browser. Clone the repository and open [Benchmarks/Appearance.html](../Benchmarks/Appearance.html) from disk.
 
@@ -51,7 +55,7 @@ Try a two-click task in a browser. Clone the repository and open [Benchmarks/App
 
 3. If the sequence opens a preview, **Ctrl+Enter** runs it. BlinkDive clicks Settings, waits for Dark to appear and settle, then clicks it and checks the result. Look for **2 received · Settings → Dark** on the page.
 
-When a preview appears, it shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> twice to stop. Editing the command or switching windows cancels the preview.
+When a preview appears, it shows the target process and a countdown. For `Type`, check the highlighted editor. Press <kbd>Esc</kbd> once to stop. Editing the command or switching windows cancels the preview.
 
 ## Commands
 
@@ -76,7 +80,22 @@ Visual hints only draw a ring. Use exact visible labels for direct clicks, or co
 | <kbd>Enter</kbd> | Submit the command |
 | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Confirm a preview |
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Open Settings |
-| <kbd>Esc</kbd> twice | Stop the agent |
+| <kbd>Space</kbd> | Pause active AI control and take over |
+| <kbd>Esc</kbd> | Stop the active task |
+
+### Take over a task
+
+During AI control, physical keyboard and mouse input is locked. Look for the blue screen edge and rounded AI pointer. Moving the mouse displays a reminder. Press **Space** once to pause. The edge turns amber, your cursor returns and you can type normally. Choose **Resume** to lock input again and continue. **Guide mode** leaves your cursor and keyboard available.
+
+In Settings, **Pause & take over key** also accepts **Pause**, **F8**, **F9** and **F6**. You can disable [local observation while paused](../docs/Models.md#pause-and-resume).
+
+### Play 2048 with Laya
+
+1. Connect [Laya](../docs/INSTABOX_REMOTE_SETUP.md) and open [2048](https://play2048.co/) in Chrome. Keep the standard light 4×4 board centered, fully visible and free of pop-ups.
+2. With the game in front, tell BlinkDive **“Play 2048 in Google Chrome using the arrow keys.”** Use this English phrase to select continuous play. In Guide mode you get a suggested move.
+3. Laya confirms the task. BlinkDive then evaluates possible moves locally from visible pixels and sends one arrow at a time. Each move must match a predicted slide and a new tile. Reaching 2048 ends the task with **You won! Reached 2048.**
+
+The loop stops if the window or title changes, if it cannot verify the board after retries, or when there are no moves left. If a layout or overlay interferes, make the game visible again and repeat the command. Results vary with tile placement.
 
 ## Settings UI, Language & Christmas DIY
 
@@ -110,7 +129,7 @@ Open **Settings → Voice** to choose your voice engine:
 | **Codex Live (ChatGPT Voice)** | Connects BlinkDive's full-duplex open-mic pipeline to your ChatGPT voice session for low-latency, high-accuracy bilingual transcription. Includes one-click Codex CLI installation if missing. |
 | **Gemini Live** | Stores your Gemini API key with Windows DPAPI and streams voice to Gemini for fast transcription and review. |
 
-- **Continuous conversation**: Keeps the microphone open across replies and actions so you can interrupt, answer questions mid-task, refine targets while the agent works, or say `stop` / `停止` (or press <kbd>Esc</kbd> twice) to halt.
+- **Continuous conversation**: Keeps the microphone open across replies and actions so you can interrupt, answer questions mid-task, refine targets while the agent works, or say `stop` / `停止` (or press <kbd>Esc</kbd> once) to halt.
 - **Offline Whisper**: Choose `Small` (recommended), `Large-v3-Turbo`, `Base`, or `Tiny` under **Settings → Voice → Offline Whisper** and download once for offline English + Chinese speech recognition.
 
 ## Models and InstaBox GPU
@@ -193,7 +212,7 @@ dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
 ./scripts/publish-windows.ps1
 ```
 
-`scripts/publish-windows.ps1` builds a compressed self-contained single-file `win-x64` release (`dist/windows-0.2.1/BlinkDive-0.2.1-Windows-x64.zip`), runs an 8-check `--smoke-test` (including all Settings tabs and Dark ↔ Light theme switching) plus a clean-environment black-box launch check with no `dotnet` on `PATH`, and verifies `wpfgfx_cor3.dll` and `PresentationNative_cor3.dll` load cleanly. You can also capture full Settings screenshots across both themes via:
+`scripts/publish-windows.ps1` builds a compressed self-contained single-file `win-x64` release (`dist/windows-0.2.2/BlinkDive-0.2.2-Windows-x64.zip`), runs `--smoke-test` (including all Settings tabs and Dark ↔ Light theme switching) and verifies `wpfgfx_cor3.dll` and `PresentationNative_cor3.dll` load cleanly. Quit any running tray instance first to include the clean launch check without `dotnet` on `PATH`. You can also capture full Settings screenshots across both themes via:
 
 ```powershell
 BlinkDive.exe --settings-audit ./audit-out

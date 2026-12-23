@@ -1,5 +1,4 @@
 using System.Linq;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Whisper.net;
@@ -104,6 +103,19 @@ internal static class LocalWhisperAsr
     {
         if (IsModelDownloaded(3)) return 3;
         if (IsModelDownloaded(2)) return 2;
+        return FindAnyDownloadedModel()?.Index ?? 0;
+    }
+
+    /// <summary>
+    /// Responsive local fallback tier when remote GPU ASR fails or times out.
+    /// Prefers Small (fast bilingual Chinese + English) -> Base -> Tiny -> Large-v3-Turbo.
+    /// </summary>
+    internal static int FastFallbackTier(int preferredTier)
+    {
+        if (IsModelDownloaded(0)) return 0; // small (~2.6s CPU, strong ZH/EN)
+        if (IsModelDownloaded(2)) return 2; // base (<1s CPU)
+        if (IsModelDownloaded(3)) return 3; // tiny (fastest)
+        if (IsModelDownloaded(preferredTier)) return preferredTier;
         return FindAnyDownloadedModel()?.Index ?? 0;
     }
 
@@ -308,11 +320,13 @@ internal static class LocalWhisperAsr
         int tierIndex,
         int speechLanguageIndex,
         Action<string>? onStatus,
-        CancellationToken token)
+        CancellationToken token,
+        bool isPartial = false)
     {
         string modelPath = GetModelPath(tierIndex);
         if (!IsModelDownloaded(tierIndex))
         {
+            if (isPartial) return "";
             var spec = GetSpec(tierIndex);
             onStatus?.Invoke($"Downloading Whisper {spec.Key}…");
             modelPath = await EnsureModelDownloadedAsync(
@@ -321,7 +335,7 @@ internal static class LocalWhisperAsr
                 token).ConfigureAwait(false);
         }
 
-        onStatus?.Invoke("Transcribing…");
+        if (!isPartial) onStatus?.Invoke("Transcribing…");
 
         // Run ALL audio preprocessing, model loading, and Whisper neural inference strictly off the UI thread!
         return await Task.Run(async () =>
@@ -329,9 +343,19 @@ internal static class LocalWhisperAsr
             float[] samples = PrepareSamplesForWhisper(pcm16Mono16k);
             if (samples.Length < 4800) return "";
 
-            await DownloadLock.WaitAsync(token).ConfigureAwait(false);
+            // Partial passes must NEVER queue behind or steal EngineLock from final transcriptions.
+            if (isPartial)
+            {
+                if (!await EngineLock.WaitAsync(0, token).ConfigureAwait(false))
+                    return "";
+            }
+            else
+            {
+                await EngineLock.WaitAsync(token).ConfigureAwait(false);
+            }
             try
             {
+                token.ThrowIfCancellationRequested();
                 EnsureNativeRuntimeConfigured();
                 var factory = GetOrLoadFactory(modelPath);
 
@@ -358,6 +382,7 @@ internal static class LocalWhisperAsr
                 var sb = new StringBuilder();
                 await foreach (var segment in processor.ProcessAsync(samples, token).ConfigureAwait(false))
                 {
+                    token.ThrowIfCancellationRequested();
                     string part = segment.Text.Trim();
                     if (part.Length == 0 || IsHallucination(part)) continue;
                     if (sb.Length > 0 && IsAsciiWord(sb[^1]) && IsAsciiWord(part[0])) sb.Append(' ');
@@ -367,7 +392,7 @@ internal static class LocalWhisperAsr
             }
             finally
             {
-                DownloadLock.Release();
+                EngineLock.Release();
             }
         }, token).ConfigureAwait(false);
     }
@@ -426,7 +451,8 @@ internal static class LocalWhisperAsr
 
     internal static void Shutdown()
     {
-        EngineLock.Wait();
+        if (!EngineLock.Wait(TimeSpan.FromMilliseconds(500)))
+            return;
         try
         {
             foreach (var factory in CachedFactories.Values)

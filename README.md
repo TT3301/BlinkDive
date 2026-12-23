@@ -30,7 +30,7 @@
 
 > [!NOTE]
 > BlinkDive can move your pointer, type and click. Clear, locally resolved commands run directly by default.
-> Sensitive actions such as Send, Delete and Pay still require review. Press **Esc twice** to stop.
+> Sensitive actions such as Send, Delete and Pay still require review. Press **Esc** to stop.
 > macOS builds are locally signed and unnotarized. Windows binaries are unsigned.
 
 <picture>
@@ -54,6 +54,10 @@ BlinkDive runs in the **macOS menu bar**, the **Windows system tray**, and on **
 
 ## Install
 
+**[Download BlinkDive v0.2.2](https://github.com/byte271/BlinkDive/releases/tag/v0.2.2)** · [Release notes and checksums](docs/Release-0.2.2.md)
+
+The [macOS ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.2/BlinkDive-0.2.2-macOS-arm64.zip) is for Apple silicon. Extract it and move `BlinkDive.app` to Applications. The [Windows ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.2/BlinkDive-0.2.2-Windows-x64.zip) includes the x64 runtime. Extract the whole folder before starting `BlinkDive.exe`.
+
 **macOS 14+** — one command clones, builds, signs, installs, and launches:
 
 ```sh
@@ -64,17 +68,23 @@ curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh |
 
 **Windows 10 (2004+) / 11 x64** — self-contained single-file release, pure-black Settings UI, Codex Live, and InstaBox GPU pairing: [Windows guide →](Windows/README.md)
 
-**iPhone (iOS 17+)** — sign the IPA with your own Apple development certificate: [iOS guide →](iOS/README.md)
+**iPhone (iOS 17+)** — use the [iOS guide](iOS/README.md) to sign the app and its companion Runner with your Apple development certificate. Install both from the same release for cross-app control.
 
 **InstaBox on Windows and macOS** — [Connect an existing GPU or deploy Laya + ASR on an L4](docs/INSTABOX_REMOTE_SETUP.md).
 
 ## First run
 
-1. Choose **Show BlinkDive** from the menu bar / system tray bird icon (or complete the interactive onboarding guide for mic & permission checks). The bar opens before any permission prompt.
-2. On macOS, grant **Accessibility** and **Screen Recording** when ready to control another app, then reopen BlinkDive.
-3. Type `Find Settings` and press <kbd>Return</kbd>. The pointer marks the match.
-4. Try `Click Settings` to select that control.
-5. Press **Esc twice** to stop a running task.
+1. Desktop setup opens in English. Use **EN / 繁 / 简** in the upper right to change languages. The welcome animation demonstrates typing and voice control, then shows how to reopen or quit the app. The shortcut page highlights your selected keys.
+2. Check permissions. Allow microphone access if you plan to speak. On macOS, grant **Accessibility** and **Screen Recording** when ready to control another app, then reopen BlinkDive if prompted.
+3. Choose whether BlinkDive may read your [local Codex login](docs/Models.md#codex-credentials-and-privacy). **Detected · not read** means it found the file by checking for its existence. You can skip this step and still use local commands.
+4. Choose a shortcut and finish setup to open the command bar. Closing the bar keeps BlinkDive in the menu bar on Mac or the system tray on Windows. Use the bird icon to reopen it or choose **Quit BlinkDive**.
+5. Open the [Appearance example](Benchmarks/Appearance.html) in your browser, summon the bar and enter `Find Settings`. The pointer marks the match. Try `Click Settings` to select it.
+
+### Desktop controls
+
+During active AI control, BlinkDive locks physical keyboard and mouse input. The screen edge glows blue and a rounded AI pointer tracks actions by default. Moving the mouse shows a reminder. Press **Space** once to pause, restore your pointer and take over. The glow changes to amber. Use **Resume** to return control or **Esc** to stop an active task. Space works normally while paused or idle.
+
+The pause key is separate from the shortcut that opens the bar. In Settings, choose **Space**, **Pause** (F15 on Mac), **F8**, **F9** or **F6**. With local observation enabled, BlinkDive can summarize window switches and filtered visible changes for the next planning request after you resume. [Learn what the planner receives](docs/Models.md#pause-and-resume).
 
 | Action | macOS | Windows |
 | --- | --- | --- |
@@ -82,9 +92,16 @@ curl -fsSL https://raw.githubusercontent.com/byte271/BlinkDive/main/install.sh |
 | Start or stop voice | <kbd>⌘</kbd> <kbd>D</kbd> | <kbd>Ctrl</kbd> + <kbd>D</kbd> |
 | Confirm a preview | <kbd>⌘</kbd> <kbd>Return</kbd> | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> |
 | Open Settings | <kbd>⌘</kbd> <kbd>,</kbd> | <kbd>Ctrl</kbd> + <kbd>,</kbd> |
-| Stop immediately | <kbd>Esc</kbd> twice | <kbd>Esc</kbd> twice |
+| Pause active control | <kbd>Space</kbd> | <kbd>Space</kbd> |
+| Stop immediately | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
-**Guide mode** highlights targets without acting. **Slow pointer** makes each pointer movement easier to follow. When a target is unclear, BlinkDive can ask for more detail.
+**Guide mode** highlights targets and leaves your pointer and keyboard available. **Slow pointer** makes each pointer movement easier to follow. When a target is unclear, BlinkDive can ask for more detail.
+
+For a continuous keyboard task on Windows, try [playing 2048 with Laya](Windows/README.md#play-2048-with-laya).
+
+### Desktop updates
+
+Use **Check for updates** in Settings to check the [latest stable GitHub release](https://github.com/byte271/BlinkDive/releases/latest). The updater skips drafts, prereleases and the old preview tags `v0.4.1` and `v0.4.2`. Installation requires a matching entry in `SHA256SUMS`. If verification fails, keep your current installation and check the release assets. iPhone packages require manual signing and installation.
 
 ## Commands
 
@@ -114,7 +131,7 @@ Use the full visible label for OCR-only text. For repeated labels add `leftmost`
 
 > Click Settings then click Dark then verify Dark mode enabled
 
-The chain runs as one task. Between clicks the next label must appear in the same window and hold its position across two readings. <kbd>Esc</kbd> twice stops the task. The [Appearance example](Benchmarks/Appearance.html) is a safe playground.
+The chain runs as one task. Between clicks the next label must appear in the same window and hold its position across two readings. <kbd>Esc</kbd> stops the task. The [Appearance example](Benchmarks/Appearance.html) is a safe playground.
 
 <details>
 <summary><strong>Dictation and spoken corrections</strong></summary>

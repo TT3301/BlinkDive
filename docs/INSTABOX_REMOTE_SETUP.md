@@ -20,7 +20,7 @@ Windows and macOS can use the same Linux GPU server. For an NVIDIA L4, the deskt
 | You want to prepare another model | **Install selected model** | Downloads weights on the connected GPU. Refresh to see the job state. Deploy the preset to load it. |
 | Several desktop models are loaded | **Use** beside a loaded Laya or VLM entry | Changes the active planner. ASR and cached weights cannot be selected as planners. |
 
-Keep the tunnel port at `8000` unless the server was deployed on another port. BlinkDive forwards the same port on both ends. Close competing local forwards before connecting.
+Keep the remote port at `8000` unless the server was deployed on another port. If that port is busy on your desktop, BlinkDive can use a free local port while keeping the remote port unchanged. Check the displayed mapping, for example `127.0.0.1:8001 → blinkdive-gpu:8000`. Leave unrelated local services running.
 
 ## Use Laya and GPU speech
 

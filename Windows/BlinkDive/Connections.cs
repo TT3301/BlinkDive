@@ -107,6 +107,8 @@ public partial class Bar
         settings.AddInstaBoxModelBtn.Click += AddInstaBoxModelAsync;
         settings.UseInstaBoxSpeech.Click += (_, _) =>
         {
+            asrCoordinator?.ResetRemoteCircuit();
+            RemoteAsr.ResetLanguageCompatibilityCache();
             if (liveMic != null || remoteRecorder != null)
             {
                 StopHandsFreeLoop();
@@ -345,7 +347,39 @@ public partial class Bar
             var downloadedWhisper = LocalWhisperAsr.IsModelDownloaded(whisperTier)
                 ? LocalWhisperAsr.GetSpec(whisperTier)
                 : LocalWhisperAsr.FindAnyDownloadedModel();
-            if (neuralAsr != null)
+            if (settings.LiveVoice.SelectedIndex == 2)
+            {
+                if (!ChatGPTAccount.HasCodexVoiceConsent())
+                {
+                    warns++;
+                    string detail = settings.T(
+                        "ChatGPT Voice is selected, but mic audio consent is OFF. Turn on “Send mic audio to ChatGPT Voice” in Settings → Voice.",
+                        "已選擇 ChatGPT 語音，但尚未開啟麥克風音訊授權。請至「設定 → 語音與控制」開啟「將麥克風音訊送至 ChatGPT 語音」。",
+                        "已选择 ChatGPT 语音，但尚未开启麦克风音频授权。请到「设置 → 语音与控制」打开“将麦克风音频送至 ChatGPT 语音”。");
+                    settings.ActiveSpeechEngineHint.Text = detail;
+                    items.Add(Make("Microphone & voice dictation", detail, "Consent off", "\uE720", amber, "Voice settings", "open_voice"));
+                }
+                else if (!ChatGPTAccount.HasCodexOrSavedSession())
+                {
+                    warns++;
+                    string detail = settings.T(
+                        "ChatGPT Voice is selected, but no ChatGPT session is signed in. Sign in in Settings → Models.",
+                        "已選擇 ChatGPT 語音，但尚未登入 ChatGPT 帳號。請至「設定 → AI 模型」登入。",
+                        "已选择 ChatGPT 语音，但尚未登录 ChatGPT 账号。请到「设置 → AI 模型」登录。");
+                    settings.ActiveSpeechEngineHint.Text = detail;
+                    items.Add(Make("Microphone & voice dictation", detail, "Sign in needed", "\uE720", amber, "Configure model", "open_models"));
+                }
+                else
+                {
+                    string detail = "Codex Live (ChatGPT Voice) ready via signed-in ChatGPT session.";
+                    settings.ActiveSpeechEngineHint.Text = settings.T(
+                        "Active: ChatGPT Voice (with local Whisper fallback).",
+                        "使用中：ChatGPT 語音（失敗時自動退回本機 Whisper）。",
+                        "使用中：ChatGPT 语音（失败时自动退回本地 Whisper）。");
+                    items.Add(Make("Microphone & voice dictation", detail, "ChatGPT Voice", "\uE720", green, "Mic privacy", "open_mic"));
+                }
+            }
+            else if (neuralAsr != null)
             {
                 string detail = $"Neural speech active: {neuralAsr.Label}. Supports English, Chinese & mixed speech.";
                 settings.ActiveSpeechEngineHint.Text = settings.T($"Active: {neuralAsr.Label} (English + 中文).", $"使用中：{neuralAsr.Label}（中英文）。", $"使用中：{neuralAsr.Label}（中英文）。");
@@ -421,6 +455,46 @@ public partial class Bar
             items.Add(Make("DPAPI vault & Codex CLI", "Windows DPAPI vault healthy · Codex CLI detected on PATH.", "Ready", "\uE72E", green));
         }
 
+        // 8. Version & Codex MCP Alignment
+        try
+        {
+            var selfVersion = InstanceLauncher.ReadAssemblyVersion();
+            string selfExe = Environment.ProcessPath ?? AppContext.BaseDirectory;
+            string codexConfig = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "config.toml");
+            var mcpCheck = InstanceLauncher.InspectCodexMcpPath(codexConfig, selfExe);
+            var olderRunning = InstanceLauncher.FindOtherDesktopInstances(Environment.ProcessId);
+            if (olderRunning.Count > 0)
+            {
+                warns++;
+                string list = string.Join(", ", olderRunning.Select(o => $"v{o.Version} (PID {o.Pid})"));
+                items.Add(Make(
+                    "Running BlinkDive version",
+                    $"Current v{selfVersion} ({selfExe}). Other desktop instance(s) detected: {list}.",
+                    "Multiple", "\uE895", amber));
+            }
+            else if (mcpCheck.Found && mcpCheck.IsStaleOrDifferent)
+            {
+                warns++;
+                string cfgVer = mcpCheck.ConfiguredVersion != null ? $"v{mcpCheck.ConfiguredVersion}" : "unknown version";
+                items.Add(Make(
+                    "Version & Codex MCP path",
+                    $"Running v{selfVersion}, but Codex MCP points to {cfgVer} ({mcpCheck.ConfiguredPath}).",
+                    "Outdated MCP", "\uE895", amber, "Update MCP", "update_codex_mcp"));
+            }
+            else
+            {
+                items.Add(Make(
+                    "Version & Codex MCP path",
+                    $"Running v{selfVersion} ({selfExe})" + (mcpCheck.Found ? " · Codex MCP matches." : "."),
+                    "Latest", "\uE895", green));
+            }
+        }
+        catch (Exception err)
+        {
+            warns++;
+            items.Add(Make("Version & Codex MCP path", $"Check warning: {err.Message}", "Warning", "\uE895", amber));
+        }
+
         settings.SetDiagnostics(items, fails, warns);
     }
 
@@ -446,6 +520,9 @@ public partial class Bar
             case "copy_codex":
                 Clipboard.SetText("npm install -g @openai/codex");
                 settings.ShowFeedback("Copied: npm install -g @openai/codex");
+                break;
+            case "update_codex_mcp":
+                ToggleCodex(settings.AddCodex, new RoutedEventArgs());
                 break;
         }
     }
@@ -1916,6 +1993,8 @@ public partial class Bar
         instaBoxTunnelPort = null;
         instaBoxTunnelSandbox = null;
         instaBoxTunnelGpu = null;
+        asrCoordinator?.ResetRemoteCircuit();
+        RemoteAsr.ResetLanguageCompatibilityCache();
         if (activeProviderId == "instabox") Disconnect(clearSavedKey: false);
         if (port.HasValue && settings.AsrUrl.Text == $"http://127.0.0.1:{port}/v1/audio/transcriptions")
             settings.AsrUrl.Clear();

@@ -50,15 +50,26 @@ internal static class StartupLog
     internal static void RecordEnvironment(string mode)
     {
         string? extractDir = Environment.GetEnvironmentVariable("DOTNET_BUNDLE_EXTRACT_BASE_DIR");
+        string procPath = Environment.ProcessPath ?? AppContext.BaseDirectory;
+        string buildMeta = "";
+        try
+        {
+            if (File.Exists(procPath))
+            {
+                var fi = new FileInfo(procPath);
+                buildMeta = $" | exeSize={fi.Length} | exeWriteUtc={fi.LastWriteTimeUtc:O}";
+            }
+        }
+        catch (Exception) { }
         string info = string.Join(" | ",
             $"mode={mode}",
             $"version={typeof(StartupLog).Assembly.GetName().Version}",
             $"os={RuntimeInformation.OSDescription}",
             $"arch={RuntimeInformation.ProcessArchitecture}",
             $"framework={RuntimeInformation.FrameworkDescription}",
-            $"process={Environment.ProcessPath ?? AppContext.BaseDirectory}",
+            $"process={procPath}",
             $"baseDir={AppContext.BaseDirectory}",
-            $"extractDir={(string.IsNullOrEmpty(extractDir) ? "<default>" : extractDir)}");
+            $"extractDir={(string.IsNullOrEmpty(extractDir) ? "<default>" : extractDir)}") + buildMeta;
         Write("startup", info);
     }
 

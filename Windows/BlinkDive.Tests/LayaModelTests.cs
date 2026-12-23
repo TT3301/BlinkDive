@@ -77,6 +77,48 @@ public class LayaModelTests
                 Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
     }
 
+    [Fact]
+    public async Task LayaDoesNotOfferAlreadyOpenBrowserWhenControlsAreVisible()
+    {
+        var server = new Server("""{"type":"choice","choice":"click:1","confidence":0.95}""");
+        using var client = new HttpClient(server);
+        using var model = new LayaModel(Endpoint, Model, "test-token", "Laya", client);
+        IndexedElement[] elements = Enumerable.Range(1, 8)
+            .Select(i => new IndexedElement(i, new Target($"Video {i}", default, "Hyperlink")))
+            .ToArray();
+        var action = await model.DecideAsync("打开视频。", "chrome", elements, [], ["Google Chrome", "Browser", "Notepad"], default);
+        Assert.Equal("click_element", action.Action);
+        var criteria = server.Body.GetProperty("questions").GetProperty("next").GetProperty("criteria");
+        Assert.False(criteria.TryGetProperty("launch:Google Chrome", out _));
+        Assert.False(criteria.TryGetProperty("launch:Browser", out _));
+        Assert.False(criteria.TryGetProperty("launch:Notepad", out _));
+    }
+
+    private sealed class FlakyOnceHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            if (Calls == 1) throw new HttpRequestException("transient reset");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"answers":{"next":{"type":"choice","choice":"done","confidence":0.95}}}""")
+            });
+        }
+    }
+
+    [Fact]
+    public async Task LayaRetriesOnceOnTransientHttpRequestException()
+    {
+        var handler = new FlakyOnceHandler();
+        using var client = new HttpClient(handler);
+        using var model = new LayaModel(Endpoint, Model, "test-token", "Laya", client);
+        var action = await model.DecideAsync("Done check", "chrome", [], [], [], default);
+        Assert.Equal("done", action.Action);
+        Assert.Equal(2, handler.Calls);
+    }
+
     [Theory]
     [InlineData(true, "timed out")]
     [InlineData(false, "not loaded")]
@@ -236,9 +278,36 @@ public class LayaModelTests
     [InlineData("點擊儲存", true)]
     [InlineData("press Enter", true)]
     [InlineData("type Hello", true)]
+    [InlineData("帮我打开Chrome浏览器。", true)]
+    [InlineData("帮我打开谷歌浏览器。", true)]
+    [InlineData("打开一个新的标签页", true)]
+    [InlineData("在我現在這個瀏覽器裡面打開新的標籤頁。", true)]
+    [InlineData("Chrome", true)]
+    [InlineData("YouTube", true)]
     [InlineData("arrange my tabs by topic", false)]
     public void ExplicitVoiceCommandsUseNormalPreview(string speech, bool direct) =>
         Assert.Equal(direct, Bar.IsDirectLayaCommand(speech));
+
+    [Fact]
+    public void BasicChineseBrowserAndAppRequestsRouteCleanly()
+    {
+        Assert.True(Bar.LooksLikeOpenAppRequest("帮我打开Chrome浏览器。"));
+        Assert.True(Bar.LooksLikeOpenAppRequest("幫我打開谷歌瀏覽器。"));
+        Assert.True(Bar.IsStandaloneInterruptingCommand("帮我打开谷歌浏览器。"));
+        Assert.True(Bar.IsStandaloneInterruptingCommand("打开一个新的标签页"));
+        Assert.False(Bar.IsStandaloneInterruptingCommand("Product A"));
+
+        Assert.NotNull(AppLauncher.Resolve("Chrome浏览器"));
+        Assert.NotNull(AppLauncher.Resolve("谷歌浏览器"));
+        Assert.NotNull(AppLauncher.Resolve("Chrome"));
+        Assert.True(AppLauncher.TryBrowserRequest("Chrome浏览器", out string? chromeProc));
+        Assert.Equal("chrome", chromeProc);
+        Assert.True(AppLauncher.TryBrowserRequest("谷歌浏览器", out string? googleChromeProc));
+        Assert.Equal("chrome", googleChromeProc);
+
+        Assert.True(EarlyIntent.TryBrowserShortcut("在我現在這個瀏覽器裡面打開新的標籤頁。", out string tabSc, out _));
+        Assert.Equal("Press Ctrl+T", tabSc);
+    }
 
     [Theory]
     [InlineData("刪除檔案")]

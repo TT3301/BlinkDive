@@ -99,23 +99,36 @@ internal sealed class LayaModel : ModelClient, IDesktopPlanner
             foreach (string key in new[] { "Left", "Right", "Up", "Down" })
                 criteria[$"press:{key}"] = $"Press the {key} arrow in the current game";
         }
-        else
+        var scored = GroundingSkill.RankCandidates(goal, elements, Rect.Empty, maxCount: 80)
+            .ToDictionary(c => c.Id, c => c.Score);
+        var controls = elements.Where(e => e.Index > 0 && !string.IsNullOrWhiteSpace(e.Name) &&
+            e.Role is not ("Edit" or "Password") &&
+            (!arrowGame || e.Role is "Text" or "OCR"))
+            .OrderByDescending(e => scored.TryGetValue(e.Index, out int s) ? s : 0)
+            .ThenBy(e => e.Index)
+            .Take(80).ToArray();
+
+        if (!arrowGame)
         {
             criteria["undo"] = "The last step was wrong and should be reversed";
             criteria["scroll:down"] = "Scroll the front window down";
             criteria["scroll:up"] = "Scroll the front window up";
-            foreach (string name in apps.Where(n => !string.IsNullOrWhiteSpace(n))
-                         .OrderByDescending(n => goal.Contains(n, StringComparison.OrdinalIgnoreCase)).Take(24))
+            bool frontIsBrowser = AppLauncher.IsBrowser(app);
+            // Do NOT offer launching the already-frontmost app (prevents looping "launch:Google Chrome" inside Chrome!),
+            // and when the active window already has visible controls, only offer apps explicitly mentioned in the goal.
+            var launchable = apps.Where(n => !string.IsNullOrWhiteSpace(n))
+                .Where(n => !IsSameAsFrontApp(n, app, frontIsBrowser))
+                .Where(n => controls.Length < 6 || goal.Contains(n, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(n => goal.Contains(n, StringComparison.OrdinalIgnoreCase))
+                .Take(24);
+            foreach (string name in launchable)
                 criteria[$"launch:{name}"] = $"Open or switch to the {name} app";
         }
-
-        var controls = elements.Where(e => e.Index > 0 && !string.IsNullOrWhiteSpace(e.Name) &&
-            e.Role is not ("Edit" or "Password") &&
-            (!arrowGame || e.Role is "Text" or "OCR")).Take(48).ToArray();
         foreach (var item in controls.Where(e => !arrowGame && e.Target.Checked != true))
             criteria[$"click:{item.Index}"] = item.Name;
 
         bool zh = HasChinese(goal);
+        bool hans = zh && AppUiLocale.Resolve(Preferences.Read("AppLanguage", 1)) == 3;
         var payload = new
         {
             model,
@@ -143,8 +156,12 @@ internal sealed class LayaModel : ModelClient, IDesktopPlanner
         string choice = await CompleteAsync(ct => SendChoiceAsync("next", payload, criteria, ct), token);
         return choice switch
         {
-            "ask" or "none" when arrowGame => new("ask", Question: zh ? "下一步要往哪個方向？可以說上、下、左或右。" : "Which way next? Say left, right, up, or down."),
-            "ask" or "none" => new("ask", Question: zh ? "請說出要操作的按鈕名稱。" : "Which visible control do you mean?"),
+            "ask" or "none" when arrowGame => new("ask", Question: zh
+                ? (hans ? "下一步要往哪个方向？可以说上、下、左或右。" : "下一步要往哪個方向？可以說上、下、左或右。")
+                : "Which way next? Say left, right, up, or down."),
+            "ask" or "none" => new("ask", Question: zh
+                ? (hans ? "目前无法唯一判断要执行的网站、应用或控件，请说明目标名称。" : "目前無法唯一判斷要執行的網站、應用程式或控制項，請說明目標名稱。")
+                : "Please specify the website, app, or visible control to use."),
             "done" => new("done", Summary: zh ? "已完成。" : "Done."),
             "undo" => new("press", Key: "Ctrl+Z"),
             "press:Left" or "press:Right" or "press:Up" or "press:Down" => new("press", Key: choice[6..]),
@@ -161,30 +178,73 @@ internal sealed class LayaModel : ModelClient, IDesktopPlanner
         (System.Text.RegularExpressions.Regex.IsMatch(goal, @"(?i)\bplay(?:ing)?\b") || goal.Contains('玩')) &&
         (TileBoard.Requested(goal) || goal.Contains("arrow keys", StringComparison.OrdinalIgnoreCase) || goal.Contains("方向鍵") || goal.Contains("方向键"));
 
+    private static bool IsSameAsFrontApp(string candidate, string frontProcess, bool frontIsBrowser)
+    {
+        if (string.IsNullOrWhiteSpace(frontProcess)) return false;
+        string c = candidate.Trim();
+        if (c.Equals(frontProcess, StringComparison.OrdinalIgnoreCase)) return true;
+        if (frontIsBrowser)
+        {
+            if (c.Equals("browser", StringComparison.OrdinalIgnoreCase) ||
+                c.Equals("web browser", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (frontProcess.Equals("chrome", StringComparison.OrdinalIgnoreCase) &&
+                c.Contains("chrome", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (frontProcess.Equals("msedge", StringComparison.OrdinalIgnoreCase) &&
+                c.Contains("edge", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (frontProcess.Equals("firefox", StringComparison.OrdinalIgnoreCase) &&
+                c.Contains("firefox", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     private async Task<ModelReply> SendChoiceAsync(string question, object payload,
         Dictionary<string, string> criteria, CancellationToken token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
-        if (authorization != null) request.Headers.Authorization = authorization;
-        request.Content = JsonContent.Create(payload);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        using var response = await SendAsync();
-        async Task<HttpResponseMessage> SendAsync()
+        HttpResponseMessage? response = null;
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            try { return await client.SendAsync(request, timeout.Token); }
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+            if (authorization != null) request.Headers.Authorization = authorization;
+            request.Content = JsonContent.Create(payload);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                response = await client.SendAsync(request, timeout.Token);
+                break;
+            }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
                 throw new InvalidOperationException("Laya timed out. Check the InstaBox connection and try again.");
             }
+            catch (Exception err) when (err is HttpRequestException or IOException)
+            {
+                StartupLog.Write("laya", $"send_err attempt={attempt + 1} {err.GetType().Name}: {err.GetBaseException().Message}");
+                if (attempt == 0 && !token.IsCancellationRequested)
+                {
+                    await Task.Delay(250, token);
+                    continue;
+                }
+                int lang = Preferences.Read("AppLanguage", 1);
+                throw new InvalidOperationException(AppUiLocale.T(
+                    lang,
+                    "Laya connection dropped. Check or reconnect InstaBox in Settings → Models.",
+                    "Laya 連線中斷，請到「設定 → AI 模型 → InstaBox」檢查或重新連線。",
+                    "Laya 连接中断，请到“设置 → AI 模型 → InstaBox”检查或重新连接。"));
+            }
         }
-        if ((int)response.StatusCode == 503)
+        using var ownedResponse = response!;
+        if ((int)ownedResponse.StatusCode == 503)
             throw new InvalidOperationException("Laya is not loaded. Reconnect the Laya machine in Settings → Models → InstaBox.");
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Laya request failed (HTTP {(int)response.StatusCode}).");
+        if (!ownedResponse.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Laya request failed (HTTP {(int)ownedResponse.StatusCode}).");
         try
         {
-            using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token),
+            using var document = JsonDocument.Parse(await ownedResponse.Content.ReadAsByteArrayAsync(token),
                 new() { AllowDuplicateProperties = false });
             var root = document.RootElement;
             var answers = root.GetProperty("answers");

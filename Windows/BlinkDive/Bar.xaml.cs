@@ -16,6 +16,7 @@ public partial class Bar : Window
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ShowEventName = @"Local\BlinkDive.Windows.Show";
+    private const string QuitEventName = InstanceLauncher.QuitEventName;
 
     [STAThread]
     public static int Main(string[] args)
@@ -26,6 +27,7 @@ public partial class Bar : Window
             return SystemCursorGuard.RunWatchdog(watchdogParent, args[2]);
         }
         if (args is ["--mcp", ..]) { CodexTools.Run(); return 0; }
+        bool replaceOlderFlag = args.Any(a => a.Equals("--replace-older", StringComparison.OrdinalIgnoreCase));
         if (args.Length > 0 && args[0].StartsWith("--smoke-test", StringComparison.OrdinalIgnoreCase))
         {
             string? reportPath = null;
@@ -61,32 +63,119 @@ public partial class Bar : Window
         StartupLog.InstallHandlers(null, interactive: true);
         try
         {
-            using var single = new Mutex(true, @"Local\BlinkDive.Windows", out bool first);
+            var single = new Mutex(true, @"Local\BlinkDive.Windows", out bool first);
             if (!first)
             {
-                // Signal the already-running tray-resident instance to reveal the bar.
-                try
+                bool handedOff = TryReplaceOlderInstance(ref single, replaceOlderFlag);
+                if (!handedOff)
                 {
-                    if (EventWaitHandle.TryOpenExisting(ShowEventName, out var existing))
+                    single.Dispose();
+                    // Signal the already-running tray-resident instance to reveal the bar.
+                    try
                     {
-                        using (existing) existing.Set();
+                        if (EventWaitHandle.TryOpenExisting(ShowEventName, out var existing))
+                        {
+                            using (existing) existing.Set();
+                        }
                     }
+                    catch (Exception) { }
+                    return 0;
                 }
-                catch (Exception) { }
+            }
+            using (single)
+            {
+                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                StartupLog.InstallHandlers(app, interactive: true);
+                var bar = new Bar();
+                app.MainWindow = bar;
+                app.Run(bar);
                 return 0;
             }
-            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            StartupLog.InstallHandlers(app, interactive: true);
-            var bar = new Bar();
-            app.MainWindow = bar;
-            app.Run(bar);
-            return 0;
         }
         catch (Exception error)
         {
             StartupLog.Write("Bar.Main", error);
             StartupLog.ShowFatalDialog(error);
             return error.HResult != 0 ? error.HResult : 1;
+        }
+    }
+
+    private static bool TryReplaceOlderInstance(ref Mutex single, bool autoReplace)
+    {
+        try
+        {
+            string selfPath = Environment.ProcessPath ?? "";
+            if (string.IsNullOrWhiteSpace(selfPath) || !File.Exists(selfPath)) return false;
+            var selfVersion = InstanceLauncher.ReadAssemblyVersion();
+            var selfWriteUtc = File.GetLastWriteTimeUtc(selfPath);
+            var older = InstanceLauncher.FindOtherDesktopInstances(Environment.ProcessId)
+                .Where(inst => InstanceLauncher.ShouldReplaceExisting(
+                    selfVersion, selfWriteUtc, selfPath, inst.Version, inst.LastWriteUtc, inst.ExecutablePath))
+                .ToList();
+            if (older.Count == 0) return false;
+
+            string oldDesc = string.Join(", ", older.Select(o => $"v{o.Version} (PID {o.Pid})"));
+            StartupLog.Write("startup", $"older_instance_detected self=v{selfVersion} ({selfPath}) older={oldDesc}");
+
+            if (!autoReplace)
+            {
+                int lang = Preferences.Read("AppLanguage", 1);
+                string message = AppUiLocale.T(
+                    lang,
+                    $"An older BlinkDive instance is already running ({oldDesc}).\nClose it and launch this newer version (v{selfVersion})?",
+                    $"偵測到舊版 BlinkDive 正在背景執行（{oldDesc}）。\n要關閉舊版並啟動目前最新版本（v{selfVersion}）嗎？",
+                    $"检测到旧版 BlinkDive 正在后台运行（{oldDesc}）。\n要关闭旧版并启动当前最新版本（v{selfVersion}）吗？");
+                if (MessageBox.Show(message, "BlinkDive", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return false;
+            }
+
+            try
+            {
+                if (EventWaitHandle.TryOpenExisting(QuitEventName, out var quitEvent))
+                {
+                    using (quitEvent) quitEvent.Set();
+                }
+            }
+            catch (Exception) { }
+
+            var waitSw = Stopwatch.StartNew();
+            while (waitSw.Elapsed < TimeSpan.FromSeconds(2.5))
+            {
+                if (older.All(o => { try { using var p = Process.GetProcessById(o.Pid); return p.HasExited; } catch { return true; } }))
+                    break;
+                Thread.Sleep(100);
+            }
+
+            foreach (var inst in older)
+            {
+                try
+                {
+                    using var proc = Process.GetProcessById(inst.Pid);
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: false);
+                        proc.WaitForExit(2000);
+                    }
+                }
+                catch (Exception) { }
+            }
+
+            single.Dispose();
+            single = new Mutex(true, @"Local\BlinkDive.Windows", out bool acquired);
+            if (acquired) return true;
+            try
+            {
+                return single.WaitOne(TimeSpan.FromSeconds(2));
+            }
+            catch (AbandonedMutexException)
+            {
+                return true;
+            }
+        }
+        catch (Exception err)
+        {
+            StartupLog.Write("startup", $"replace_older_failed: {err.Message}");
+            return false;
         }
     }
 
@@ -102,6 +191,8 @@ public partial class Bar : Window
     private readonly Forms.ToolStripMenuItem trayQuitItem = new();
     private EventWaitHandle? showEvent;
     private RegisteredWaitHandle? showWait;
+    private EventWaitHandle? quitEvent;
+    private RegisteredWaitHandle? quitWait;
     private bool quitting;
     private bool isRecordingShortcut;
     private bool updateCheckInFlight;
@@ -164,11 +255,14 @@ public partial class Bar : Window
     private bool streamingWorkerRunning;
     private CancellationTokenSource? streamingWorkerCts;
     private readonly ConversationMemory conversationMemory = new();
+    private readonly SessionContext sessionContext = new();
     private LiveMicStream? liveMic;
     private (FrontWindow Window, string Goal)? voiceGame;
     private int liveMicPartialBusy;
     private string liveLastPartialText = "";
     private string liveLastCorrectionText = "";
+    private AsrCoordinator? asrCoordinator;
+    private readonly DispatcherTimer asrStatusTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private readonly LocalVoiceIntent localVoice = new();
     private string shortcut = "Ctrl+Alt+Space";
 
@@ -199,9 +293,20 @@ public partial class Bar : Window
                     null,
                     Timeout.Infinite,
                     executeOnlyOnce: false);
+                quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName);
+                quitWait = ThreadPool.RegisterWaitForSingleObject(
+                    quitEvent,
+                    (_, _) => Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!quitting) QuitApplication();
+                    }),
+                    null,
+                    Timeout.Infinite,
+                    executeOnlyOnce: false);
             }
             catch (Exception) { }
         }
+        asrStatusTimer.Tick += (_, _) => UpdateAsrProgressUi();
         SetupPreferences(preview);
         settings.ShortcutChangeRequested += ApplyShortcutChange;
         settings.RecordingShortcutChanged += recording => isRecordingShortcut = recording;
@@ -605,9 +710,12 @@ public partial class Bar : Window
     protected override void OnClosed(EventArgs e)
     {
         watch.Stop();
+        asrStatusTimer.Stop();
         controlHintTimer.Stop();
         try { showWait?.Unregister(null); } catch (Exception) { }
         try { showEvent?.Dispose(); } catch (Exception) { }
+        try { quitWait?.Unregister(null); } catch (Exception) { }
+        try { quitEvent?.Dispose(); } catch (Exception) { }
         // Quit can come from the tray while the panel is hidden during a review.
         executing = false;
         UserTakeover.End();
@@ -981,7 +1089,23 @@ public partial class Bar : Window
             {
                 Surface.Visibility = Visibility.Collapsed;
                 if (message.Length > 0)
-                    ShowHudActing(message.Length > 34 ? message[..34] + "…" : message, settings.Animate);
+                {
+                    if (message.Length > 34)
+                    {
+                        int lang = settings.SelectedAppLanguage;
+                        if (liveMic != null)
+                            desktopHud.ShowListening(AppUiLocale.T(lang, "Listening…", "聆聽中…", "聆听中…"), settings.Animate, subtitle: message);
+                        else
+                        {
+                            ShowHudActing(AppUiLocale.T(lang, "Notice", "提示", "提示"), settings.Animate);
+                            desktopHud.Live.ShowSubtitle(message, stream: false);
+                        }
+                    }
+                    else
+                    {
+                        ShowHudActing(message, settings.Animate);
+                    }
+                }
                 UpdateActions();
                 return;
             }
@@ -1043,12 +1167,26 @@ public partial class Bar : Window
 
     private void UpdateActions()
     {
-        bool active = running != null || review != null || listener != null || winRtSpeech != null || remoteRecorder != null || liveMic != null || streamingWorkerRunning || speaker != null || gemini != null || voiceWork != null;
+        bool asrBusy = asrCoordinator?.IsBusy == true;
+        bool active = running != null || review != null || listener != null || winRtSpeech != null || remoteRecorder != null || liveMic != null || streamingWorkerRunning || asrBusy || speaker != null || gemini != null || voiceWork != null;
         bool empty = string.IsNullOrWhiteSpace(Input.Text);
         Voice.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
         Submit.Visibility = !active && !empty ? Visibility.Visible : Visibility.Collapsed;
         Halt.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         CloseButton.Visibility = !active && empty ? Visibility.Visible : Visibility.Collapsed;
+        int lang = settings.SelectedAppLanguage;
+        if (asrBusy)
+        {
+            string cancelTip = AppUiLocale.T(lang, "Cancel recognition (Esc)", "取消辨識 (Esc)", "取消识别 (Esc)");
+            desktopHud.Live.SetStopButtonHint(cancelTip, cancelTip);
+            Live.SetStopButtonHint(cancelTip, cancelTip);
+        }
+        else
+        {
+            string stopTip = AppUiLocale.T(lang, "Stop", "停止", "停止");
+            desktopHud.Live.SetStopButtonHint($"{stopTip} (Esc)", stopTip);
+            Live.SetStopButtonHint($"{stopTip} (Esc)", stopTip);
+        }
     }
 
     private static int KeepFocusModeValue() => Math.Clamp(Preferences.Read("KeepFocusMode", 0), 0, 2);
@@ -1225,6 +1363,10 @@ public partial class Bar : Window
 
     private void StopLiveMic()
     {
+        asrStatusTimer.Stop();
+        var oldCoord = asrCoordinator;
+        asrCoordinator = null;
+        oldCoord?.CancelAll();
         var mic = liveMic;
         liveMic = null;
         liveVoiceConfig = null;
@@ -1302,7 +1444,7 @@ public partial class Bar : Window
             {
                 if (handsFreeCts != nextCts || delayToken.IsCancellationRequested || !handsFreeLoop ||
                     settings.ContinuousVoice.IsChecked != true || !IsLoaded || settings.IsVisible ||
-                    streamingWorkerRunning || running != null || review != null || remoteRecorder != null || winRtSpeech != null || listener != null || gemini != null || speaker != null)
+                    liveMic != null || streamingWorkerRunning || running != null || review != null || remoteRecorder != null || winRtSpeech != null || listener != null || gemini != null || speaker != null)
                     return;
                 await StartSingleVoiceTurnAsync(sender, e);
             });
@@ -1319,6 +1461,11 @@ public partial class Bar : Window
         }
         if (liveMic != null)
         {
+            if (asrCoordinator?.IsBusy == true)
+            {
+                asrCoordinator.CancelAll();
+                UpdateAsrProgressUi();
+            }
             StopHandsFreeLoop();
             Cancel("Stopped.");
             return;
@@ -1389,16 +1536,133 @@ public partial class Bar : Window
             settings.SpeechLanguage.SelectedIndex,
             ResolveAsrUrl(),
             SelectedAsrLanguageCode());
+        var coord = new AsrCoordinator(
+            transcribe: async (pcm, token, reportPhase) =>
+            {
+                string transcript = await TranscribeLiveSegmentAsync(pcm, isPartial: false, token, reportPhase).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(transcript) && !string.IsNullOrWhiteSpace(liveLastPartialText))
+                {
+                    StartupLog.Write("voice", $"rescued_partial={liveLastPartialText}");
+                    transcript = liveLastPartialText;
+                }
+                return transcript;
+            },
+            onCompleted: text => Dispatcher.InvokeAsync(() =>
+            {
+                if (liveMic != mic) return;
+                HandleLiveFinalSpeech(text, sender, e);
+            }),
+            onError: errMsg => Dispatcher.InvokeAsync(() =>
+            {
+                if (liveMic != mic) return;
+                StartupLog.Write("voice", $"final_err={errMsg}");
+                desktopHud.ShowListening("Listening…", settings.Animate, subtitle: errMsg);
+            }),
+            onStatus: _ => Dispatcher.InvokeAsync(() =>
+            {
+                if (liveMic == mic || asrCoordinator?.IsBusy == true) UpdateAsrProgressUi();
+            }),
+            onCancelled: () => Dispatcher.InvokeAsync(() =>
+            {
+                int lang = settings.SelectedAppLanguage;
+                string msg = AppUiLocale.T(lang, "Recognition cancelled.", "已取消辨識。", "已取消识别。");
+                if (liveMic == mic)
+                    desktopHud.ShowListening("Listening…", settings.Animate, subtitle: msg);
+                else if (desktopHud.IsVisible)
+                    desktopHud.ShowActing(msg, settings.Animate);
+                UpdateActions();
+            }));
+        asrCoordinator = coord;
+        asrStatusTimer.Start();
         liveMic = mic;
         mic.Start();
-        ShowActivity("Listening…", microphone: true);
+        string? startNotice = null;
+        if (settings.LiveVoice.SelectedIndex == 2)
+        {
+            int lang = settings.SelectedAppLanguage;
+            if (!ChatGPTAccount.HasCodexVoiceConsent())
+            {
+                StartupLog.Write("voice", "codex_voice_consent_off");
+                startNotice = AppUiLocale.T(
+                    lang,
+                    "ChatGPT Voice mic consent is OFF (Settings → Voice). Using local Whisper for now.",
+                    "ChatGPT 語音尚未開啟麥克風授權（設定 → 語音與控制），暫時改用本機 Whisper。",
+                    "ChatGPT 语音尚未开启麦克风授权（设置 → 语音与控制），暂时改用本地 Whisper。");
+            }
+            else if (!ChatGPTAccount.HasCodexOrSavedSession())
+            {
+                StartupLog.Write("voice", "codex_voice_no_session");
+                startNotice = AppUiLocale.T(
+                    lang,
+                    "Not signed in to ChatGPT (Settings → Models). Using local Whisper for now.",
+                    "尚未登入 ChatGPT（設定 → AI 模型），暫時改用本機 Whisper。",
+                    "尚未登录 ChatGPT（设置 → AI 模型），暂时改用本地 Whisper。");
+            }
+        }
+        if (startNotice != null)
+            desktopHud.ShowListening("Listening…", settings.Animate, subtitle: startNotice);
+        else
+            ShowActivity("Listening…", microphone: true);
     }
 
     private sealed record VoiceRuntimeConfig(int LiveVoiceMode, int WhisperTier, int SpeechLanguageIndex, string? CustomAsrUrl, string? AsrLanguageCode);
     private volatile VoiceRuntimeConfig? liveVoiceConfig;
     private int liveMicFinalBusy;
 
-    private async Task<string> TranscribeLiveSegmentAsync(byte[] pcm, bool isPartial, CancellationToken token)
+    private string FormatAsrStatusText(AsrProgressSnapshot snap)
+    {
+        int lang = settings.SelectedAppLanguage;
+        if (snap.Phase == AsrPhase.Cancelling)
+            return AppUiLocale.T(lang, "Cancelling recognition…", "正在取消辨識…", "正在取消识别…");
+        string sec = $"{snap.Elapsed.TotalSeconds:0.0}s";
+        string engine = string.IsNullOrWhiteSpace(snap.EngineLabel)
+            ? AppUiLocale.T(lang, "Speech", "語音", "语音")
+            : snap.EngineLabel;
+        string main = snap.Phase == AsrPhase.Fallback
+            ? AppUiLocale.T(
+                lang,
+                $"Fallback → {engine} ({snap.Note ?? "retry"}) · {sec}",
+                $"改用 {engine}（{snap.Note ?? "重試"}）· {sec}",
+                $"改用 {engine}（{snap.Note ?? "重试"}）· {sec}")
+            : AppUiLocale.T(
+                lang,
+                $"Transcribing ({engine}) · {sec}",
+                $"辨識語音中（{engine}）· {sec}",
+                $"识别语音中（{engine}）· {sec}");
+        if (snap.PendingCount > 0)
+        {
+            main += AppUiLocale.T(
+                lang,
+                $" · {snap.PendingCount} queued",
+                $" · {snap.PendingCount} 段等待中",
+                $" · {snap.PendingCount} 段等待中");
+        }
+        return main;
+    }
+
+    private void UpdateAsrProgressUi()
+    {
+        var coord = asrCoordinator;
+        if (coord == null) { asrStatusTimer.Stop(); return; }
+        var snap = coord.Snapshot();
+        if (snap.Phase == AsrPhase.Idle)
+        {
+            UpdateActions();
+            return;
+        }
+        string text = FormatAsrStatusText(snap);
+        if (streamingWorkerRunning)
+            desktopHud.Live.ShowSubtitle(text, stream: false);
+        else
+            ShowHudActing(text, settings.Animate);
+        UpdateActions();
+    }
+
+    private async Task<string> TranscribeLiveSegmentAsync(
+        byte[] pcm,
+        bool isPartial,
+        CancellationToken token,
+        Action<AsrPhase, string, string?>? onPhase = null)
     {
         var cfg = liveVoiceConfig ?? new VoiceRuntimeConfig(0, 0, 0, null, null);
         // Fast partial pass ALWAYS uses local tiny/base Whisper if present so live steering never stalls the network.
@@ -1409,57 +1673,104 @@ public partial class Bar : Window
             if (!LocalWhisperAsr.IsModelDownloaded(fastTier))
                 fastTier = LocalWhisperAsr.FindAnyDownloadedModel()?.Index ?? 0;
             return await LocalWhisperAsr.TranscribePcm16Async(
-                pcm, fastTier, cfg.SpeechLanguageIndex, null, token);
+                pcm, fastTier, cfg.SpeechLanguageIndex, null, token, isPartial: true);
         }
 
+        string? fallbackNote = null;
+
         // Final pass uses the user's selected engine with seamless local Whisper fallback.
-        if (cfg.LiveVoiceMode == 2 && ChatGPTAccount.HasCodexVoiceConsent())
+        if (cfg.LiveVoiceMode == 2)
         {
-            var gpt = (model as ChatGPTAccount) ?? ChatGPTAccount.TryRestoreSaved();
-            if (gpt != null)
+            if (!ChatGPTAccount.HasCodexVoiceConsent())
             {
-                try
-                {
-                    byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
-                    string text = await gpt.TranscribeWavAsync(wav, token);
-                    StartupLog.Write("voice", $"codex_transcribe len={text.Length} preview={(text.Length > 40 ? text[..40] : text)}");
-                    if (!string.IsNullOrWhiteSpace(text)) return text;
-                }
-                catch (Exception err)
-                {
-                    StartupLog.Write("voice", $"codex_transcribe_err={err.GetType().Name}: {err.Message}");
-                }
-                finally { if (gpt != model) gpt.Dispose(); }
+                fallbackNote = "consent off";
             }
             else
             {
-                StartupLog.Write("voice", "codex_transcribe_no_session");
+                var gpt = (model as ChatGPTAccount) ?? ChatGPTAccount.TryRestoreSaved();
+                if (gpt != null)
+                {
+                    try
+                    {
+                        onPhase?.Invoke(AsrPhase.Transcribing, "ChatGPT Voice", null);
+                        using var codexTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        codexTimeout.CancelAfter(TimeSpan.FromSeconds(12));
+                        byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
+                        string text = await gpt.TranscribeWavAsync(wav, codexTimeout.Token);
+                        StartupLog.Write("voice", $"codex_transcribe len={text.Length} preview={(text.Length > 40 ? text[..40] : text)}");
+                        if (!string.IsNullOrWhiteSpace(text)) return text;
+                        fallbackNote = "empty";
+                        StartupLog.Write("voice", "codex_transcribe_empty");
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                    catch (Exception err)
+                    {
+                        fallbackNote = ExtractShortAsrReason(err);
+                        StartupLog.Write("voice", $"codex_transcribe_err={err.GetType().Name}: {err.Message}");
+                    }
+                    finally { if (gpt != model) gpt.Dispose(); }
+                }
+                else
+                {
+                    fallbackNote = "no login";
+                    StartupLog.Write("voice", "codex_transcribe_no_session");
+                }
             }
         }
         if (RemoteAsr.ResolveCustomAsr(cfg.CustomAsrUrl) is { } custom)
         {
-            try
+            bool skipRemote = asrCoordinator?.ShouldSkipRemoteAsr() == true;
+            if (skipRemote)
             {
-                byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
-                var asr = new RemoteAsr(custom.Url, model: custom.Model, apiKey: custom.ApiKey, kind: custom.Kind, fallbackModel: custom.FallbackModel);
-                string text = await asr.TranscribeWavAsync(wav, language: cfg.AsrLanguageCode, token);
-                StartupLog.Write("voice", $"custom_asr len={text.Length}");
-                if (!string.IsNullOrWhiteSpace(text)) return text;
+                fallbackNote = "remote paused";
+                StartupLog.Write("voice", "custom_asr skipped (circuit open)");
             }
-            catch (Exception err)
+            else
             {
-                StartupLog.Write("voice", $"custom_asr_err={err.GetType().Name}: {err.Message}");
+                try
+                {
+                    onPhase?.Invoke(AsrPhase.Transcribing, "GPU ASR", null);
+                    byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
+                    var asr = new RemoteAsr(custom.Url, model: custom.Model, apiKey: custom.ApiKey, kind: custom.Kind, fallbackModel: custom.FallbackModel);
+                    string text = await asr.TranscribeWavAsync(wav, language: cfg.AsrLanguageCode, token);
+                    asrCoordinator?.RecordRemoteSuccess();
+                    StartupLog.Write("voice", $"custom_asr len={text.Length}");
+                    if (!string.IsNullOrWhiteSpace(text)) return text;
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception err)
+                {
+                    asrCoordinator?.RecordRemoteFailure();
+                    fallbackNote = ExtractShortAsrReason(err);
+                    StartupLog.Write("voice", $"custom_asr_err={err.GetType().Name}: {err.Message}");
+                }
             }
         }
         if (LocalWhisperAsr.HasReadyModel())
         {
-            int tier = cfg.WhisperTier;
+            int tier = fallbackNote != null
+                ? LocalWhisperAsr.FastFallbackTier(cfg.WhisperTier)
+                : cfg.WhisperTier;
             if (!LocalWhisperAsr.IsModelDownloaded(tier))
                 tier = LocalWhisperAsr.FindAnyDownloadedModel()?.Index ?? 0;
-            string text = await LocalWhisperAsr.TranscribePcm16Async(
-                pcm, tier, cfg.SpeechLanguageIndex, null, token);
-            StartupLog.Write("voice", $"local_whisper tier={tier} len={text.Length} preview={(text.Length > 40 ? text[..40] : text)}");
-            return text;
+            var spec = LocalWhisperAsr.GetSpec(tier);
+            onPhase?.Invoke(
+                fallbackNote != null ? AsrPhase.Fallback : AsrPhase.Transcribing,
+                $"Whisper {spec.Key}",
+                fallbackNote);
+            using var localTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            localTimeout.CancelAfter(TimeSpan.FromSeconds(18));
+            try
+            {
+                string text = await LocalWhisperAsr.TranscribePcm16Async(
+                    pcm, tier, cfg.SpeechLanguageIndex, null, localTimeout.Token, isPartial: false);
+                StartupLog.Write("voice", $"local_whisper tier={tier} len={text.Length} preview={(text.Length > 40 ? text[..40] : text)}");
+                return text;
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && localTimeout.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Local Whisper ({spec.Key}) timed out after 18s.");
+            }
         }
         return "";
     }
@@ -1468,16 +1779,16 @@ public partial class Bar : Window
     {
         if (liveMic != mic) return;
         // Skip partial pass while silence returned OR while finalizing a segment (prevents stealing EngineLock!).
-        if (!mic.IsSpeechActive || Volatile.Read(ref liveMicFinalBusy) != 0) return;
+        if (!mic.IsSpeechActive || Volatile.Read(ref liveMicFinalBusy) != 0 || asrCoordinator?.IsBusy == true) return;
         if (Interlocked.CompareExchange(ref liveMicPartialBusy, 1, 0) != 0) return;
         try
         {
             string partial = await TranscribeLiveSegmentAsync(pcm, isPartial: true, CancellationToken.None);
-            if (string.IsNullOrWhiteSpace(partial) || liveMic != mic || Volatile.Read(ref liveMicFinalBusy) != 0) return;
+            if (string.IsNullOrWhiteSpace(partial) || liveMic != mic || Volatile.Read(ref liveMicFinalBusy) != 0 || asrCoordinator?.IsBusy == true) return;
             liveLastPartialText = partial;
             await Dispatcher.InvokeAsync(() =>
             {
-                if (liveMic != mic) return;
+                if (liveMic != mic || asrCoordinator?.IsBusy == true) return;
                 HandleLivePartialSpeech(partial);
             });
         }
@@ -1554,44 +1865,12 @@ public partial class Bar : Window
         earlyStableCount = 0;
     }
 
-    private async Task HandleLiveFinalPcmAsync(LiveMicStream mic, byte[] pcm, object sender, RoutedEventArgs e)
+    private Task HandleLiveFinalPcmAsync(LiveMicStream mic, byte[] pcm, object sender, RoutedEventArgs e)
     {
-        if (liveMic != mic) return;
-        Interlocked.Increment(ref liveMicFinalBusy);
-        await Dispatcher.InvokeAsync(() =>
-        {
-            if (liveMic == mic && !streamingWorkerRunning)
-                ShowHudActing("Transcribing…", settings.Animate);
-        });
-        try
-        {
-            string transcript = await TranscribeLiveSegmentAsync(pcm, isPartial: false, CancellationToken.None);
-            // Rescue live partial transcript if final pass returned empty (never silently drop user speech!).
-            if (string.IsNullOrWhiteSpace(transcript) && !string.IsNullOrWhiteSpace(liveLastPartialText))
-            {
-                StartupLog.Write("voice", $"rescued_partial={liveLastPartialText}");
-                transcript = liveLastPartialText;
-            }
-            if (liveMic != mic) return;
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (liveMic != mic) return;
-                HandleLiveFinalSpeech(transcript, sender, e);
-            });
-        }
-        catch (Exception err)
-        {
-            StartupLog.Write("voice", $"final_err={err.GetType().Name}: {err.Message}");
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (liveMic == mic)
-                    desktopHud.ShowListening("Listening…", settings.Animate, subtitle: $"Voice error: {err.Message}");
-            });
-        }
-        finally
-        {
-            Interlocked.Decrement(ref liveMicFinalBusy);
-        }
+        if (liveMic != mic) return Task.CompletedTask;
+        if (asrCoordinator is { } coord)
+            coord.Submit(pcm);
+        return Task.CompletedTask;
     }
 
     private void HandleLiveFinalSpeech(string transcript, object sender, RoutedEventArgs e)
@@ -1605,6 +1884,13 @@ public partial class Bar : Window
             dispatchedClauseCores.Clear();
             if (!streamingWorkerRunning && liveMic != null)
                 desktopHud.ShowListening("Listening…", settings.Animate);
+            return;
+        }
+        if (SessionContext.IsNoiseUtterance(spoken))
+        {
+            StartupLog.Write("voice", $"ignored_noise spoken=\"{spoken}\"");
+            if (!streamingWorkerRunning && liveMic != null)
+                desktopHud.ShowListening(AppUiLocale.T(settings.SelectedAppLanguage, "Listening…", "聆聽中…", "聆听中…"), settings.Animate);
             return;
         }
         if (EarlyIntent.IsStop(spoken))
@@ -1637,20 +1923,56 @@ public partial class Bar : Window
             return;
         }
 
+        var fgContextWin = FrontWindow.Current() ?? target ?? FrontWindow.TopExternal();
+        bool hasContextAction =
+            DesktopAgent.TryDecomposeCompoundPlan(spoken) is not { Count: >= 2 } &&
+            sessionContext.ResolveContextualAction(
+                spoken,
+                fgContextWin?.ProcessName,
+                fgContextWin?.Title,
+                name => AppLauncher.Resolve(name) != null,
+                AppLauncher.ResolveFuzzyName) != null;
+
         // If the agent just asked a clarifying question (e.g. "Product A or B?"),
-        // seamlessly combine the user's answer with the original goal and RESUME the task!
+        // resume ONLY when the user is actually answering it — never hijack standalone commands!
         if (conversationMemory.PendingQuestion is { } pending)
+        {
+            if (hasContextAction || IsStandaloneInterruptingCommand(spoken))
+            {
+                StartupLog.Write("voice", $"pending_question_bypassed spoken=\"{(spoken.Length > 60 ? spoken[..60] : spoken)}\"");
+                conversationMemory.PendingQuestion = null;
+            }
+            else
+            {
+                conversationMemory.PendingQuestion = null;
+                conversationMemory.Add("user", spoken);
+                string resumedGoal = $"{pending.OriginalGoal}\n[Clarification — Assistant asked: {pending.Question} | User answered: {spoken}]";
+                dispatchedClauseCores.Clear();
+                if (model is LayaModel)
+                {
+                    CancelInFlightStepOnly();
+                    _ = RunDesktopGoalWithOpenMicAsync(resumedGoal, "", "");
+                }
+                else EnqueueStreamingClause(resumedGoal, resumedGoal);
+                return;
+            }
+        }
+
+        if (hasContextAction)
+        {
+            CancelInFlightStepOnly();
+            dispatchedClauseCores.Clear();
+            conversationMemory.Add("user", spoken);
+            Fill(spoken, requireReview: false, dictatedLocally: true);
+            StartPreview(sender, e, LocalTiming.Begin(), fromRemoteVoice: true, keepVoice: true);
+            return;
+        }
+
+        if (model is LayaModel && DesktopAgent.IsGreetingOrIdentityQuery(spoken))
         {
             conversationMemory.PendingQuestion = null;
             conversationMemory.Add("user", spoken);
-            string resumedGoal = $"{pending.OriginalGoal}\n[Clarification — Assistant asked: {pending.Question} | User answered: {spoken}]";
-            dispatchedClauseCores.Clear();
-            if (model is LayaModel)
-            {
-                CancelInFlightStepOnly();
-                _ = RunDesktopGoalWithOpenMicAsync(resumedGoal, "", "");
-            }
-            else EnqueueStreamingClause(resumedGoal, resumedGoal);
+            ShowAssistantReply(spoken, BuildLayaGreetingReply(), offlinePrompt: false, fromVoice: true);
             return;
         }
 
@@ -1660,8 +1982,14 @@ public partial class Bar : Window
             dispatchedClauseCores.Clear();
             if (EarlyIntent.TryExtractCorrection(spoken, out string revised)) spoken = revised;
             conversationMemory.Add("user", spoken);
+            // Decompose mixed control + app + website + search tasks cleanly even on choice-only Laya!
+            if (DesktopAgent.TryDecomposeCompoundPlan(spoken) != null)
+            {
+                Fill(spoken, requireReview: false, dictatedLocally: true);
+                StartPreview(sender, e, LocalTiming.Begin(), fromRemoteVoice: true, keepVoice: true);
+            }
             // Use the standard preview and confirmation path for explicit commands.
-            if (IsDirectLayaCommand(spoken))
+            else if (IsDirectLayaCommand(spoken))
             {
                 Fill(spoken, requireReview: false, dictatedLocally: true);
                 StartPreview(sender, e, LocalTiming.Begin(), fromRemoteVoice: true, keepVoice: true);
@@ -1681,6 +2009,18 @@ public partial class Bar : Window
         }
 
         conversationMemory.Add("user", spoken);
+
+        // If spoken input is a compound control + app + website + search pipeline, run it as one cohesive
+        // window-aware sequence (handles Chrome profile picker -> browser window replacement cleanly!).
+        if (dispatchedClauseCores.Count == 0 &&
+            DesktopAgent.TryDecomposeCompoundPlan(spoken) is { Count: >= 2 } compoundSteps &&
+            !TryResolveActiveVision(out _, out _) &&
+            (model == null || model is LayaModel || compoundSteps.Any(s => s.Kind is CompoundStepKind.OpenWebsite or CompoundStepKind.SearchSite or CompoundStepKind.OpenSearchResult)))
+        {
+            Fill(spoken, requireReview: false, dictatedLocally: true);
+            StartPreview(sender, e, LocalTiming.Begin(), fromRemoteVoice: true, keepVoice: true);
+            return;
+        }
 
         // If clauses already started streaming while the user was speaking, enqueue ONLY remaining tail clauses!
         if (dispatchedClauseCores.Count > 0)
@@ -1719,15 +2059,29 @@ public partial class Bar : Window
         StartPreview(sender, e, LocalTiming.Begin(), fromRemoteVoice: true, keepVoice: true);
     }
 
+    internal static bool IsStandaloneInterruptingCommand(string text) =>
+        EarlyIntent.TryBrowserShortcut(text, out _, out _) ||
+        EarlyIntent.TryExtractCorrection(text, out _) ||
+        IsDirectLayaCommand(text);
+
     internal static bool IsDirectLayaCommand(string text)
     {
+        if (DesktopAgent.TryDecomposeCompoundPlan(text) != null) return true;
+        if (EarlyIntent.TryBrowserShortcut(text, out _, out _)) return true;
         try
         {
             var command = Command.Parse(text);
-            return command.Kind is Operation.Click or Operation.Type or Operation.Press or Operation.Launch
+            if (command.Kind is Operation.Click or Operation.Type or Operation.Press or Operation.Launch
                 or Operation.Scroll or Operation.Open or Operation.Follow ||
                 command.Kind == Operation.Find && Command.StartsWithGuidance(text) ||
-                DesktopAgent.TryParseCompositionalPlan(text) != null;
+                DesktopAgent.TryParseCompositionalPlan(text) != null)
+                return true;
+            if (command.Kind == Operation.Find &&
+                !DesktopAgent.IsGreetingOrIdentityQuery(text) &&
+                !DesktopAgent.IsNaturalQuestionOrSentence(text) &&
+                (AppLauncher.Resolve(text) != null || TargetClassifier.ResolveSite(text) != null))
+                return true;
+            return false;
         }
         catch (InvalidOperationException) { return false; }
     }
@@ -1746,7 +2100,9 @@ public partial class Bar : Window
             var window = FrontWindow.Current() ?? target ?? FrontWindow.TopExternal();
             if (planner is LayaModel && window != null && LayaModel.IsArrowGame(goal, window.ProcessName))
                 voiceGame = (window, goal);
-            var prior = conversationMemory.Snapshot().TakeLast(10).Select(t => $"{t.Role}: {t.Text}").ToArray();
+            var prior = conversationMemory.Snapshot().TakeLast(10).Select(t => $"{t.Role}: {t.Text}").ToList();
+            if (sessionContext.FormatHint() is { Length: > 0 } ctxHint)
+                prior.Add(ctxHint);
             var result = await VisionAgentLoop.RunAsync(
                 goal, planner, agentOverlay,
                 guideMode: settings.GuideMode.IsChecked == true,
@@ -1757,14 +2113,20 @@ public partial class Bar : Window
                     if (streamingWorkerCts == cts) ShowHudActing(msg, settings.Animate);
                 }),
                 token: cts.Token,
-                priorHistory: prior, firstArrow: firstArrow);
+                priorHistory: prior.ToArray(), firstArrow: firstArrow);
             if (cts.IsCancellationRequested) return;
 
             if (result.IsQuestion)
             {
-                conversationMemory.PendingQuestion = new PendingQuestionState(goal, result.Message, result.Trace.ToArray());
+                bool armPending = planner is not LayaModel || LayaModel.IsArrowGame(goal, window?.ProcessName ?? "");
+                if (armPending)
+                    conversationMemory.PendingQuestion = new PendingQuestionState(goal, result.Message, result.Trace.ToArray());
+                else
+                    StartupLog.Write("action", $"laya_ask_no_trap goal=\"{(goal.Length > 60 ? goal[..60] : goal)}\"");
                 conversationMemory.Add("assistant", result.Message);
-                desktopHud.ShowListening("Waiting for your answer…", settings.Animate, subtitle: result.Message, streamSubtitle: true);
+                desktopHud.ShowListening(
+                    AppUiLocale.T(settings.SelectedAppLanguage, armPending ? "Waiting for your answer…" : "Listening…", armPending ? "等待你的回答…" : "聆聽中…", armPending ? "等待你的回答…" : "聆听中…"),
+                    settings.Animate, subtitle: result.Message, streamSubtitle: true);
                 if (settings.Speak.IsChecked == true)
                     SpeakAnswer(result.Message, resumeVoiceAfter: true);
                 return;
@@ -1831,7 +2193,9 @@ public partial class Bar : Window
             {
                 conversationMemory.PendingQuestion = new PendingQuestionState(goal, result.Message, result.Trace.ToArray());
                 conversationMemory.Add("assistant", result.Message);
-                desktopHud.ShowListening("Waiting for your answer…", settings.Animate, subtitle: result.Message, streamSubtitle: true);
+                desktopHud.ShowListening(
+                    AppUiLocale.T(settings.SelectedAppLanguage, "Waiting for your answer…", "等待你的回答…", "等待你的回答…"),
+                    settings.Animate, subtitle: result.Message, streamSubtitle: true);
                 if (settings.Speak.IsChecked == true)
                     SpeakAnswer(result.Message, resumeVoiceAfter: true);
                 return;
@@ -1954,18 +2318,57 @@ public partial class Bar : Window
                 Cancel("No speech detected. Try again.");
                 return true;
             }
-            ShowActivity("Transcribing · Codex Voice");
+            ShowActivity(FormatSingleShotAsrProgress("ChatGPT Voice", TimeSpan.Zero));
+            var codexClock = Stopwatch.StartNew();
+            using var codexProgressTimer = new CancellationTokenSource();
+            var codexTick = UpdateSingleShotAsrProgressAsync(
+                () => FormatSingleShotAsrProgress("ChatGPT Voice", codexClock.Elapsed),
+                work.Token,
+                codexProgressTimer.Token);
             string transcript;
             try
             {
+                using var codexTimeout = CancellationTokenSource.CreateLinkedTokenSource(work.Token);
+                codexTimeout.CancelAfter(TimeSpan.FromSeconds(12));
                 byte[] wav = RemoteAsr.WrapPcm16ToWav(pcm, 16000);
-                transcript = await gpt.TranscribeWavAsync(wav, work.Token);
+                transcript = await gpt.TranscribeWavAsync(wav, codexTimeout.Token);
+                StartupLog.Write("voice", $"codex_single_transcribe len={transcript.Length}");
             }
-            catch (Exception) when (LocalWhisperAsr.HasReadyModel())
+            catch (OperationCanceledException) when (work.IsCancellationRequested)
             {
-                int tier = LocalWhisperAsr.FindAnyDownloadedModel()?.Index ?? 0;
-                transcript = await LocalWhisperAsr.TranscribePcm16Async(
-                    pcm, tier, settings.SpeechLanguage.SelectedIndex, null, work.Token);
+                throw;
+            }
+            catch (Exception err) when (LocalWhisperAsr.HasReadyModel())
+            {
+                StartupLog.Write("voice", $"codex_single_err={err.GetType().Name}: {err.Message}");
+                codexProgressTimer.Cancel();
+                try { await codexTick; } catch (OperationCanceledException) { }
+                int tier = LocalWhisperAsr.FastFallbackTier(settings.WhisperModelTier.SelectedIndex);
+                var spec = LocalWhisperAsr.GetSpec(tier);
+                string reason = ExtractShortAsrReason(err);
+                using var fbTimer = new CancellationTokenSource();
+                var fbClock = Stopwatch.StartNew();
+                var fbTick = UpdateSingleShotAsrProgressAsync(
+                    () => FormatSingleShotFallbackProgress($"Whisper {spec.Key}", reason, fbClock.Elapsed),
+                    work.Token,
+                    fbTimer.Token);
+                try
+                {
+                    using var localTimeout = CancellationTokenSource.CreateLinkedTokenSource(work.Token);
+                    localTimeout.CancelAfter(TimeSpan.FromSeconds(18));
+                    transcript = await LocalWhisperAsr.TranscribePcm16Async(
+                        pcm, tier, settings.SpeechLanguage.SelectedIndex, null, localTimeout.Token);
+                }
+                finally
+                {
+                    fbTimer.Cancel();
+                    try { await fbTick; } catch (OperationCanceledException) { }
+                }
+            }
+            finally
+            {
+                codexProgressTimer.Cancel();
+                try { await codexTick; } catch (OperationCanceledException) { }
             }
             work.Token.ThrowIfCancellationRequested();
             LocalTiming.Set(micTiming, TimingStage.TranscriptReady);
@@ -2335,7 +2738,13 @@ public partial class Bar : Window
                 Cancel("No speech detected. Try again.");
                 return true;
             }
-            ShowActivity("Transcribing…");
+            ShowActivity(FormatSingleShotAsrProgress("GPU ASR", TimeSpan.Zero));
+            var asrClock = Stopwatch.StartNew();
+            using var progressTimer = new CancellationTokenSource();
+            var tickTask = UpdateSingleShotAsrProgressAsync(
+                () => FormatSingleShotAsrProgress("GPU ASR", asrClock.Elapsed),
+                work.Token,
+                progressTimer.Token);
             string transcript;
             try
             {
@@ -2343,11 +2752,42 @@ public partial class Bar : Window
                 var asr = new RemoteAsr(config.Url, model: config.Model, apiKey: config.ApiKey, kind: config.Kind, fallbackModel: config.FallbackModel);
                 transcript = await asr.TranscribeWavAsync(wav, language: SelectedAsrLanguageCode(), work.Token);
             }
-            catch (Exception) when (LocalWhisperAsr.HasReadyModel())
+            catch (OperationCanceledException) when (work.IsCancellationRequested)
             {
-                int tier = LocalWhisperAsr.FindAnyDownloadedModel()?.Index ?? 0;
-                transcript = await LocalWhisperAsr.TranscribePcm16Async(
-                    pcm, tier, settings.SpeechLanguage.SelectedIndex, null, work.Token);
+                throw;
+            }
+            catch (Exception err) when (LocalWhisperAsr.HasReadyModel())
+            {
+                StartupLog.Write("voice", $"single_asr_err={err.GetType().Name}: {err.Message}");
+                int tier = LocalWhisperAsr.FastFallbackTier(settings.WhisperModelTier.SelectedIndex);
+                var spec = LocalWhisperAsr.GetSpec(tier);
+                string reason = err.Message.Contains("HTTP 500", StringComparison.OrdinalIgnoreCase) ? "HTTP 500"
+                    : err is TimeoutException ? "timeout" : "error";
+                progressTimer.Cancel();
+                try { await tickTask; } catch (OperationCanceledException) { }
+                using var fbTimer = new CancellationTokenSource();
+                var fbClock = Stopwatch.StartNew();
+                var fbTick = UpdateSingleShotAsrProgressAsync(
+                    () => FormatSingleShotFallbackProgress($"Whisper {spec.Key}", reason, fbClock.Elapsed),
+                    work.Token,
+                    fbTimer.Token);
+                try
+                {
+                    using var localTimeout = CancellationTokenSource.CreateLinkedTokenSource(work.Token);
+                    localTimeout.CancelAfter(TimeSpan.FromSeconds(18));
+                    transcript = await LocalWhisperAsr.TranscribePcm16Async(
+                        pcm, tier, settings.SpeechLanguage.SelectedIndex, null, localTimeout.Token);
+                }
+                finally
+                {
+                    fbTimer.Cancel();
+                    try { await fbTick; } catch (OperationCanceledException) { }
+                }
+            }
+            finally
+            {
+                progressTimer.Cancel();
+                try { await tickTask; } catch (OperationCanceledException) { }
             }
             work.Token.ThrowIfCancellationRequested();
             LocalTiming.Set(micTiming, TimingStage.TranscriptReady);
@@ -2375,7 +2815,11 @@ public partial class Bar : Window
     {
         if (string.IsNullOrWhiteSpace(Input.Text)) return;
         if (!keepVoice && (executing || review != null || running != null)) return;
-        if (keepVoice && (executing || running != null)) return;
+        if (keepVoice && (executing || running != null))
+        {
+            StartupLog.Write("action", $"start_preview_skipped executing={executing} running={running != null} text=\"{Input.Text.Trim()}\"");
+            return;
+        }
         if (!keepVoice && ((listener != null && !backgroundEar) || gemini != null)) return;
         var submittedWindow = FrontWindow.TopExternal() ?? target?.Refresh();
         var listenForCorrection = localVoice.Take(phoneReceipt != null);
@@ -2405,11 +2849,42 @@ public partial class Bar : Window
                 }
             }
 
-            // 1. General compositional multi-clause commands involving apps/URLs (works even offline!)
-            //    e.g. "go to chrome and open chatgpt.com", "open notepad and type hello", "用 Chrome 打开 baidu.com"
-            if (DesktopAgent.TryParseCompositionalPlan(rawInput) is { } localPlan)
+            // 0. Context-aware & fuzzy ASR intent resolution (active site/browser/topic/pronouns/ordinals)
+            //    e.g. "Hello, open Chrome.", "And open YouTube.", "Also I want see OpenAI SkyDive.",
+            //         "Search this one.", "Search about OpenAI SkyDrive.", "Uh, check, uh, first one.", "Open one video."
+            if (DesktopAgent.TryDecomposeCompoundPlan(rawInput) is not { Count: >= 2 } &&
+                sessionContext.ResolveContextualAction(
+                    rawInput,
+                    submittedWindow?.ProcessName,
+                    submittedWindow?.Title,
+                    name => AppLauncher.Resolve(name) != null,
+                    AppLauncher.ResolveFuzzyName) is { } ctxAction)
+            {
+                conversationMemory.PendingQuestion = null;
+                StartupLog.Write("action", $"context_route text=\"{(rawInput.Length > 60 ? rawInput[..60] : rawInput)}\" kind={ctxAction.Kind} value=\"{ctxAction.Value}\" note={ctxAction.Note ?? "-"} window={submittedWindow?.ProcessName ?? "<none>"}");
+                await ExecuteContextualActionAsync(ctxAction, rawInput, submittedWindow, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
+
+            // 1. General compositional multi-clause commands involving apps/websites/search/controls (works offline & with Laya!)
+            //    e.g. "選xxx 然後幫我打開Youtube 搜索Openai Skydive發佈視頻打開",
+            //         "go to chrome and open chatgpt.com", "用 Chrome 打开 baidu.com"
+            if (DesktopAgent.TryParseCompositionalPlan(rawInput) is { } localPlan &&
+                DesktopAgent.TryDecomposeCompoundPlan(rawInput) == null)
             {
                 await RunCompositionalPlanAsync(localPlan, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
+            if (DesktopAgent.TryDecomposeCompoundPlan(rawInput) is { } compoundPlan)
+            {
+                await RunCompoundPlanAsync(compoundPlan, rawInput, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
+
+            if (EarlyIntent.TryBrowserShortcut(rawInput, out string shortcutCmd, out string shortcutLabel))
+            {
+                conversationMemory.PendingQuestion = null;
+                await RunBrowserShortcutDirectAsync(shortcutCmd, shortcutLabel, sender, e, work, token, fromRemoteVoice);
                 return;
             }
 
@@ -2422,6 +2897,7 @@ public partial class Bar : Window
             {
                 command = new Command(Operation.Task, rawInput);
             }
+            StartupLog.Write("action", $"route text=\"{(rawInput.Length > 60 ? rawInput[..60] : rawInput)}\" kind={command.Kind} target=\"{command.Text}\" window={submittedWindow?.ProcessName ?? "<none>"}");
             if (command.Kind == Operation.Stop) { Cancel("Stopped."); return; }
 
             // 2. Unified Conversational + Computer-Use Router!
@@ -2446,6 +2922,33 @@ public partial class Bar : Window
                     AppLauncher.Resolve(rawInput) != null)
                 {
                     await LaunchAppDirectAsync(rawInput, sender, e, work, token, fromRemoteVoice);
+                    return;
+                }
+                if (!DesktopAgent.IsGreetingOrIdentityQuery(rawInput) &&
+                    !DesktopAgent.IsNaturalQuestionOrSentence(rawInput) &&
+                    TargetClassifier.ResolveSiteFuzzy(rawInput, out _) is { } bareSite)
+                {
+                    ForgetAnswer();
+                    var siteWin = await NavigateOrOpenUrlAsync(bareSite.HomeUrl, token);
+                    if (siteWin != null) target = siteWin;
+                    sessionContext.RecordOpenSite(bareSite.Key, siteWin?.ProcessName);
+                    running = null;
+                    LocalTiming.Mark(TimingStage.Completed);
+                    activeTiming = null;
+                    Fill("");
+                    Report(AppUiLocale.T(
+                        settings.SelectedAppLanguage,
+                        $"Opened {bareSite.DisplayName}.",
+                        $"已開啟 {bareSite.DisplayName}。",
+                        $"已打开 {bareSite.DisplayName}。"));
+                    return;
+                }
+                if (model is LayaModel && DesktopAgent.IsGreetingOrIdentityQuery(rawInput))
+                {
+                    running = null;
+                    LocalTiming.Mark(TimingStage.Completed);
+                    activeTiming = null;
+                    ShowAssistantReply(rawInput, BuildLayaGreetingReply(), offlinePrompt: false, fromVoice: fromRemoteVoice);
                     return;
                 }
                 if (hasDesktopPlanner)
@@ -2488,20 +2991,64 @@ public partial class Bar : Window
             {
                 ForgetAnswer();
                 autonomousRunning = true;
-                ShowActivity($"Opening {command.Text}");
-                AppLauncher.OpenUrlDefault(command.Text);
+                var openedSite = TargetClassifier.ResolveSiteFuzzy(command.Text, out _);
+                string display = openedSite?.DisplayName ?? command.Text;
+                int lang = settings.SelectedAppLanguage;
+                ShowActivity(AppUiLocale.T(lang, $"Opening {display}…", $"開啟 {display}…", $"打开 {display}…"));
+                var navWin = await NavigateOrOpenUrlAsync(command.Text, token);
+                if (navWin != null) target = navWin;
+                if (openedSite != null) sessionContext.RecordOpenSite(openedSite.Key, navWin?.ProcessName);
                 autonomousRunning = false;
                 running = null;
                 LocalTiming.Mark(TimingStage.Completed);
                 activeTiming = null;
                 Fill("");
-                Report($"Opened {command.Text}.");
+                Report(AppUiLocale.T(lang, $"Opened {display}.", $"已開啟 {display}。", $"已打开 {display}。"));
                 await ContinueListeningIfEnabledAsync(sender, e, token);
                 return;
             }
             if (command.Kind == Operation.Launch)
             {
+                // If user actually named a website (e.g. "YouTube" / "YuTube") with a launch verb, open it as a website!
+                if (TargetClassifier.ResolveSiteFuzzy(command.Text, out _) is { } siteAsLaunch &&
+                    command.Text is not ("谷歌浏览器" or "谷歌瀏覽器"))
+                {
+                    ForgetAnswer();
+                    int lang = settings.SelectedAppLanguage;
+                    ShowActivity(AppUiLocale.T(lang, $"Opening {siteAsLaunch.DisplayName}…", $"開啟 {siteAsLaunch.DisplayName}…", $"打开 {siteAsLaunch.DisplayName}…"));
+                    var navWin = await NavigateOrOpenUrlAsync(siteAsLaunch.HomeUrl, token);
+                    if (navWin != null) target = navWin;
+                    sessionContext.RecordOpenSite(siteAsLaunch.Key, navWin?.ProcessName);
+                    running = null;
+                    LocalTiming.Mark(TimingStage.Completed);
+                    activeTiming = null;
+                    Fill("");
+                    Report(AppUiLocale.T(lang, $"Opened {siteAsLaunch.DisplayName}.", $"已開啟 {siteAsLaunch.DisplayName}。", $"已打开 {siteAsLaunch.DisplayName}。"));
+                    await ContinueListeningIfEnabledAsync(sender, e, token);
+                    return;
+                }
                 await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
+                return;
+            }
+            // Do NOT assume "Open <xxx>" is a missing desktop app when a window is open (e.g. "Open one video", "Open Calendar").
+            // Try fuzzy website first, then let open-window control/result matching handle it cleanly!
+            if (command.Kind == Operation.Click &&
+                command.Steps == null &&
+                LooksLikeOpenAppRequest(rawInput) &&
+                TargetClassifier.ResolveSiteFuzzy(command.Text, out _) is { } fuzzyOpenSite)
+            {
+                ForgetAnswer();
+                int lang = settings.SelectedAppLanguage;
+                ShowActivity(AppUiLocale.T(lang, $"Opening {fuzzyOpenSite.DisplayName}…", $"開啟 {fuzzyOpenSite.DisplayName}…", $"打开 {fuzzyOpenSite.DisplayName}…"));
+                var navWin = await NavigateOrOpenUrlAsync(fuzzyOpenSite.HomeUrl, token);
+                if (navWin != null) target = navWin;
+                sessionContext.RecordOpenSite(fuzzyOpenSite.Key, navWin?.ProcessName);
+                running = null;
+                LocalTiming.Mark(TimingStage.Completed);
+                activeTiming = null;
+                Fill("");
+                Report(AppUiLocale.T(lang, $"Opened {fuzzyOpenSite.DisplayName}.", $"已開啟 {fuzzyOpenSite.DisplayName}。", $"已打开 {fuzzyOpenSite.DisplayName}。"));
+                await ContinueListeningIfEnabledAsync(sender, e, token);
                 return;
             }
             if (command.Kind == Operation.Click &&
@@ -2509,13 +3056,21 @@ public partial class Bar : Window
                 LooksLikeOpenAppRequest(rawInput) &&
                 IsUnambiguousAppLaunch(command.Text) &&
                 DesktopAgent.SplitClauses(rawInput).Count == 1 &&
-                !AppLauncher.CanResolveOrRunning(command.Text))
+                submittedWindow == null &&
+                !hasDesktopPlanner &&
+                model is not TextModel &&
+                !AppLauncher.CanResolveOrRunning(command.Text) &&
+                AppLauncher.ResolveFuzzyName(command.Text) == null)
             {
                 running = null;
                 LocalTiming.Mark(TimingStage.Completed);
                 activeTiming = null;
                 Fill("");
-                Report($"Could not find an app named “{command.Text}”.");
+                Report(AppUiLocale.T(
+                    settings.SelectedAppLanguage,
+                    $"Could not find an app or website named “{command.Text}”.",
+                    $"找不到名為「{command.Text}」的應用程式或網站。",
+                    $"找不到名为“{command.Text}”的应用或网站。"));
                 return;
             }
             if (command.Kind is Operation.Ask or Operation.FollowUp)
@@ -2555,6 +3110,21 @@ public partial class Bar : Window
                     if (AppLauncher.CanResolveOrRunning(command.Text))
                     {
                         await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
+                        return;
+                    }
+                    if (TargetClassifier.ResolveSite(command.Text) is { } siteTarget)
+                    {
+                        var siteWin = await NavigateOrOpenUrlAsync(siteTarget.HomeUrl, token);
+                        if (siteWin != null) target = siteWin;
+                        running = null;
+                        LocalTiming.Mark(TimingStage.Completed);
+                        activeTiming = null;
+                        Fill("");
+                        Report(AppUiLocale.T(
+                            settings.SelectedAppLanguage,
+                            $"Opened {siteTarget.DisplayName}.",
+                            $"已開啟 {siteTarget.DisplayName}。",
+                            $"已打开 {siteTarget.DisplayName}。"));
                         return;
                     }
                     if (Command.NormalizeUrl(command.Text) is { } bareUrl)
@@ -2619,16 +3189,60 @@ public partial class Bar : Window
                 await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
                 return;
             }
-            catch (InvalidOperationException) when (!UserTakeover.Paused && (hasDesktopPlanner || model is TextModel))
+            catch (InvalidOperationException) when (!UserTakeover.Paused)
             {
+                // Try fuzzy control / media result match on the active window before falling back to an LLM planner.
+                if (command.Kind is Operation.Click or Operation.Find && command.Steps == null)
+                {
+                    try
+                    {
+                        if (SessionContext.IsGenericMediaOrResultPhrase(command.Text) && AppLauncher.IsBrowser(window.ProcessName))
+                        {
+                            string? pickedResult = await ClickSearchResultByOrdinalAsync(window, 1, sessionContext.LastSearchQuery ?? sessionContext.LastTopic, token);
+                            if (pickedResult != null)
+                            {
+                                sessionContext.RecordOpenedResult(pickedResult);
+                                executing = false;
+                                UserTakeover.End();
+                                running = null;
+                                LocalTiming.Mark(TimingStage.Completed);
+                                activeTiming = null;
+                                Fill("");
+                                Report(AppUiLocale.T(settings.SelectedAppLanguage, $"Opened “{pickedResult}”.", $"已開啟「{pickedResult}」。", $"已打开“{pickedResult}”。"));
+                                return;
+                            }
+                        }
+                        else if (!ActionReview.Required(command.Text))
+                        {
+                            string? fuzzyHit = await TryClickFuzzyControlAsync(window, command.Text, token);
+                            if (fuzzyHit != null)
+                            {
+                                executing = false;
+                                UserTakeover.End();
+                                running = null;
+                                LocalTiming.Mark(TimingStage.Completed);
+                                activeTiming = null;
+                                Fill("");
+                                Report(AppUiLocale.T(settings.SelectedAppLanguage, $"Clicked “{fuzzyHit}”.", $"已點擊「{fuzzyHit}」。", $"已点击“{fuzzyHit}”。"));
+                                return;
+                            }
+                        }
+                    }
+                    catch (Exception) when (!token.IsCancellationRequested) { }
+                }
+
                 // Unmatched in current window -> seamlessly hand off to the Autonomous OS-wide Agent!
-                executing = false;
-                UserTakeover.End();
-                if (hasDesktopPlanner)
-                    await RunDesktopPlannerAsync(rawInput, visionUrl!, visionModel!, sender, e, work, token, fromRemoteVoice);
-                else if (model is TextModel fallbackModel)
-                    await RunTextDesktopAgentAsync(rawInput, fallbackModel, sender, e, work, token, fromRemoteVoice);
-                return;
+                if (hasDesktopPlanner || model is TextModel)
+                {
+                    executing = false;
+                    UserTakeover.End();
+                    if (hasDesktopPlanner)
+                        await RunDesktopPlannerAsync(rawInput, visionUrl!, visionModel!, sender, e, work, token, fromRemoteVoice);
+                    else if (model is TextModel fallbackModel)
+                        await RunTextDesktopAgentAsync(rawInput, fallbackModel, sender, e, work, token, fromRemoteVoice);
+                    return;
+                }
+                throw;
             }
             token.ThrowIfCancellationRequested();
             window.RequireFront();
@@ -2699,6 +3313,9 @@ public partial class Bar : Window
         ShowActivity("Working…");
         try
         {
+            var plannerPrior = conversationMemory.Snapshot().TakeLast(6).Select(t => $"{t.Role}: {t.Text}").ToList();
+            if (sessionContext.FormatHint() is { Length: > 0 } plannerCtx)
+                plannerPrior.Add(plannerCtx);
             var loopResult = await VisionAgentLoop.RunAsync(
                 goal,
                 planner,
@@ -2708,7 +3325,7 @@ public partial class Bar : Window
                 setTargetWindow: win => target = win,
                 progress: msg => Dispatcher.InvokeAsync(() => { if (running == work) ShowActivity(msg); }),
                 token: token,
-                priorHistory: conversationMemory.Snapshot().TakeLast(6).Select(t => $"{t.Role}: {t.Text}").ToArray());
+                priorHistory: plannerPrior.ToArray());
             token.ThrowIfCancellationRequested();
             running = null;
             executing = false;
@@ -2718,7 +3335,12 @@ public partial class Bar : Window
             activeTiming = null;
             if (loopResult.IsQuestion && planner is LayaModel)
             {
-                conversationMemory.PendingQuestion = new PendingQuestionState(goal, loopResult.Message, loopResult.Trace.ToArray());
+                string proc = target?.ProcessName ?? FrontWindow.Current()?.ProcessName ?? "";
+                bool armPending = LayaModel.IsArrowGame(goal, proc);
+                if (armPending)
+                    conversationMemory.PendingQuestion = new PendingQuestionState(goal, loopResult.Message, loopResult.Trace.ToArray());
+                else
+                    StartupLog.Write("action", $"laya_ask_no_trap goal=\"{(goal.Length > 60 ? goal[..60] : goal)}\"");
                 Report(loopResult.Message);
             }
             else if (loopResult.IsReply)
@@ -2807,6 +3429,677 @@ public partial class Bar : Window
                 }
             }
         }
+    }
+
+    private static string ExtractShortAsrReason(Exception err)
+    {
+        if (err is TimeoutException or OperationCanceledException) return "timeout";
+        var match = System.Text.RegularExpressions.Regex.Match(err.Message ?? "", @"HTTP\s+\d{3}");
+        return match.Success ? match.Value : "error";
+    }
+
+    private string FormatSingleShotAsrProgress(string engine, TimeSpan elapsed)
+    {
+        int lang = settings.SelectedAppLanguage;
+        return AppUiLocale.T(
+            lang,
+            $"Transcribing ({engine}) · {elapsed.TotalSeconds:0.0}s",
+            $"辨識語音中（{engine}）· {elapsed.TotalSeconds:0.0}s",
+            $"识别语音中（{engine}）· {elapsed.TotalSeconds:0.0}s");
+    }
+
+    private string FormatSingleShotFallbackProgress(string engine, string reason, TimeSpan elapsed)
+    {
+        int lang = settings.SelectedAppLanguage;
+        return AppUiLocale.T(
+            lang,
+            $"Fallback → {engine} ({reason}) · {elapsed.TotalSeconds:0.0}s",
+            $"改用 {engine}（{reason}）· {elapsed.TotalSeconds:0.0}s",
+            $"改用 {engine}（{reason}）· {elapsed.TotalSeconds:0.0}s");
+    }
+
+    private async Task UpdateSingleShotAsrProgressAsync(Func<string> formatter, CancellationToken workToken, CancellationToken timerToken)
+    {
+        try
+        {
+            while (!workToken.IsCancellationRequested && !timerToken.IsCancellationRequested)
+            {
+                await Task.Delay(250, timerToken);
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (!workToken.IsCancellationRequested && !timerToken.IsCancellationRequested)
+                        ShowActivity(formatter());
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task<FrontWindow?> NavigateOrOpenUrlAsync(string url, CancellationToken token)
+    {
+        // Prefer navigating the currently targeted or active browser window (preserves selected Chrome profile!).
+        FrontWindow? browserWin = target?.Refresh();
+        if (browserWin == null || !AppLauncher.IsBrowser(browserWin.ProcessName))
+        {
+            var found = FrontWindow.FindWindow(null, "browser", target?.Handle.ToInt64());
+            if (found != null)
+                browserWin = FrontWindow.ReadAllowMinimized((nint)found.Hwnd);
+        }
+        if (browserWin != null && AppLauncher.IsBrowser(browserWin.ProcessName))
+        {
+            browserWin = await FrontWindow.ActivateWindowAsync(browserWin.Handle, token);
+            target = browserWin;
+            await browserWin.SendShortcutAsync(KeyShortcut.Parse("Ctrl+L"), token.ThrowIfCancellationRequested, token);
+            await Task.Delay(120, token);
+            await browserWin.SendShortcutAsync(KeyShortcut.Parse("Ctrl+A"), token.ThrowIfCancellationRequested, token);
+            await Task.Delay(50, token);
+            await browserWin.TypeDirectAsync(url, token.ThrowIfCancellationRequested, token);
+            await Task.Delay(80, token);
+            await browserWin.SendShortcutAsync(KeyShortcut.Parse("Enter"), token.ThrowIfCancellationRequested, token);
+            return browserWin;
+        }
+
+        var knownBefore = FrontWindow.ListWindows().Select(w => w.Hwnd).ToHashSet();
+        AppLauncher.OpenUrlDefault(url);
+        return await WaitForNewOrActiveWindowAsync(null, knownBefore, TimeSpan.FromSeconds(8), token);
+    }
+
+    private static async Task<FrontWindow?> WaitForNewOrActiveWindowAsync(
+        string? preferredProcess,
+        HashSet<long>? knownBefore,
+        TimeSpan timeout,
+        CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < timeout)
+        {
+            token.ThrowIfCancellationRequested();
+            var all = FrontWindow.ListWindows();
+            WindowSummary? picked = null;
+            if (knownBefore != null)
+            {
+                picked = all.FirstOrDefault(w => !knownBefore.Contains(w.Hwnd) && !w.Minimized &&
+                    (preferredProcess == null || w.Process.Equals(preferredProcess, StringComparison.OrdinalIgnoreCase)));
+            }
+            if (picked == null && !string.IsNullOrWhiteSpace(preferredProcess))
+            {
+                picked = all.FirstOrDefault(w => !w.Minimized && w.Active && w.Process.Equals(preferredProcess, StringComparison.OrdinalIgnoreCase))
+                    ?? all.FirstOrDefault(w => !w.Minimized && w.Process.Equals(preferredProcess, StringComparison.OrdinalIgnoreCase));
+            }
+            if (picked == null && FrontWindow.Current() is { } fg)
+                return fg;
+            if (picked != null && FrontWindow.Read((nint)picked.Hwnd) is { } live)
+                return live;
+            await Task.Delay(180, token);
+        }
+        return FrontWindow.Current() ?? FrontWindow.TopExternal();
+    }
+
+    private async Task RunCompoundPlanAsync(
+        List<CompoundStep> steps,
+        string originalGoal,
+        object sender,
+        RoutedEventArgs e,
+        CancellationTokenSource work,
+        CancellationToken token,
+        bool fromRemoteVoice)
+    {
+        ForgetAnswer();
+        executing = true;
+        autonomousRunning = true;
+        UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
+        int lang = settings.SelectedAppLanguage;
+        string lastMessage = AppUiLocale.T(lang, "Done.", "已完成。", "已完成。");
+        try
+        {
+            for (int i = 0; i < steps.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                await UserTakeover.WaitWhilePausedAsync(token);
+                var step = steps[i];
+                string stepPrefix = $"{i + 1}/{steps.Count} · ";
+
+                if (step.Kind == CompoundStepKind.LaunchApp)
+                {
+                    ShowActivity(stepPrefix + AppUiLocale.T(lang, $"Opening {step.Value}…", $"開啟應用程式 {step.Value}…", $"打开应用 {step.Value}…"));
+                    var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
+                        step.Value, step.Url, newWindow: false, TimeSpan.FromSeconds(15), token, target?.Handle.ToInt64());
+                    target = opened;
+                    sessionContext.RecordLaunchApp(opened.ProcessName);
+                    lastMessage = launched ? $"Opened {opened.ProcessName}." : $"Switched to {opened.ProcessName}.";
+                    await Task.Delay(350, token);
+                }
+                else if (step.Kind == CompoundStepKind.OpenWebsite && !string.IsNullOrWhiteSpace(step.Url))
+                {
+                    // Skip redundant homepage load when the very next step searches the exact same site!
+                    if (i + 1 < steps.Count &&
+                        steps[i + 1].Kind == CompoundStepKind.SearchSite &&
+                        !string.IsNullOrWhiteSpace(step.SiteKey) &&
+                        string.Equals(step.SiteKey, steps[i + 1].SiteKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        lastMessage = AppUiLocale.T(lang, $"Opening {step.Value}…", $"前往網站 {step.Value}…", $"打开网站 {step.Value}…");
+                        continue;
+                    }
+                    ShowActivity(stepPrefix + AppUiLocale.T(lang, $"Opening website {step.Value}…", $"開啟網站 {step.Value}…", $"打开网站 {step.Value}…"));
+                    var oldTitle = target?.Refresh()?.Title ?? "";
+                    var navWin = await NavigateOrOpenUrlAsync(step.Url!, token);
+                    if (navWin != null) target = navWin;
+                    if (!string.IsNullOrWhiteSpace(step.SiteKey))
+                        sessionContext.RecordOpenSite(step.SiteKey!, navWin?.ProcessName);
+                    await WaitForPageChangeAsync(navWin, oldTitle, TimeSpan.FromSeconds(5), token);
+                    lastMessage = AppUiLocale.T(lang, $"Opened {step.Value}.", $"已開啟網站 {step.Value}。", $"已打开网站 {step.Value}。");
+                }
+                else if (step.Kind == CompoundStepKind.ClickControl)
+                {
+                    ShowActivity(stepPrefix + AppUiLocale.T(lang, $"Selecting “{step.Value}”…", $"選取控制項「{step.Value}」…", $"选择控件“{step.Value}”…"));
+                    var activeWin = target?.Refresh() ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
+                    if (activeWin == null)
+                        throw new InvalidOperationException(AppUiLocale.T(
+                            lang,
+                            $"No window is currently open to select “{step.Value}”.",
+                            $"目前沒有開啟的視窗可供選取「{step.Value}」。",
+                            $"当前没有打开的窗口可供选择“{step.Value}”。"));
+                    string priorProc = activeWin.ProcessName;
+                    var knownBefore = FrontWindow.ListWindows().Select(w => w.Hwnd).ToHashSet();
+                    activeWin = await FrontWindow.ActivateWindowAsync(activeWin.Handle, token);
+                    target = activeWin;
+                    string clickedName = await ClickBestControlAsync(activeWin, step.Value, token);
+                    lastMessage = AppUiLocale.T(lang, $"Selected “{clickedName}”.", $"已選取「{clickedName}」。", $"已选择“{clickedName}”。");
+
+                    // Wait for window swap if clicking a Chrome profile picker closes its window and opens the main browser window.
+                    await Task.Delay(350, token);
+                    var refreshed = activeWin.Refresh();
+                    if (refreshed == null || !Native.IsWindow(activeWin.Handle))
+                    {
+                        var nextWin = await WaitForNewOrActiveWindowAsync(priorProc, knownBefore, TimeSpan.FromSeconds(6), token);
+                        if (nextWin != null) target = nextWin;
+                    }
+                    else
+                    {
+                        var maybeNew = FrontWindow.ListWindows().FirstOrDefault(w => !knownBefore.Contains(w.Hwnd) && !w.Minimized && w.Process.Equals(priorProc, StringComparison.OrdinalIgnoreCase));
+                        if (maybeNew != null && FrontWindow.Read((nint)maybeNew.Hwnd) is { } liveNew)
+                            target = liveNew;
+                    }
+                }
+                else if (step.Kind == CompoundStepKind.SearchSite && !string.IsNullOrWhiteSpace(step.Query))
+                {
+                    var currentWin = target?.Refresh() ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
+                    string cleanQuery = TargetClassifier.CleanSearchQuery(step.Query!);
+                    string? effectiveSiteKey = step.SiteKey ?? sessionContext.LastSiteKey;
+                    string? searchUrl = TargetClassifier.BuildSearchUrl(effectiveSiteKey, currentWin?.Title, cleanQuery);
+                    if (searchUrl != null)
+                    {
+                        ShowActivity(stepPrefix + AppUiLocale.T(lang, $"Searching “{cleanQuery}”…", $"搜尋「{cleanQuery}」…", $"搜索“{cleanQuery}”…"));
+                        string oldTitle = currentWin?.Title ?? "";
+                        var navWin = await NavigateOrOpenUrlAsync(searchUrl, token);
+                        if (navWin != null) target = navWin;
+                        sessionContext.RecordSearch(effectiveSiteKey ?? TargetClassifier.InferSiteFromTitle(currentWin?.Title)?.Key, cleanQuery, navWin?.ProcessName);
+                        await WaitForPageChangeAsync(navWin, oldTitle, TimeSpan.FromSeconds(6), token);
+                        lastMessage = AppUiLocale.T(lang, $"Searched for “{cleanQuery}”.", $"已搜尋「{cleanQuery}」。", $"已搜索“{cleanQuery}”。");
+                    }
+                    else
+                    {
+                        ShowActivity(stepPrefix + AppUiLocale.T(lang, $"Searching “{cleanQuery}”…", $"搜尋「{cleanQuery}」…", $"搜索“{cleanQuery}”…"));
+                        sessionContext.RecordSearch(effectiveSiteKey, cleanQuery, currentWin?.ProcessName);
+                        lastMessage = await SearchInFrontAppAsync(cleanQuery, token);
+                        await Task.Delay(600, token);
+                    }
+                }
+                else if (step.Kind == CompoundStepKind.OpenSearchResult && !string.IsNullOrWhiteSpace(step.Query))
+                {
+                    ShowActivity(stepPrefix + AppUiLocale.T(lang, $"Opening result for “{step.Query}”…", $"開啟「{step.Query}」搜尋結果…", $"打开“{step.Query}”搜索结果…"));
+                    var activeWin = target?.Refresh() ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
+                    if (activeWin == null)
+                        throw new InvalidOperationException(AppUiLocale.T(lang, "Browser window not found after searching.", "搜尋後找不到瀏覽器視窗。", "搜索后找不到浏览器窗口。"));
+                    activeWin = await FrontWindow.ActivateWindowAsync(activeWin.Handle, token);
+                    target = activeWin;
+                    string? openedLabel = await ClickBestSearchResultAsync(activeWin, step.Query!, token);
+                    if (openedLabel != null)
+                        sessionContext.RecordOpenedResult(openedLabel);
+                    if (openedLabel == null)
+                    {
+                        lastMessage = AppUiLocale.T(
+                            lang,
+                            $"Searched for “{step.Query}”, but couldn't uniquely match a result yet. Click the video you want or describe its title.",
+                            $"已搜尋「{step.Query}」，但尚未找到唯一對應的結果，請點選你要的項目或再說一次標題。",
+                            $"已搜索“{step.Query}”，但尚未找到唯一匹配的结果，请点击你要的项目或再说一次标题。");
+                    }
+                    else
+                    {
+                        lastMessage = AppUiLocale.T(lang, $"Opened “{openedLabel}”.", $"已打開「{openedLabel}」。", $"已打开“{openedLabel}”。");
+                    }
+                }
+                else
+                {
+                    string remainder = string.Join(", then ", steps.Skip(i).Select(s => s.Value));
+                    if (model is TextModel agentModel)
+                    {
+                        await RunTextDesktopAgentAsync(remainder, agentModel, sender, e, work, token, fromRemoteVoice);
+                        return;
+                    }
+                    if (TryResolveActiveVision(out string vUrl, out string vModel) || model is LayaModel)
+                    {
+                        await RunDesktopPlannerAsync(remainder, vUrl, vModel, sender, e, work, token, fromRemoteVoice);
+                        return;
+                    }
+                    var activeWin = target?.Refresh() ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
+                    if (activeWin != null)
+                    {
+                        var cmd = Command.Parse(step.Value);
+                        activeWin = await FrontWindow.ActivateWindowAsync(activeWin.Handle, token);
+                        target = activeWin;
+                        var proposal = await Review.PrepareAsync(cmd, activeWin, model, token);
+                        lastMessage = await proposal.RunAsync(_ => { }, token, agentOverlay);
+                    }
+                    else
+                    {
+                        lastMessage = AppUiLocale.T(
+                            lang,
+                            $"Completed earlier steps, then paused because no window is open for “{step.Value}”.",
+                            $"已完成前面的步驟；執行「{step.Value}」時目前沒有開啟的視窗。",
+                            $"已完成前面的步骤；执行“{step.Value}”时当前没有打开的窗口。");
+                    }
+                }
+            }
+            token.ThrowIfCancellationRequested();
+            autonomousRunning = false;
+            executing = false;
+            UserTakeover.End();
+            running = null;
+            LocalTiming.Mark(TimingStage.Completed);
+            activeTiming = null;
+            Fill("");
+            Report(lastMessage);
+            if (target?.Refresh() != null) Native.SetForegroundWindow(target.Handle);
+            if (fromRemoteVoice)
+                await ContinueListeningIfEnabledAsync(sender, e, token);
+        }
+        finally
+        {
+            if (running == work)
+            {
+                autonomousRunning = false;
+                if (executing)
+                {
+                    executing = false;
+                    UserTakeover.End();
+                }
+            }
+        }
+    }
+
+    private static async Task WaitForPageChangeAsync(FrontWindow? window, string oldTitle, TimeSpan maxWait, CancellationToken token)
+    {
+        if (window == null)
+        {
+            await Task.Delay(800, token);
+            return;
+        }
+        var clock = Stopwatch.StartNew();
+        bool sawTitleChange = false;
+        while (clock.Elapsed < maxWait)
+        {
+            await Task.Delay(300, token);
+            var live = window.Refresh();
+            if (live == null) return;
+            if (!string.IsNullOrWhiteSpace(live.Title) &&
+                !string.Equals(live.Title, oldTitle, StringComparison.Ordinal))
+            {
+                sawTitleChange = true;
+                await Task.Delay(700, token); // allow DOM/results to populate
+                return;
+            }
+        }
+        if (!sawTitleChange) await Task.Delay(350, token);
+    }
+
+    private async Task<string> ClickBestControlAsync(FrontWindow window, string query, CancellationToken token)
+    {
+        List<Target> targets = [];
+        try { targets = await window.ReadControlsSnapshotAsync(token); }
+        catch (Exception) when (!token.IsCancellationRequested) { }
+        try { targets.AddRange(await Vision.WordsAsync(window, new Command(Operation.Find, query), token)); }
+        catch (Exception) when (!token.IsCancellationRequested) { }
+
+        Target? chosen = null;
+        try { chosen = Target.Resolve(query, targets, find: false, literal: true); }
+        catch (InvalidOperationException) { chosen = null; }
+
+        if (chosen == null && !ActionReview.Required(query))
+        {
+            string key = Target.Key(query);
+            var safeControls = targets
+                .Where(t => !string.IsNullOrWhiteSpace(t.Name) && !ActionReview.Required(t.Name))
+                .Where(t => t.Role is not ("Edit" or "Password"))
+                .ToList();
+            var candidates = safeControls
+                .Where(t => Target.Key(t.Name).Contains(key, StringComparison.Ordinal))
+                .OrderByDescending(t => t.Role is "Button" or "ListItem" or "Hyperlink" or "MenuItem" ? 2 : 1)
+                .ThenBy(t => Math.Abs(Target.Key(t.Name).Length - key.Length))
+                .ToList();
+            if (candidates.Count > 0)
+            {
+                chosen = candidates[0];
+            }
+            else if (TargetClassifier.FuzzyPickBest(query, safeControls.Select(t => t.Name), minSimilarity: 0.68) is { } fuzzyName)
+            {
+                chosen = safeControls
+                    .OrderByDescending(t => t.Role is "Button" or "ListItem" or "Hyperlink" or "MenuItem" ? 2 : 1)
+                    .FirstOrDefault(t => string.Equals(t.Name, fuzzyName, StringComparison.Ordinal));
+            }
+        }
+        if (chosen == null)
+            throw Review.NoMatch(query);
+
+        if (ActionReview.Required(chosen.Name))
+            throw new InvalidOperationException($"Please confirm “{chosen.Name}” manually.");
+
+        if (settings.GuideMode.IsChecked == true)
+        {
+            agentOverlay.ShowTarget(chosen.Box, $"Guide · {chosen.Name}", guideMode: true, animate: settings.Animate, hideAfterMs: 3000);
+            return chosen.Name;
+        }
+        agentOverlay.ShowTarget(chosen.Box, chosen.Name, guideMode: false, animate: settings.Animate, hideAfterMs: 1100);
+        await agentOverlay.GlideCursorAsync(chosen.Center, chosen.Name, guideMode: false, ripple: true, token);
+        await window.ClickPointDirectAsync(chosen.Center, token.ThrowIfCancellationRequested, token);
+        return chosen.Name;
+    }
+
+    private async Task<string?> TryClickFuzzyControlAsync(FrontWindow window, string query, CancellationToken token)
+    {
+        List<Target> targets = [];
+        try { targets = await window.ReadControlsSnapshotAsync(token); }
+        catch (Exception) when (!token.IsCancellationRequested) { }
+        try { targets.AddRange(await Vision.WordsAsync(window, new Command(Operation.Find, query), token)); }
+        catch (Exception) when (!token.IsCancellationRequested) { }
+
+        var safe = targets
+            .Where(t => !string.IsNullOrWhiteSpace(t.Name) && !ActionReview.Required(t.Name))
+            .Where(t => t.Role is not ("Edit" or "Password"))
+            .ToList();
+        string? bestName = TargetClassifier.FuzzyPickBest(query, safe.Select(t => t.Name), minSimilarity: 0.70);
+        if (bestName == null) return null;
+        var chosen = safe
+            .OrderByDescending(t => t.Role is "Hyperlink" or "Button" or "ListItem" or "MenuItem" ? 2 : 1)
+            .FirstOrDefault(t => string.Equals(t.Name, bestName, StringComparison.Ordinal));
+        if (chosen == null || ActionReview.Required(chosen.Name)) return null;
+
+        if (settings.GuideMode.IsChecked == true)
+        {
+            agentOverlay.ShowTarget(chosen.Box, $"Guide · {chosen.Name}", guideMode: true, animate: settings.Animate, hideAfterMs: 3000);
+            return chosen.Name;
+        }
+        agentOverlay.ShowTarget(chosen.Box, chosen.Name, guideMode: false, animate: settings.Animate, hideAfterMs: 1100);
+        await agentOverlay.GlideCursorAsync(chosen.Center, chosen.Name, guideMode: false, ripple: true, token);
+        await window.ClickPointDirectAsync(chosen.Center, token.ThrowIfCancellationRequested, token);
+        return chosen.Name;
+    }
+
+    private string BuildLayaGreetingReply() => AppUiLocale.T(
+        settings.SelectedAppLanguage,
+        "Hi! I’m currently using Laya (fast button-choice mode). I can open apps or websites, search, play videos, and click visible controls directly. For open-ended chat, switch to ChatGPT or another chat model in Settings → Models.",
+        "你好！目前使用的是 Laya（快速操作模式）。我可以直接幫你打開 App 或網站、搜尋、打開影片與點擊控制項；若想自由聊天對話，可在「設定 → AI 模型」切換成 ChatGPT 或其他對話模型。",
+        "你好！当前使用的是 Laya（快速操作模式）。我可以直接帮你打开应用或网站、搜索、打开视频与点击控件；如果想自由聊天对话，可在“设置 → AI 模型”切换成 ChatGPT 或其他对话模型。");
+
+    private static List<SearchCardNode> ToSearchCardNodes(IReadOnlyList<Target> targets)
+    {
+        var nodes = new List<SearchCardNode>(targets.Count);
+        for (int i = 0; i < targets.Count; i++)
+        {
+            var t = targets[i];
+            nodes.Add(new SearchCardNode(t.Name, t.Role, t.Box.Left, t.Box.Top, t.Box.Right, t.Box.Bottom, i));
+        }
+        return nodes;
+    }
+
+    private async Task<string?> ClickSearchResultByOrdinalAsync(FrontWindow window, int ordinal, string? preferredQuery, CancellationToken token)
+    {
+        var live = window.Refresh() ?? window;
+        var captureRect = ScreenVerify.VisibleRectFor(live);
+        if (captureRect.IsEmpty) captureRect = live.Bounds;
+        var targets = new List<Target>();
+        try { targets.AddRange(await live.ReadControlsSnapshotAsync(token)); }
+        catch (Exception) when (!token.IsCancellationRequested) { }
+        if (targets.Count(t => (t.Box.Top - captureRect.Top) >= 160) < 6)
+        {
+            try { targets.AddRange(await Vision.WordsAsync(live, new Command(Operation.Find, ""), token)); }
+            catch (Exception) when (!token.IsCancellationRequested) { }
+        }
+
+        var cards = TargetClassifier.BuildSearchResultCards(
+            ToSearchCardNodes(targets), captureRect.Left, captureRect.Top, captureRect.Width)
+            .Where(c => !c.IsSponsored)
+            .Where(c => !ActionReview.Required(c.Primary.Name))
+            .ToList();
+
+        // If we know the search query, prefer cards matching the query (title + channel + description + fuzzy ASR)
+        // in top-to-bottom feed order so unrelated chrome links never beat real results.
+        if (!string.IsNullOrWhiteSpace(preferredQuery) && cards.Count > 1)
+        {
+            var matched = cards
+                .Select(c => (Card: c, Score: TargetClassifier.ScoreSearchResultCard(c, preferredQuery!)))
+                .Where(x => x.Score >= 14)
+                .OrderBy(x => x.Card.Primary.Top)
+                .Select(x => x.Card)
+                .ToList();
+            if (matched.Count > 0)
+                cards = matched;
+        }
+
+        if (cards.Count == 0) return null;
+        int idx = Math.Clamp(ordinal - 1, 0, cards.Count - 1);
+        int srcIdx = cards[idx].Primary.SourceIndex;
+        if (srcIdx < 0 || srcIdx >= targets.Count) return null;
+        var chosen = targets[srcIdx];
+        if (settings.GuideMode.IsChecked == true)
+        {
+            agentOverlay.ShowTarget(chosen.Box, $"Guide · {chosen.Name}", guideMode: true, animate: settings.Animate, hideAfterMs: 3000);
+            return chosen.Name;
+        }
+        agentOverlay.ShowTarget(chosen.Box, chosen.Name, guideMode: false, animate: settings.Animate, hideAfterMs: 1200);
+        await agentOverlay.GlideCursorAsync(chosen.Center, chosen.Name, guideMode: false, ripple: true, token);
+        await window.ClickPointDirectAsync(chosen.Center, token.ThrowIfCancellationRequested, token);
+        await Task.Delay(350, token);
+        return chosen.Name;
+    }
+
+    private async Task ExecuteContextualActionAsync(
+        ContextualAction action,
+        string rawInput,
+        FrontWindow? submittedWindow,
+        object sender,
+        RoutedEventArgs e,
+        CancellationTokenSource work,
+        CancellationToken token,
+        bool fromRemoteVoice)
+    {
+        ForgetAnswer();
+        int lang = settings.SelectedAppLanguage;
+        if (action.Kind == ContextualActionKind.LaunchApp)
+        {
+            await LaunchAppDirectAsync(action.Value, sender, e, work, token, fromRemoteVoice);
+            return;
+        }
+
+        executing = true;
+        autonomousRunning = true;
+        UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
+        try
+        {
+            string message;
+            if (action.Kind == ContextualActionKind.OpenWebsite && action.Site != null)
+            {
+                ShowActivity(AppUiLocale.T(lang, $"Opening {action.Site.DisplayName}…", $"開啟 {action.Site.DisplayName}…", $"打开 {action.Site.DisplayName}…"));
+                var navWin = await NavigateOrOpenUrlAsync(action.Site.HomeUrl, token);
+                if (navWin != null) target = navWin;
+                sessionContext.RecordOpenSite(action.Site.Key, navWin?.ProcessName);
+                message = AppUiLocale.T(lang, $"Opened {action.Site.DisplayName}.", $"已開啟 {action.Site.DisplayName}。", $"已打开 {action.Site.DisplayName}。");
+            }
+            else if (action.Kind == ContextualActionKind.SearchSite && action.Site != null && !string.IsNullOrWhiteSpace(action.Query))
+            {
+                string query = action.Query!;
+                string? searchUrl = TargetClassifier.BuildSearchUrl(action.Site.Key, submittedWindow?.Title, query);
+                if (searchUrl == null)
+                    throw new InvalidOperationException(AppUiLocale.T(lang, $"Cannot search {action.Site.DisplayName} directly.", $"無法直接搜尋 {action.Site.DisplayName}。", $"无法直接搜索 {action.Site.DisplayName}。"));
+                ShowActivity(AppUiLocale.T(lang, $"Searching {action.Site.DisplayName} for “{query}”…", $"在 {action.Site.DisplayName} 搜尋「{query}」…", $"在 {action.Site.DisplayName} 搜索“{query}”…"));
+                string oldTitle = submittedWindow?.Title ?? "";
+                var navWin = await NavigateOrOpenUrlAsync(searchUrl, token);
+                if (navWin != null) target = navWin;
+                sessionContext.RecordSearch(action.Site.Key, query, navWin?.ProcessName);
+                await WaitForPageChangeAsync(navWin, oldTitle, TimeSpan.FromSeconds(6), token);
+                message = AppUiLocale.T(
+                    lang,
+                    $"Searched {action.Site.DisplayName} for “{query}”.",
+                    $"已在 {action.Site.DisplayName} 搜尋「{query}」。",
+                    $"已在 {action.Site.DisplayName} 搜索“{query}”。");
+            }
+            else if (action.Kind == ContextualActionKind.OpenResultOrdinal)
+            {
+                ShowActivity(AppUiLocale.T(lang, $"Opening result #{action.Ordinal}…", $"開啟第 {action.Ordinal} 個結果…", $"打开第 {action.Ordinal} 个结果…"));
+                var activeWin = target?.Refresh() ?? submittedWindow ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
+                if (activeWin == null)
+                    throw new InvalidOperationException(AppUiLocale.T(lang, "No browser window is open.", "目前沒有開啟瀏覽器視窗。", "当前没有打开浏览器窗口。"));
+                if (IsVisible && !barPinnedDuringRun) Hide();
+                activeWin = await FrontWindow.ActivateWindowAsync(activeWin.Handle, token);
+                target = activeWin;
+                string? openedLabel = await ClickSearchResultByOrdinalAsync(activeWin, action.Ordinal, action.Query, token);
+                if (openedLabel == null)
+                {
+                    message = AppUiLocale.T(
+                        lang,
+                        "Couldn't find a matching video or result on this page yet. Scroll slightly or say the title.",
+                        "目前頁面上找不到對應的影片或結果，請捲動一下或直接說出標題。",
+                        "当前页面上找不到匹配的视频或结果，请滚动一下或直接说出标题。");
+                }
+                else
+                {
+                    sessionContext.RecordOpenedResult(openedLabel);
+                    message = AppUiLocale.T(lang, $"Opened “{openedLabel}”.", $"已開啟「{openedLabel}」。", $"已打开“{openedLabel}”。");
+                }
+            }
+            else if (action.Kind == ContextualActionKind.OpenResultQuery && !string.IsNullOrWhiteSpace(action.Query))
+            {
+                string filter = action.Query!;
+                ShowActivity(AppUiLocale.T(lang, $"Opening video matching “{filter}”…", $"開啟符合「{filter}」的影片…", $"打开匹配“{filter}”的视频…"));
+                var activeWin = target?.Refresh() ?? submittedWindow ?? FrontWindow.Current() ?? FrontWindow.TopExternal();
+                if (activeWin == null)
+                    throw new InvalidOperationException(AppUiLocale.T(lang, "No browser window is open.", "目前沒有開啟瀏覽器視窗。", "当前没有打开浏览器窗口。"));
+                if (IsVisible && !barPinnedDuringRun) Hide();
+                activeWin = await FrontWindow.ActivateWindowAsync(activeWin.Handle, token);
+                target = activeWin;
+                string? openedLabel = await ClickBestSearchResultAsync(activeWin, filter, token);
+                if (openedLabel == null)
+                    openedLabel = await ClickSearchResultByOrdinalAsync(activeWin, 1, sessionContext.LastSearchQuery ?? sessionContext.LastTopic, token);
+                if (openedLabel == null)
+                {
+                    message = AppUiLocale.T(
+                        lang,
+                        $"Couldn't find a video matching “{filter}” on this page yet. Scroll slightly or say the exact title.",
+                        $"目前頁面上找不到符合「{filter}」的影片，請捲動一下或直接說出標題。",
+                        $"当前页面上找不到匹配“{filter}”的视频，请滚动一下或直接说出标题。");
+                }
+                else
+                {
+                    sessionContext.RecordOpenedResult(openedLabel);
+                    message = AppUiLocale.T(lang, $"Opened “{openedLabel}”.", $"已開啟「{openedLabel}」。", $"已打开“{openedLabel}”。");
+                }
+            }
+            else
+            {
+                message = AppUiLocale.T(lang, "Done.", "已完成。", "已完成。");
+            }
+
+            token.ThrowIfCancellationRequested();
+            autonomousRunning = false;
+            executing = false;
+            UserTakeover.End();
+            running = null;
+            LocalTiming.Mark(TimingStage.Completed);
+            activeTiming = null;
+            Fill("");
+            Report(message);
+            if (fromRemoteVoice)
+                await ContinueListeningIfEnabledAsync(sender, e, token);
+        }
+        finally
+        {
+            if (running == work)
+            {
+                autonomousRunning = false;
+                if (executing)
+                {
+                    executing = false;
+                    UserTakeover.End();
+                }
+            }
+        }
+    }
+
+    private async Task<string?> ClickBestSearchResultAsync(FrontWindow window, string query, CancellationToken token)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var clock = Stopwatch.StartNew();
+            Target? best = null;
+            int bestScore = 0;
+            while (clock.Elapsed < TimeSpan.FromSeconds(attempt == 0 ? 5.5 : 2.5))
+            {
+                token.ThrowIfCancellationRequested();
+                var live = window.Refresh() ?? window;
+                var captureRect = ScreenVerify.VisibleRectFor(live);
+                if (captureRect.IsEmpty) captureRect = live.Bounds;
+                var targets = new List<Target>();
+                try { targets.AddRange(await live.ReadControlsSnapshotAsync(token)); }
+                catch (Exception) when (!token.IsCancellationRequested) { }
+                if (targets.Count(t => (t.Box.Top - captureRect.Top) >= 120) < 6)
+                {
+                    try { targets.AddRange(await Vision.WordsAsync(live, new Command(Operation.Find, ""), token)); }
+                    catch (Exception) when (!token.IsCancellationRequested) { }
+                }
+
+                var cards = TargetClassifier.BuildSearchResultCards(
+                    ToSearchCardNodes(targets), captureRect.Left, captureRect.Top, captureRect.Width)
+                    .Where(c => !c.IsSponsored)
+                    .Where(c => !ActionReview.Required(c.Primary.Name))
+                    .ToList();
+                best = null;
+                bestScore = 0;
+                foreach (var card in cards)
+                {
+                    int score = TargetClassifier.ScoreSearchResultCard(card, query);
+                    if (score > bestScore && card.Primary.SourceIndex >= 0 && card.Primary.SourceIndex < targets.Count)
+                    {
+                        bestScore = score;
+                        best = targets[card.Primary.SourceIndex];
+                    }
+                }
+                if (best != null && bestScore >= 14) break;
+                await Task.Delay(400, token);
+            }
+
+            if (best != null && bestScore >= 12)
+            {
+                if (settings.GuideMode.IsChecked == true)
+                {
+                    agentOverlay.ShowTarget(best.Box, $"Guide · {best.Name}", guideMode: true, animate: settings.Animate, hideAfterMs: 3000);
+                    return best.Name;
+                }
+                agentOverlay.ShowTarget(best.Box, best.Name, guideMode: false, animate: settings.Animate, hideAfterMs: 1200);
+                await agentOverlay.GlideCursorAsync(best.Center, best.Name, guideMode: false, ripple: true, token);
+                await window.ClickPointDirectAsync(best.Center, token.ThrowIfCancellationRequested, token);
+                await Task.Delay(350, token);
+                return best.Name;
+            }
+
+            if (attempt == 0)
+            {
+                Rect scrollRect = ScreenVerify.VisibleRectFor(window);
+                if (scrollRect.IsEmpty) scrollRect = window.Bounds;
+                var center = new Point(Math.Round(scrollRect.X + scrollRect.Width / 2.0), Math.Round(scrollRect.Y + scrollRect.Height / 2.0));
+                await window.PointAsync(center, "down", token, () => { token.ThrowIfCancellationRequested(); return Task.CompletedTask; }, wheelDelta: 600);
+            }
+        }
+        return null;
     }
 
     private async Task RunCompositionalPlanAsync(
@@ -2930,8 +4223,9 @@ public partial class Bar : Window
         return $"Searched for {query}.";
     }
 
-    private async Task LaunchAppDirectAsync(
-        string appQuery,
+    private async Task RunBrowserShortcutDirectAsync(
+        string shortcutCmd,
+        string shortcutLabel,
         object sender,
         RoutedEventArgs e,
         CancellationTokenSource work,
@@ -2939,16 +4233,57 @@ public partial class Bar : Window
         bool fromRemoteVoice)
     {
         ForgetAnswer();
+        int lang = settings.SelectedAppLanguage;
+        var sc = Command.Parse(shortcutCmd);
+        if (sc.Shortcut == null)
+        {
+            running = null;
+            activeTiming = null;
+            return;
+        }
         executing = true;
         autonomousRunning = true;
         UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
-        ShowActivity($"Opening {appQuery}");
         try
         {
-            var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
-                appQuery, url: null, newWindow: false, TimeSpan.FromSeconds(10), token);
-            token.ThrowIfCancellationRequested();
-            target = opened;
+            FrontWindow? browserWin = target?.Refresh();
+            if (browserWin == null || !AppLauncher.IsBrowser(browserWin.ProcessName))
+            {
+                var found = FrontWindow.FindWindow(null, "browser", target?.Handle.ToInt64());
+                if (found != null)
+                    browserWin = FrontWindow.ReadAllowMinimized((nint)found.Hwnd);
+            }
+            if (browserWin == null)
+            {
+                if (shortcutCmd.Equals("Press Ctrl+T", StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowActivity(AppUiLocale.T(lang, "Opening browser…", "開啟瀏覽器…", "打开浏览器…"));
+                    var (opened, _) = await AppLauncher.LaunchOrSwitchAsync("browser", null, false, TimeSpan.FromSeconds(10), token);
+                    target = opened;
+                    StartupLog.Write("action", $"shortcut {shortcutLabel} launched {opened.ProcessName}");
+                    autonomousRunning = false;
+                    executing = false;
+                    UserTakeover.End();
+                    running = null;
+                    LocalTiming.Mark(TimingStage.Completed);
+                    activeTiming = null;
+                    Fill("");
+                    Report(AppUiLocale.T(lang, $"Opened {opened.ProcessName}.", $"已開啟 {opened.ProcessName}。", $"已打开 {opened.ProcessName}。"));
+                    if (fromRemoteVoice) await ContinueListeningIfEnabledAsync(sender, e, token);
+                    return;
+                }
+                throw new InvalidOperationException(AppUiLocale.T(
+                    lang,
+                    "No browser window is open yet.",
+                    "目前尚未開啟瀏覽器視窗。",
+                    "当前尚未打开浏览器窗口。"));
+            }
+            ShowActivity($"{shortcutLabel}…");
+            if (IsVisible && !barPinnedDuringRun) Hide();
+            browserWin = await FrontWindow.ActivateWindowAsync(browserWin.Handle, token);
+            target = browserWin;
+            await browserWin.SendShortcutAsync(sc.Shortcut, token.ThrowIfCancellationRequested, token);
+            StartupLog.Write("action", $"shortcut {shortcutLabel} -> {browserWin.ProcessName}");
             autonomousRunning = false;
             executing = false;
             UserTakeover.End();
@@ -2956,9 +4291,7 @@ public partial class Bar : Window
             LocalTiming.Mark(TimingStage.Completed);
             activeTiming = null;
             Fill("");
-            string name = opened.ProcessName;
-            Report(launched ? $"Opened {name}." : $"Switched to {name}.");
-            Native.SetForegroundWindow(opened.Handle);
+            Report(AppUiLocale.T(lang, $"{shortcutLabel}.", $"已執行：{shortcutLabel}。", $"已执行：{shortcutLabel}。"));
             if (fromRemoteVoice)
                 await ContinueListeningIfEnabledAsync(sender, e, token);
         }
@@ -2976,19 +4309,76 @@ public partial class Bar : Window
         }
     }
 
+    private async Task LaunchAppDirectAsync(
+        string appQuery,
+        object sender,
+        RoutedEventArgs e,
+        CancellationTokenSource work,
+        CancellationToken token,
+        bool fromRemoteVoice)
+    {
+        ForgetAnswer();
+        executing = true;
+        autonomousRunning = true;
+        UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
+        int lang = settings.SelectedAppLanguage;
+        ShowActivity(AppUiLocale.T(lang, $"Opening {appQuery}", $"開啟 {appQuery}", $"打开 {appQuery}"));
+        if (IsVisible && !barPinnedDuringRun) Hide();
+        try
+        {
+            var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
+                appQuery, url: null, newWindow: false, TimeSpan.FromSeconds(10), token);
+            token.ThrowIfCancellationRequested();
+            target = opened;
+            sessionContext.RecordLaunchApp(opened.ProcessName);
+            autonomousRunning = false;
+            executing = false;
+            UserTakeover.End();
+            running = null;
+            LocalTiming.Mark(TimingStage.Completed);
+            activeTiming = null;
+            Fill("");
+            string name = opened.ProcessName;
+            StartupLog.Write("action", $"launch app=\"{appQuery}\" result={(launched ? "launched" : "switched")} proc={name}");
+            Report(launched
+                ? AppUiLocale.T(lang, $"Opened {name}.", $"已開啟 {name}。", $"已打开 {name}。")
+                : AppUiLocale.T(lang, $"Switched to {name}.", $"已切換到 {name}。", $"已切换到 {name}。"));
+            Native.SetForegroundWindow(opened.Handle);
+            if (fromRemoteVoice)
+                await ContinueListeningIfEnabledAsync(sender, e, token);
+        }
+        catch (Exception err)
+        {
+            StartupLog.Write("action", $"launch_err app=\"{appQuery}\" {err.GetType().Name}: {err.Message}");
+            throw;
+        }
+        finally
+        {
+            if (running == work)
+            {
+                autonomousRunning = false;
+                if (executing)
+                {
+                    executing = false;
+                    UserTakeover.End();
+                }
+            }
+        }
+    }
+
     private async Task ContinueListeningIfEnabledAsync(object sender, RoutedEventArgs e, CancellationToken token)
     {
-        if (!handsFreeLoop || settings.ContinuousVoice.IsChecked != true || token.IsCancellationRequested) return;
+        if (liveMic != null || !handsFreeLoop || settings.ContinuousVoice.IsChecked != true || token.IsCancellationRequested) return;
         ScheduleNextVoiceTurn(sender, e);
         await Task.CompletedTask;
     }
 
     internal static bool LooksLikeOpenAppRequest(string rawInput)
     {
-        string s = rawInput.Trim();
+        string s = TargetClassifier.StripPolitePrefixes(rawInput);
         return System.Text.RegularExpressions.Regex.IsMatch(
             s,
-            @"^(?:please[,\s]+)?(?:(?:open|launch|start|run|switch to|go to|focus)\s+|(?:打开|打開|启动|啟動|切换到|切換到|开启|開啟))",
+            @"^(?:(?:open|launch|start|run|switch to|go to|focus)\s+|(?:打开|打開|启动|啟動|切换到|切換到|开启|開啟))",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     }
 
@@ -3003,8 +4393,8 @@ public partial class Bar : Window
         appQuery = "";
         remainder = "";
         var match = System.Text.RegularExpressions.Regex.Match(
-            rawInput.Trim(),
-            @"^(?:please[,\s]+)?(?:open|launch|start|switch to|打开|打開|启动|啟動|切换到|切換到)\s*(.+?)\s*(?:,?\s+(?:and\s+)?then\s+|，?\s*(?:然后|然後|接着|接著|并|並)\s*)(.+)$",
+            TargetClassifier.StripPolitePrefixes(rawInput),
+            @"^(?:open|launch|start|switch to|打开|打開|启动|啟動|切换到|切換到)\s*(.+?)\s*(?:,?\s+(?:and\s+)?then\s+|，?\s*(?:然后|然後|接着|接著|并|並)\s*)(.+)$",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         if (!match.Success) return false;
         string candidate = match.Groups[1].Value.Trim().TrimEnd(',', '，', '.', '。');
@@ -3085,6 +4475,7 @@ public partial class Bar : Window
     private void EndRun(CancellationTokenSource work, Exception error)
     {
         if (running != work) return;
+        StartupLog.Write("action", $"end_run err={error.GetType().Name}: {error.Message}");
         LocalTiming.Mark(error is OperationCanceledException ? TimingStage.Stopped : TimingStage.Failed);
         if (barge.Held && error is OperationCanceledException)
         {
@@ -3222,6 +4613,11 @@ public partial class Bar : Window
                     }
                     try
                     {
+                        if (DesktopAgent.TryDecomposeCompoundPlan(transcript) != null)
+                        {
+                            Report("Check the transcript, then press Enter to preview.");
+                            return;
+                        }
                         var command = Command.Parse(transcript);
                         if (command.Kind == Operation.Stop)
                         {
@@ -3231,7 +4627,7 @@ public partial class Bar : Window
                         }
                         bool canLaunchWithoutWindow = command.Kind is Operation.Click or Operation.Find &&
                             LooksLikeOpenAppRequest(transcript) &&
-                            AppLauncher.CanResolveOrRunning(command.Text);
+                            (AppLauncher.CanResolveOrRunning(command.Text) || TargetClassifier.IsKnownWebsiteName(command.Text));
                         if (!canLaunchWithoutWindow && !VoiceWindowScope.Allows(command.Kind, original?.CurrentOrPanel(handle) == true))
                         {
                             Fill("");
@@ -3369,7 +4765,7 @@ public partial class Bar : Window
             try
             {
                 partial = await LocalWhisperAsr.TranscribePcm16Async(
-                    snap, partialTier, settings.SpeechLanguage.SelectedIndex, null, token);
+                    snap, partialTier, settings.SpeechLanguage.SelectedIndex, null, token, isPartial: true);
             }
             catch (OperationCanceledException) { return; }
             catch (Exception) { continue; }
@@ -3504,13 +4900,13 @@ public partial class Bar : Window
             return stepCmd;
         }
 
-        // 2. App Launch / Open URL
+        // 2. App Launch / Open Website URL
         if (parsed.Kind == Operation.Open)
         {
             ShowHudActing($"Opening {parsed.Text}…", settings.Animate);
-            AppLauncher.OpenUrlDefault(parsed.Text);
-            await Task.Delay(450, token);
-            if (FrontWindow.Current() is { } win) target = win;
+            var navWin = await NavigateOrOpenUrlAsync(parsed.Text, token);
+            if (navWin != null) target = navWin;
+            await Task.Delay(350, token);
             return $"Opened {parsed.Text}";
         }
         if (parsed.Kind == Operation.Launch ||
@@ -3617,10 +5013,25 @@ public partial class Bar : Window
         }
         handsFreeEmptyCount = 0;
         string spoken = transcript.Trim();
+        if (SessionContext.IsNoiseUtterance(spoken))
+        {
+            StartupLog.Write("voice", $"ignored_noise spoken=\"{spoken}\"");
+            if (handsFreeLoop) { ScheduleNextVoiceTurn(sender, e, afterEmpty: true); return; }
+            Cancel(AppUiLocale.T(settings.SelectedAppLanguage, "No command detected. Try again.", "未偵測到指令，請再試一次。", "未检测到指令，请再试一次。"));
+            return;
+        }
         if (EarlyIntent.IsStop(spoken))
         {
             Fill("");
             Cancel("Stopped.");
+            return;
+        }
+
+        if (model is LayaModel && DesktopAgent.IsGreetingOrIdentityQuery(spoken))
+        {
+            conversationMemory.PendingQuestion = null;
+            conversationMemory.Add("user", spoken);
+            ShowAssistantReply(spoken, BuildLayaGreetingReply(), offlinePrompt: false, fromVoice: true);
             return;
         }
 

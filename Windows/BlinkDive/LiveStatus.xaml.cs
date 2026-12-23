@@ -176,6 +176,12 @@ public partial class LiveStatus : UserControl
 
     public void ResetSubtitle() => ShowSubtitle(null);
 
+    public void SetStopButtonHint(string tooltip, string? automationName = null)
+    {
+        StopButton.ToolTip = tooltip;
+        System.Windows.Automation.AutomationProperties.SetName(StopButton, automationName ?? tooltip);
+    }
+
     public void ApplyCustomization(int iconColorIndex, int topperStyle, int appLanguage = 0)
     {
         language = appLanguage;

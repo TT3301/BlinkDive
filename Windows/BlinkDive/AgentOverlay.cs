@@ -241,7 +241,9 @@ internal sealed class AgentOverlay : Window
     internal void ShowTarget(Rect physicalBox, string label, bool guideMode, bool animate = true, int hideAfterMs = 1600)
     {
         autoHide.Stop();
-        badgeText.Text = string.IsNullOrWhiteSpace(label) ? (guideMode ? "指出位置" : "Action") : label;
+        badgeText.Text = string.IsNullOrWhiteSpace(label)
+            ? (guideMode ? AppUiLocale.T(Preferences.Read("AppLanguage", 1), "Guide", "指出位置", "指出位置") : "Action")
+            : label;
 
         var center = new Point(physicalBox.X + physicalBox.Width / 2.0, physicalBox.Y + physicalBox.Height / 2.0);
         var (scaleX, scaleY) = GetMonitorDpiScale(center);

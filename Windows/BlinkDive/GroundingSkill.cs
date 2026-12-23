@@ -144,7 +144,7 @@ internal static class GroundingSkill
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex MultiStepGoalRegex = new(
-        @"(?:\b(?:then|and then|after that|checkout|check out|add to bag|add to cart|buy|price|total|complete|finish)\b|然後|然后|接著|接着|並且|并且|結帳|结账|價格|价格|購物袋|购物袋|購物車|购物车|下單|下单|加上|並|并)",
+        @"(?:\b(?:then|and then|after that|checkout|check out|add to bag|add to cart|buy|price|total|complete|finish|search|look up|watch|play|video|profile|account)\b|然後|然后|接著|接着|並且|并且|結帳|结账|價格|价格|購物袋|购物袋|購物車|购物车|下單|下单|加上|並|并|搜索|搜尋|搜一下|影片|視頻|视频|發佈|發布|发布|播放|觀看|观看|帳號|賬號|账号)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex VerbalPromiseRegex = new(

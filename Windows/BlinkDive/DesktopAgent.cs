@@ -90,6 +90,14 @@ internal static class DesktopAgent
 {
     private const string SystemPrompt = GroundingSkill.DesktopAgentPrompt;
 
+    private static string AgentMsg(bool zhGoal, string en, string hant, string hans)
+    {
+        int lang = AppUiLocale.Resolve(Preferences.Read("AppLanguage", 1));
+        if (lang == 3) return hans;
+        if (lang == 2 || zhGoal) return hant;
+        return en;
+    }
+
     internal static async Task<AgentLoopResult> RunAutonomousAsync(
         string goal,
         TextModel model,
@@ -99,7 +107,7 @@ internal static class DesktopAgent
         Action<FrontWindow> setTargetWindow,
         Action<string> progress,
         CancellationToken token,
-        int maxSteps = 8,
+        int maxSteps = 25,
         Exchange? previousExchange = null,
         ConversationTurn[]? conversationHistory = null)
     {
@@ -135,6 +143,17 @@ internal static class DesktopAgent
                 else if (current != null && current.Refresh() is { } refreshed)
                 {
                     current = refreshed;
+                }
+                else if (current != null)
+                {
+                    // Survive transient window replacement (e.g., Chrome profile picker -> browser window).
+                    var replacement = openWindows.FirstOrDefault(w => !w.Minimized && w.Process.Equals(current.ProcessName, StringComparison.OrdinalIgnoreCase))
+                        ?? openWindows.FirstOrDefault(w => !w.Minimized);
+                    if (replacement != null && FrontWindow.Read((nint)replacement.Hwnd) is { } readReplacement)
+                    {
+                        current = readReplacement;
+                        setTargetWindow(readReplacement);
+                    }
                 }
 
                 string frontmostApp = current?.ProcessName ?? "Desktop";
@@ -312,12 +331,13 @@ internal static class DesktopAgent
                         if (elem.Checked == true || bucket == lastClickBucket || clickedBuckets.Contains(bucket))
                         {
                             if (!multiStepGoal)
-                                return new AgentLoopResult(true, zhGoal ? $"已選擇 {elem.Name}。" : $"Selected {elem.Name}.", step - 1, trace);
+                                return new AgentLoopResult(true, AgentMsg(zhGoal, $"Selected {elem.Name}.", $"已選擇 {elem.Name}。", $"已选择 {elem.Name}。"), step - 1, trace);
                             duplicateClickGuards++;
                             if (duplicateClickGuards >= 2)
-                                return new AgentLoopResult(false, zhGoal
-                                    ? "頁面上還有必選項目尚未決定，請告訴我你想選哪些選項？"
-                                    : "Some required options still need your choice before continuing. Which options would you like?", step - 1, trace, IsQuestion: true);
+                                return new AgentLoopResult(false, AgentMsg(zhGoal,
+                                    "Some required options still need your choice before continuing. Which options would you like?",
+                                    "頁面上還有必選項目尚未決定，請告訴我你想選哪些選項？",
+                                    "页面上还有必选项目尚未决定，请告诉我你想选哪些选项？"), step - 1, trace, IsQuestion: true);
                             trace.Add($"[SYSTEM] \"{elem.Name}\" is already selected or clicked. Do NOT click it again. Move to the next unselected option, scroll, or ask the user.");
                             continue;
                         }
@@ -346,13 +366,14 @@ internal static class DesktopAgent
                         {
                             consecutiveNoChange = 0;
                             if (!multiStepGoal)
-                                return new AgentLoopResult(true, zhGoal ? $"已點擊 {elem.Name}。" : $"Clicked {elem.Name}.", step, trace);
+                                return new AgentLoopResult(true, AgentMsg(zhGoal, $"Clicked {elem.Name}.", $"已點擊 {elem.Name}。", $"已点击 {elem.Name}。"), step, trace);
                         }
                         else if (++consecutiveNoChange >= 3)
                         {
-                            return new AgentLoopResult(false, zhGoal
-                                ? "畫面沒有再變化，可能有必選項目未完成。要選哪一項？"
-                                : "No visual change detected. Which remaining option would you like to select?", step, trace, IsQuestion: true);
+                            return new AgentLoopResult(false, AgentMsg(zhGoal,
+                                "No visual change detected. Which remaining option would you like to select?",
+                                "畫面沒有再變化，可能有必選項目未完成。要選哪一項？",
+                                "画面没有再变化，可能有必选项目未完成。要选哪一项？"), step, trace, IsQuestion: true);
                         }
                         break;
                     }
@@ -399,9 +420,10 @@ internal static class DesktopAgent
                         if (current == null) { trace.Add("scroll skipped"); continue; }
                         string dir = action.Direction == "up" ? "up" : "down";
                         if (hitScrollEdges.Contains(dir) || consecutiveScrolls >= 4)
-                            return new AgentLoopResult(false, zhGoal
-                                ? "已捲動到頁面邊界，仍找不到對應選項。請告訴我你要選哪一項？"
-                                : "Reached the page boundary without finding the requested option. Which option should I pick?", step - 1, trace, IsQuestion: true);
+                            return new AgentLoopResult(false, AgentMsg(zhGoal,
+                                "Reached the page boundary without finding the requested option. Which option should I pick?",
+                                "已捲動到頁面邊界，仍找不到對應選項。請告訴我你要選哪一項？",
+                                "已滚动到页面边界，仍找不到对应选项。请告诉我你要选哪一项？"), step - 1, trace, IsQuestion: true);
                         int amount = Math.Clamp(action.Amount ?? 5, 1, 12);
                         if (guideMode)
                             return new AgentLoopResult(true, $"Guide mode: scroll {dir}.", step - 1, trace);
@@ -491,6 +513,9 @@ internal static class DesktopAgent
     }
 
     // MARK: - General Compositional Offline Multi-Clause Pipeline (Zero Hardcoding)
+
+    internal static List<CompoundStep>? TryDecomposeCompoundPlan(string raw) =>
+        TargetClassifier.TryDecompose(raw, name => AppLauncher.Resolve(name) != null);
 
     internal static List<LocalCompositionalStep>? TryParseCompositionalPlan(string raw)
     {
@@ -647,13 +672,15 @@ internal static class DesktopAgent
         bool zh = ContainsCjk(raw);
         if (IsGreetingOrIdentityQuery(raw))
         {
-            return zh
-                ? "你好！我是 BlinkDive 桌面 AI 助手。\n目前離線狀態已支援打開任意 App／網站、滾動、點擊與輸入；點擊右側「Connect AI model」登入 ChatGPT 或連接任意 AI 模型後，就能直接自然對話並全自動幫你操作整台電腦。"
-                : "Hi! I’m BlinkDive, your desktop AI assistant.\nOffline I can launch any app or website, scroll, click, and type right away. Click “Connect AI model” to sign in with ChatGPT or connect any of 300+ providers for full natural conversation and autonomous computer control.";
+            return AgentMsg(zh,
+                "Hi! I’m BlinkDive, your desktop AI assistant.\nOffline I can launch any app or website, scroll, click, and type right away. Click “Connect AI model” to sign in with ChatGPT or connect any of 300+ providers for full natural conversation and autonomous computer control.",
+                "你好！我是 BlinkDive 桌面 AI 助手。\n目前離線狀態已支援打開任意 App／網站、滾動、點擊與輸入；點擊右側「Connect AI model」登入 ChatGPT 或連接任意 AI 模型後，就能直接自然對話並全自動幫你操作整台電腦。",
+                "你好！我是 BlinkDive 桌面 AI 助手。\n当前离线状态已支持打开任意应用／网站、滚动、点击与输入；点击右侧“Connect AI model”登录 ChatGPT 或连接任意 AI 模型后，就能直接自然对话并全自动帮你操作整台电脑。");
         }
-        return zh
-            ? "目前尚未連接 AI 模型。點擊右側「Connect AI model」登入 ChatGPT 或連接任意提供商後，即可直接自然對話、看懂螢幕並全自動跨視窗操作電腦。"
-            : "No AI model is connected yet. Click “Connect AI model” to sign in with ChatGPT or connect any provider so BlinkDive can chat naturally, see your screen, and control apps autonomously.";
+        return AgentMsg(zh,
+            "No AI model is connected yet. Click “Connect AI model” to sign in with ChatGPT or connect any provider so BlinkDive can chat naturally, see your screen, and control apps autonomously.",
+            "目前尚未連接 AI 模型。點擊右側「Connect AI model」登入 ChatGPT 或連接任意提供商後，即可直接自然對話、看懂螢幕並全自動跨視窗操作電腦。",
+            "当前尚未连接 AI 模型。点击右侧“Connect AI model”登录 ChatGPT 或连接任意提供商后，即可直接自然对话、看懂屏幕并全自动跨窗口操作电脑。");
     }
 
     private static void ConsumePausedHandoff(List<string> trace, Action<string> progress)

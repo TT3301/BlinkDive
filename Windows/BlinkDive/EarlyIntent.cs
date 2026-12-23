@@ -204,6 +204,12 @@ internal static class EarlyIntent
         hudLabel = "";
         string core = StripFillerPrefix(raw);
         if (core.Length == 0) return false;
+        core = Regex.Replace(
+            core,
+            @"^(?:在(?:我)?(?:当前|當前|现在|現在)?(?:这个|這個)?(?:谷歌|chrome|edge|firefox)?(?:浏览器|瀏覽器)(?:里面|裡面|里|裡)?[，,\s]*|in\s+(?:this|the|my)\s+(?:chrome\s+|edge\s+|firefox\s+)?browser[,\s]*)",
+            "",
+            Options).Trim();
+        if (core.Length == 0) return false;
         string compact = Regex.Replace(core, @"\s+", "").ToLowerInvariant();
 
         if (Regex.IsMatch(compact, @"^(?:打开|打開|开|開|新建|新增|创建|創建)?(?:一个|一個|个|個)?(?:新的|新)?(?:标签页|標籤頁|标签|標籤|分页|分頁|tab)$") ||

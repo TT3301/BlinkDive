@@ -321,6 +321,8 @@ public partial class Preferences : Window
             if (CodexVoiceConsent.IsChecked == true) ChatGPTAccount.GrantCodexVoiceConsent();
             else ChatGPTAccount.RevokeCodexVoiceConsent();
             RefreshCodexPrivacyUi();
+            ShowLiveChoice(requestConsent: false);
+            DiagnosticsRequested?.Invoke();
         };
         CodexAllowBtn.Click += (_, _) =>
         {
@@ -1233,6 +1235,8 @@ public partial class Preferences : Window
 
             if (hasSession && hasVoiceConsent)
             {
+                CodexVoiceConsentTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+                BlinkDiveLiveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 BlinkDiveLiveHint.Text = T(
                     "Codex Live transcribes microphone audio directly via ChatGPT Voice. Never saved or uploaded to BlinkDive.",
                     "Codex Live 會將麥克風音訊直接送至 ChatGPT 語音轉寫，絕不會儲存或上傳至 BlinkDive。",
@@ -1240,13 +1244,18 @@ public partial class Preferences : Window
             }
             else if (hasSession)
             {
+                var amber = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                CodexVoiceConsentTitle.Foreground = amber;
+                BlinkDiveLiveHint.Foreground = amber;
                 BlinkDiveLiveHint.Text = T(
-                    "Turn on mic audio consent below to transcribe with ChatGPT Voice (or keep BlinkDive Live local).",
-                    "請在下方開啟麥克風音訊授權以使用 ChatGPT 語音轉寫（或繼續使用本機離線語音）。",
-                    "请在下方开启麦克风音频授权以使用 ChatGPT 语音转写（或继续使用本地离线语音）。");
+                    "Action needed: turn on “Send mic audio to ChatGPT Voice” below to activate ChatGPT Voice (otherwise BlinkDive uses local Whisper).",
+                    "需要開啟授權：請開啟下方的「將麥克風音訊送至 ChatGPT 語音」，才會真正啟用 ChatGPT 語音（否則會退回本機 Whisper）。",
+                    "需要开启授权：请打开下方的“将麦克风音频送至 ChatGPT 语音”，才会真正启用 ChatGPT 语音（否则会退回本地 Whisper）。");
             }
             else if (hasAuthFile && !consented)
             {
+                CodexVoiceConsentTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+                BlinkDiveLiveHint.Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11));
                 BlinkDiveLiveHint.Text = T(
                     "Local Codex login detected, not read yet. Choose below whether to allow local read.",
                     "偵測到本機 Codex 登入檔，尚未讀取。請在下方選擇是否允許本機讀取。",
@@ -1254,6 +1263,8 @@ public partial class Preferences : Window
             }
             else
             {
+                CodexVoiceConsentTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+                BlinkDiveLiveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 BlinkDiveLiveHint.Text = T(
                     "Sign in with ChatGPT in Models (no Codex CLI required) or allow local Codex credentials below.",
                     "可在「AI 模型」直接登入 ChatGPT（無需安裝 Codex CLI），或在下方允許讀取本機 Codex 憑證。",
@@ -1262,6 +1273,8 @@ public partial class Preferences : Window
         }
         else
         {
+            CodexVoiceConsentTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            BlinkDiveLiveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             CodexConsentBanner.Visibility = Visibility.Collapsed;
             CodexVoiceConsentPanel.Visibility = Visibility.Collapsed;
             CodexInstallPanel.Visibility = Visibility.Collapsed;

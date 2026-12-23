@@ -91,7 +91,11 @@ internal sealed class ChatModel : TextModel
         var playTitle = request.StartsWith("PLAY ", StringComparison.Ordinal) &&
             (request == action || request == "PLAY " + action);
         if (!playTitle && Regex.IsMatch(request, @"\b(?:DO NOT|DON['’]T|NEVER)\b"))
-            throw new InvalidOperationException("Specify the action you want to take.");
+            throw new InvalidOperationException(AppUiLocale.T(
+                Preferences.Read("AppLanguage", 1),
+                "Specify the action you want to take.",
+                "請說明你要執行的操作。",
+                "请说明你要执行的操作。"));
         // A generic history or status page can refer to a different subject.
         const string statusVerb = @"(?:(?:CHECK|SHOW(?: ME)?|VIEW|OPEN|SEE) )";
         const string statusSubject = @"(?:MY |THE )?([A-Z]+ STATUS)$";

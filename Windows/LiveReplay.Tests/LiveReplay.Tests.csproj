@@ -18,6 +18,10 @@
     <Compile Include="../BlinkDive/VoiceWindowScope.cs" />
     <Compile Include="../BlinkDive/CommandGrammar.cs" />
     <Compile Include="../BlinkDive/ChineseCommand.cs" />
+    <Compile Include="../BlinkDive/TargetClassifier.cs" />
+    <Compile Include="../BlinkDive/SessionContext.cs" />
+    <Compile Include="../BlinkDive/AsrCoordinator.cs" />
+    <Compile Include="../BlinkDive/InstanceLauncher.cs" />
     <Compile Include="../BlinkDive/ActionReview.cs" />
     <Compile Include="../BlinkDive/GeminiLive.cs" />
     <Compile Include="../BlinkDive/AppUiLocale.cs" />
