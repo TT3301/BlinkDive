@@ -43,6 +43,14 @@ jobs:
           shasum -a 256 "$RUNNER_TEMP/BlinkDive-Pair"
       - name: Build the two device packages for signing
         run: bash ../scripts/ios-ipa.sh "$RUNNER_TEMP/BlinkDive.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-packages
+          path: |
+            ${{ runner.temp }}/BlinkDive.ipa
+            ${{ runner.temp }}/BlinkDive-Runner.ipa
+          if-no-files-found: error
+          retention-days: 7
 
   smoke:
     concurrency:

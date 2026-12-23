@@ -96,7 +96,7 @@ final class AppState: ObservableObject {
     private var readyVoiceTabs: Set<AppTab> = []
     private(set) var isListeningForBrowser = false
     @Published private(set) var voiceTaskActive = false
-    @Published var language = AppLanguage(rawValue: UserDefaults.standard.string(forKey: "blinkdive.language") ?? "") ?? .system {
+    @Published var language = AppLanguage(rawValue: UserDefaults.standard.string(forKey: "blinkdive.language") ?? "") ?? .english {
         didSet {
             guard language != oldValue else { return }
             UserDefaults.standard.set(language.rawValue, forKey: "blinkdive.language")
