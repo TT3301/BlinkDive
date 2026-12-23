@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import DiveCore
 
@@ -260,13 +261,41 @@ enum InstaBoxRuntime {
         return data
     }
 
-    static func connect(machine: InstaBoxMachine, port: Int, apiKey: String) throws -> Process {
+    // Probe the loopback address without sending a request to an unrelated server.
+    static func localPort(preferred: Int) throws -> Int {
+        func probe(_ port: Int) throws -> Int {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw POSIXError(.EMFILE) }
+            defer { Darwin.close(fd) }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            addr.sin_port = UInt16(port).bigEndian
+            var length = socklen_t(addr.sin_len)
+            try withUnsafeMutablePointer(to: &addr) { ptr in
+                try ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
+                    guard Darwin.bind(fd, socketAddress, length) == 0,
+                          getsockname(fd, socketAddress, &length) == 0 else {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                }
+            }
+            return Int(UInt16(bigEndian: addr.sin_port))
+        }
+        do { return try probe(preferred) }
+        catch let error as POSIXError where error.code == .EADDRINUSE || error.code == .EACCES {
+            return try probe(0)
+        }
+    }
+
+    static func connect(machine: InstaBoxMachine, localPort: Int, remotePort: Int, apiKey: String) throws -> Process {
         guard let cli = findCLI() else {
             throw RuntimeError.message("Connecting a GPU tunnel needs the InstaBox CLI.")
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: cli)
-        process.arguments = ["port-forward", machine.displayName, "\(port):\(port)"]
+        process.arguments = ["port-forward", machine.displayName, "\(localPort):\(remotePort)"]
         var env = ProcessInfo.processInfo.environment
         if !apiKey.isEmpty { env["INSTABOX_API_KEY"] = apiKey }
         env["PATH"] = executablePath

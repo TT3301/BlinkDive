@@ -25,7 +25,7 @@ public struct AppSemVer: Comparable, Equatable, Sendable, CustomStringConvertibl
         return lhs.patch < rhs.patch
     }
 
-    /// Parses strict stable versions only (e.g. "0.2.1" or "v0.2.1").
+    /// Parses strict stable versions only (e.g. "0.2.2" or "v0.2.2").
     /// Rejects prerelease suffixes like -alpha, -beta, -rc, -preview.
     public static func parseStable(_ raw: String) -> AppSemVer? {
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -106,7 +106,7 @@ public enum AppUpdater {
            let parsed = AppSemVer.parseStable(short) {
             return parsed
         }
-        return AppSemVer(0, 2, 1)
+        return AppSemVer(0, 2, 2)
     }
 
     public static func isAllowedURL(_ url: URL) -> Bool {
@@ -129,7 +129,7 @@ public enum AppUpdater {
         guard !tag.isEmpty, !isLegacyBlockedTag(tag), let version = AppSemVer.parseStable(tag) else { return nil }
 
         let name = ((root["name"] as? String) ?? tag).trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.lowercased().contains("preview") && version.major == 0 && version.minor == 4 {
+        if name.range(of: #"(?i)(preview|pre[- ]?release|alpha|beta|nightly|release candidate|\brc\d*\b|預覽|预览|預發|预发|測試版|测试版)"#, options: .regularExpression) != nil {
             return nil
         }
 

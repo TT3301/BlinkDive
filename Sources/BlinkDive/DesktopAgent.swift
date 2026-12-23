@@ -26,6 +26,19 @@ enum DesktopAgent {
 
     // MARK: - AI-Driven Autonomous Multi-Step Loop (Zero Hardcoding)
 
+    private static func waitForTakeover(progress: (String) -> Void) async -> (summary: String, count: Int)? {
+        if UserTakeover.paused {
+            progress("Paused")
+            do { try await UserTakeover.waitWhilePaused() }
+            catch { return nil }
+        }
+        let handoff = TakeoverObserver.shared.consumeForPlannerPrompt()
+        if !handoff.summary.isEmpty {
+            progress(PauseKeyOption.resumedStatus(language: AppPreferencesStore().appLanguage, observedCount: handoff.count))
+        }
+        return handoff
+    }
+
     static func runAutonomous(
         goal: String,
         planner: Planner,
@@ -43,20 +56,16 @@ enum DesktopAgent {
         var loopGuard = ActionLoopGuard()
         var previousFingerprint = ""
 
-        for step in 1...stepBudget {
+        var step = 1
+        while step <= stepBudget {
             if Task.isCancelled {
                 return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow)
             }
-            if UserTakeover.paused {
-                progress("Paused")
-                do { try await UserTakeover.waitWhilePaused() }
-                catch { return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow) }
-                let handoff = TakeoverObserver.shared.consumeForPlannerPrompt()
-                if !handoff.summary.isEmpty {
-                    history.append(handoff.summary)
-                    progress(PauseKeyOption.resumedStatus(language: AppPreferencesStore().appLanguage, observedCount: handoff.count))
-                }
+            guard let handoff = await waitForTakeover(progress: progress) else {
+                return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow)
             }
+            if !handoff.summary.isEmpty { history.append(handoff.summary) }
+            let generation = UserTakeover.pauseGeneration
             progress("Step \(step) · Observing…")
 
             // Refresh live desktop state (window changes are normal and tracked automatically)
@@ -82,6 +91,8 @@ enum DesktopAgent {
                 }
             }
 
+            // A pause invalidates both a partial observation and any action planned from it.
+            guard !UserTakeover.paused, generation == UserTakeover.pauseGeneration, !Task.isCancelled else { continue }
             let context = Planner.DesktopAgentContext(
                 goal: goal,
                 previousExchange: previousExchange,
@@ -98,18 +109,27 @@ enum DesktopAgent {
             )
 
             progress(step == 1 ? "Thinking with \(planner.model)…" : "Step \(step) · Planning with \(planner.model)…")
-            let action: Planner.DesktopAgentAction
-            do {
-                action = try await planner.nextDesktopAction(context) { Timings.recordUsage($0) }
-            } catch {
-                if Task.isCancelled { return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow) }
-                return RunResult(succeeded: false, message: error.localizedDescription, activeWindow: activeWindow)
+            let planning = Task {
+                try await planner.nextDesktopAction(context) { Timings.recordUsage($0) }
             }
-
-            if Task.isCancelled {
+            UserTakeover.cancelPlanning = { planning.cancel() }
+            let result = await withTaskCancellationHandler {
+                await planning.result
+            } onCancel: {
+                planning.cancel()
+            }
+            guard !Task.isCancelled else {
                 return RunResult(succeeded: false, message: "Stopped.", activeWindow: activeWindow)
             }
-
+            UserTakeover.cancelPlanning = nil
+            guard !UserTakeover.paused, generation == UserTakeover.pauseGeneration else { continue }
+            let action: Planner.DesktopAgentAction
+            switch result {
+            case .success(let value): action = value
+            case .failure(let error):
+                return RunResult(succeeded: false, message: error.localizedDescription, activeWindow: activeWindow)
+            }
+            defer { step += 1 }
             switch action.action {
             case "reply":
                 highlight(nil)
@@ -349,6 +369,9 @@ enum DesktopAgent {
                 }
 
             case "undo":
+                if guideMode {
+                    return RunResult(succeeded: true, message: "Guide mode: undo the last step.", activeWindow: activeWindow)
+                }
                 progress("Undoing last step…")
                 do {
                     if let win = activeWindow ?? (try? Desktop.current()) {

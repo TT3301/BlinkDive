@@ -246,7 +246,7 @@ public struct AppPreferencesStore {
         get {
             guard let raw = defaults.string(forKey: Self.appLanguageKey),
                   let lang = AppUILanguage(rawValue: raw) else {
-                return .system
+                return .english
             }
             return lang
         }

@@ -322,32 +322,42 @@ private struct UpdateSheetView: View {
                 await MainActor.run { activeDownloader = downloader }
                 let downloadedZip = try await downloader.download(url: asset.downloadURL)
 
-                // Verify SHA-256 against SHA256SUMS if available
-                if let checksumAsset = release.checksumAsset {
-                    await MainActor.run {
-                        statusLine = t("Verifying integrity (SHA-256)…", "正在驗證完整性（SHA-256）…", "正在验证完整性（SHA-256）…")
-                    }
-                    let sumDownloader = UpdateDownloader()
-                    let sumFile = try await sumDownloader.download(url: checksumAsset.downloadURL)
-                    let sumText = try String(contentsOf: sumFile, encoding: .utf8)
-                    let sums = AppUpdater.parseSha256Sums(sumText)
-                    try? FileManager.default.removeItem(at: sumFile)
-                    let safeName = URL(fileURLWithPath: asset.name).lastPathComponent.lowercased()
-                    if let expected = sums[safeName] {
-                        let actual = try AppUpdater.sha256Hex(of: downloadedZip)
-                        if actual.lowercased() != expected.lowercased() {
-                            try? FileManager.default.removeItem(at: downloadedZip)
-                            throw NSError(
-                                domain: "BlinkDiveUpdater",
-                                code: 3,
-                                userInfo: [NSLocalizedDescriptionKey: t(
-                                    "SHA-256 checksum mismatch. Update cancelled for your safety.",
-                                    "SHA-256 校驗不符，已取消安裝以確保安全。",
-                                    "SHA-256 校验不符，已取消安装以确保安全。"
-                                )]
-                            )
-                        }
-                    }
+                // Verify SHA-256 against the required SHA256SUMS asset
+                guard let checksumAsset = release.checksumAsset else {
+                    throw NSError(domain: "BlinkDiveUpdater", code: 7, userInfo: [NSLocalizedDescriptionKey: t(
+                        "This release has no SHA256SUMS file. Update cancelled for your safety.",
+                        "此版本缺少 SHA256SUMS 校驗檔，已取消安裝以確保安全。",
+                        "此版本缺少 SHA256SUMS 校验文件，已取消安装以确保安全。"
+                    )])
+                }
+                await MainActor.run {
+                    statusLine = t("Verifying integrity (SHA-256)…", "正在驗證完整性（SHA-256）…", "正在验证完整性（SHA-256）…")
+                }
+                let sumDownloader = UpdateDownloader()
+                let sumFile = try await sumDownloader.download(url: checksumAsset.downloadURL)
+                let sumText = try String(contentsOf: sumFile, encoding: .utf8)
+                let sums = AppUpdater.parseSha256Sums(sumText)
+                try? FileManager.default.removeItem(at: sumFile)
+                let safeName = URL(fileURLWithPath: asset.name).lastPathComponent.lowercased()
+                guard let expected = sums[safeName] else {
+                    throw NSError(domain: "BlinkDiveUpdater", code: 7, userInfo: [NSLocalizedDescriptionKey: t(
+                        "SHA256SUMS does not list the update file. Update cancelled for your safety.",
+                        "SHA256SUMS 中沒有此更新檔的記錄，已取消安裝以確保安全。",
+                        "SHA256SUMS 中没有此更新文件的记录，已取消安装以确保安全。"
+                    )])
+                }
+                let actual = try AppUpdater.sha256Hex(of: downloadedZip)
+                if actual.lowercased() != expected.lowercased() {
+                    try? FileManager.default.removeItem(at: downloadedZip)
+                    throw NSError(
+                        domain: "BlinkDiveUpdater",
+                        code: 3,
+                        userInfo: [NSLocalizedDescriptionKey: t(
+                            "SHA-256 checksum mismatch. Update cancelled for your safety.",
+                            "SHA-256 校驗不符，已取消安裝以確保安全。",
+                            "SHA-256 校验不符，已取消安装以确保安全。"
+                        )]
+                    )
                 }
 
                 // Extract using macOS ditto (preserves code signatures, symlinks, xattrs)
@@ -356,6 +366,7 @@ private struct UpdateSheetView: View {
                     progress = 1.0
                 }
                 let extractDir = workDir.appendingPathComponent("extracted", isDirectory: true)
+                try validateArchiveEntryNames(downloadedZip)
                 let ditto = Process()
                 ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
                 ditto.arguments = ["-x", "-k", downloadedZip.path, extractDir.path]
@@ -365,11 +376,13 @@ private struct UpdateSheetView: View {
                 guard ditto.terminationStatus == 0 else {
                     throw NSError(domain: "BlinkDiveUpdater", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to unpack update archive."])
                 }
+                try validateExtractedTree(extractDir)
 
                 guard let newApp = findAppBundle(in: extractDir) else {
                     throw NSError(domain: "BlinkDiveUpdater", code: 5, userInfo: [NSLocalizedDescriptionKey: "Update archive did not contain BlinkDive.app."])
                 }
 
+                try validateExtractedTree(newApp)
                 let currentAppURL = Bundle.main.bundleURL
                 guard currentAppURL.pathExtension == "app" else {
                     throw NSError(domain: "BlinkDiveUpdater", code: 6, userInfo: [NSLocalizedDescriptionKey: "Auto-install requires running from BlinkDive.app."])
@@ -438,10 +451,71 @@ private struct UpdateSheetView: View {
         }
     }
 
+    private func validateArchiveEntryNames(_ zip: URL) throws {
+        let list = Process()
+        list.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        list.arguments = ["-Z1", zip.path]
+        let pipe = Pipe()
+        list.standardOutput = pipe
+        list.standardError = FileHandle.nullDevice
+        try list.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        list.waitUntilExit()
+        guard list.terminationStatus == 0 else {
+            throw NSError(domain: "BlinkDiveUpdater", code: 8, userInfo: [NSLocalizedDescriptionKey: t(
+                "Failed to inspect the update archive. Update cancelled for your safety.",
+                "無法檢查更新壓縮檔，已取消安裝以確保安全。",
+                "无法检查更新压缩包，已取消安装以确保安全。"
+            )])
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+            let name = String(raw)
+            guard !name.isEmpty else { continue }
+            let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+            if name.hasPrefix("/") || name.contains("\\") || parts.contains("..") || name.rangeOfCharacter(from: .controlCharacters) != nil {
+                throw NSError(domain: "BlinkDiveUpdater", code: 8, userInfo: [NSLocalizedDescriptionKey: t(
+                    "The update archive contains an unsafe path. Update cancelled for your safety.",
+                    "更新壓縮檔含有不安全的路径，已取消安裝以確保安全。",
+                    "更新压缩包包含不安全的路径，已取消安装以确保安全。"
+                )])
+            }
+        }
+    }
+
+    private func validateExtractedTree(_ root: URL) throws {
+        let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+        var traversalError: Error?
+        guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isSymbolicLinkKey],
+            options: [], errorHandler: { _, error in traversalError = error; return false })
+        else { throw CocoaError(.fileReadUnknown) }
+        for case let url as URL in en {
+            if try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+                let destination = try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
+                guard !destination.hasPrefix("/"), FileManager.default.fileExists(atPath: url.path)
+                else { throw CocoaError(.fileReadInvalidFileName) }
+            }
+            let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+            if resolved != rootPath && !resolved.hasPrefix(rootPath + "/") {
+                throw NSError(domain: "BlinkDiveUpdater", code: 8, userInfo: [NSLocalizedDescriptionKey: t(
+                    "The update archive contains an unsafe link. Update cancelled for your safety.",
+                    "更新壓縮檔含有不安全的連結，已取消安裝以確保安全。",
+                    "更新压缩包包含不安全的链接，已取消安装以确保安全。"
+                )])
+            }
+        }
+        if let traversalError { throw traversalError }
+    }
+
     private func findAppBundle(in root: URL) -> URL? {
-        guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return nil }
+        let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+        guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return nil }
         for case let url as URL in en {
             if url.lastPathComponent == "BlinkDive.app" {
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard values?.isDirectory == true, values?.isSymbolicLink != true else { continue }
+                let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+                guard resolved == rootPath || resolved.hasPrefix(rootPath + "/") else { continue }
                 return url
             }
         }

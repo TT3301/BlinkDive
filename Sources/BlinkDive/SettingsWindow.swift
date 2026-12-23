@@ -2691,15 +2691,14 @@ private struct SettingsView: View {
         return port
     }
 
-    private func openInstaBox(_ machine: InstaBoxMachine, port: Int, bearer: String) async throws {
+    private func openInstaBox(_ machine: InstaBoxMachine, port remotePort: Int, bearer: String) async throws {
         if connection.process != nil {
             disconnectInstaBox()
             try await Task.sleep(for: .milliseconds(300))
         }
-        guard await InstaBoxRuntime.health(port: port) == nil else {
-            throw InstaBoxRuntime.RuntimeError.message(s.t("This tunnel port is already in use.", "此隧道連接埠已被使用。", "此隧道端口已被使用。"))
-        }
-        let process = try InstaBoxRuntime.connect(machine: machine, port: port, apiKey: InstaBoxRuntime.resolvedKey(instaBoxKey))
+        let port = try InstaBoxRuntime.localPort(preferred: remotePort)
+        let process = try InstaBoxRuntime.connect(machine: machine, localPort: port, remotePort: remotePort,
+                                                apiKey: InstaBoxRuntime.resolvedKey(instaBoxKey))
         connection.process = process
         connection.port = port
         do {
@@ -2728,6 +2727,9 @@ private struct SettingsView: View {
                 try applyInstaBoxPlanner(model)
             } else {
                 instaBoxStatus = s.t("Connected. No desktop model is loaded.", "已連接，目前未載入桌面控制模型。", "已连接，当前未加载桌面控制模型。")
+            }
+            if port != remotePort {
+                instaBoxStatus += " · 127.0.0.1:\(port) → \(machine.displayName):\(remotePort)"
             }
             connection.machineID = machine.id
             defaults.set(machine.displayName, forKey: "InstaBoxSandbox")

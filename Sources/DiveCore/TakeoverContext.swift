@@ -34,9 +34,9 @@ public enum PauseKeyOption: String, CaseIterable, Codable, Sendable, Identifiabl
     public func controllingHint(language: AppUILanguage) -> String {
         let key = displayLabel
         switch language.resolved {
-        case .zhHant: return "AI 正在控制中 · 按 \(key) 暫停接管 · 按 Esc 退出"
-        case .zhHans: return "AI 正在控制中 · 按 \(key) 暂停接管 · 按 Esc 退出"
-        default: return "AI is controlling · Press \(key) to pause & take over · Esc to exit"
+        case .zhHant: return "AI 正在控制中 · 按 \(key) 暫停接管，或按 Esc 退出"
+        case .zhHans: return "AI 正在控制中 · 按 \(key) 暂停接管，或按 Esc 退出"
+        default: return "AI is in control · Press \(key) to pause or Esc to exit"
         }
     }
 
@@ -68,6 +68,10 @@ public enum ControlSessionState: String, Sendable {
     case idle
     case active
     case paused
+
+    public func locksInput(guideMode: Bool) -> Bool {
+        self == .active && !guideMode
+    }
 }
 
 /// Rolling summary of what the user did on screen while AI control was paused.
@@ -96,21 +100,21 @@ public final class PauseActivityLog: @unchecked Sendable {
         lastVisibleTokens.removeAll()
     }
 
-    public func seedInitialWindow(app: String, title: String, visibleTokens: [String] = []) {
+    public func seedInitialWindow(app: String, title: String, windowID: UInt32? = nil, visibleTokens: [String] = []) {
         lock.lock()
         defer { lock.unlock() }
-        lastWindowKey = Self.windowKey(app: Self.sanitize(app, maxLen: 40), title: Self.sanitize(title, maxLen: 80))
+        lastWindowKey = Self.windowKey(app: Self.sanitize(app, maxLen: 40), title: Self.sanitize(title, maxLen: 80), id: windowID)
         lastVisibleTokens = Self.tokenSet(visibleTokens)
     }
 
     @discardableResult
-    public func recordWindowAndScreen(app: String, title: String, visibleTokens: [String] = []) -> Bool {
+    public func recordWindowAndScreen(app: String, title: String, windowID: UInt32? = nil, visibleTokens: [String]? = nil) -> Bool {
         let safeApp = Self.sanitize(app, maxLen: 40)
         let safeTitle = Self.sanitize(title, maxLen: 80)
         guard !safeApp.isEmpty || !safeTitle.isEmpty else { return false }
 
-        let key = Self.windowKey(app: safeApp, title: safeTitle)
-        let currentSet = Self.tokenSet(visibleTokens)
+        let key = Self.windowKey(app: safeApp, title: safeTitle, id: windowID)
+        let currentSet = Self.tokenSet(visibleTokens ?? [])
 
         lock.lock()
         defer { lock.unlock() }
@@ -128,14 +132,14 @@ public final class PauseActivityLog: @unchecked Sendable {
             }
             addLocked(line)
             added = true
-        } else if newTokens.count >= 2 {
+        } else if !newTokens.isEmpty {
             let prefix = safeTitle.isEmpty ? "In \(safeApp)" : "In \(safeApp) (\"\(safeTitle)\")"
             addLocked("\(prefix): screen updated; new visible text: \(newTokens.joined(separator: ", "))")
             added = true
         }
 
         lastWindowKey = key
-        if !currentSet.isEmpty {
+        if windowChanged || visibleTokens != nil {
             lastVisibleTokens = currentSet
         }
         return added
@@ -174,8 +178,8 @@ public final class PauseActivityLog: @unchecked Sendable {
         }
     }
 
-    private static func windowKey(app: String, title: String) -> String {
-        "\(app)\n\(title)"
+    private static func windowKey(app: String, title: String, id: UInt32?) -> String {
+        "\(app)\n\(title)\n\(id ?? 0)"
     }
 
     private static func tokenSet(_ raw: [String]) -> Set<String> {
@@ -191,6 +195,10 @@ public final class PauseActivityLog: @unchecked Sendable {
     }
 
     private static func sanitize(_ raw: String, maxLen: Int) -> String {
+        // Apply to titles as well as labels, before truncation can hide a sensitive suffix.
+        guard !TargetEvidence.requiresPrivateInput(raw),
+              raw.range(of: #"(?i)密碼|密码|驗證碼|验证码|金鑰|密钥|私鑰|私钥|secret|token|api[ _-]?key|\b(?:otp|pin|cvv|cvc|ssn)\b|@|://|[•●*]{3,}|\d{4,}|[A-Za-z0-9_-]{24,}"#,
+                        options: .regularExpression) == nil else { return "" }
         let single = raw
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")

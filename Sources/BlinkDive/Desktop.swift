@@ -17,50 +17,75 @@ public enum SynthesizedEventTag {
 /// immediately pauses AI and returns the user's cursor. Esc exits.
 enum UserTakeover {
     @MainActor static var paused = false
-    @MainActor static var buttonHeld = false
+    @MainActor static var guideMode = false
+    @MainActor private(set) static var pauseGeneration = 0
+    @MainActor static var cancelPlanning: (() -> Void)?
     @MainActor static var state: ControlSessionState = .idle
+    @MainActor private static var lockedPointer: CGPoint?
 
     @MainActor static func begin(isGuideMode: Bool = false) {
-        paused = false
-        buttonHeld = false
-        state = .active
         TakeoverObserver.shared.reset()
-        if !isGuideMode { SystemCursorGuard.hide() }
+        activate(isGuideMode: isGuideMode)
+    }
+
+    @MainActor private static func activate(isGuideMode: Bool) {
+        paused = false
+        guideMode = isGuideMode
+        state = .active
+        lockedPointer = isGuideMode ? nil : CGEvent(source: nil)?.location
         ScreenEdgeGlowController.shared.showActive()
+        if !isGuideMode {
+            SystemCursorGuard.hide()
+            if let lockedPointer { AgentCursorOverlay.shared.move(to: lockedPointer) }
+        }
     }
 
     @MainActor static func pause() {
-        guard state != .paused else { return }
+        guard state.locksInput(guideMode: guideMode) else { return }
+        pauseGeneration &+= 1
+        cancelPlanning?()
         paused = true
         state = .paused
+        lockedPointer = nil
         SystemCursorGuard.restore()
         AgentCursorOverlay.shared.hide()
         ScreenEdgeGlowController.shared.showPaused()
         TakeoverObserver.shared.start()
     }
 
-    @MainActor static func resume(isGuideMode: Bool = false) {
+    @MainActor static func resume() {
         guard state == .paused else { return }
         TakeoverObserver.shared.stop()
-        paused = false
-        buttonHeld = false
-        state = .active
-        if !isGuideMode { SystemCursorGuard.hide() }
-        ScreenEdgeGlowController.shared.showActive()
+        activate(isGuideMode: false)
     }
 
     @MainActor static func end() {
         paused = false
-        buttonHeld = false
+        cancelPlanning = nil
+        guideMode = false
         state = .idle
-        TakeoverObserver.shared.stop()
+        lockedPointer = nil
+        TakeoverObserver.shared.reset()
         SystemCursorGuard.restore()
         AgentCursorOverlay.shared.hide()
         ScreenEdgeGlowController.shared.hide()
     }
 
-    static func waitWhilePaused() async throws {
-        while await MainActor.run(body: { paused }) {
+    @MainActor static func notePointer(_ point: CGPoint) {
+        guard state == .active, !guideMode else { return }
+        lockedPointer = point
+    }
+
+    @MainActor static func restorePinnedPointer() {
+        guard state == .active, !guideMode, let pinned = lockedPointer else { return }
+        if let live = CGEvent(source: nil)?.location,
+           hypot(live.x - pinned.x, live.y - pinned.y) > 1 {
+            _ = CGWarpMouseCursorPosition(pinned)
+        }
+    }
+
+    @MainActor static func waitWhilePaused() async throws {
+        while paused {
             try Task.checkCancellation()
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -204,7 +229,7 @@ enum Desktop {
     static func perform(_ action: DiveCore.Action, in window: DiveCore.Window,
                         streamBadge: DiveCore.Window? = nil, editor: AXUIElement? = nil) async throws {
         try Task.checkCancellation()
-        let waitedForUser = await MainActor.run { UserTakeover.paused || UserTakeover.buttonHeld }
+        let waitedForUser = UserTakeover.paused
         try await UserTakeover.waitWhilePaused()
         try validate(window, streamBadge: streamBadge)
         try ensureAccessibility()
@@ -225,10 +250,12 @@ enum Desktop {
         case .typeIn(let label, let text, let submit):
             try await click(label, in: window, streamBadge: streamBadge)
             await pause(35)
+            try await UserTakeover.waitWhilePaused()
             try validate(window, streamBadge: streamBadge)
             guard editableFocusMatches(label, in: window) else { throw Failure.noEditableFocus }
             try await type(text, in: window, editor: editor)
             if submit {
+                try await UserTakeover.waitWhilePaused()
                 guard editableFocusMatches(label, in: window) else { throw Failure.noEditableFocus }
                 try await press(.return, in: window)
             }
@@ -275,6 +302,7 @@ enum Desktop {
     }
 
     static func sendShortcutString(_ rawKeys: String, in window: DiveCore.Window) async throws {
+        try await UserTakeover.waitWhilePaused()
         let lower = rawKeys.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             .replacingOccurrences(of: " ", with: "")
         switch lower {
@@ -560,14 +588,19 @@ enum Desktop {
         }
     }
 
+    nonisolated static func pauseLabels(in window: DiveCore.Window) -> [String] {
+        axLabels(in: window, controlsOnly: true, observingPause: true)
+            .filter { $0.actionRole != nil }.prefix(32).map(\.text)
+    }
+
     nonisolated private static func axLabels(in window: DiveCore.Window,
-                                             controlsOnly: Bool = false) -> [DiveCore.Label] {
+                                             controlsOnly: Bool = false, observingPause: Bool = false) -> [DiveCore.Label] {
         guard isAccessibilityTrusted(), let target = axWindow(for: window) else { return [] }
         AXUIElementSetMessagingTimeout(target, 0.35)
         AXUIElementSetMessagingTimeout(AXUIElementCreateApplication(window.pid), 0.35)
         var labels = [DiveCore.Label]()
         var budget = 1600
-        collectAXLabels(target, window: window, controlsOnly: controlsOnly,
+        collectAXLabels(target, window: window, controlsOnly: controlsOnly, observingPause: observingPause,
                         depth: 0, budget: &budget, labels: &labels)
         return labels
     }
@@ -587,17 +620,23 @@ enum Desktop {
     }
 
     nonisolated private static func collectAXLabels(_ element: AXUIElement,
-                                                    window: DiveCore.Window, controlsOnly: Bool, depth: Int,
+                                                    window: DiveCore.Window, controlsOnly: Bool, observingPause: Bool, depth: Int,
                                                     budget: inout Int, labels: inout [DiveCore.Label]) {
-        guard depth <= 13, budget > 0, labels.count < 700 else { return }
+        guard !Task.isCancelled, depth <= 13, budget > 0, labels.count < 700 else { return }
         budget -= 1
+        let elementRole: String? = copyAttribute(element, kAXRoleAttribute)
+        if observingPause {
+            // Skip the whole subtree, including reveal buttons and editable descendants.
+            guard let elementRole, !["AXSecureTextField", "AXTextField", "AXTextArea", "AXComboBox"].contains(elementRole),
+                  boolAttribute(element, "AXEditable") != true else { return }
+        }
         let actionRoles: Set<String> = [
             "AXButton", "AXLink", "AXRadioButton", "AXCheckBox",
             "AXMenuButton", "AXPopUpButton", "AXTab"
         ]
         let textRoles: Set<String> = ["AXStaticText", "AXTextField", "AXTextArea"]
         // Named tracking needs only controls. Keep walking children of every role.
-        if let role: String = copyAttribute(element, kAXRoleAttribute),
+        if let role = elementRole,
            actionRoles.contains(role) || (!controlsOnly && textRoles.contains(role)),
            let position: CGPoint = copyValueAttribute(element, kAXPositionAttribute),
            let size: CGSize = copyValueAttribute(element, kAXSizeAttribute),
@@ -610,13 +649,13 @@ enum Desktop {
                 let center = CGPoint(x: visible.midX, y: visible.midY)
                 if !secure, hitElement(at: center).map({ isSameOrDescendant($0, of: element) }) == true {
                     let search = role == kAXTextFieldRole && isSearchField(element, subrole: subrole)
-                    if let text = search ? "Search" : labelText(element) {
+                    if let text = search ? "Search" : labelText(element, includeValue: !observingPause) {
                         let enabled = boolAttribute(element, kAXEnabledAttribute) == true
                         let actionRole = (actionRoles.contains(role) || search) && enabled ? role : nil
                         let focused = boolAttribute(element, kAXFocusedAttribute)
                         let local = visible.offsetBy(dx: -window.bounds.minX, dy: -window.bounds.minY)
                         let supportsCheck = actionRole == "AXCheckBox" || actionRole == "AXRadioButton"
-                        let checked = supportsCheck ? checkState(element) : nil
+                        let checked = supportsCheck && !observingPause ? checkState(element) : nil
                         labels.append(DiveCore.Label(text, local, actionRole: actionRole, isChecked: checked,
                                                      isStaticText: role == "AXStaticText", isFocused: focused,
                                                      semanticRole: role))
@@ -628,7 +667,7 @@ enum Desktop {
         let children: [AXUIElement]? = visibleChildren ?? copyAttribute(element, kAXChildrenAttribute)
         guard let children else { return }
         for child in children where budget > 0 && labels.count < 700 {
-            collectAXLabels(child, window: window, controlsOnly: controlsOnly,
+            collectAXLabels(child, window: window, controlsOnly: controlsOnly, observingPause: observingPause,
                             depth: depth + 1, budget: &budget, labels: &labels)
         }
     }
@@ -651,8 +690,10 @@ enum Desktop {
         return false
     }
 
-    nonisolated private static func labelText(_ element: AXUIElement) -> String? {
-        for key in [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute] {
+    nonisolated private static func labelText(_ element: AXUIElement, includeValue: Bool = true) -> String? {
+        let keys = includeValue ? [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute]
+                                : [kAXTitleAttribute, kAXDescriptionAttribute]
+        for key in keys {
             guard let value: String = copyAttribute(element, key) else { continue }
             let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty && text.count <= 120 { return text }
@@ -735,6 +776,7 @@ enum Desktop {
         let before = CGEvent(source: nil)?.location
         try await glidePointer(to: center, from: before, source: source)
         try await Task.sleep(for: .milliseconds(4))
+        try await UserTakeover.waitWhilePaused()
         if let now = CGEvent(source: nil)?.location, let before {
             let atTarget = hypot(now.x - center.x, now.y - center.y) <= 3
             let unmoved = hypot(now.x - before.x, now.y - before.y) <= 3
@@ -749,6 +791,11 @@ enum Desktop {
         let upType: CGEventType = kind == .secondary ? .rightMouseUp : .leftMouseUp
         let clickCount = kind == .double ? 2 : 1
         for clickIndex in 1...clickCount {
+            if clickIndex > 1 {
+                try await UserTakeover.waitWhilePaused()
+                try validate(window, requireExactBounds: true, streamBadge: streamBadge)
+                try ensureActionPoint(center, in: window)
+            }
             guard let down = CGEvent(mouseEventSource: source, mouseType: downType,
                                      mouseCursorPosition: center, mouseButton: button),
                   let up = CGEvent(mouseEventSource: source, mouseType: upType,
@@ -756,6 +803,7 @@ enum Desktop {
             else { throw Failure.targetNotVisible }
             down.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))
             up.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))
+            if UserTakeover.state == .active { AgentCursorOverlay.shared.move(to: center, ripple: true) }
             down.postTagged(tap: .cghidEventTap)
             let pressed = ProcessInfo.processInfo.systemUptime
             // Once the button is down, always release it, including on cancellation.
@@ -805,8 +853,10 @@ enum Desktop {
             dragEvents.append(event)
         }
         let before = CGEvent(source: nil)?.location
+        UserTakeover.notePointer(start)
         move.postTagged(tap: .cghidEventTap)
         try await Task.sleep(for: .milliseconds(4))
+        try await UserTakeover.waitWhilePaused()
         if let now = CGEvent(source: nil)?.location, let before {
             let atTarget = hypot(now.x - start.x, now.y - start.y) <= 3
             let unmoved = hypot(now.x - before.x, now.y - before.y) <= 3
@@ -815,14 +865,22 @@ enum Desktop {
         try validate(window, streamBadge: streamBadge)
         try ensureActionPoint(start, in: window)
         try Task.checkCancellation()
+        let generation = UserTakeover.pauseGeneration
         down.postTagged(tap: .cghidEventTap)
-        // Once the button is down, always release it, including on cancellation.
+        // Release at the last delivered point, never jump to the end of an interrupted drag.
+        up.location = start
         defer { up.postTagged(tap: .cghidEventTap) }
         await pause(8)
         for event in dragEvents {
+            try Task.checkCancellation()
+            guard generation == UserTakeover.pauseGeneration else { throw Failure.pointerMoved }
+            UserTakeover.notePointer(event.location)
+            up.location = event.location
+            if UserTakeover.state == .active { AgentCursorOverlay.shared.move(to: event.location) }
             event.postTagged(tap: .cghidEventTap)
             await pause(11)
         }
+        UserTakeover.notePointer(end)
         try Task.checkCancellation()
     }
 
@@ -1077,7 +1135,8 @@ enum Desktop {
                                      mouseCursorPosition: point, mouseButton: .left)
             else { throw Failure.targetNotVisible }
             move.postTagged(tap: .cghidEventTap)
-            AgentCursorOverlay.shared.move(to: point, caption: "BlinkDive", ripple: step == steps)
+            UserTakeover.notePointer(point)
+            if UserTakeover.state == .active { AgentCursorOverlay.shared.move(to: point) }
             if delayMs > 0 { await pause(delayMs) }
         }
     }
@@ -1385,6 +1444,7 @@ enum Desktop {
     }
 
     static func activateWindow(windowId: UInt32) async throws -> WindowInfo {
+        try await UserTakeover.waitWhilePaused()
         guard let target = resolveWindow(windowId: windowId) else {
             throw Failure.windowUnavailable
         }
@@ -1396,6 +1456,7 @@ enum Desktop {
     }
 
     static func launchApplication(named rawName: String, url rawURL: String? = nil) async throws -> String {
+        try await UserTakeover.waitWhilePaused()
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         if let rawURL, !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let urlText = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1441,6 +1502,11 @@ enum Desktop {
             ?? rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let deadline = ProcessInfo.processInfo.systemUptime + timeoutSeconds
         while ProcessInfo.processInfo.systemUptime < deadline {
+            try Task.checkCancellation()
+            if UserTakeover.paused {
+                try await UserTakeover.waitWhilePaused()
+                return (message, try? Desktop.current())
+            }
             if let current = try? Desktop.current() {
                 let owner = NSRunningApplication(processIdentifier: current.pid)?.localizedName?.lowercased() ?? ""
                 if !owner.isEmpty && (owner.contains(resolvedName) || resolvedName.contains(owner)) {

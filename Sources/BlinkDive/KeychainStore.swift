@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import DiveCore
 
 /// Persists optional model API keys in the macOS Keychain.
 /// Keys never go into UserDefaults or the repository.
@@ -61,6 +62,7 @@ enum KeychainStore {
     }
 
     private static func load(account: String) -> String {
+        guard CodexPrivacy.hasCredentialConsent() else { return "" }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

@@ -9,6 +9,8 @@ final class AppUpdaterTests: XCTestCase {
 
     func testRejectsLegacyPreviewDraftAndPrerelease() {
         let cases = [
+            #"{"tag_name":"v1.0.0","draft":false,"prerelease":false,"name":"Preview","assets":[]}"#,
+            #"{"tag_name":"v1.0.0","draft":false,"prerelease":false,"name":"BlinkDive RC2","assets":[]}"#,
             #"{"tag_name":"v0.4.2","draft":false,"prerelease":false,"name":"v0.4.2 · First public preview","assets":[]}"#,
             #"{"tag_name":"v0.4.1","draft":false,"prerelease":false,"name":"v0.4.1","assets":[]}"#,
             #"{"tag_name":"v0.4.5","draft":false,"prerelease":false,"name":"Internal preview build","assets":[]}"#,

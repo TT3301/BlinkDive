@@ -3,36 +3,98 @@ import CoreGraphics
 import DiveCore
 import SwiftUI
 
-// MARK: - 1. Safe macOS OS Cursor Guard (Guaranteed Restore on Pause / Exit / Terminate)
+// MARK: - Cursor recovery on pause, exit and termination
+
+// File-scope state so the C `atexit` handler can read it without capturing context.
+private var cursorGuardHidden = false
+private var cursorGuardWatchdogMarker = ""
 
 @MainActor
 enum SystemCursorGuard {
     private static var hidden = false
     private static var installedExitHook = false
+    private static var watchdog: Process?
+
+    nonisolated private static func marker(for pid: Int32) -> String {
+        NSTemporaryDirectory() + "blinkdive-cursor-\(pid).ok"
+    }
 
     static var isHidden: Bool { hidden }
+
+    private static func markVisible(_ visible: Bool) {
+        guard !cursorGuardWatchdogMarker.isEmpty else { return }
+        if visible {
+            try? Data("ok".utf8).write(to: URL(fileURLWithPath: cursorGuardWatchdogMarker), options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(atPath: cursorGuardWatchdogMarker)
+        }
+    }
 
     static func hide() {
         guard AppPreferencesStore().hideUserCursor else { return }
         guard !hidden else { return }
         if !installedExitHook {
             installedExitHook = true
+            cursorGuardWatchdogMarker = marker(for: ProcessInfo.processInfo.processIdentifier)
             atexit {
-                // Safe best-effort restore even on sudden termination.
-                CGDisplayShowCursor(CGMainDisplayID())
+                if cursorGuardHidden {
+                    CGAssociateMouseAndMouseCursorPosition(1)
+                    guard CGDisplayShowCursor(CGMainDisplayID()) == .success else { return }
+                    cursorGuardHidden = false
+                }
+                if !cursorGuardWatchdogMarker.isEmpty {
+                    try? Data("ok".utf8).write(to: URL(fileURLWithPath: cursorGuardWatchdogMarker), options: .atomic)
+                }
             }
         }
-        // Let background/accessory apps hide the cursor cleanly when supported.
+        guard spawnWatchdogIfNeeded() else { return }
+        markVisible(false)
         let status = CGDisplayHideCursor(CGMainDisplayID())
         if status == .success {
             hidden = true
+            cursorGuardHidden = true
+            _ = CGAssociateMouseAndMouseCursorPosition(0)
+        } else {
+            markVisible(true)
         }
     }
 
     static func restore() {
         guard hidden else { return }
+        _ = CGAssociateMouseAndMouseCursorPosition(1)
+        guard CGDisplayShowCursor(CGMainDisplayID()) == .success else { return }
         hidden = false
-        CGDisplayShowCursor(CGMainDisplayID())
+        cursorGuardHidden = false
+        markVisible(true)
+    }
+
+    private static func spawnWatchdogIfNeeded() -> Bool {
+        if watchdog?.isRunning == true { return true }
+        guard let executable = Bundle.main.executableURL else { return false }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["--cursor-watchdog", "\(ProcessInfo.processInfo.processIdentifier)", cursorGuardWatchdogMarker]
+        do {
+            try process.run()
+            watchdog = process
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    nonisolated static func runWatchdog(parentPID: Int32, markerPath: String) {
+        guard parentPID > 1, markerPath == marker(for: parentPID) else { return }
+        while kill(parentPID, 0) == 0 {
+            usleep(250_000)
+        }
+        if !FileManager.default.fileExists(atPath: markerPath) {
+            _ = CGAssociateMouseAndMouseCursorPosition(1)
+            CGDisplayShowCursor(CGMainDisplayID())
+        } else {
+            try? FileManager.default.removeItem(atPath: markerPath)
+        }
+        exit(0)
     }
 }
 
@@ -237,43 +299,38 @@ final class ScreenEdgeGlowController {
 
 /// Smooth teardrop pointer with generous rounded corners, luminous white rim,
 /// soft sky-blue ambient halo, and caption pill — clearly distinct from the OS cursor.
-private struct RoundedAICursorShape: Shape {
+struct RoundedAICursorShape: Shape {
     func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 26.0
-        let sy = rect.height / 26.0
+        // The tip, shoulders and concave heel meet with continuous tangents.
         var p = Path()
-        p.move(to: CGPoint(x: 4.0 * sx, y: 2.0 * sy))
-        p.addCurve(
-            to: CGPoint(x: 1.6 * sx, y: 5.2 * sy),
-            control1: CGPoint(x: 1.8 * sx, y: 1.2 * sy),
-            control2: CGPoint(x: 1.0 * sx, y: 2.8 * sy)
-        )
-        p.addLine(to: CGPoint(x: 5.8 * sx, y: 21.5 * sy))
-        p.addCurve(
-            to: CGPoint(x: 11.7 * sx, y: 22.2 * sy),
-            control1: CGPoint(x: 6.6 * sx, y: 24.4 * sy),
-            control2: CGPoint(x: 10.2 * sx, y: 24.8 * sy)
-        )
-        p.addLine(to: CGPoint(x: 14.5 * sx, y: 17.4 * sy))
-        p.addCurve(
-            to: CGPoint(x: 16.4 * sx, y: 16.0 * sy),
-            control1: CGPoint(x: 14.9 * sx, y: 16.7 * sy),
-            control2: CGPoint(x: 15.6 * sx, y: 16.2 * sy)
-        )
-        p.addLine(to: CGPoint(x: 21.8 * sx, y: 14.5 * sy))
-        p.addCurve(
-            to: CGPoint(x: 21.9 * sx, y: 8.7 * sy),
-            control1: CGPoint(x: 24.5 * sx, y: 13.7 * sy),
-            control2: CGPoint(x: 24.6 * sx, y: 9.8 * sy)
-        )
+        p.move(to: CGPoint(x: 8, y: 2))
+        p.addCurve(to: CGPoint(x: 2, y: 8), control1: CGPoint(x: 3, y: 0.5), control2: CGPoint(x: 0.5, y: 3))
+        p.addCurve(to: CGPoint(x: 8, y: 27), control1: CGPoint(x: 4, y: 14.67), control2: CGPoint(x: 5, y: 22))
+        p.addCurve(to: CGPoint(x: 18, y: 26), control1: CGPoint(x: 10.7, y: 31.5), control2: CGPoint(x: 16, y: 31))
+        p.addCurve(to: CGPoint(x: 26, y: 18), control1: CGPoint(x: 19.8, y: 21.5), control2: CGPoint(x: 21.5, y: 19.8))
+        p.addCurve(to: CGPoint(x: 27, y: 8), control1: CGPoint(x: 31, y: 16), control2: CGPoint(x: 31.5, y: 10.7))
+        p.addCurve(to: CGPoint(x: 8, y: 2), control1: CGPoint(x: 22, y: 5), control2: CGPoint(x: 14.67, y: 4))
         p.closeSubpath()
-        return p
+        return p.applying(CGAffineTransform(scaleX: rect.width / 32, y: rect.height / 32))
+    }
+}
+
+private struct ClickRipple: View {
+    @State private var expanded = false
+
+    var body: some View {
+        Circle().strokeBorder(Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255), lineWidth: 2.5)
+            .frame(width: expanded ? 38 : 14, height: expanded ? 38 : 14)
+            .opacity(expanded ? 0 : 0.95)
+            .frame(width: 38, height: 38)
+            .onAppear { withAnimation(.easeOut(duration: 0.42)) { expanded = true } }
     }
 }
 
 private struct RoundedAICursorView: View {
     let caption: String
     let ripple: Bool
+    private let rippleID = UUID()
 
     private let skyBlue = Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255)
 
@@ -287,10 +344,7 @@ private struct RoundedAICursorView: View {
 
             // Click ripple
             if ripple {
-                Circle()
-                    .strokeBorder(skyBlue.opacity(0.85), lineWidth: 2.5)
-                    .frame(width: 36, height: 36)
-                    .offset(x: 2, y: 2)
+                ClickRipple().id(rippleID)
             }
 
             // Plump rounded AI pointer
@@ -304,13 +358,8 @@ private struct RoundedAICursorView: View {
                         )
                     )
                     .overlay(RoundedAICursorShape().stroke(Color.white, style: StrokeStyle(lineWidth: 2.0, lineJoin: .round)))
-                    .frame(width: 26, height: 26)
+                    .frame(width: 32, height: 32)
                     .shadow(color: Color(red: 14 / 255, green: 165 / 255, blue: 233 / 255).opacity(0.48), radius: 7, y: 2)
-
-                Circle()
-                    .fill(Color(red: 125 / 255, green: 211 / 255, blue: 252 / 255))
-                    .frame(width: 5, height: 5)
-                    .offset(x: 9, y: 8)
             }
             .offset(x: 16, y: 16)
 
@@ -324,7 +373,7 @@ private struct RoundedAICursorView: View {
                     .background(Color(red: 16 / 255, green: 20 / 255, blue: 30 / 255).opacity(0.94), in: Capsule())
                     .overlay(Capsule().strokeBorder(skyBlue.opacity(0.58), lineWidth: 1.2))
                     .shadow(color: .black.opacity(0.36), radius: 8, y: 3)
-                    .offset(x: 42, y: 30)
+                    .offset(x: 50, y: 34)
             }
         }
         .frame(width: 240, height: 68, alignment: .topLeading)
@@ -367,8 +416,8 @@ final class AgentCursorOverlay {
         let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? NSScreen.main?.frame.maxY ?? 900
         let cocoaY = primaryMaxY - cgPoint.y
         let p = ensurePanel()
-        // Pointer tip sits at (19, 18) from top-left inside the 240x68 overlay view.
-        let origin = CGPoint(x: cgPoint.x - 19, y: cocoaY - (68 - 18))
+        // Pointer tip sits at (19, 19) from top-left inside the 240x68 overlay view.
+        let origin = CGPoint(x: cgPoint.x - 19, y: cocoaY - (68 - 19))
         hosting?.rootView = RoundedAICursorView(caption: caption, ripple: ripple)
         p.setFrameOrigin(origin)
         if !p.isVisible { p.orderFrontRegardless() }
@@ -376,6 +425,103 @@ final class AgentCursorOverlay {
 
     func hide() {
         panel?.orderOut(nil)
+    }
+}
+
+// MARK: - 5. Active-Control Key Tap (consume pause / Esc without leaking to apps)
+
+/// While AI control is Active, lock physical keyboard and mouse input so the user
+/// cannot accidentally interact with the target app. The single pause key still
+/// pauses and hands control back (default Space), and Esc exits. Other keys pass
+/// through while idle, paused or in guide mode.
+@MainActor
+final class TakeoverKeyTap {
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    private let onPause: () -> Void
+    private let onExit: () -> Void
+    private let onUserMoveHint: () -> Void
+    private let pauseKeyCode: () -> UInt16
+
+    init(onPause: @escaping () -> Void, onExit: @escaping () -> Void,
+         pauseKeyCode: @escaping () -> UInt16,
+         onUserMoveHint: @escaping () -> Void) {
+        self.onPause = onPause
+        self.onExit = onExit
+        self.pauseKeyCode = pauseKeyCode
+        self.onUserMoveHint = onUserMoveHint
+    }
+
+    func invalidate() {
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap { CFMachPortInvalidate(tap) }
+        source = nil
+        tap = nil
+    }
+
+    func install() -> Bool {
+        if let tap, CGEvent.tapIsEnabled(tap: tap) { return true }
+        invalidate()
+        let eventTypes: [CGEventType] = [
+            .keyDown, .keyUp, .flagsChanged,
+            .mouseMoved, .leftMouseDown, .leftMouseUp,
+            .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
+            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel
+        ]
+        let mask = eventTypes.reduce(CGEventMask(0)) { $0 | CGEventMask(1 << $1.rawValue) }
+        let userInfo = Unmanaged.passUnretained(self).toOpaque()
+        guard let created = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: { _, type, event, refcon in
+                guard let refcon else { return Unmanaged.passUnretained(event) }
+                let instance = Unmanaged<TakeoverKeyTap>.fromOpaque(refcon).takeUnretainedValue()
+                return MainActor.assumeIsolated { instance.handle(type: type, event: event) }
+            },
+            userInfo: userInfo
+        ) else { return false }
+        guard let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0) else {
+            CFMachPortInvalidate(created)
+            return false
+        }
+        tap = created
+        source = src
+        CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
+        CGEvent.tapEnable(tap: created, enable: true)
+        return CGEvent.tapIsEnabled(tap: created)
+    }
+
+    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if UserTakeover.state.locksInput(guideMode: UserTakeover.guideMode) { onPause() }
+            return Unmanaged.passUnretained(event)
+        }
+        guard UserTakeover.state.locksInput(guideMode: UserTakeover.guideMode) else {
+            return Unmanaged.passUnretained(event)
+        }
+        if event.getIntegerValueField(.eventSourceUserData) == SynthesizedEventTag.value ||
+            event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) {
+            return Unmanaged.passUnretained(event)
+        }
+        switch type {
+        case .keyDown:
+            let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+            if code == 53 { onExit() }
+            else if code == pauseKeyCode() { onPause() }
+            return nil
+        case .keyUp, .flagsChanged:
+            return nil
+        case .mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+             .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged,
+             .otherMouseDragged, .scrollWheel:
+            if type == .mouseMoved { onUserMoveHint() }
+            UserTakeover.restorePinnedPointer()
+            return nil
+        default:
+            return Unmanaged.passUnretained(event)
+        }
     }
 }
 
@@ -388,28 +534,73 @@ final class TakeoverObserver {
     let activityLog = PauseActivityLog()
     private var task: Task<Void, Never>?
 
+    private var labelsTask: Task<[String], Never>?
+
     func start() {
-        guard AppPreferencesStore().observeWhilePaused else { return }
-        guard task == nil else { return }
-        task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let initial = Desktop.listExternalWindows().first(where: { $0.isFrontmost }) ?? Desktop.listExternalWindows().first {
-                let tokens = await Self.safeVisibleTokens(in: initial.window)
-                self.activityLog.seedInitialWindow(app: initial.app, title: initial.title, visibleTokens: tokens)
-            }
+        guard AppPreferencesStore().observeWhilePaused, task == nil else { return }
+        if let window = frontWindow() {
+            activityLog.seedInitialWindow(app: window.app, title: window.title, windowID: window.windowId)
+        }
+        // Window polling must not stall behind an unresponsive app's accessibility tree.
+        task = Task { @MainActor in
+            var baseline = true
+            var lastID: UInt32?
             while !Task.isCancelled && UserTakeover.paused {
-                try? await Task.sleep(for: .milliseconds(1800))
-                guard !Task.isCancelled && UserTakeover.paused else { break }
-                guard let current = Desktop.listExternalWindows().first(where: { $0.isFrontmost }) else { continue }
-                let tokens = await Self.safeVisibleTokens(in: current.window)
-                self.activityLog.recordWindowAndScreen(app: current.app, title: current.title, visibleTokens: tokens)
+                if let current = frontWindow() {
+                    record(current)
+                    if lastID != current.windowId {
+                        labelsTask?.cancel()
+                        labelsTask = nil
+                        lastID = current.windowId
+                    }
+                    if labelsTask == nil {
+                        readLabels(current, seed: baseline)
+                        baseline = false
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(350))
             }
         }
     }
 
+    private func readLabels(_ current: Desktop.WindowInfo, seed: Bool) {
+        let read = Task.detached(priority: .utility) { Desktop.pauseLabels(in: current.window) }
+        labelsTask = read
+        Task { @MainActor in
+            let tokens = await read.value
+            guard !read.isCancelled, UserTakeover.paused else { return }
+            labelsTask = nil
+            guard let live = frontWindow(), live.windowId == current.windowId,
+                  live.title == current.title else { return }
+            if seed {
+                activityLog.seedInitialWindow(app: live.app, title: live.title,
+                                              windowID: live.windowId, visibleTokens: tokens)
+            } else {
+                record(live, tokens: tokens)
+            }
+        }
+    }
+
+    private func frontWindow() -> Desktop.WindowInfo? {
+        Desktop.listExternalWindows().first { $0.isFrontmost }
+    }
+
+    func noteFrontWindow() {
+        guard task != nil, let window = frontWindow() else { return }
+        record(window)
+    }
+
+    private func record(_ window: Desktop.WindowInfo, tokens: [String]? = nil) {
+        activityLog.recordWindowAndScreen(app: window.app, title: window.title,
+                                          windowID: window.windowId, visibleTokens: tokens)
+    }
+
     func stop() {
+        noteFrontWindow()
         task?.cancel()
         task = nil
+        labelsTask?.cancel()
+        labelsTask = nil
     }
 
     func reset() {
@@ -419,23 +610,5 @@ final class TakeoverObserver {
 
     func consumeForPlannerPrompt() -> (summary: String, count: Int) {
         activityLog.consumeForPlannerPrompt()
-    }
-
-    private static func safeVisibleTokens(in window: DiveCore.Window) async -> [String] {
-        do {
-            let controls = try await Desktop.controls(in: window)
-            return controls
-                .map(\.text)
-                .filter { text in
-                    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard t.count >= 2 else { return false }
-                    let lower = t.lowercased()
-                    return !lower.contains("password") && !lower.contains("passcode") && !lower.contains("secret") && !lower.contains("密碼") && !lower.contains("密码")
-                }
-                .prefix(32)
-                .map { String($0) }
-        } catch {
-            return []
-        }
     }
 }

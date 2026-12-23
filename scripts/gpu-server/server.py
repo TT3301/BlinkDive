@@ -102,7 +102,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="BlinkDive Multimodal Server (OpenAI-compatible)",
-    version="0.2.1",
+    version="0.2.2",
     lifespan=lifespan,
 )
 

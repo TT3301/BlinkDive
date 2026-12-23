@@ -7,6 +7,12 @@ import DiveCore
 @main
 enum BlinkDive {
     @MainActor static func main() {
+        if let idx = CommandLine.arguments.firstIndex(of: "--cursor-watchdog"), idx + 1 < CommandLine.arguments.count,
+           let parentPID = Int32(CommandLine.arguments[idx + 1]) {
+            let marker = idx + 2 < CommandLine.arguments.count ? CommandLine.arguments[idx + 2] : ""
+            SystemCursorGuard.runWatchdog(parentPID: parentPID, markerPath: marker)
+            return
+        }
         let app = NSApplication.shared
         if CommandLine.arguments.dropFirst().first == "--mcp" {
             app.setActivationPolicy(.accessory)
@@ -119,6 +125,7 @@ private struct ActivityHud: View {
                 .shadow(color: dotColor.opacity(0.6), radius: 4)
             Text(label)
                 .font(.system(size: 12.5, weight: .medium))
+                .minimumScaleFactor(0.8)
                 .foregroundStyle(.white)
                 .lineLimit(1)
             if session.controlState == .paused {
@@ -213,8 +220,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let activityPanel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 38),
                                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private var lastMark: CGRect?
-    private var lastEscapeAt: TimeInterval = 0
-    private var lastMoveHintAt: TimeInterval = 0
     private var startSetup: StartSetupController?
     private var updateWindow: UpdateWindowController?
     private var updateCheckInFlight = false
@@ -239,7 +244,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        UserTakeover.end()
+        session.endActiveControl()
         updateWindow?.close()
         settingsWindow?.closeInstaBox()
     }
@@ -344,7 +349,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         session.mark = { [weak self] in self?.mark($0) }
         session.statusDidChange = { [weak self] in
             guard let self else { return }
-            if self.activityPanel.isVisible { self.layoutActivityHud() }
+            if self.session.controlState == .paused || !self.session.controlHint.isEmpty {
+                self.showActivityHud()
+            } else if self.panel.isVisible || self.session.controlState == .idle && !self.session.active {
+                self.hideActivityHud()
+            } else if self.activityPanel.isVisible {
+                self.layoutActivityHud()
+            }
             if let mark = self.lastMark { self.mark(mark) }
         }
         session.avoid = { [weak self] box in
@@ -354,7 +365,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         session.showPanel = { [weak self] visible in
             guard let self else { return }
+            if self.session.controlState == .paused { self.showActivityHud(); return }
             if visible {
+                self.hideActivityHud()
+                if !self.panel.isVisible {
+                    let mode = AppPreferencesStore().keepFocusMode
+                    self.presentPanel(activate: mode != .never)
+                }
+            } else if AppPreferencesStore().keepFocusMode == .always {
                 self.hideActivityHud()
                 if !self.panel.isVisible { self.presentPanel() }
             } else {
@@ -377,23 +395,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 return nil
             }
             if flags == .command, event.charactersIgnoringModifiers == "w" {
-                if let win = NSApp.keyWindow { win.orderOut(nil) }
+                if self.panel.isKeyWindow { self.hide() }
+                else { NSApp.keyWindow?.performClose(nil) }
                 return nil
             }
             if self.isShortcut(event) {
                 if self.panel.isVisible { self.hide() } else { self.show() }
                 return nil
-            }
-            if self.session.controlState == .active, flags.isEmpty {
-                let pauseCode = AppPreferencesStore().pauseKey.carbonKeyCode
-                if event.keyCode == pauseCode {
-                    self.session.pauseForUserTakeover()
-                    return nil
-                }
-                if event.keyCode == 53 {
-                    self.stop()
-                    return nil
-                }
             }
             guard self.panel.isKeyWindow else { return event }
             if event.keyCode == 53 {
@@ -406,8 +414,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return event
         }) { monitors.append(monitor) }
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel, .mouseMoved],
-                                                            handler: { [weak self] event in
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard let self else { return }
             if self.isRecordingShortcut { return }
             let cg = event.cgEvent
@@ -419,37 +426,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.panel.isVisible { self.hide() } else { self.show() }
                 return
             }
-            if event.type == .keyDown {
-                let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
-                if self.session.controlState == .active, flags.isEmpty {
-                    let pauseCode = AppPreferencesStore().pauseKey.carbonKeyCode
-                    if event.keyCode == pauseCode {
-                        self.session.pauseForUserTakeover()
-                        return
-                    }
-                    if event.keyCode == 53 {
-                        self.stop()
-                        return
-                    }
-                }
-                if event.keyCode == 53 {
-                    let now = ProcessInfo.processInfo.systemUptime
-                    if now - self.lastEscapeAt <= 1 {
-                        self.stop()
-                    }
-                    self.lastEscapeAt = now
-                }
-                return
-            }
-            // While AI is actively controlling, mouse movement/clicks surface a floating
-            // control hint with the single-press Pause key and Esc exit instead of auto-pausing
-            // or stealing focus back after 800ms.
-            if self.session.controlState == .active {
-                let now = ProcessInfo.processInfo.systemUptime
-                if now - self.lastMoveHintAt >= 0.45 {
-                    self.lastMoveHintAt = now
-                    self.session.showMoveControlHint()
-                }
+            if event.keyCode == 53 && (self.session.active || self.session.controlState != .idle) {
+                self.stop()
             }
         }) { monitors.append(monitor) }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -709,7 +687,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         ScreenEdgeGlowController.shared.showStartupPulse(on: activeScreen())
     }
 
-    private func presentPanel() {
+    private func presentPanel(activate: Bool = true) {
         let own = Int32(ProcessInfo.processInfo.processIdentifier)
         let frontmost = NSWorkspace.shared.frontmostApplication
         if let frontmost, frontmost.processIdentifier != own {
@@ -720,10 +698,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         session.noteKeyboardWindow((try? Desktop.current()) ?? lastExternalWindow)
         session.setOverlayKeyboardOwnership(true)
         session.noteKeyboardTransition()
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
-        panel.orderFrontRegardless()
-        layout.focusRequest += 1
+        if activate {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            panel.orderFrontRegardless()
+            layout.focusRequest += 1
+        } else {
+            panel.orderFrontRegardless()
+        }
     }
 
     private func withdrawPanel() {
@@ -856,7 +838,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let area = activeScreen()?.visibleFrame else { return }
         activityPanel.contentView?.layoutSubtreeIfNeeded()
         let fitted = activityPanel.contentView?.fittingSize.width ?? 320
-        let width = min(max(fitted + 8, 220), 620)
+        let width = min(max(fitted + 8, 220), area.width - 32)
         let height: CGFloat = 40
         activityPanel.setFrame(NSRect(x: area.maxX - width - 16, y: area.maxY - 18 - height, width: width, height: height), display: true)
     }

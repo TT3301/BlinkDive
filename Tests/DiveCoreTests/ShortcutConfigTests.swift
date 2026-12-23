@@ -8,7 +8,9 @@ final class ShortcutConfigTests: XCTestCase {
         XCTAssertEqual(skydive?.displaySymbols, "⌃ Space")
 
         let macGlyphs = ShortcutBinding.parse("⌃⌥Space", source: "mac")
-        XCTAssertEqual(macGlyphs, ShortcutBinding.blinkDiveDefault)
+        XCTAssertEqual(macGlyphs?.modifiers, ShortcutBinding.blinkDiveDefault.modifiers)
+        XCTAssertEqual(macGlyphs?.key, ShortcutBinding.blinkDiveDefault.key)
+        XCTAssertEqual(macGlyphs?.source, "mac")
         XCTAssertEqual(macGlyphs?.serialized, "Ctrl+Option+Space")
 
         let cmdK = ShortcutBinding.parse("CommandOrControl+K", source: "electron")

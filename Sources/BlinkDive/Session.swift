@@ -57,7 +57,7 @@ final class Session: ObservableObject {
     /// Called only after onboarding completes (or when already completed on launch)
     /// so Keychain never prompts the user before the UI and consent dialog appear.
     func restoreSavedConnectionsIfAllowed() {
-        guard !restoredSavedConnections else { return }
+        guard CodexPrivacy.hasCredentialConsent(), !restoredSavedConnections else { return }
         restoredSavedConnections = true
         let prefs = AppPreferencesStore()
         if prefs.liveVoice == .gemini && geminiKey.isEmpty {
@@ -371,16 +371,32 @@ final class Session: ObservableObject {
         speechTiming = nil
     }
 
-    func beginActiveControl() {
+    private var lastMoveHintAt: TimeInterval = 0
+    private lazy var inputLock = TakeoverKeyTap(
+        onPause: { [weak self] in self?.pauseForUserTakeover() },
+        onExit: { [weak self] in self?.stop() },
+        pauseKeyCode: { AppPreferencesStore().pauseKey.carbonKeyCode },
+        onUserMoveHint: { [weak self] in self?.showMoveControlHint() }
+    )
+
+    private func beginActiveControl() -> Bool {
+        let guide = AppPreferencesStore().guideMode
+        guard guide || inputLock.install() else {
+            stop("Allow BlinkDive in Accessibility settings before starting control.")
+            return false
+        }
+        if controlState == .active { return true }
         hintClearTask?.cancel()
         hintClearTask = nil
         controlHint = ""
         controlState = .active
-        UserTakeover.begin(isGuideMode: AppPreferencesStore().guideMode)
+        UserTakeover.begin(isGuideMode: guide)
+        return true
     }
 
     func showMoveControlHint() {
-        guard controlState == .active, UserTakeover.state == .active else { return }
+        guard controlState.locksInput(guideMode: UserTakeover.guideMode), now - lastMoveHintAt >= 0.45 else { return }
+        lastMoveHintAt = now
         let store = AppPreferencesStore()
         controlHint = store.pauseKey.controllingHint(language: store.appLanguage)
         hintClearTask?.cancel()
@@ -392,12 +408,20 @@ final class Session: ObservableObject {
     }
 
     func pauseForUserTakeover() {
-        guard busy || autonomousRunning || tracking || controlState == .active else { return }
+        guard controlState.locksInput(guideMode: UserTakeover.guideMode) else { return }
         hintClearTask?.cancel()
         hintClearTask = nil
         controlHint = ""
-        controlState = .paused
         UserTakeover.pause()
+        // A paused desktop must not feed a live microphone, screen stream or pending refinement.
+        if listening || liveAudio {
+            liveAudio = false
+            live.reset()
+            finishVoice()
+        }
+        voiceRefinement?.cancel()
+        voiceRefinement = nil
+        controlState = .paused
         if status != "Paused" {
             statusBeforePause = status
             status = "Paused"
@@ -405,12 +429,16 @@ final class Session: ObservableObject {
     }
 
     func resumeFromUserTakeover() {
-        guard controlState == .paused || UserTakeover.paused else { return }
+        guard controlState == .paused, UserTakeover.paused else { return }
+        guard inputLock.install(), !AppPreferencesStore().guideMode else {
+            stop("Control stopped. Check Accessibility permission and Guide mode.")
+            return
+        }
         hintClearTask?.cancel()
         hintClearTask = nil
         controlHint = ""
         controlState = .active
-        UserTakeover.resume(isGuideMode: AppPreferencesStore().guideMode)
+        UserTakeover.resume()
         if status == "Paused" {
             status = statusBeforePause.isEmpty && (liveAudio || listening) ? "Listening…" : (statusBeforePause.isEmpty ? "Resuming…" : statusBeforePause)
         }
@@ -422,6 +450,7 @@ final class Session: ObservableObject {
         controlHint = ""
         if controlState != .idle { controlState = .idle }
         UserTakeover.end()
+        inputLock.invalidate()
     }
 
     func noteUserTakeover() {
@@ -516,6 +545,10 @@ final class Session: ObservableObject {
     // Only silently clear an actively staged manual confirmation preview if the user switches away.
     // Never abort autonomous launches, multi-app agent runs, or flash "Window changed."
     func applicationChanged(pid: Int32, active: Bool) {
+        if controlState == .paused {
+            if active { TakeoverObserver.shared.noteFrontWindow() }
+            return
+        }
         guard !autonomousRunning, proposal != nil, let target else { return }
         let own = Int32(ProcessInfo.processInfo.processIdentifier)
         let keyboardTransition = overlayOwnsKeyboard ||
@@ -529,7 +562,7 @@ final class Session: ObservableObject {
     }
 
     func trackWindow() {
-        guard !autonomousRunning, proposal != nil, !overlayOwnsKeyboard else { return }
+        guard controlState != .paused, !autonomousRunning, proposal != nil, !overlayOwnsKeyboard else { return }
         guard let target else { return }
         do { try checkWindow(target) }
         catch {
@@ -1315,7 +1348,7 @@ final class Session: ObservableObject {
         autonomousRunning = true
         busy = true
         status = "Thinking…"
-        beginActiveControl()
+        guard beginActiveControl() else { return }
         showPanel(false)
         work = Task { [weak self] in
             guard let self else { return }
@@ -1341,7 +1374,7 @@ final class Session: ObservableObject {
                     }
                 }
             )
-            guard ticket == self.control.ticket, !Task.isCancelled else { return }
+            guard (try? await UserTakeover.waitWhilePaused()) != nil, ticket == self.control.ticket else { return }
             self.autonomousRunning = false
             self.target = result.activeWindow
             if result.succeeded { self.text = "" }
@@ -1358,11 +1391,15 @@ final class Session: ObservableObject {
     }
 
     private func runCompositionalPlan(_ steps: [DesktopAgent.LocalStep], complete: Bool) {
+        guard !AppPreferencesStore().guideMode else {
+            finish("Guide mode: preview only. No apps were opened.")
+            return
+        }
         let ticket = control.ticket
         autonomousRunning = true
         busy = true
         status = "Working…"
-        beginActiveControl()
+        guard beginActiveControl() else { return }
         showPanel(false)
         work = Task { [weak self] in
             guard let self else { return }
@@ -1402,6 +1439,7 @@ final class Session: ObservableObject {
                             self.autonomousRunning = false
                             self.target = win
                             self.text = rawClause
+                            self.endActiveControl()
                             self.observe(Intent.parse(rawClause), in: win, complete: complete)
                             return
                         }
@@ -1422,11 +1460,13 @@ final class Session: ObservableObject {
                             self.autonomousRunning = false
                             self.target = win
                             self.text = rawClause
+                            self.endActiveControl()
                             self.observe(Intent.parse(rawClause), in: win, complete: complete)
                             return
                         }
                     }
                 }
+                try await UserTakeover.waitWhilePaused()
                 guard ticket == self.control.ticket, !Task.isCancelled else { return }
                 self.autonomousRunning = false
                 self.target = activeWindow
@@ -1441,6 +1481,10 @@ final class Session: ObservableObject {
     }
 
     private func launchDirectFromBar(_ appName: String) {
+        guard !AppPreferencesStore().guideMode else {
+            finish("Guide mode: preview only. Nothing was opened.")
+            return
+        }
         let ticket = control.ticket
         autonomousRunning = true
         busy = true
@@ -1465,6 +1509,10 @@ final class Session: ObservableObject {
     }
 
     private func openAddressDirectFromBar(_ address: String) {
+        guard !AppPreferencesStore().guideMode else {
+            finish("Guide mode: preview only. Nothing was opened.")
+            return
+        }
         do {
             let message = try Desktop.openAddressDirect(address)
             text = ""
@@ -1754,6 +1802,10 @@ final class Session: ObservableObject {
                         if case .click(let query) = intent,
                            Self.looksLikeOpenAppRequest(text),
                            let resolved = Desktop.resolveApplication(named: query) {
+                            guard !AppPreferencesStore().guideMode else {
+                                finish("Guide mode: preview only. Nothing was opened.")
+                                return
+                            }
                             autonomousRunning = true
                             let (message, openedWindow) = try await Desktop.launchAndWaitForWindow(named: resolved.name)
                             guard ticket == control.ticket, !Task.isCancelled else { return }
@@ -1857,12 +1909,22 @@ final class Session: ObservableObject {
         // current revision may end the sharing window for this preview.
         readingPreview = true
         defer { if control.ticket == ticket { readingPreview = false } }
-        return try await read(window) { accessible in
-            guard self.control.ticket == ticket, !Task.isCancelled,
-                  let label = resolve(accessible), (try? Desktop.current()) == window else { return }
-            self.highlight(label, in: window)
-            submitted.record("early_highlight")
+        do {
+            let labels = try await read(window) { accessible in
+                guard self.control.ticket == ticket, !Task.isCancelled,
+                      let label = resolve(accessible), (try? Desktop.current()) == window else { return }
+                self.highlight(label, in: window)
+                submitted.record("early_highlight")
+            }
+            if resolve(labels) != nil { return labels }
+        } catch WorkflowError.expired {
+            // Allow transient focus changes to settle without activating another app.
         }
+        try await Task.sleep(for: .milliseconds(160))
+        guard control.ticket == ticket, (try? Desktop.current()) == window else {
+            throw WorkflowError.expired
+        }
+        return try await read(window)
     }
 
     private func read(_ window: DiveCore.Window,
@@ -1904,7 +1966,7 @@ final class Session: ObservableObject {
                     } else {
                         lastDigest = nil
                     }
-                    if changed, let jpeg = Desktop.videoJPEG(image) {
+                    if !Task.isCancelled, !UserTakeover.paused, changed, let jpeg = Desktop.videoJPEG(image) {
                         self.geminiEar.sendVideoFrame(jpeg)
                     }
                 }
@@ -2383,16 +2445,20 @@ final class Session: ObservableObject {
     }
 
     private func drainStreamingQueue() {
-        guard streamingWork == nil else { return }
+        guard streamingWork == nil, !AppPreferencesStore().guideMode else { return }
         streamingWork = Task { [weak self] in
             guard let self else { return }
+            guard !Task.isCancelled, self.beginActiveControl() else { return }
             self.streamingActive = true
             self.autonomousRunning = true
             while !Task.isCancelled, !self.streamingQueue.isEmpty {
+                guard (try? await UserTakeover.waitWhilePaused()) != nil, self.beginActiveControl() else { return }
                 let clause = self.streamingQueue.removeFirst()
                 self.status = clause
                 await self.executeStreamingClause(clause)
             }
+            guard (try? await UserTakeover.waitWhilePaused()) != nil else { return }
+            self.endActiveControl()
             self.streamingActive = false
             self.autonomousRunning = false
             self.streamingWork = nil
@@ -2405,7 +2471,7 @@ final class Session: ObservableObject {
         guard !trimmed.isEmpty else { return }
         if let plan = DesktopAgent.parseCompositionalPlan(trimmed) {
             for step in plan {
-                guard !Task.isCancelled else { return }
+                guard (try? await UserTakeover.waitWhilePaused()) != nil else { return }
                 switch step {
                 case .launchApp(let name, let url):
                     status = "Opening \(name)…"
@@ -2475,7 +2541,10 @@ final class Session: ObservableObject {
         }
     }
 
+    private var voiceRefinement: Task<Void, Never>?
+
     private func maybeRefineWithCodexVoice() {
+        guard !UserTakeover.paused else { return }
         let prefs = AppPreferencesStore()
         guard instaBoxVoice == nil, prefs.codexVoiceAssist, CodexPrivacy.hasVoiceConsent(),
               let data = KeychainStore.loadChatGPTSession(),
@@ -2484,7 +2553,9 @@ final class Session: ObservableObject {
         let local = text
         let generation = utteranceGeneration
         speech.resetCapturedAudio()
-        Task { [weak self] in
+        voiceRefinement?.cancel()
+        voiceRefinement = Task { [weak self] in
+            guard !Task.isCancelled, !UserTakeover.paused else { return }
             let client = ChatGPTClient(session: session) { updated in
                 if let encoded = try? JSONEncoder().encode(updated) {
                     KeychainStore.saveChatGPTSession(encoded)
@@ -2527,11 +2598,7 @@ final class Session: ObservableObject {
         if AppPreferencesStore().guideMode {
             throw WorkflowError.unsupportedTarget
         }
-        let startedControl = controlState == .idle
-        if startedControl { beginActiveControl() }
-        defer {
-            if startedControl && !autonomousRunning { endActiveControl() }
-        }
+        try await UserTakeover.waitWhilePaused()
         if case .click(let label) = action {
             highlight(label, in: window)
             avoid(screenRect(for: label, in: window))
@@ -2543,7 +2610,6 @@ final class Session: ObservableObject {
             return
         }
         showPanel(false)
-        defer { showPanel(true) }
         try await Desktop.perform(action, in: window, editor: reviewedEditor)
         try Task.checkCancellation()
         switch action {
@@ -2562,6 +2628,7 @@ final class Session: ObservableObject {
     }
 
     func rollbackLastStep(spoken: Bool) {
+        guard !AppPreferencesStore().guideMode else { return }
         Timings.event("rollback")
         streamingWork?.cancel()
         streamingWork = nil
@@ -2588,12 +2655,14 @@ final class Session: ObservableObject {
         let last = journal.last
         let recorded = journalWindows.last ?? nil
         rollbackWork?.cancel()
+        guard beginActiveControl() else { return }
         rollbackGeneration += 1
         let generation = rollbackGeneration
         rollbackWork = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.rollbackGeneration == generation {
+                if self.rollbackGeneration == generation, !Task.isCancelled {
+                    self.endActiveControl()
                     self.busy = false
                     self.autonomousRunning = false
                     self.rollbackWork = nil
@@ -2718,6 +2787,7 @@ final class Session: ObservableObject {
                     finish("Guide mode: preview only. Nothing was clicked or typed.", succeeded: true)
                     return
                 }
+                guard beginActiveControl() else { return }
                 let outcome: String
                 if let follow, case .click(let first) = action {
                     tracking = true
@@ -2769,13 +2839,14 @@ final class Session: ObservableObject {
                     try await send(action, in: window)
                     outcome = "Action sent."
                 }
+                try await UserTakeover.waitWhilePaused()
                 guard control.ticket == activeTicket, !Task.isCancelled else {
                     Timings.event("confirm_drop_guard2")
                     return
                 }
                 finish(outcome, reply: workflow?.evidence == nil ? outcome : "I verified the result.", succeeded: true)
             } catch {
-                if control.ticket == activeTicket, !Task.isCancelled {
+                if (try? await UserTakeover.waitWhilePaused()) != nil, control.ticket == activeTicket {
                     finish(error.localizedDescription, reply: "I stopped. Please check the window.")
                 }
             }

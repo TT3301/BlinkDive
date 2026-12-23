@@ -4,19 +4,60 @@ public enum WorkflowError: LocalizedError, Equatable {
     case invalidButtons
     case invalid, ambiguous, missing, unchanged, expired, noPlanner, endpoint, unsupportedTarget, privateInput, server(Int)
 
+    private func t(_ en: String, _ zhHant: String, _ zhHans: String) -> String {
+        switch AppPreferencesStore().appLanguage.resolved {
+        case .zhHant: return zhHant
+        case .zhHans: return zhHans
+        default: return en
+        }
+    }
+
     public var errorDescription: String? {
         switch self {
-        case .invalidButtons: return "List 2–12 visible button names separated by commas."
-        case .invalid: return "Review the command. Use up to six distinct, short button labels."
-        case .ambiguous: return "Several matches. Use a unique label."
-        case .missing: return "No unique target. Try the full visible label."
-        case .unchanged: return "The expected change was already visible. Check the window."
-        case .expired: return "Could not verify the change. Check the window."
-        case .noPlanner: return "Configure a model in BlinkDive → Settings."
-        case .endpoint: return "Check the model and endpoint. Use HTTPS or local HTTP without a query."
-        case .unsupportedTarget: return "The model's choice could not be verified. Which control do you mean?"
-        case .privateInput: return "Enter private information directly in the app."
-        case .server(let status): return "Model server returned HTTP \(status)."
+        case .invalidButtons:
+            return t("List 2–12 visible button names separated by commas.",
+                     "請列出 2–12 個畫面上可見的按鈕名稱，以逗號分隔。",
+                     "请列出 2–12 个屏幕上可见的按钮名称，用逗号分隔。")
+        case .invalid:
+            return t("Review the command. Use up to six short labels you can see on screen.",
+                     "請檢查指令，最多使用六個畫面上看得見的短標籤。",
+                     "请检查指令，最多使用六个屏幕上可见的短标签。")
+        case .ambiguous:
+            return t("I found more than one match. Use a more specific label from the screen.",
+                     "找到多個相符項目，請改用畫面上更具體的標籤。",
+                     "找到多个匹配项，请改用屏幕上更具体的标签。")
+        case .missing:
+            return t("I couldn't find that control in this window. Copy the exact label shown on screen, then try again.",
+                     "在目前的視窗中找不到這個控制項。請複製畫面上顯示的完整文字，再試一次。",
+                     "在当前窗口中找不到这个控件。请复制屏幕上显示的完整文字，再试一次。")
+        case .unchanged:
+            return t("That change is already visible in the window.",
+                     "視窗中已經顯示這項變更。",
+                     "窗口中已经显示这项更改。")
+        case .expired:
+            return t("I couldn't verify the change in time. Check the window, then try again.",
+                     "未能及時確認變更，請檢查視窗後再試一次。",
+                     "未能及时确认更改，请检查窗口后再试一次。")
+        case .noPlanner:
+            return t("Connect a model in BlinkDive → Settings first.",
+                     "請先在 BlinkDive →「設定」連接模型。",
+                     "请先在 BlinkDive →“设置”连接模型。")
+        case .endpoint:
+            return t("Check the model and endpoint. Use HTTPS or local HTTP without a query.",
+                     "請檢查模型與端點，使用 HTTPS 或沒有查詢參數的本機 HTTP。",
+                     "请检查模型和端点，使用 HTTPS 或没有查询参数的本地 HTTP。")
+        case .unsupportedTarget:
+            return t("I couldn't verify which control the model chose. Which one do you mean?",
+                     "無法確認模型選擇了哪個控制項。你指的是哪一個？",
+                     "无法确认模型选择了哪个控件。你指的是哪一个？")
+        case .privateInput:
+            return t("Please enter private information directly in the app.",
+                     "請直接在應用程式內輸入私密資訊。",
+                     "请直接在应用内输入私密信息。")
+        case .server(let status):
+            return t("The model server returned HTTP \(status).",
+                     "模型伺服器回傳了 HTTP \(status)。",
+                     "模型服务器返回了 HTTP \(status)。")
         }
     }
 }

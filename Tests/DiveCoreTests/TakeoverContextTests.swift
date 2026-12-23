@@ -2,7 +2,39 @@ import DiveCore
 import XCTest
 
 final class TakeoverContextTests: XCTestCase {
+    func testInputLockIsExclusiveToActiveControl() {
+        for state in [ControlSessionState.idle, .paused, .active] {
+            XCTAssertFalse(state.locksInput(guideMode: true))
+            XCTAssertEqual(state.locksInput(guideMode: false), state == .active)
+        }
+        XCTAssertEqual(Set(PauseKeyOption.allCases.map(\.carbonKeyCode)), [49, 100, 101, 97, 113])
+    }
+
+    func testPauseLogDistinguishesUntitledWindowsAndFiltersBeforeLogging() {
+        let log = PauseActivityLog()
+        log.seedInitialWindow(app: "Browser", title: "", windowID: 7, visibleTokens: ["Open"])
+        XCTAssertFalse(log.recordWindowAndScreen(app: "Browser", title: "", windowID: 7))
+        XCTAssertFalse(log.recordWindowAndScreen(app: "Browser", title: "", windowID: 7, visibleTokens: ["Open"]))
+        XCTAssertTrue(log.recordWindowAndScreen(app: "Browser", title: "", windowID: 8))
+        XCTAssertTrue(log.recordWindowAndScreen(app: "Browser", title: "secret: example", windowID: 8,
+            visibleTokens: ["Continue", "密碼 abc", "驗證碼", "password", "123456", "token abc", "a@b.c"]))
+        let result = log.consumeForPlannerPrompt()
+        XCTAssertEqual(result.count, 2)
+        XCTAssertTrue(result.summary.contains("continue"))
+        for denied in ["secret", "abc", "驗證碼", "password", "123456", "a@b.c"] {
+            XCTAssertFalse(result.summary.contains(denied))
+        }
+    }
+
     func testPauseKeyDefaultsAndHints() {
+        for key in PauseKeyOption.allCases {
+            for language in [AppUILanguage.english, .zhHant, .zhHans] {
+                let hint = key.controllingHint(language: language)
+                XCTAssertTrue(hint.contains(key.displayLabel))
+                XCTAssertTrue(hint.contains("Esc"))
+                XCTAssertFalse(hint.contains("+"))
+            }
+        }
         XCTAssertEqual(PauseKeyOption.space.displayLabel, "Space")
         XCTAssertEqual(PauseKeyOption.space.carbonKeyCode, 49)
         XCTAssertEqual(PauseKeyOption.f8.carbonKeyCode, 100)

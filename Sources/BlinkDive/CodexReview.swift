@@ -43,6 +43,14 @@ final class CodexReview {
             panel.setFrameTopLeftPoint(NSPoint(x: area.maxX - 462, y: area.maxY - 24))
         }
         panel.orderFrontRegardless()
+        session.statusDidChange = { [weak self] in
+            guard let self, self.result != nil else { return }
+            if self.session.controlState == .paused || !self.session.controlHint.isEmpty {
+                self.panel.orderFrontRegardless()
+            } else if self.session.controlState == .active {
+                self.panel.orderOut(nil)
+            }
+        }
         session.showPanel = { [weak self] visible in
             guard let self, self.result != nil else { return }
             if visible { self.panel.orderFrontRegardless() } else { self.panel.orderOut(nil) }
@@ -133,7 +141,8 @@ private struct ReviewView: View {
                         Text("Review desktop action")
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(ReviewPalette.ink)
-                        Text(session.active ? session.status : "Switch to the target window, then choose Preview.")
+                        Text(!session.controlHint.isEmpty ? session.controlHint :
+                             (session.active ? session.status : "Switch to the target window, then choose Preview."))
                             .font(.system(size: 12))
                             .foregroundStyle(ReviewPalette.muted)
                             .lineLimit(2)
@@ -158,6 +167,9 @@ private struct ReviewView: View {
             Rectangle().fill(ReviewPalette.line).frame(height: 1)
 
             HStack(spacing: 8) {
+                if session.controlState == .paused {
+                    Button("Resume") { session.resumeFromUserTakeover() }
+                }
                 if !session.active {
                     Button(action: preview) {
                         Text("Preview")
