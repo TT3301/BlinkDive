@@ -20,6 +20,11 @@ public partial class Bar : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--cursor-watchdog" &&
+            int.TryParse(args[1], out int watchdogParent))
+        {
+            return SystemCursorGuard.RunWatchdog(watchdogParent, args[2]);
+        }
         if (args is ["--mcp", ..]) { CodexTools.Run(); return 0; }
         if (args.Length > 0 && args[0].StartsWith("--smoke-test", StringComparison.OrdinalIgnoreCase))
         {
@@ -119,10 +124,6 @@ public partial class Bar : Window
     private readonly ScreenEdgeGlow screenEdgeGlow = new();
     private readonly DispatcherTimer controlHintTimer = new() { Interval = TimeSpan.FromMilliseconds(3200) };
     private string lastActingLabel = "";
-    private long lastEscapeTimestamp;
-    private int escapePress;
-    private int escapeWatch;
-    private bool holdEscapePrompt;
     private FrontWindow? target;
     private CancellationTokenSource? running;
     private Review? review;
@@ -164,6 +165,7 @@ public partial class Bar : Window
     private CancellationTokenSource? streamingWorkerCts;
     private readonly ConversationMemory conversationMemory = new();
     private LiveMicStream? liveMic;
+    private (FrontWindow Window, string Goal)? voiceGame;
     private int liveMicPartialBusy;
     private string liveLastPartialText = "";
     private string liveLastCorrectionText = "";
@@ -233,10 +235,16 @@ public partial class Bar : Window
                 Position();
                 Activate();
                 Input.Focus();
+                screenEdgeGlow.ShowStartupPulse(target?.Handle ?? handle, settings.Animate);
             }
             else if (!preview && !SkipFirstRunSetup)
             {
                 ScheduleLaunchUpdateCheck();
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!quitting && IsVisible)
+                        screenEdgeGlow.ShowStartupPulse(target?.Handle ?? handle, settings.Animate);
+                }, DispatcherPriority.Loaded);
             }
         };
         Live.StopButton.Click += Stop;
@@ -251,20 +259,9 @@ public partial class Bar : Window
             e.Handled = true;
             Cancel("Stopped.");
         };
-        void HandleControlAction(object? senderBtn, RoutedEventArgs _)
-        {
-            if (senderBtn is System.Windows.Controls.Button { Tag: string tag } && tag == "resume")
-                UserTakeover.ResumeFromUser();
-            else
-                UserTakeover.BeginPause();
-        }
-        Live.ControlActionBtn.Click += HandleControlAction;
-        desktopHud.Live.ControlActionBtn.Click += HandleControlAction;
-        desktopHud.Live.ControlActionBtn.PreviewMouseLeftButtonDown += (s, e) =>
-        {
-            e.Handled = true;
-            HandleControlAction(s, e);
-        };
+        // Wait for button-up before locking again so Windows never keeps
+        // the physical button held across a resume.
+        desktopHud.Live.ControlActionBtn.Click += (_, _) => UserTakeover.ResumeFromUser();
         controlHintTimer.Tick += (_, _) =>
         {
             controlHintTimer.Stop();
@@ -416,7 +413,7 @@ public partial class Bar : Window
         shortcut = candidate.Format(spaced: false);
         settings.SaveString("ShortcutBinding", candidate.Serialize());
         settings.SaveString("ShortcutBindingSource", candidate.Source);
-        settings.ShortcutHint.Text = settings.Shortcut = $"{shortcut} to show   ·   Esc twice to stop   ·   F11 full screen";
+        settings.ShortcutHint.Text = settings.Shortcut = $"{shortcut} to show   ·   Esc to exit control   ·   F11 full screen";
         settings.UpdateShortcutDisplay(candidate);
         CloseButton.ToolTip = AppUiLocale.T(lang, $"Hide to tray ({shortcut})", $"縮小至系統匣（{shortcut}）", $"最小化到托盘（{shortcut}）");
         UpdateTrayLocalization();
@@ -555,31 +552,27 @@ public partial class Bar : Window
         {
             shortcut = "Tray icon";
         }
-        settings.ShortcutHint.Text = settings.Shortcut = $"{shortcut} to show   ·   Esc twice to stop   ·   F11 full screen";
+        settings.ShortcutHint.Text = settings.Shortcut = $"{shortcut} to show   ·   Esc to exit control   ·   F11 full screen";
         settings.UpdateShortcutDisplay(activeShortcut);
         CloseButton.ToolTip = AppUiLocale.T(settings.SelectedAppLanguage, $"Hide to tray ({shortcut})", $"縮小至系統匣（{shortcut}）", $"最小化到托盘（{shortcut}）");
         UpdateTrayLocalization();
         var overlay = new WindowInteropHelper(ring).EnsureHandle();
         Native.SetWindowLongPtrW(overlay, -20, Native.GetWindowLongPtrW(overlay, -20) | 0x08000020);
         watch.Start();
-        UserTakeover.Install();
-        UserTakeover.Progress = text => Dispatcher.InvokeAsync(() =>
-        {
-            if (text == "Paused") return;
-            lastActingLabel = text;
-            if (executing || desktopHud.IsVisible)
-                ShowHudActing(text, settings.Animate);
-        });
         UserTakeover.StateChanged = state => Dispatcher.InvokeAsync(() =>
         {
+            if (state != UserTakeover.State || quitting) return;
             nint monTarget = target?.Handle ?? handle;
             switch (state)
             {
                 case ControlSessionState.Active:
                     controlHintTimer.Stop();
                     screenEdgeGlow.ShowActive(monTarget, settings.Animate);
+                    if (desktopHud.Live.ControlActionBtn.IsVisible) desktopHud.ShowActing(lastActingLabel, settings.Animate);
                     break;
                 case ControlSessionState.Paused:
+                    StopGemini();
+                    StopLiveMic();
                     controlHintTimer.Stop();
                     agentOverlay.HideCursor();
                     screenEdgeGlow.ShowPaused(monTarget, settings.Animate);
@@ -589,6 +582,7 @@ public partial class Bar : Window
                     controlHintTimer.Stop();
                     agentOverlay.HideCursor();
                     screenEdgeGlow.HideGlow(settings.Animate);
+                    if (desktopHud.Live.ControlActionBtn.IsVisible) desktopHud.HideHud();
                     break;
             }
         });
@@ -602,8 +596,8 @@ public partial class Bar : Window
         });
         UserTakeover.ExitRequested = () => Dispatcher.InvokeAsync(() =>
         {
-            Cancel("Stopped.");
-        });
+            if (UserTakeover.Armed) Cancel("Stopped.");
+        }, DispatcherPriority.Send);
         Position();
         Report("");
     }
@@ -617,9 +611,7 @@ public partial class Bar : Window
         // Quit can come from the tray while the panel is hidden during a review.
         executing = false;
         UserTakeover.End();
-        UserTakeover.Uninstall();
         SystemCursorGuard.Restore();
-        Native.UnregisterHotKey(handle, 2);
         Cancel();
         StopInstaBoxTunnel();
         Disconnect(clearSavedKey: false);
@@ -647,12 +639,6 @@ public partial class Bar : Window
                 if (executing || running != null || streamingWorkerRunning || liveMic != null)
                     ShowBarDuringRun();
                 else Toggle();
-            }
-            else if (id == 2)
-            {
-                if (!ConsumeEscape(out bool doubleTap)) return 0;
-                if (doubleTap) Cancel("Stopped.");
-                else if (EscapeNeedsSecondPress()) PromptEscapeAgain();
             }
             else Cancel("Stopped.");
         }
@@ -776,7 +762,7 @@ public partial class Bar : Window
     {
         CloseSettings();
         barPinnedDuringRun = true;
-        Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Visible;
+        Surface.Visibility = Visibility.Visible;
         UpdateActions();
         Show();
         settings.Reveal(Surface);
@@ -816,31 +802,10 @@ public partial class Bar : Window
 
     private void Stop(object sender, RoutedEventArgs e) => Cancel("Stopped.");
 
-    // The focused bar and the global Esc hotkey can both see one key press.
-    // Count that press once, then treat a second press within a second as stop.
-    private void ResetEscapePairing()
-    {
-        lastEscapeTimestamp = 0;
-        Interlocked.Increment(ref escapeWatch);
-        Volatile.Write(ref escapePress, 0);
-    }
-
-    // Open-mic agent work sets streamingWorkerRunning without always going
-    // through the typed-command path, so Esc still needs the second press.
-    private bool EscapeNeedsSecondPress() =>
-        executing || streamingWorkerRunning || running != null || review != null || listener != null
-        || speaker != null || gemini != null || remoteRecorder != null || winRtSpeech != null
-        || voiceWork != null;
-
     private void ArmStreamingControls()
     {
-        ResetEscapePairing();
-        Native.UnregisterHotKey(handle, 2);
-        if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
-            throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
         executing = true;
         autonomousRunning = true;
-        holdEscapePrompt = false;
         UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
     }
 
@@ -849,56 +814,13 @@ public partial class Bar : Window
         if (!executing) return;
         executing = false;
         autonomousRunning = false;
-        holdEscapePrompt = false;
         UserTakeover.End();
-        Native.UnregisterHotKey(handle, 2);
-    }
-
-    private bool ConsumeEscape(out bool doubleTap)
-    {
-        long now = Stopwatch.GetTimestamp();
-        doubleTap = false;
-        // The bar and the global hotkey can both deliver the same physical press.
-        // Ignore that duplicate while this press is still held. A later press counts
-        // even when it arrives within 80 ms, once the key has been released.
-        if (Volatile.Read(ref escapePress) != 0 &&
-            (Native.GetAsyncKeyState(0x1B) < 0 ||
-             Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromMilliseconds(25)))
-            return false;
-        Volatile.Write(ref escapePress, 1);
-        WatchEscapeRelease();
-        doubleTap = lastEscapeTimestamp != 0 &&
-            Stopwatch.GetElapsedTime(lastEscapeTimestamp, now) < TimeSpan.FromSeconds(1);
-        lastEscapeTimestamp = now;
-        return true;
-    }
-
-    private void WatchEscapeRelease()
-    {
-        int generation = Interlocked.Increment(ref escapeWatch);
-        _ = Task.Run(async () =>
-        {
-            while (generation == Volatile.Read(ref escapeWatch) && Native.GetAsyncKeyState(0x1B) < 0)
-                await Task.Delay(5);
-            if (generation == Volatile.Read(ref escapeWatch))
-                Volatile.Write(ref escapePress, 0);
-        });
-    }
-
-    private void PromptEscapeAgain()
-    {
-        const string prompt = "Press Esc again to stop.";
-        holdEscapePrompt = true;
-        if (desktopHud.IsVisible || executing)
-            desktopHud.ShowActing(prompt, settings.Animate);
-        else
-            Report(prompt);
     }
 
     private void ShowHudActing(string text, bool animate)
     {
+        lastActingLabel = text;
         if (UserTakeover.Paused || controlHintTimer.IsEnabled) return;
-        if (holdEscapePrompt && text != "Press Esc again to stop." && text != "Stopped.") return;
         desktopHud.ShowActing(text, animate);
     }
 
@@ -912,21 +834,7 @@ public partial class Bar : Window
         }
         if (e.Key == Key.Escape)
         {
-            if (!ConsumeEscape(out bool doubleTap))
-            {
-                e.Handled = true;
-                return;
-            }
-            if (doubleTap)
-            {
-                Cancel("Stopped.");
-                Hide();
-            }
-            else if (EscapeNeedsSecondPress())
-            {
-                PromptEscapeAgain();
-            }
-            else Dismiss();
+            Dismiss();
         }
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.OemComma) OpenSettings();
         else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D) Dictate(sender, e);
@@ -996,10 +904,23 @@ public partial class Bar : Window
         ConnectModelFromAnswer.Visibility = offlinePrompt ? Visibility.Visible : Visibility.Collapsed;
         Fill("");
         Report("");
-        if (!IsVisible) Show();
+        bool returnFocus = KeepFocusModeValue() == 2;
+        if (!IsVisible)
+        {
+            if (returnFocus) ShowActivated = false;
+            Show();
+            ShowActivated = true;
+        }
         UpdateLayout();
         Position();
-        Activate();
+        if (returnFocus)
+        {
+            if (target != null) Native.SetForegroundWindow(target.Handle);
+        }
+        else
+        {
+            Activate();
+        }
         settings.Reveal(AnswerCard);
         Announce(AnswerText);
         if (settings.Speak.IsChecked == true && (!offlinePrompt || fromVoice))
@@ -1070,7 +991,19 @@ public partial class Bar : Window
             else desktopHud.HideHud();
             agentOverlay.HideAll();
             Surface.Visibility = Visibility.Visible;
-            if (IsActive) Input.Focus();
+            int keepFocus = KeepFocusModeValue();
+            if (keepFocus == 2)
+            {
+                if (review == null && running == null && target != null)
+                    Native.SetForegroundWindow(target.Handle);
+            }
+            else if (keepFocus == 1 && review == null && running == null)
+            {
+                if (!IsVisible) { Show(); Position(); }
+                Activate();
+                Input.Focus();
+            }
+            else if (IsActive) Input.Focus();
         }
         Status.Text = message;
         MessageScroll.ScrollToTop();
@@ -1118,11 +1051,20 @@ public partial class Bar : Window
         CloseButton.Visibility = !active && empty ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private static int KeepFocusModeValue() => Math.Clamp(Preferences.Read("KeepFocusMode", 0), 0, 2);
+
     private void ShowActivity(string text, bool microphone = false)
     {
+        if (UserTakeover.Paused) return;
         AnswerCard.Visibility = Visibility.Collapsed;
-        if (!barPinnedDuringRun)
-            Surface.Visibility = OptionsButton.Visibility = Actions.Visibility = Visibility.Collapsed;
+        bool pinInBar = barPinnedDuringRun || KeepFocusModeValue() == 1;
+        if (!pinInBar)
+            Surface.Visibility = Visibility.Collapsed;
+        else if (!IsVisible)
+        {
+            Show();
+            Position();
+        }
         Live.Visibility = Visibility.Collapsed;
         if (microphone) desktopHud.ShowListening(text, settings.Animate);
         else ShowHudActing(text, settings.Animate);
@@ -1198,7 +1140,6 @@ public partial class Bar : Window
             Fill("");
         }
         bool reposition = executing || highlighted != null;
-        holdEscapePrompt = false;
         autonomousRunning = false;
         barPinnedDuringRun = false;
         var work = running;
@@ -1226,7 +1167,6 @@ public partial class Bar : Window
         {
             executing = false;
             UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
             if (!IsVisible && target?.CurrentOrPanel(handle) == true)
             {
                 ShowActivated = false;
@@ -1297,13 +1237,13 @@ public partial class Bar : Window
 
     private void CancelInFlightStepOnly()
     {
+        voiceGame = null;
         streamingClauseQueue.Clear();
         var scts = streamingWorkerCts;
         streamingWorkerCts = null;
         scts?.Cancel();
         scts?.Dispose();
         streamingWorkerRunning = false;
-        holdEscapePrompt = false;
 
         var activeRun = running;
         running = null;
@@ -1313,12 +1253,12 @@ public partial class Bar : Window
         {
             executing = false;
             UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
         }
     }
 
     private void StopStreamingQueue()
     {
+        voiceGame = null;
         streamingClauseQueue.Clear();
         dispatchedClauseCores.Clear();
         var scts = streamingWorkerCts;
@@ -1674,6 +1614,29 @@ public partial class Bar : Window
             return;
         }
 
+        // The voice segmenter can split "Play 2048. Keep playing until the game ends."
+        if (voiceGame is { } activeGame && streamingWorkerRunning &&
+            TileBoard.Requested(activeGame.Goal) && TileBoard.ContinuesPlay(spoken))
+            return;
+
+        // A spoken move can arrive while the previous move is still being verified.
+        if (voiceGame is { } game && model is LayaModel && VisionAgentLoop.SpokenArrow(spoken) is { } direction)
+        {
+            var front = FrontWindow.Current();
+            conversationMemory.PendingQuestion = null;
+            CancelInFlightStepOnly();
+            if (game.Window.Refresh() == null || !game.Window.SameWindow(front ?? target))
+            {
+                DisarmStreamingControls();
+                desktopHud.ShowListening("Return to the game window to continue.", settings.Animate);
+                return;
+            }
+            conversationMemory.Add("user", spoken);
+            target = game.Window;
+            _ = RunDesktopGoalWithOpenMicAsync(game.Goal, "", "", direction);
+            return;
+        }
+
         // If the agent just asked a clarifying question (e.g. "Product A or B?"),
         // seamlessly combine the user's answer with the original goal and RESUME the task!
         if (conversationMemory.PendingQuestion is { } pending)
@@ -1769,7 +1732,7 @@ public partial class Bar : Window
         catch (InvalidOperationException) { return false; }
     }
 
-    private async Task RunDesktopGoalWithOpenMicAsync(string goal, string visionUrl, string visionModel)
+    private async Task RunDesktopGoalWithOpenMicAsync(string goal, string visionUrl, string visionModel, string? firstArrow = null)
     {
         var cts = new CancellationTokenSource();
         streamingWorkerCts = cts;
@@ -1780,6 +1743,9 @@ public partial class Bar : Window
         {
             ArmStreamingControls();
             IDesktopPlanner planner = model is LayaModel laya ? laya : new VisionPlanner(visionUrl, visionModel, ResolveVisionApiKey());
+            var window = FrontWindow.Current() ?? target ?? FrontWindow.TopExternal();
+            if (planner is LayaModel && window != null && LayaModel.IsArrowGame(goal, window.ProcessName))
+                voiceGame = (window, goal);
             var prior = conversationMemory.Snapshot().TakeLast(10).Select(t => $"{t.Role}: {t.Text}").ToArray();
             var result = await VisionAgentLoop.RunAsync(
                 goal, planner, agentOverlay,
@@ -1791,7 +1757,7 @@ public partial class Bar : Window
                     if (streamingWorkerCts == cts) ShowHudActing(msg, settings.Animate);
                 }),
                 token: cts.Token,
-                priorHistory: prior);
+                priorHistory: prior, firstArrow: firstArrow);
             if (cts.IsCancellationRequested) return;
 
             if (result.IsQuestion)
@@ -1828,6 +1794,7 @@ public partial class Bar : Window
         {
             if (streamingWorkerCts == cts)
             {
+                if (conversationMemory.PendingQuestion == null) voiceGame = null;
                 streamingWorkerCts = null;
                 streamingWorkerRunning = false;
                 DisarmStreamingControls();
@@ -2410,6 +2377,7 @@ public partial class Bar : Window
         if (!keepVoice && (executing || review != null || running != null)) return;
         if (keepVoice && (executing || running != null)) return;
         if (!keepVoice && ((listener != null && !backgroundEar) || gemini != null)) return;
+        var submittedWindow = FrontWindow.TopExternal() ?? target?.Refresh();
         var listenForCorrection = localVoice.Take(phoneReceipt != null);
         Cancel(outcome: null, keepVoice: keepVoice);
         CloseSettings();
@@ -2577,11 +2545,8 @@ public partial class Bar : Window
             }
 
             ForgetAnswer();
-            // Always refresh the live topmost external window on a fresh submission (even when BlinkDive Bar
-            // or the taskbar currently has focus) so switching apps never causes "Window changed."
-            var liveFront = FrontWindow.TopExternal();
-            if (liveFront != null) target = liveFront;
-            else if (target != null) target = target.Refresh();
+            // Never retarget a submitted command to a window raised while parsing it.
+            target = submittedWindow;
             bool hasTargetWindow = target != null && Native.IsWindow(target.Handle);
             if (!hasTargetWindow)
             {
@@ -2633,10 +2598,7 @@ public partial class Bar : Window
                 return;
             }
             executing = true;
-            ResetEscapePairing();
-            if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B))
-                throw new InvalidOperationException("Escape is unavailable. Close the conflicting shortcut.");
-            UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
+            UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true || command.Kind == Operation.Find);
             window = await RestoreTargetAsync(window, token);
             ShowBeside(window, command.Kind == Operation.Task ? "Preparing preview" : "Checking window");
 
@@ -2644,6 +2606,7 @@ public partial class Bar : Window
             try
             {
                 proposal = await Review.PrepareAsync(command, window, model, token);
+                await UserTakeover.WaitWhilePausedAsync(token);
             }
             catch (InvalidOperationException) when (
                 command.Kind == Operation.Click &&
@@ -2653,16 +2616,14 @@ public partial class Bar : Window
             {
                 executing = false;
                 UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
                 await LaunchAppDirectAsync(command.Text, sender, e, work, token, fromRemoteVoice);
                 return;
             }
-            catch (InvalidOperationException) when (hasDesktopPlanner || model is TextModel)
+            catch (InvalidOperationException) when (!UserTakeover.Paused && (hasDesktopPlanner || model is TextModel))
             {
                 // Unmatched in current window -> seamlessly hand off to the Autonomous OS-wide Agent!
                 executing = false;
                 UserTakeover.End();
-                Native.UnregisterHotKey(handle, 2);
                 if (hasDesktopPlanner)
                     await RunDesktopPlannerAsync(rawInput, visionUrl!, visionModel!, sender, e, work, token, fromRemoteVoice);
                 else if (model is TextModel fallbackModel)
@@ -2690,7 +2651,6 @@ public partial class Bar : Window
                 running = null;
                 executing = false;
                 UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
             }
             string statusMessage = review == null
                 ? $"Found “{proposal.Initial!.Name}”"
@@ -2735,8 +2695,6 @@ public partial class Bar : Window
         IDesktopPlanner planner = model is LayaModel laya ? laya : new VisionPlanner(visionUrl, visionModel, ResolveVisionApiKey());
         executing = true;
         autonomousRunning = true;
-        ResetEscapePairing();
-        Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
         UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
         ShowActivity("Working…");
         try
@@ -2756,7 +2714,6 @@ public partial class Bar : Window
             executing = false;
             autonomousRunning = false;
             UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
             LocalTiming.Mark(loopResult.Succeeded ? TimingStage.Completed : TimingStage.Failed);
             activeTiming = null;
             if (loopResult.IsQuestion && planner is LayaModel)
@@ -2785,7 +2742,6 @@ public partial class Bar : Window
                 {
                     executing = false;
                     UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
                 }
             }
         }
@@ -2805,8 +2761,6 @@ public partial class Bar : Window
         desktopHud.ClearSubtitle();
         executing = true;
         autonomousRunning = true;
-        ResetEscapePairing();
-        Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
         UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
         ShowActivity("Working…");
         try
@@ -2827,7 +2781,6 @@ public partial class Bar : Window
             executing = false;
             autonomousRunning = false;
             UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
             LocalTiming.Mark(loopResult.Succeeded ? TimingStage.Completed : TimingStage.Failed);
             activeTiming = null;
             if (loopResult.IsReply)
@@ -2851,7 +2804,6 @@ public partial class Bar : Window
                 {
                     executing = false;
                     UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
                 }
             }
         }
@@ -2868,8 +2820,6 @@ public partial class Bar : Window
         ForgetAnswer();
         executing = true;
         autonomousRunning = true;
-        ResetEscapePairing();
-        Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
         UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
         string lastMessage = "Done.";
         try
@@ -2877,6 +2827,7 @@ public partial class Bar : Window
             for (int i = 0; i < steps.Count; i++)
             {
                 token.ThrowIfCancellationRequested();
+                await UserTakeover.WaitWhilePausedAsync(token);
                 var step = steps[i];
                 if (step.Kind == LocalStepKind.LaunchApp)
                 {
@@ -2923,11 +2874,11 @@ public partial class Bar : Window
                         if (settings.GuideMode.IsChecked != true &&
                             cmd.CanRunDirectly(settings.ConfirmBeforeRunning.IsChecked != false, requireInputReview, proposal.Initial?.Name))
                         {
-                            lastMessage = await proposal.RunAsync(_ => { }, token);
+                            lastMessage = await proposal.RunAsync(_ => { }, token, agentOverlay);
                         }
                         else
                         {
-                            autonomousRunning = false;
+                            DisarmStreamingControls();
                             running = null;
                             review = proposal;
                             Highlight(proposal.Initial ?? proposal.Editor, proposal.Command.Summary, settings.GuideMode.IsChecked == true);
@@ -2941,7 +2892,6 @@ public partial class Bar : Window
             autonomousRunning = false;
             executing = false;
             UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
             running = null;
             LocalTiming.Mark(TimingStage.Completed);
             activeTiming = null;
@@ -2960,7 +2910,6 @@ public partial class Bar : Window
                 {
                     executing = false;
                     UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
                 }
             }
         }
@@ -2972,33 +2921,13 @@ public partial class Bar : Window
         if (window == null) throw new InvalidOperationException("No window is open to search.");
         window = await FrontWindow.ActivateWindowAsync(window.Handle, token);
         target = window;
-        Native.SetForegroundWindow(window.Handle);
         await Task.Delay(120, token);
-        window.RequireReady();
-        if (await window.FocusedIsPasswordAsync(token))
-            throw new InvalidOperationException("Stopped before typing into a password field.");
-        System.Windows.Forms.SendKeys.SendWait("^f");
+        await window.SendShortcutAsync(KeyShortcut.Parse("Ctrl+F"), token.ThrowIfCancellationRequested, token);
         await Task.Delay(120, token);
-        window.RequireReady();
-        if (await window.FocusedIsPasswordAsync(token))
-            throw new InvalidOperationException("Stopped before typing into a password field.");
-        System.Windows.Forms.SendKeys.SendWait(EscapeSendKeys(query));
+        await window.TypeDirectAsync(query, token.ThrowIfCancellationRequested, token);
         await Task.Delay(80, token);
-        System.Windows.Forms.SendKeys.SendWait("{ENTER}");
+        await window.SendShortcutAsync(KeyShortcut.Parse("Enter"), token.ThrowIfCancellationRequested, token);
         return $"Searched for {query}.";
-    }
-
-    private static string EscapeSendKeys(string text)
-    {
-        var escaped = new System.Text.StringBuilder(text.Length);
-        foreach (char c in text)
-        {
-            if (c is '+' or '^' or '%' or '~' or '(' or ')' or '{' or '}' or '[' or ']')
-                escaped.Append('{').Append(c).Append('}');
-            else
-                escaped.Append(c);
-        }
-        return escaped.ToString();
     }
 
     private async Task LaunchAppDirectAsync(
@@ -3012,8 +2941,6 @@ public partial class Bar : Window
         ForgetAnswer();
         executing = true;
         autonomousRunning = true;
-        ResetEscapePairing();
-        Native.RegisterHotKey(handle, 2, 0x4000, 0x1B);
         UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
         ShowActivity($"Opening {appQuery}");
         try
@@ -3025,7 +2952,6 @@ public partial class Bar : Window
             autonomousRunning = false;
             executing = false;
             UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
             running = null;
             LocalTiming.Mark(TimingStage.Completed);
             activeTiming = null;
@@ -3045,7 +2971,6 @@ public partial class Bar : Window
                 {
                     executing = false;
                     UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
                 }
             }
         }
@@ -3150,8 +3075,6 @@ public partial class Bar : Window
         try
         {
             if (!Native.IsWindow(proposal.Window.Handle)) throw new InvalidOperationException("Target window was closed.");
-            ResetEscapePairing();
-            if (!Native.RegisterHotKey(handle, 2, 0x4000, 0x1B)) throw new InvalidOperationException("Escape is unavailable.");
             UserTakeover.Begin(isGuideMode: settings.GuideMode.IsChecked == true);
             await RestoreTargetAsync(proposal.Window, work.Token);
             await RunProposalAsync(proposal, work);
@@ -3168,7 +3091,6 @@ public partial class Bar : Window
             running = null;
             executing = false;
             UserTakeover.End();
-            Native.UnregisterHotKey(handle, 2);
             review = null;
             Highlight(null);
             FinishPhoneCommand(CommandStatus.Cancelled);
@@ -3213,14 +3135,14 @@ public partial class Bar : Window
                 if (running != work) return;
                 ShowHudActing(message, settings.Animate);
                 tray.Text = text[..Math.Min(60, text.Length)];
-            }, work.Token);
-            work.Token.ThrowIfCancellationRequested();
+            }, work.Token, agentOverlay);
+            await UserTakeover.WaitWhilePausedAsync(work.Token);
             if (running == work)
             {
                 bool resumeHandsFree = handsFreeLoop && proposal.ListenForCorrection;
                 Fill("");
                 // Return through the same teardown as Stop, including the microphone,
-                // global Escape binding and a bar hidden by a full-screen target.
+                // input hooks and a bar hidden by a full-screen target.
                 LocalTiming.Mark(TimingStage.Completed);
                 Cancel(result, CommandStatus.Completed, keepVoice: resumeHandsFree);
                 if (resumeHandsFree)
@@ -3485,6 +3407,7 @@ public partial class Bar : Window
             ArmStreamingControls();
             while (streamingClauseQueue.Count > 0 && !token.IsCancellationRequested)
             {
+                await UserTakeover.WaitWhilePausedAsync(token);
                 string stepCmd = streamingClauseQueue.Dequeue();
                 lastLabel = await ExecuteStreamingStepAsync(stepCmd, token);
                 if (remoteRecorder != null)
@@ -3630,7 +3553,7 @@ public partial class Bar : Window
             }
             var proposal = await Review.PrepareAsync(parsed, activeWin, model, token);
             ShowHudActing(parsed.Summary, settings.Animate);
-            return await proposal.RunAsync(_ => { }, token);
+            return await proposal.RunAsync(_ => { }, token, agentOverlay);
         }
 
         return "No window open.";

@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:BlinkDive"
         Title="Welcome to BlinkDive"
-        Width="780" Height="636"
-        MinWidth="680" MinHeight="560"
+        Width="700" Height="700"
+        MinWidth="644" MinHeight="560"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -151,13 +151,100 @@
             <DropShadowEffect BlurRadius="28" ShadowDepth="8" Opacity="0.32" Color="#000000"/>
         </Border.Effect>
         <Grid>
-            <local:ChristmasSnow x:Name="SetupSnow" IsHitTestVisible="False" Panel.ZIndex="10"/>
-
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+
+            <Border x:Name="Sky" Grid.RowSpan="2" VerticalAlignment="Top" CornerRadius="21,21,0,0" ClipToBounds="True">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0.47,0" EndPoint="0.52,1.03">
+                        <GradientStop Color="#080D32" Offset="0"/>
+                        <GradientStop Color="#202B63" Offset="0.38"/>
+                        <GradientStop Color="#665699" Offset="0.80"/>
+                        <GradientStop Color="#F9B898" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Grid ClipToBounds="True">
+                    <Grid x:Name="CommandScene">
+                        <Ellipse Width="64" Height="64" Fill="#906FCBFF" HorizontalAlignment="Right" Margin="0,0,67,0" RenderTransformOrigin="0.5,0.5">
+                            <Ellipse.RenderTransform><ScaleTransform x:Name="MicPulse"/></Ellipse.RenderTransform>
+                        </Ellipse>
+                        <Border x:Name="DemoBar" Background="#F2F6FA" CornerRadius="38" Height="72" Margin="64,0" BorderThickness="2" BorderBrush="#88FFFFFF" RenderTransformOrigin="0.5,0.5">
+                            <Border.Effect><DropShadowEffect Opacity=".28" BlurRadius="24" ShadowDepth="8"/></Border.Effect>
+                            <Border.RenderTransform><TransformGroup>
+                                <ScaleTransform x:Name="BarShrink"/><TranslateTransform x:Name="BarSlide"/>
+                            </TransformGroup></Border.RenderTransform>
+                            <DockPanel Margin="25,0,10,0">
+                                <Border x:Name="DemoMic" DockPanel.Dock="Right" Width="48" Height="48" CornerRadius="24">
+                                    <TextBlock x:Name="MicGlyph" FontFamily="Segoe MDL2 Assets" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DemoTranscript" FontSize="25" Foreground="#1B2331"/>
+                                    <Border x:Name="Caret" Width="2" Height="28" Background="#1186DC"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <Path x:Name="VoiceArrow" Data="M0,25 L24,1 48,25 M24,1 L24,62" Stroke="White" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,96,97,0" RenderTransformOrigin=".5,0" Opacity="0">
+                            <Path.RenderTransform><TransformGroup><RotateTransform Angle="18"/><TranslateTransform x:Name="ArrowBounce"/></TransformGroup></Path.RenderTransform>
+                        </Path>
+                        <Grid x:Name="TrayScene" VerticalAlignment="Bottom" Opacity="0">
+                            <Border VerticalAlignment="Bottom" Height="46" Background="#E6F1F6FF">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,35,0">
+                                    <TextBlock Text="⌃" FontSize="19" Foreground="#27364B" VerticalAlignment="Center"/>
+                                    <Border Width="30" Height="30" CornerRadius="15" Margin="14,0" Background="#131C2C">
+                                        <Rectangle Width="19" Height="19" Fill="White"><Rectangle.OpacityMask><ImageBrush ImageSource="BirdMark.png"/></Rectangle.OpacityMask></Rectangle>
+                                    </Border>
+                                    <TextBlock Text="9:41 AM" FontSize="12" Foreground="#27364B" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="DemoMenu" Background="#FCFCFF" CornerRadius="12" Padding="8" HorizontalAlignment="Right" Margin="0,0,54,54">
+                                <StackPanel>
+                                    <TextBlock x:Name="TrayOpen" Foreground="#191F32" Margin="14,7" FontSize="15"/>
+                                    <Border Background="#DBEDFF" CornerRadius="6" Padding="14,7"><TextBlock x:Name="TrayQuit" Foreground="#191F32" FontSize="15"/></Border>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <Button x:Name="PlayPauseDemoBtn" Style="{StaticResource PillBtn}" FontFamily="Segoe MDL2 Assets" Background="#80081026" Foreground="White" BorderThickness="0" Width="34" Height="34" Padding="0" Margin="18" VerticalAlignment="Bottom" HorizontalAlignment="Left" Click="ToggleDemoPlayback"/>
+                    </Grid>
+                    <Viewbox x:Name="KeyboardScene" Visibility="Collapsed" Margin="32,53,32,18" Stretch="Uniform">
+                        <Border Background="#DBDDE5" CornerRadius="12" Padding="7">
+                            <Border.Effect><DropShadowEffect Opacity=".32" BlurRadius="24" ShadowDepth="9"/></Border.Effect>
+                            <StackPanel x:Name="KeyRows" Width="596"/>
+                        </Border>
+                    </Viewbox>
+                    <Canvas x:Name="Landing" Visibility="Collapsed" Width="240" Height="250" RenderTransformOrigin=".5,.35">
+                        <Canvas.RenderTransform><TransformGroup><RotateTransform x:Name="Sway"/><TranslateTransform x:Name="LandingOffset"/></TransformGroup></Canvas.RenderTransform>
+                        <Canvas x:Name="Canopy" Width="240" Height="200" RenderTransformOrigin=".5,1">
+                            <Canvas.RenderTransform><ScaleTransform x:Name="Inflate"/></Canvas.RenderTransform>
+                            <Path Stroke="#D5EAFF" StrokeThickness="1.5" Data="M5,107 L108,196 49,96 M93,92 L115,196 M147,92 L125,196 M191,96 L132,196 235,107"/>
+                            <Path Data="M5,107 C-3,-8 243,-8 235,107 Q216,91 191,96 Q171,83 147,92 Q120,80 93,92 Q69,83 49,96 Q24,91 5,107">
+                                <Path.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.2,1">
+                                        <GradientStop Color="#FFAA59" Offset="0"/>
+                                        <GradientStop Color="#FF6338" Offset="0.53"/>
+                                        <GradientStop Color="#C92A27" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Path.Fill>
+                            </Path>
+                            <Path Data="M49,96 Q42,30 103,22 Q84,38 93,92 Q69,83 49,96 M191,96 Q198,30 137,22 Q156,38 147,92 Q171,83 191,96">
+                                <Path.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Color="#FFF9C0" Offset="0"/>
+                                        <GradientStop Color="#FFCA36" Offset="0.8"/>
+                                        <GradientStop Color="#FE941A" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Path.Fill>
+                            </Path>
+                        </Canvas>
+                        <Border Canvas.Left="83" Canvas.Top="174" Width="74" Height="74" CornerRadius="37" Background="#111931" BorderThickness="3" BorderBrush="#CEEDFF">
+                            <Border.Effect><DropShadowEffect BlurRadius="26" Color="#68E6FF" ShadowDepth="0"/></Border.Effect>
+                            <Rectangle Width="44" Height="44" Fill="White"><Rectangle.OpacityMask><ImageBrush ImageSource="BirdMark.png"/></Rectangle.OpacityMask></Rectangle>
+                        </Border>
+                    </Canvas>
+                </Grid>
+            </Border>
 
             <!-- Top Chrome -->
             <Border Grid.Row="0" Background="Transparent" Padding="24,18,20,10" MouseLeftButtonDown="HeaderDrag">
@@ -183,7 +270,7 @@
                                 ToolTip="Skip"/>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="Wordmark" Orientation="Horizontal" VerticalAlignment="Center">
                         <Border Width="28" Height="28" CornerRadius="8" Background="#0B0C10"
                                 BorderBrush="#28FFFFFF" BorderThickness="1" Margin="0,0,10,0">
                             <Rectangle Width="17" Height="17" Fill="White" RenderOptions.BitmapScalingMode="HighQuality">
@@ -197,147 +284,12 @@
 
             <!-- Main Step Area -->
             <Grid Grid.Row="1" Margin="28,0,28,0">
-                <!-- ==================== STEP 0: SKYDIVE CHOREOGRAPHY STAGE ==================== -->
-                <Grid x:Name="Step0" Opacity="1">
-                    <Grid.RenderTransform><TranslateTransform X="0" Y="0"/></Grid.RenderTransform>
+                <Grid x:Name="Step0">
+                    <Grid.RenderTransform><TranslateTransform/></Grid.RenderTransform>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="S0Eyebrow" Text="MEET BLINKDIVE" FontSize="11" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource AccentSky}" HorizontalAlignment="Center" Margin="0,0,0,6"/>
-                        <TextBlock x:Name="S0Title" Text="Talk or type. Watch it act on your desktop."
-                                   FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"
-                                   TextAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="S0Subtitle" Text="A calm floating companion that sits at the top of your screen and stays ready in your system tray."
-                                   FontSize="13.5" Foreground="{DynamicResource Secondary}" Margin="0,8,0,18"
-                                   TextAlignment="Center" MaxWidth="560" TextWrapping="Wrap" HorizontalAlignment="Center"/>
-
-                        <!-- Animated Mini-Desktop Stage -->
-                        <Border x:Name="HeroStage" Height="280" CornerRadius="18"
-                                Background="{DynamicResource StageBg}" BorderBrush="{DynamicResource StageLine}" BorderThickness="1"
-                                ClipToBounds="True">
-                            <Grid>
-                                <!-- Ambient Skydive sky-blue/indigo aura -->
-                                <Ellipse x:Name="StageAura" Width="320" Height="220" HorizontalAlignment="Center"
-                                         VerticalAlignment="Top" Margin="0,-60,0,0" Opacity="0.55" RenderTransformOrigin="0.5,0.5">
-                                    <Ellipse.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
-                                    <Ellipse.Fill>
-                                        <RadialGradientBrush>
-                                            <GradientStop Color="#7A38BDF8" Offset="0.0"/>
-                                            <GradientStop Color="#366366F1" Offset="0.5"/>
-                                            <GradientStop Color="#00000000" Offset="1.0"/>
-                                        </RadialGradientBrush>
-                                    </Ellipse.Fill>
-                                </Ellipse>
-
-                                <!-- Simulated macOS/Windows Settings App Window -->
-                                <Border Width="420" Height="154" CornerRadius="12" HorizontalAlignment="Center"
-                                        VerticalAlignment="Bottom" Margin="0,0,0,26"
-                                        Background="{DynamicResource MockWinBg}" BorderBrush="{DynamicResource StageLine}" BorderThickness="1">
-                                    <Border.Effect>
-                                        <DropShadowEffect BlurRadius="18" ShadowDepth="6" Opacity="0.28" Color="#000000"/>
-                                    </Border.Effect>
-                                    <StackPanel Margin="16,12">
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                            <Ellipse Width="8" Height="8" Fill="#4B5563" Margin="0,0,6,0"/>
-                                            <Ellipse Width="8" Height="8" Fill="#4B5563" Margin="0,0,6,0"/>
-                                            <Ellipse Width="8" Height="8" Fill="#4B5563" Margin="0,0,10,0"/>
-                                            <TextBlock x:Name="MockAppTitle" Text="Display settings" FontSize="11.5"
-                                                       Foreground="{DynamicResource MockMuted}" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                        <Border Background="{DynamicResource MockRowBg}" CornerRadius="9" Padding="12,10">
-                                            <DockPanel>
-                                                <!-- Simulated Dark Mode toggle -->
-                                                <Grid x:Name="MockToggle" DockPanel.Dock="Right" Width="40" Height="22" VerticalAlignment="Center">
-                                                    <Border x:Name="MockToggleTrack" CornerRadius="11" Background="#52525B"/>
-                                                    <Ellipse x:Name="MockToggleKnob" Width="16" Height="16" Fill="White"
-                                                             HorizontalAlignment="Left" Margin="3,0,0,0">
-                                                        <Ellipse.RenderTransform><TranslateTransform X="0"/></Ellipse.RenderTransform>
-                                                    </Ellipse>
-                                                </Grid>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock x:Name="MockRowTitle" Text="Dark Mode" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource MockInk}"/>
-                                                    <TextBlock x:Name="MockRowSub" Text="Reduce glare while working at night" FontSize="11" Foreground="{DynamicResource MockMuted}"/>
-                                                </StackPanel>
-                                            </DockPanel>
-                                        </Border>
-                                        <Border Background="{DynamicResource MockRowBg}" CornerRadius="9" Padding="12,8" Margin="0,8,0,0" Opacity="0.55">
-                                            <Rectangle Height="8" Width="160" HorizontalAlignment="Left" RadiusX="4" RadiusY="4" Fill="#6B7280"/>
-                                        </Border>
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- Skydive Floating Top-Center Pill -->
-                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,18,0,0">
-                                    <Grid Width="48" Height="48" HorizontalAlignment="Center" Margin="0,0,0,8">
-                                        <Ellipse x:Name="DemoOrbAura" Width="48" Height="48" Opacity="0.4" RenderTransformOrigin="0.5,0.5">
-                                            <Ellipse.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
-                                            <Ellipse.Fill>
-                                                <RadialGradientBrush>
-                                                    <GradientStop Color="#BB38BDF8" Offset="0.1"/>
-                                                    <GradientStop Color="#556366F1" Offset="0.6"/>
-                                                    <GradientStop Color="#0038BDF8" Offset="1.0"/>
-                                                </RadialGradientBrush>
-                                            </Ellipse.Fill>
-                                        </Ellipse>
-                                        <Ellipse x:Name="DemoOrb" Width="38" Height="38" Fill="#0B0C10" Stroke="#55FFFFFF" StrokeThickness="1.2"/>
-                                        <Rectangle Width="18" Height="18" Fill="White" RenderOptions.BitmapScalingMode="HighQuality">
-                                            <Rectangle.OpacityMask><ImageBrush ImageSource="BirdMark.png"/></Rectangle.OpacityMask>
-                                        </Rectangle>
-                                    </Grid>
-                                    <Border Background="#EB0C0D12" BorderBrush="#33FFFFFF" BorderThickness="1"
-                                            CornerRadius="20" Padding="14,7" MinWidth="220" HorizontalAlignment="Center">
-                                        <Border.Effect>
-                                            <DropShadowEffect BlurRadius="14" ShadowDepth="4" Opacity="0.4" Color="#000000"/>
-                                        </Border.Effect>
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                            <StackPanel x:Name="DemoWave" Orientation="Horizontal" Height="14" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                <Border x:Name="Dw0" Width="2.5" Height="5" CornerRadius="1.5" Background="#38BDF8" Margin="1.3,0" VerticalAlignment="Bottom"/>
-                                                <Border x:Name="Dw1" Width="2.5" Height="9" CornerRadius="1.5" Background="#60A5FA" Margin="1.3,0" VerticalAlignment="Bottom"/>
-                                                <Border x:Name="Dw2" Width="2.5" Height="13" CornerRadius="1.5" Background="#818CF8" Margin="1.3,0" VerticalAlignment="Bottom"/>
-                                                <Border x:Name="Dw3" Width="2.5" Height="7" CornerRadius="1.5" Background="#38BDF8" Margin="1.3,0" VerticalAlignment="Bottom"/>
-                                                <Border x:Name="Dw4" Width="2.5" Height="11" CornerRadius="1.5" Background="#60A5FA" Margin="1.3,0" VerticalAlignment="Bottom"/>
-                                            </StackPanel>
-                                            <TextBlock x:Name="DemoTranscript" Text="Turn on Dark Mode" Foreground="White" FontSize="12.5" FontWeight="Medium" VerticalAlignment="Center"/>
-                                            <Border x:Name="DemoDoneBadge" Visibility="Collapsed" Background="#283ECF8E" CornerRadius="8" Padding="6,1" Margin="8,0,0,0">
-                                                <TextBlock Text="✓" Foreground="#3ECF8E" FontSize="11" FontWeight="Bold"/>
-                                            </Border>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-
-                                <!-- Animated Skydive Annotation Ring over Dark Mode toggle -->
-                                <Ellipse x:Name="DemoRing" Width="62" Height="38" Stroke="#38BDF8" StrokeThickness="2.4"
-                                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="286,0,0,98"
-                                         Opacity="0" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
-                                    <Ellipse.RenderTransform><ScaleTransform ScaleX="0.5" ScaleY="0.5"/></Ellipse.RenderTransform>
-                                </Ellipse>
-
-                                <!-- Animated Gliding Agent Cursor -->
-                                <Path x:Name="DemoCursor" Data="M 0,0 L 0,16 L 4.5,12.5 L 7.5,19 L 10,18 L 7,11.5 L 13,11.5 Z"
-                                      Fill="#111113" Stroke="White" StrokeThickness="1.2"
-                                      HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0" IsHitTestVisible="False">
-                                    <Path.RenderTransform><TranslateTransform X="190" Y="86"/></Path.RenderTransform>
-                                    <Path.Effect>
-                                        <DropShadowEffect BlurRadius="6" ShadowDepth="2" Opacity="0.4" Color="#000000"/>
-                                    </Path.Effect>
-                                </Path>
-
-                                <!-- Tray-resident badge -->
-                                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,8"
-                                        Background="#AA0B0C10" BorderBrush="#26FFFFFF" BorderThickness="1"
-                                        CornerRadius="8" Padding="8,3">
-                                    <TextBlock x:Name="StageTrayBadge" Text="Closing hides to tray · Right-click → Quit"
-                                               FontSize="10.5" Foreground="#D4D4D8"/>
-                                </Border>
-                            </Grid>
-                        </Border>
-
-                        <!-- Interactive Act Selector & Playback -->
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
-                            <Button x:Name="ActBtn0" Content="1 · Summon" Style="{StaticResource PillBtn}" MinHeight="28" Padding="11,3" FontSize="11.5" Margin="0,0,6,0" Click="ActClicked" Tag="0"/>
-                            <Button x:Name="ActBtn1" Content="2 · Speak" Style="{StaticResource PillBtn}" MinHeight="28" Padding="11,3" FontSize="11.5" Margin="0,0,6,0" Click="ActClicked" Tag="1"/>
-                            <Button x:Name="ActBtn2" Content="3 · Watch &amp; stop" Style="{StaticResource PillBtn}" MinHeight="28" Padding="11,3" FontSize="11.5" Margin="0,0,10,0" Click="ActClicked" Tag="2"/>
-                            <Button x:Name="PlayPauseDemoBtn" Content="Pause" Style="{StaticResource PillBtn}" MinHeight="28" Padding="11,3" FontSize="11.5" Click="ToggleDemoPlayback"/>
-                        </StackPanel>
+                        <TextBlock x:Name="S0Title" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextAlignment="Center"/>
+                        <TextBlock x:Name="S0Subtitle" FontSize="15" Margin="0,9,0,0" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" TextAlignment="Center"/>
+                        <TextBlock x:Name="S0LockHint" MaxWidth="530" FontSize="13" Margin="0,10,0,0" Foreground="{DynamicResource Secondary}" TextWrapping="Wrap" TextAlignment="Center"/>
                     </StackPanel>
                 </Grid>
 
@@ -488,6 +440,10 @@
                                 <TextBlock x:Name="ContinuousLabel" Text="Continuous hands-free conversation" FontSize="12.5"
                                            Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
                             </DockPanel>
+
+                            <TextBlock x:Name="CodexSettingsHint" Text="You can enable or disable this later in Settings → Models."
+                                       FontSize="11.5" Foreground="{DynamicResource Secondary}" TextWrapping="Wrap"
+                                       TextAlignment="Center" Margin="0,12,0,0"/>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
@@ -499,19 +455,13 @@
                         <TextBlock x:Name="S3Title" Text="Choose your global shortcut" FontSize="24" FontWeight="SemiBold"
                                    Foreground="{DynamicResource Ink}" TextAlignment="Center"/>
                         <TextBlock x:Name="S3Subtitle" Text="Pick a Skydive preset, record your own, or optionally import from ChatGPT desktop settings."
-                                   FontSize="13.5" Foreground="{DynamicResource Secondary}" Margin="0,6,0,22"
+                                   FontSize="13.5" Foreground="{DynamicResource Secondary}" Margin="0,6,0,6"
                                    TextAlignment="Center" TextWrapping="Wrap"/>
 
-                        <Border Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
-                                CornerRadius="16" Padding="24,22">
+                        <Border>
                             <StackPanel HorizontalAlignment="Center">
-                                <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource AccentSky}" BorderThickness="1.5"
-                                        CornerRadius="12" Padding="22,12" HorizontalAlignment="Center" Margin="0,0,0,16">
-                                    <TextBlock x:Name="SetupShortcutPreview" Text="Ctrl + Alt + Space" FontFamily="Consolas"
-                                               FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
-                                </Border>
-
-                                <WrapPanel HorizontalAlignment="Center" Margin="0,0,0,10">
+                                <TextBlock x:Name="SetupShortcutPreview" FontSize="21" Foreground="#70CFFF" TextAlignment="Center" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <WrapPanel HorizontalAlignment="Center" Margin="0">
                                     <Button x:Name="SetupPresetSkydive" Content="Skydive (Ctrl+Shift+Space)" Style="{StaticResource PillBtn}" Margin="4" Click="ApplySkydivePreset"/>
                                     <Button x:Name="SetupPresetBlinkDive" Content="BlinkDive (Ctrl+Alt+Space)" Style="{StaticResource PillBtn}" Margin="4" Click="ApplyBlinkDivePreset"/>
                                 </WrapPanel>
@@ -531,24 +481,7 @@
                 <!-- ==================== STEP 4: READY ==================== -->
                 <Grid x:Name="Step4" Visibility="Collapsed" Opacity="0">
                     <Grid.RenderTransform><TranslateTransform X="0" Y="0"/></Grid.RenderTransform>
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="540">
-                        <Grid Width="84" Height="84" HorizontalAlignment="Center" Margin="0,0,0,16">
-                            <Ellipse x:Name="ReadyAura" Width="84" Height="84" Opacity="0.55" RenderTransformOrigin="0.5,0.5">
-                                <Ellipse.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush>
-                                        <GradientStop Color="#9938BDF8" Offset="0.1"/>
-                                        <GradientStop Color="#443ECF8E" Offset="0.6"/>
-                                        <GradientStop Color="#00000000" Offset="1.0"/>
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-                            <Ellipse Width="64" Height="64" Fill="#0B0C10" Stroke="#44FFFFFF" StrokeThickness="1.5"/>
-                            <Rectangle Width="30" Height="30" Fill="White" RenderOptions.BitmapScalingMode="HighQuality">
-                                <Rectangle.OpacityMask><ImageBrush ImageSource="BirdMark.png"/></Rectangle.OpacityMask>
-                            </Rectangle>
-                        </Grid>
-
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="620">
                         <TextBlock x:Name="S4Title" Text="You’re all set" FontSize="26" FontWeight="SemiBold"
                                    Foreground="{DynamicResource Ink}" TextAlignment="Center"/>
                         <TextBlock x:Name="S4Subtitle" Text="BlinkDive lives quietly in your system tray. Closing the window hides it — right-click the tray icon → Quit to exit."
@@ -570,16 +503,21 @@
                             </Border>
                             <Border Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="9" Padding="12,7" Margin="5">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="Esc × 2" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,6,0"/>
+                                    <TextBlock x:Name="ReadyKeyPause" Text="Space" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,6,0"/>
+                                    <TextBlock x:Name="ReadyLabelPause" Text="Pause &amp; take over" FontSize="12" Foreground="{DynamicResource Secondary}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="9" Padding="12,7" Margin="5">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Esc" FontFamily="Consolas" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,6,0"/>
                                     <TextBlock x:Name="ReadyLabelStop" Text="Stop" FontSize="12" Foreground="{DynamicResource Secondary}"/>
                                 </StackPanel>
                             </Border>
                         </WrapPanel>
 
-                        <Border Background="{DynamicResource Group}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="14,10">
-                            <TextBlock x:Name="ReadyTryHint" Text="Try saying: “Open Notepad and type hello” or “Switch to Dark Mode”"
-                                       FontSize="12.5" Foreground="{DynamicResource Secondary}" TextAlignment="Center" TextWrapping="Wrap"/>
-                        </Border>
+                        <TextBlock x:Name="ReadyLockHint" Text="While BlinkDive acts, your keyboard and mouse stay locked. Press Space to pause &amp; take over · Esc to exit."
+                                   FontSize="11.5" Foreground="{DynamicResource Secondary}" TextAlignment="Center"
+                                   TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Center" Margin="0,10,0,0"/>
                     </StackPanel>
                 </Grid>
             </Grid>
@@ -600,6 +538,8 @@
                     </StackPanel>
                 </DockPanel>
             </Border>
+
+            <local:SnowOverlay x:Name="SetupSnow" IsHitTestVisible="False" Panel.ZIndex="10"/>
         </Grid>
     </Border>
 </Window>

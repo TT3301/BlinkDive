@@ -54,7 +54,7 @@
                 </StackPanel>
                 <Ellipse x:Name="ActDot" Width="7" Height="7" Fill="#3ECF8E" Margin="0,0,9,0"
                          VerticalAlignment="Center" Visibility="Collapsed"/>
-                <TextBlock x:Name="Label" Foreground="{DynamicResource Ink}" MaxWidth="380" TextTrimming="CharacterEllipsis"
+                <TextBlock x:Name="Label" Foreground="{DynamicResource Ink}" MaxWidth="460" TextWrapping="Wrap"
                            FontWeight="Medium" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0"
                            AutomationProperties.LiveSetting="Polite"/>
                 <Button x:Name="ControlActionBtn" Visibility="Collapsed" Content="Resume" Cursor="Hand"

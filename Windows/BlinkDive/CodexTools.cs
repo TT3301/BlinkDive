@@ -731,7 +731,7 @@ internal sealed class CodexTools
                     proposal = await Review.PrepareAsync(command, activeWindow, null, request.Token);
                 }
                 catch (InvalidOperationException error) when (command.Kind == Operation.Click &&
-                    error.Message.StartsWith("No match", StringComparison.Ordinal) &&
+                    error.Data.Contains("BlinkDive.NoMatch") &&
                     FrontWindow.FindWindow(null, command.Text) != null)
                 {
                     throw new InvalidOperationException(

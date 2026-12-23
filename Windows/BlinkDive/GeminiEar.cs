@@ -124,6 +124,7 @@ internal sealed class GeminiEar : IDisposable
             }
             try
             {
+                if (UserTakeover.Paused) continue;
                 var payload = Encoding.UTF8.GetBytes(GeminiLive.AudioFrame(chunk));
                 if (Volatile.Read(ref disposed) != 0 || IsFailed || token.IsCancellationRequested) return;
                 await current.SendAsync(payload, WebSocketMessageType.Text, true, token).ConfigureAwait(false);

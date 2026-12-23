@@ -41,6 +41,7 @@ internal sealed class DesktopHud : Window
 
     internal void ShowListening(string text, bool animate, string? subtitle = null, bool streamSubtitle = false)
     {
+        if (UserTakeover.Paused) return;
         parkedLeft = false;
         avoid = null;
         Live.ShowListening(text, animate);
@@ -50,6 +51,7 @@ internal sealed class DesktopHud : Window
 
     internal void ShowActing(string text, bool animate, string? subtitle = null, bool streamSubtitle = false)
     {
+        if (UserTakeover.Paused) return;
         Live.ShowActing(text, animate);
         if (subtitle != null) Live.ShowSubtitle(subtitle, stream: streamSubtitle);
         Present(animate);

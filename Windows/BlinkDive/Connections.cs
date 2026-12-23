@@ -203,7 +203,7 @@ public partial class Bar
 
     internal void RestoreDeferredConnections()
     {
-        if (deferredConnectionsRestored) return;
+        if (deferredConnectionsRestored || !ChatGPTAccount.HasCodexCredentialConsent()) return;
         deferredConnectionsRestored = true;
         try
         {
@@ -387,8 +387,9 @@ public partial class Bar
         }
 
         // 7. DPAPI Vault & Codex CLI
+        bool allowed = ChatGPTAccount.HasCodexCredentialConsent();
         bool dpapiOk = false;
-        try
+        if (allowed) try
         {
             const string probeKey = "DiagTempProbe";
             SecretStore.Save(probeKey, "ok");
@@ -401,7 +402,11 @@ public partial class Bar
         try { _ = Codex.Locate(); codexFound = true; }
         catch (Exception) { codexFound = false; }
 
-        if (!dpapiOk)
+        if (!allowed)
+        {
+            items.Add(Make("DPAPI vault & Codex CLI", "Local credential access is off. Vault check skipped.", "Off", "\uE72E", amber));
+        }
+        else if (!dpapiOk)
         {
             fails++;
             items.Add(Make("DPAPI vault & Codex CLI", "Windows DPAPI secret encryption probe failed.", "Error", "\uE72E", red));
@@ -676,6 +681,15 @@ public partial class Bar
             settings.SyncCatalog.Content = settings.T("Sync catalog", "同步清單", "同步目录");
             settings.SyncCatalog.IsEnabled = true;
         }
+    }
+
+    internal void VerifyActivityReturnSmoke()
+    {
+        ShowActivity("Working");
+        Report("");
+        UpdateLayout();
+        if (!OptionsButton.IsVisible || !Actions.IsVisible || !Voice.IsVisible || !CloseButton.IsVisible)
+            throw new InvalidOperationException("Command bar controls did not return after activity.");
     }
 
     internal void VerifyPreferencesSmoke()
@@ -1918,8 +1932,6 @@ public partial class Bar
                 proc.Dispose();
             }
         }
-        if (port is int tunnelPort)
-            KillLocalTunnelListeners(tunnelPort);
         SetInstaBoxModelsUnlocked(false);
         if (settings.InstaBoxQuickSummary != null)
             settings.InstaBoxQuickSummary.Text = "Authorize once. BlinkDive then creates the machine, installs the model, opens the tunnel, and connects.";
@@ -1985,7 +1997,7 @@ public partial class Bar
             if (whoExit != 0)
                 throw new InvalidOperationException(string.IsNullOrWhiteSpace(whoErr) ? "Sign in to InstaBox first." : whoErr.Trim());
 
-            await ReleaseLocalTunnelPortAsync(port);
+            int remotePort = port;
 
             string bearer = await ReadRemoteServerKeyAsync(machine.DisplayName, key);
             if (bearer.Length == 0)
@@ -1994,14 +2006,15 @@ public partial class Bar
                 bearer = SecretStore.Load("InstaBoxServerToken") ?? "";
 
             settings.InstaBoxStatus.Text = $"Opening the tunnel to {machine.DisplayName}…";
-            proc = await StartInstaBoxTunnelAsync(cli, machine.DisplayName, port, key);
+            port = InstaBoxTunnel.SelectLocalPort(remotePort);
+            proc = StartInstaBoxTunnel(cli, machine.DisplayName, port, remotePort, key);
             instaBoxTunnel = proc;
             instaBoxTunnelPort = port;
             instaBoxTunnelSandbox = machine.DisplayName;
 
             settings.InstaBoxStatus.Text = $"Waiting for the model server on {machine.DisplayName}…";
-            var health = await WaitForInstaBoxHealthAsync(proc, port, bearer);
-            if (health == null)
+            var health = await WaitForInstaBoxHealthAsync(proc, port);
+            if (health == null || proc.HasExited)
             {
                 string detail = proc.HasExited ? "The tunnel closed before the model server answered." : "No BlinkDive model server answered on this machine.";
                 throw new InvalidOperationException(detail + " Click Deploy & connect to install the selected model.");
@@ -2019,7 +2032,8 @@ public partial class Bar
             bool hasSpeech = !string.IsNullOrWhiteSpace(health.Asr);
             SetInstaBoxSpeechAvailable(hasSpeech);
             // Preserve a previously enabled GPU voice setting without overwriting a custom ASR URL.
-            if (settings.AsrUrl.Text == $"http://127.0.0.1:{port}/v1/audio/transcriptions")
+            if (settings.AsrUrl.Text == $"http://127.0.0.1:{port}/v1/audio/transcriptions" ||
+                settings.AsrUrl.Text == $"http://127.0.0.1:{remotePort}/v1/audio/transcriptions")
             {
                 settings.AsrUrl.Clear();
                 settings.UseInstaBoxSpeech.IsChecked = hasSpeech;
@@ -2047,7 +2061,7 @@ public partial class Bar
                 RefreshDiagnostics();
             });
             proc.EnableRaisingEvents = true;
-            settings.InstaBoxStatus.Text = $"Connected to {machine.DisplayName} on 127.0.0.1:{port}.";
+            settings.InstaBoxStatus.Text = $"Connected · 127.0.0.1:{port} → {machine.DisplayName}:{remotePort}";
             SetInstaBoxModelsUnlocked(true);
             await RefreshInstaBoxModelsAsync(bearer);
             RenderInstaBoxMachines(lastInstaBoxMachines);
@@ -2092,22 +2106,9 @@ public partial class Bar
         settings.InstaBoxQuickSummary.Text = $"Active · {gpu} ({sandbox}) · {layaModel}";
     }
 
-    private async Task<Process> StartInstaBoxTunnelAsync(string cli, string sandbox, int port, string key)
+    private static Process StartInstaBoxTunnel(string cli, string sandbox, int localPort, int remotePort, string key)
     {
-        var info = CreateInstaBoxStartInfo(cli, ["port-forward", sandbox, $"{port}:{port}"], key, redirect: true);
-        var proc = StartTunnelProcess(info);
-        await Task.Delay(200);
-        if (proc.HasExited)
-        {
-            proc.Dispose();
-            await ReleaseLocalTunnelPortAsync(port);
-            proc = StartTunnelProcess(info);
-        }
-        return proc;
-    }
-
-    private static Process StartTunnelProcess(ProcessStartInfo info)
-    {
+        var info = CreateInstaBoxStartInfo(cli, ["port-forward", sandbox, $"{localPort}:{remotePort}"], key, redirect: true);
         var proc = Process.Start(info) ?? throw new InvalidOperationException("Could not start the InstaBox tunnel.");
         proc.OutputDataReceived += (_, _) => { };
         proc.ErrorDataReceived += (_, _) => { };
@@ -2116,7 +2117,7 @@ public partial class Bar
         return proc;
     }
 
-    private async Task<InstaBoxHealth?> WaitForInstaBoxHealthAsync(Process proc, int port, string bearer)
+    private async Task<InstaBoxHealth?> WaitForInstaBoxHealthAsync(Process proc, int port)
     {
         var healthUri = new Uri($"http://127.0.0.1:{port}/health");
         var sw = Stopwatch.StartNew();
@@ -2126,9 +2127,8 @@ public partial class Bar
             try
             {
                 using var probeCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                // The public health endpoint needs no bearer while the tunnel starts.
                 using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, healthUri);
-                if (!string.IsNullOrWhiteSpace(bearer))
-                    req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
                 using var resp = await ChatModel.Client.SendAsync(req, probeCts.Token);
                 if (resp.IsSuccessStatusCode)
                 {
@@ -2165,97 +2165,6 @@ public partial class Bar
         }
     }
 
-    private void KillLocalTunnelListeners(int port)
-    {
-        try
-        {
-            string netstat = CaptureProcessAsync("netstat", "-ano -p tcp").GetAwaiter().GetResult();
-            foreach (int pid in InstaBoxTunnel.ParseListeningPids(netstat, port))
-            {
-                string name;
-                try { name = Process.GetProcessById(pid).ProcessName; }
-                catch (Exception) { continue; }
-                string command = ReadProcessCommandLineAsync(pid).GetAwaiter().GetResult();
-                if (!InstaBoxTunnel.LooksLikeBlinkDiveTunnel(name, command, port)) continue;
-                try
-                {
-                    var stale = Process.GetProcessById(pid);
-                    if (!stale.HasExited) stale.Kill(entireProcessTree: true);
-                }
-                catch (Exception) { }
-            }
-        }
-        catch (Exception) { }
-    }
-
-    private async Task ReleaseLocalTunnelPortAsync(int port)
-    {
-        if (InstaBoxTunnel.PortIsFree(port)) return;
-        string netstat = await CaptureProcessAsync("netstat", "-ano -p tcp");
-        foreach (int pid in InstaBoxTunnel.ParseListeningPids(netstat, port))
-        {
-            string name = "";
-            try { name = Process.GetProcessById(pid).ProcessName; }
-            catch (Exception) { continue; }
-            string command = await ReadProcessCommandLineAsync(pid);
-            if (!InstaBoxTunnel.LooksLikeBlinkDiveTunnel(name, command, port))
-                throw new InvalidOperationException($"Port {port} is already used by {name} (PID {pid}). Close that program, or choose another tunnel port.");
-            try
-            {
-                var stale = Process.GetProcessById(pid);
-                if (!stale.HasExited) stale.Kill(entireProcessTree: true);
-            }
-            catch (Exception) { }
-            settings.InstaBoxStatus.Text = $"Closed a leftover tunnel on port {port}. Connecting…";
-        }
-        for (int i = 0; i < 20 && !InstaBoxTunnel.PortIsFree(port); i++)
-            await Task.Delay(150);
-        if (!InstaBoxTunnel.PortIsFree(port))
-            throw new InvalidOperationException($"Port {port} is still busy. Close the other program using it, then connect again.");
-    }
-
-    private static async Task<string> CaptureProcessAsync(string file, string arguments)
-    {
-        var info = new ProcessStartInfo(file)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            Arguments = arguments
-        };
-        using var proc = Process.Start(info) ?? throw new InvalidOperationException("Could not inspect local ports.");
-        string output = await proc.StandardOutput.ReadToEndAsync();
-        await proc.WaitForExitAsync();
-        return output;
-    }
-
-    private static async Task<string> ReadProcessCommandLineAsync(int pid)
-    {
-        try
-        {
-            var info = new ProcessStartInfo("powershell.exe")
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            info.ArgumentList.Add("-NoProfile");
-            info.ArgumentList.Add("-Command");
-            info.ArgumentList.Add($"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine");
-            using var proc = Process.Start(info);
-            if (proc == null) return "";
-            string output = await proc.StandardOutput.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-            return output.Trim();
-        }
-        catch (Exception)
-        {
-            return "";
-        }
-    }
-
     private sealed record InstaBoxHealth(string Gpu, string Vlm, string Laya, string Asr);
 
 
@@ -2266,12 +2175,15 @@ public partial class Bar
             settings.InstaBoxStatus.Text = "Enter a valid port (1–65535).";
             return;
         }
+        int remotePort = port;
+        // A manually forwarded port can already be listening when the user fills these URLs.
+        port = instaBoxTunnelPort ?? remotePort;
         settings.VisionUrl.Text = $"http://127.0.0.1:{port}/v1/chat/completions";
         settings.AsrUrl.Text = $"http://127.0.0.1:{port}/v1/audio/transcriptions";
         string sandbox = settings.InstaBoxSandbox.Text.Trim();
         settings.InstaBoxStatus.Text = string.IsNullOrWhiteSpace(sandbox)
             ? $"Filled loopback URLs for port {port}. Start your tunnel, then test in Models."
-            : $"Filled loopback URLs for port {port}. Forward with: instabox port-forward {sandbox} {port}:{port}";
+            : $"Filled loopback URLs for port {port}. Forward with: instabox port-forward {sandbox} {port}:{remotePort}";
     }
 
     private async void VerifyInstaBoxAsync(object sender, RoutedEventArgs e)

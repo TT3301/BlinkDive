@@ -1,16 +1,12 @@
+using System.Windows.Automation;
+
 namespace BlinkDive;
 
-/// <summary>
-/// Lightweight background observer that watches the user's active window and visual
-/// screen changes strictly while AI control is PAUSED, so BlinkDive seamlessly
-/// understands what the user did when control resumes — without asking.
-/// Never reads password/secure input fields and never uploads anything while paused.
-/// </summary>
 internal static class TakeoverObserver
 {
     private static readonly object Gate = new();
+    private static readonly NativeObservationLane Reads = new();
     private static CancellationTokenSource? cts;
-    private static FrameSnapshot? lastSnapshot;
 
     internal static void Start()
     {
@@ -20,7 +16,7 @@ internal static class TakeoverObserver
             if (cts != null) return;
             cts = new CancellationTokenSource();
             var token = cts.Token;
-            _ = WatchLoopAsync(token);
+            _ = Task.Run(() => WatchLoopAsync(token), token);
         }
     }
 
@@ -31,81 +27,71 @@ internal static class TakeoverObserver
         {
             old = cts;
             cts = null;
-            lastSnapshot = null;
         }
-        try { old?.Cancel(); old?.Dispose(); } catch (Exception) { }
+        old?.Cancel();
+        old?.Dispose();
     }
 
     private static async Task WatchLoopAsync(CancellationToken token)
     {
         try
         {
-            // Seed baseline right when the user pauses so only subsequent actions are logged.
-            var initialWin = FrontWindow.Current() ?? FrontWindow.TopExternal();
-            if (initialWin != null)
+            bool baseline = true;
+            var windows = new Dictionary<nint, int>();
+            while (!token.IsCancellationRequested)
             {
-                lastSnapshot = ScreenVerify.Capture(initialWin);
-                var seedTokens = await ReadVisibleTokensSafelyAsync(initialWin, token);
-                UserTakeover.ActivityLog.SeedInitialWindow(initialWin.ProcessName, initialWin.Title, seedTokens);
-            }
-
-            while (!token.IsCancellationRequested && UserTakeover.Paused)
-            {
-                await Task.Delay(1800, token).ConfigureAwait(false);
-                if (token.IsCancellationRequested || !UserTakeover.Paused) break;
-
                 var win = FrontWindow.Current();
-                if (win == null || Native.IsIconic(win.Handle)) continue;
-
-                var snap = ScreenVerify.Capture(win);
-                double diffPct = 0;
-                if (snap != null && lastSnapshot != null)
+                if (win != null)
                 {
-                    var diff = ScreenVerify.Compare(lastSnapshot, snap);
-                    diffPct = diff.PixelDiffPercent;
+                    // Distinguish two windows even when they have the same title.
+                    // Never send raw titles, which can contain typed search terms.
+                    if (!windows.TryGetValue(win.Handle, out int id))
+                        windows[win.Handle] = id = windows.Count + 1;
+                    string process = win.ProcessName;
+                    string window = $"window {id}";
+                    var tokens = await ReadVisibleTokensSafelyAsync(win, token);
+                    lock (Gate)
+                    {
+                        if (cts?.Token != token || !UserTakeover.Paused) return;
+                        if (baseline)
+                            UserTakeover.ActivityLog.SeedInitialWindow(process, window, tokens);
+                        else
+                            UserTakeover.ActivityLog.RecordWindowAndScreen(process, window, 0, tokens);
+                        baseline = false;
+                    }
                 }
-
-                string[]? tokens = null;
-                bool titleChanged = lastSnapshot == null || !string.Equals(lastSnapshot.Title, win.Title, StringComparison.Ordinal);
-                if (titleChanged || diffPct >= 6.0)
-                {
-                    tokens = await ReadVisibleTokensSafelyAsync(win, token);
-                }
-
-                UserTakeover.ActivityLog.RecordWindowAndScreen(win.ProcessName, win.Title, diffPct, tokens);
-                if (snap != null) lastSnapshot = snap;
+                await Task.Delay(400, token);
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception err)
-        {
-            StartupLog.Write("takeover_observer", err);
-        }
+        catch (Exception err) { StartupLog.Write("takeover_observer", err); }
     }
 
+    // Do not capture pixels, editable content, or document text while paused.
+    // Filter by role and password metadata before even asking UIA for a label.
     private static async Task<string[]?> ReadVisibleTokensSafelyAsync(FrontWindow win, CancellationToken token)
     {
         try
         {
-            using var quick = CancellationTokenSource.CreateLinkedTokenSource(token);
-            quick.CancelAfter(TimeSpan.FromMilliseconds(900));
-            var controls = await win.ReadControlsSnapshotAsync(quick.Token).ConfigureAwait(false);
-            return controls
-                .Where(c => !string.IsNullOrWhiteSpace(c.Name) && !LooksSensitiveLabel(c.Name))
-                .Select(c => c.Name)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Take(32)
-                .ToArray();
+            return await Reads.ReadAsync(win.Pid, ct =>
+            {
+                var root = AutomationElement.FromHandle(win.Handle);
+                var roles = new[] { ControlType.Button, ControlType.MenuItem, ControlType.CheckBox, ControlType.RadioButton };
+                var filter = new AndCondition(
+                    new PropertyCondition(AutomationElement.IsPasswordProperty, false),
+                    new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
+                    new OrCondition(roles.Select(role => new PropertyCondition(AutomationElement.ControlTypeProperty, role)).ToArray()));
+                var labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (AutomationElement element in root.FindAll(TreeScope.Descendants, filter))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string label = element.Current.Name;
+                    if (PauseActivityLog.IsSafeLabel(label)) labels.Add(label);
+                    if (labels.Count >= 32) break;
+                }
+                return labels.ToArray();
+            }, TimeSpan.FromMilliseconds(450), token);
         }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
-
-    private static bool LooksSensitiveLabel(string text)
-    {
-        string lower = text.ToLowerInvariant();
-        return lower.Contains("password") || lower.Contains("passcode") || lower.Contains("secret") || lower.Contains("密碼") || lower.Contains("密码");
+        catch (Exception) when (!token.IsCancellationRequested) { return null; }
     }
 }

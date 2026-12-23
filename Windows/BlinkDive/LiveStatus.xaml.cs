@@ -305,10 +305,7 @@ public partial class LiveStatus : UserControl
         Meter.Visibility = Visibility.Collapsed;
         ActDot.Fill = new SolidColorBrush(Color.FromRgb(56, 189, 248));
         ActDot.Visibility = Visibility.Visible;
-        ControlActionBtn.Content = AppUiLocale.T(language, "Pause", "暫停", "暂停");
-        ControlActionBtn.Background = new SolidColorBrush(Color.FromRgb(2, 132, 199));
-        ControlActionBtn.Tag = "pause";
-        ControlActionBtn.Visibility = Visibility.Visible;
+        ControlActionBtn.Visibility = Visibility.Collapsed;
         animated = animate;
         if (animate) PulseAura(Color.FromRgb(56, 189, 248), 0.85, 1.28, 720);
     }

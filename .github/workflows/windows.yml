@@ -2,7 +2,7 @@ name: Windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
     paths: ["Windows/**", ".github/workflows/windows.yml"]
   pull_request:
     paths: ["Windows/**", ".github/workflows/windows.yml"]
@@ -32,3 +32,9 @@ jobs:
       - name: Publish compressed single-file release and run EXE smoke test
         shell: pwsh
         run: ./scripts/publish-windows.ps1 -SkipBaseline -SkipTests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: dist/windows-*/BlinkDive-*-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7

@@ -68,7 +68,9 @@ public partial class Preferences : Window
     {
         currentShortcut = binding;
         BarShortcutValue.Text = binding.Format();
-        SidebarShortcutText.Text = $"{binding.Format(spaced: false)} · Ctrl+D";
+        Sections.ApplyTemplate();
+        if (Sections.Template?.FindName("SidebarShortcutText", Sections) is TextBlock sidebar)
+            sidebar.Text = $"{binding.Format(spaced: false)} · Ctrl+D";
         if (status != null)
         {
             ShortcutStatusText.Text = status;
@@ -136,10 +138,10 @@ public partial class Preferences : Window
 
     internal void ReloadAfterSetupGuide()
     {
-        AppLanguage.SelectedIndex = Math.Clamp(Read("AppLanguage", 0), 0, 3);
+        AppLanguage.SelectedIndex = Math.Clamp(Read("AppLanguage", 1), 0, 3);
         ContinuousVoice.IsChecked = Read("ContinuousVoice", 1) == 1;
         LiveVoice.SelectedIndex = Math.Clamp(Read("LiveVoice", 0), 0, 2);
-        ActionSpeed.SelectedIndex = Desktop.ResolveActionSpeed();
+        ActionSpeed.SelectedIndex = FrontWindow.ResolveActionSpeed();
         KeepFocusMode.SelectedIndex = Math.Clamp(Read("KeepFocusMode", 0), 0, 2);
         ScreenEdgeGlow.IsChecked = Read("ScreenEdgeGlow", 1) != 0;
         HideUserCursor.IsChecked = Read("HideUserCursorWhileControlling", 1) != 0;
@@ -212,7 +214,7 @@ public partial class Preferences : Window
         Width = Math.Min(Width, work.Width);
         Height = Math.Min(Height, work.Height);
         Theme.SelectedIndex = Math.Clamp(Read("Theme", 0), 0, 2);
-        AppLanguage.SelectedIndex = Math.Clamp(Read("AppLanguage", 0), 0, 3);
+        AppLanguage.SelectedIndex = Math.Clamp(Read("AppLanguage", 1), 0, 3);
         selectedIconColor = Math.Clamp(Read("IconColor", 0), 0, IconColorPalette.Swatches.Length - 1);
         BarTopper.SelectedIndex = Math.Clamp(Read("BarTopper", 0), 0, 4);
         ChristmasSnow.IsChecked = Read("ChristmasSnow", 0) == 1;
@@ -224,7 +226,7 @@ public partial class Preferences : Window
         Speak.IsChecked = Read("Speak", 0) == 1;
         ConfirmBeforeRunning.IsChecked = Read("RunDirectCommands", 1) != 1;
         GuideMode.IsChecked = Read("GuideMode", 0) == 1;
-        ActionSpeed.SelectedIndex = Desktop.ResolveActionSpeed();
+        ActionSpeed.SelectedIndex = FrontWindow.ResolveActionSpeed();
         KeepFocusMode.SelectedIndex = Math.Clamp(Read("KeepFocusMode", 0), 0, 2);
         ScreenEdgeGlow.IsChecked = Read("ScreenEdgeGlow", 1) != 0;
         HideUserCursor.IsChecked = Read("HideUserCursorWhileControlling", 1) != 0;
@@ -302,7 +304,6 @@ public partial class Preferences : Window
         CodexConsentAllowBtn.Click += (_, _) =>
         {
             ChatGPTAccount.GrantCodexCredentialConsent();
-            ChatGPTAccount.GrantCodexVoiceConsent();
             RefreshCodexPrivacyUi();
             ShowLiveChoice(requestConsent: false);
             CodexConsentChanged?.Invoke();
@@ -1265,7 +1266,7 @@ public partial class Preferences : Window
             CodexVoiceConsentPanel.Visibility = Visibility.Collapsed;
             CodexInstallPanel.Visibility = Visibility.Collapsed;
             if (!gemini)
-                BlinkDiveLiveHint.Text = T("Local dictation stays on this PC. Press Esc twice to stop.", "本機聽寫只在這台電腦上處理。按兩次 Esc 停止。", "本地听写只在这台电脑上处理。按两次 Esc 停止。");
+                BlinkDiveLiveHint.Text = T("Local dictation stays on this PC. Press Esc to stop.", "本機聽寫只在這台電腦上處理。按 Esc 停止。", "本地听写只在这台电脑上处理。按 Esc 停止。");
         }
     }
 

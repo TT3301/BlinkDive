@@ -86,7 +86,7 @@
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock x:Name="BadgeText" Text="SOFTWARE UPDATE" FontSize="10.5" FontWeight="SemiBold" Foreground="#38BDF8"/>
                             <TextBlock x:Name="TitleText" Text="Update available" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,2,0,0"/>
-                            <TextBlock x:Name="VersionLine" Text="v0.2.1 → v0.2.2" FontSize="12.5" FontFamily="Consolas" Foreground="{DynamicResource Muted}" Margin="0,3,0,0"/>
+                            <TextBlock x:Name="VersionLine" Text="v0.2.2" FontSize="12.5" FontFamily="Consolas" Foreground="{DynamicResource Muted}" Margin="0,3,0,0"/>
                         </StackPanel>
                     </DockPanel>
                 </Border>

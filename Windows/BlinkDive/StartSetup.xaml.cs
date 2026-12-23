@@ -31,13 +31,10 @@ public partial class StartSetup : Window
     private readonly double[] barLevels = new double[BarCount];
     private readonly DispatcherTimer micPollTimer;
     private readonly DispatcherTimer demoTimer;
-    private readonly DispatcherTimer waveIdleTimer;
+    private readonly System.Diagnostics.Stopwatch playback = new();
 
     private int stepIndex;
     private int lang;
-    private int demoAct;
-    private int demoTick;
-    private bool demoPlaying = true;
     private int selectedVoiceEngine;
     private bool isRecordingShortcut;
     private ShortcutBinding chosenShortcut = ShortcutBinding.BlinkDiveDefault;
@@ -52,8 +49,9 @@ public partial class StartSetup : Window
     {
         this.previewOnly = previewOnly;
         InitializeComponent();
+        dusk = Sky.Background;
 
-        lang = Preferences.Read("AppLanguage", 0);
+        lang = ShouldShow() ? 1 : Preferences.Read("AppLanguage", 1);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 24);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 24);
         ApplyTheme();
@@ -68,17 +66,10 @@ public partial class StartSetup : Window
         micPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
         micPollTimer.Tick += (_, _) => RefreshMicPermission(fromPoll: true);
 
-        demoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2600) };
-        demoTimer.Tick += (_, _) =>
-        {
-            if (!demoPlaying || stepIndex != 0) return;
-            demoAct = (demoAct + 1) % 3;
-            PlayDemoAct(demoAct);
-        };
-
-        waveIdleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
-        waveIdleTimer.Tick += (_, _) => AnimateDemoWaveTick();
-
+        demoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        demoTimer.Tick += (_, _) => DrawScene();
+        SizeChanged += (_, _) => LayoutScene();
+        BuildKeyboard();
         BuildWaveformBars();
 
         ContinuousToggle.IsChecked = Preferences.Read("ContinuousVoice", 1) == 1;
@@ -91,24 +82,14 @@ public partial class StartSetup : Window
         UpdateStepVisuals(animate: false);
         SetupSnow.IsEnabledSnow = Preferences.Read("ChristmasSnow", 0) == 1;
 
-        if (Animate)
-        {
-            StartAmbientAuras();
-            PlayDemoAct(0);
-            demoTimer.Start();
-            waveIdleTimer.Start();
-        }
-        else
-        {
-            PlayDemoAct(1);
-        }
+        PlayPauseDemoBtn.Visibility = Animate ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private bool Animate => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
 
     private void ApplyTheme()
     {
-        bool light = Preferences.IsLightTheme(Preferences.Read("Theme", 0));
+        bool light = SystemParameters.HighContrast && SystemColors.WindowColor.R > 128;
         void Set(string key, string day, string night)
         {
             var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(light ? day : night));
@@ -116,26 +97,19 @@ public partial class StartSetup : Window
             Resources[key] = b;
         }
 
-        Set("Canvas", "#FFFFFF", "#151518");
+        Set("Canvas", "#FFFFFF", "#242526");
         Set("Group", "#F5F5F7", "#222226");
         Set("Hover", "#EAEAEF", "#2D2D33");
         Set("Line", "#DCDCE2", "#34343B");
         Set("Ink", "#111113", "#F5F5F7");
-        Set("Secondary", "#5A5A63", "#A8A8B3");
-        Set("PrimaryBg", "#111113", "#FFFFFF");
+        Set("Secondary", "#5A5A63", "#CED0D6");
+        Set("PrimaryBg", "#111113", "#78D5FF");
         Set("PrimaryFg", "#FFFFFF", "#0A0A0C");
         Set("Accent", "#087A4B", "#3ECF8E");
         Set("AccentSky", "#0284C7", "#38BDF8");
         Set("ToggleOff", "#C7C7CE", "#3F3F46");
         Set("Warning", "#925304", "#FDE68A");
         Set("Error", "#B42318", "#FECACA");
-        // Mini-desktop stage stays moody & legible in both modes (just like Skydive hero card)
-        Set("StageBg", "#11131C", "#0C0E14");
-        Set("StageLine", "#2A2F42", "#262B3C");
-        Set("MockWinBg", "#1C202E", "#171A24");
-        Set("MockRowBg", "#262B3D", "#202432");
-        Set("MockInk", "#F4F5F8", "#F4F5F8");
-        Set("MockMuted", "#9BA3B8", "#9BA3B8");
     }
 
     internal static bool ShouldShow() => Preferences.Read("SawStartSetup", 0) != 1;
@@ -174,7 +148,7 @@ public partial class StartSetup : Window
             RefreshEngineCards();
             RefreshCodexCard();
             RefreshMicPermission(fromPoll: false);
-            PlayDemoAct(demoAct);
+
             UpdateStepVisuals(animate: false);
         }
     }
@@ -192,21 +166,21 @@ public partial class StartSetup : Window
         Title = T("Welcome to BlinkDive", "歡迎使用 BlinkDive", "欢迎使用 BlinkDive");
         CloseBtn.ToolTip = T("Skip setup", "略過引導", "跳过引导");
 
-        S0Eyebrow.Text = T("MEET BLINKDIVE", "認識 BLINKDIVE", "认识 BLINKDIVE");
-        S0Title.Text = T("Talk or type. Watch it act on your desktop.", "說一句或打一行，直接幫你操作桌面。", "说一句或打一行，直接帮你操作桌面。");
-        S0Subtitle.Text = T(
-            "A calm floating companion that sits at the top of your screen and stays ready in your system tray.",
-            "安靜浮動在螢幕上方的智慧夥伴，關閉視窗時常駐右下角系統匣隨時待命。",
-            "安静浮动在屏幕顶部的智能伙伴，关闭窗口时常驻右下角托盘随时待命。");
-        MockAppTitle.Text = T("Display settings", "顯示設定", "显示设置");
-        MockRowTitle.Text = T("Dark Mode", "深色模式", "深色模式");
-        MockRowSub.Text = T("Reduce glare while working at night", "降低夜間工作時的螢幕眩光", "降低夜间工作时的屏幕眩光");
-        StageTrayBadge.Text = T("Closing hides to tray · Right-click → Quit", "關閉縮小至系統匣 · 右鍵圖示結束", "关闭最小化到托盘 · 右键图标退出");
-        ActBtn0.Content = T("1 · Summon", "1 · 喚起", "1 · 唤起");
-        ActBtn1.Content = T("2 · Speak", "2 · 說話", "2 · 说话");
-        ActBtn2.Content = T("3 · Watch & stop", "3 · 執行與停止", "3 · 执行与停止");
-        PlayPauseDemoBtn.Content = demoPlaying ? T("Pause", "暫停", "暂停") : T("Play", "播放", "播放");
+        S0Title.Text = Title;
+        S0Subtitle.Text = T("Type a request or say it aloud. Watch BlinkDive work on your desktop.",
+            "打字或說出你的需求，看 BlinkDive 在桌面上操作。", "打字或说出你的需求，看 BlinkDive 在桌面上操作。");
+        TrayOpen.Text = T("Open BlinkDive", "開啟 BlinkDive", "打开 BlinkDive");
+        TrayQuit.Text = T("Quit BlinkDive", "結束 BlinkDive", "退出 BlinkDive");
+        UpdatePlaybackButton();
+        string pauseKey = PauseKeyConfig.Label(UserTakeover.CurrentPauseKey());
+        ReadyKeyPause.Text = pauseKey;
+        S0LockHint.Text = T(
+            $"AI control locks your keyboard and mouse. Press {pauseKey} to pause and take over or Esc to stop. Guide mode leaves you in control.",
+            $"AI 操作時會鎖定鍵盤與滑鼠。按 {pauseKey} 暫停接管，按 Esc 停止。引導模式不會鎖定鍵鼠。",
+            $"AI 操作时会锁定键盘和鼠标。按 {pauseKey} 暂停接管，按 Esc 停止。引导模式不会锁定键鼠。");
 
+        PermGuideTitle.Text = T("Enable microphone access", "開啟麥克風權限", "打开麦克风权限");
+        TestMicBtn.Content = micTester == null ? T("Test mic", "測試麥克風", "测试麦克风") : T("Stop test", "停止測試", "停止测试");
         S1Title.Text = T("Microphone & permissions", "麥克風與權限", "麦克风与权限");
         S1Subtitle.Text = T(
             "Test your microphone live. Local Whisper keeps offline voice audio on this PC.",
@@ -218,15 +192,23 @@ public partial class StartSetup : Window
 
         S2Title.Text = T("Privacy & Codex credentials", "隱私與 Codex 憑證", "隐私与 Codex 凭证");
         S2Subtitle.Text = T(
-            "BlinkDive never reads your Codex login before you choose. You decide right here.",
-            "BlinkDive 絕不會在啟動前偷偷讀取你的 Codex 登入憑證，一切由你在這裡決定。",
-            "BlinkDive 绝不会在启动前读取你的 Codex 登录凭证，一切由你在这里决定。");
+            "Without your permission, BlinkDive only checks whether the file exists.",
+            "在你允許前，BlinkDive 只會檢查檔案是否存在。",
+            "在你允许前，BlinkDive 只会检查文件是否存在。");
+        CodexCardHeading.Text = T("~/.codex/auth.json (optional)", "~/.codex/auth.json（選用）", "~/.codex/auth.json（可选）");
         ShieldLocal.Text = T("Local DPAPI only", "僅限本機 DPAPI", "仅限本地 DPAPI");
         ShieldNoUpload.Text = T("Never uploaded to BlinkDive", "絕不上傳至 BlinkDive", "绝不上传到 BlinkDive");
         ShieldDirect.Text = T("Direct to OpenAI only", "僅直連 OpenAI", "仅直连 OpenAI");
-        CodexPurposeText.Text = CodexPrivacy.CredentialPurposes(lang);
+        CodexPurposeText.Text = T(
+            "Allow BlinkDive to read this file to sign in to ChatGPT for multi-step planning and answers. You can separately select Codex Voice to send audio to ChatGPT for transcription. Skip to keep using local commands without these features.",
+            "允許 BlinkDive 讀取這個檔案，登入 ChatGPT 進行多步驟規劃與問答。你也可以另外選用 Codex 語音，將音訊傳送至 ChatGPT 轉寫。略過後仍可使用本機指令。",
+            "允许 BlinkDive 读取这个文件，登录 ChatGPT 进行多步规划与问答。你也可以单独选择 Codex 语音，将音频发送至 ChatGPT 转写。跳过后仍可使用本地指令。");
         AllowCodexBtn.Content = T("Allow local Codex read", "允許讀取本機 Codex", "允许读取本地 Codex");
         SkipCodexBtn.Content = T("Skip / keep local", "略過 / 僅用本機", "跳过 / 仅用本地");
+        CodexSettingsHint.Text = T(
+            "You can enable or disable this later in Settings → Models.",
+            "之後可隨時在「設定 → 模型」重新開啟或關閉。",
+            "之后可随时在“设置 → 模型”重新开启或关闭。");
         LocalTitle.Text = T("BlinkDive Live (Local Whisper)", "BlinkDive Live（本機離線 Whisper）", "BlinkDive Live（本地离线 Whisper）");
         CodexTitle.Text = T("Codex Voice (ChatGPT transcription)", "Codex 語音（ChatGPT 轉寫）", "Codex 语音（ChatGPT 转写）");
         GeminiTitle.Text = T("Gemini Live (bring your own API key)", "Gemini Live（使用自己的 API 金鑰）", "Gemini Live（使用自己的 API 密钥）");
@@ -257,117 +239,11 @@ public partial class StartSetup : Window
             "BlinkDive 会常驻在右下角托盘。关闭窗口只会最小化隐藏；右键托盘图标选择“退出”才会退出。");
         ReadyLabelSummon.Text = T("Open bar", "喚起輸入列", "唤起输入栏");
         ReadyLabelVoice.Text = T("Talk", "語音", "语音");
+        ReadyLabelPause.Text = T("Pause & take over", "暫停接管", "暂停接管");
         ReadyLabelStop.Text = T("Stop", "停止", "停止");
-        ReadyTryHint.Text = T(
-            "Try saying: “Open Notepad and type hello” or “Switch to Dark Mode”",
-            "試試說：「開啟記事本並輸入你好」或「切換到深色模式」",
-            "试试说：“打开记事本并输入你好”或“切换到深色模式”");
+        ReadyLockHint.Text = S0LockHint.Text;
 
         BackBtn.Content = T("Back", "上一步", "上一步");
-    }
-
-    private void StartAmbientAuras()
-    {
-        var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-        var auraOp = new DoubleAnimation(0.32, 0.72, TimeSpan.FromMilliseconds(1800))
-        {
-            AutoReverse = true,
-            RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = ease
-        };
-        StageAura.BeginAnimation(OpacityProperty, auraOp);
-        DemoOrbAura.BeginAnimation(OpacityProperty, new DoubleAnimation(0.25, 0.85, TimeSpan.FromMilliseconds(1200))
-        {
-            AutoReverse = true,
-            RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = ease
-        });
-        ReadyAura.BeginAnimation(OpacityProperty, new DoubleAnimation(0.35, 0.85, TimeSpan.FromMilliseconds(1400))
-        {
-            AutoReverse = true,
-            RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = ease
-        });
-    }
-
-    private void AnimateDemoWaveTick()
-    {
-        if (stepIndex != 0 || !demoPlaying) return;
-        demoTick++;
-        Border[] bars = [Dw0, Dw1, Dw2, Dw3, Dw4];
-        for (int i = 0; i < bars.Length; i++)
-        {
-            double wave = Math.Abs(Math.Sin((demoTick * 0.55) + i * 0.95));
-            bars[i].Height = demoAct == 1 ? 4 + wave * 11 : (demoAct == 2 ? 4 + wave * 6 : 4);
-        }
-    }
-
-    private void ActClicked(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string s } && int.TryParse(s, out int act))
-        {
-            demoAct = Math.Clamp(act, 0, 2);
-            PlayDemoAct(demoAct);
-        }
-    }
-
-    private void ToggleDemoPlayback(object sender, RoutedEventArgs e)
-    {
-        demoPlaying = !demoPlaying;
-        PlayPauseDemoBtn.Content = demoPlaying ? T("Pause", "暫停", "暂停") : T("Play", "播放", "播放");
-    }
-
-    private void PlayDemoAct(int act)
-    {
-        Button[] btns = [ActBtn0, ActBtn1, ActBtn2];
-        for (int i = 0; i < btns.Length; i++)
-            btns[i].BorderBrush = (Brush)Resources[i == act ? "AccentSky" : "Line"];
-
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        if (act == 0)
-        {
-            DemoTranscript.Text = T($"Press {chosenShortcut.Format()}", $"按下 {chosenShortcut.Format()}", $"按下 {chosenShortcut.Format()}");
-            DemoDoneBadge.Visibility = Visibility.Collapsed;
-            MockToggleTrack.Background = new SolidColorBrush(Color.FromRgb(82, 82, 91));
-            if (MockToggleKnob.RenderTransform is TranslateTransform kt) kt.X = 0;
-            DemoRing.Opacity = 0;
-            DemoCursor.Opacity = 0;
-        }
-        else if (act == 1)
-        {
-            DemoTranscript.Text = T("“Turn on Dark Mode”", "「開啟深色模式」", "“开启深色模式”");
-            DemoDoneBadge.Visibility = Visibility.Collapsed;
-            MockToggleTrack.Background = new SolidColorBrush(Color.FromRgb(82, 82, 91));
-            if (MockToggleKnob.RenderTransform is TranslateTransform kt) kt.X = 0;
-            DemoRing.Opacity = 0;
-            DemoCursor.Opacity = Animate ? 1 : 0;
-            if (Animate && DemoCursor.RenderTransform is TranslateTransform ct)
-            {
-                ct.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(220, 506, TimeSpan.FromMilliseconds(900)) { EasingFunction = ease });
-                ct.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(82, 168, TimeSpan.FromMilliseconds(900)) { EasingFunction = ease });
-            }
-        }
-        else
-        {
-            DemoTranscript.Text = T("Dark Mode enabled · Esc × 2 stops", "已開啟深色模式 · 連按 Esc 停止", "已开启深色模式 · 连按 Esc 停止");
-            DemoDoneBadge.Visibility = Visibility.Visible;
-            MockToggleTrack.Background = new SolidColorBrush(Color.FromRgb(62, 207, 142));
-            if (MockToggleKnob.RenderTransform is TranslateTransform kt)
-            {
-                if (Animate) kt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, 18, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
-                else kt.X = 18;
-            }
-            if (Animate && DemoRing.RenderTransform is ScaleTransform rs)
-            {
-                DemoRing.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 0.95, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
-                rs.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
-                rs.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(420)) { EasingFunction = ease });
-            }
-            else
-            {
-                DemoRing.Opacity = 0.95;
-            }
-        }
     }
 
     private void BuildWaveformBars()
@@ -417,6 +293,7 @@ public partial class StartSetup : Window
 
     private void UpdateStepVisuals(bool animate)
     {
+        StartScene();
         if (stepIndex != 1 && micTester != null) StopMicTest();
         if (stepIndex == 1) micPollTimer.Start();
         else micPollTimer.Stop();
@@ -439,7 +316,10 @@ public partial class StartSetup : Window
                     steps[i].Opacity = 1;
                 }
             }
-            dots[i].Width = active ? 28 : 10;
+            double width = active ? 28 : 10;
+            if (animate && Animate)
+                dots[i].BeginAnimation(WidthProperty, new DoubleAnimation(width, TimeSpan.FromMilliseconds(220)));
+            else dots[i].Width = width;
             dots[i].Background = (Brush)Resources[active ? "AccentSky" : (i < stepIndex ? "Accent" : "Line")];
         }
 
@@ -692,6 +572,12 @@ public partial class StartSetup : Window
                 "已允许本地读取（绝不上传到 BlinkDive），可随时在设置中撤销。");
             CodexConsentStateText.Visibility = Visibility.Visible;
         }
+        else if (ChatGPTAccount.HasDeclinedCodexCredentials())
+        {
+            CodexDetectText.Text = T("Kept off", "維持關閉", "保持关闭");
+            CodexDetectText.Foreground = (Brush)Resources["Secondary"];
+            CodexConsentStateText.Visibility = Visibility.Collapsed;
+        }
         else if (fileExists)
         {
             CodexDetectText.Text = T("Detected · not read", "已偵測 · 尚未讀取", "已检测 · 尚未读取");
@@ -711,10 +597,7 @@ public partial class StartSetup : Window
         if (!previewOnly)
         {
             ChatGPTAccount.GrantCodexCredentialConsent();
-            ChatGPTAccount.GrantCodexVoiceConsent();
         }
-        selectedVoiceEngine = 2;
-        if (!previewOnly) SavePref("LiveVoice", 2);
         RefreshCodexCard();
         RefreshEngineCards();
     }
@@ -742,12 +625,18 @@ public partial class StartSetup : Window
     {
         int engine = sender == CardCodex ? 2 : sender == CardGemini ? 1 : 0;
         if (engine == selectedVoiceEngine) return;
+        if (engine == 2 && !previewOnly && ChatGPTAccount.HasCodexCredentialConsent())
+            ChatGPTAccount.GrantCodexVoiceConsent();
         selectedVoiceEngine = engine;
         if (!previewOnly) SavePref("LiveVoice", selectedVoiceEngine);
     }
 
     private void RefreshEngineCards()
     {
+        bool consented = ChatGPTAccount.HasCodexCredentialConsent();
+        CardCodex.IsEnabled = consented;
+        if (selectedVoiceEngine == 2 && (!consented || !ChatGPTAccount.HasCodexVoiceConsent()))
+            selectedVoiceEngine = 0;
         CardLocal.IsChecked = selectedVoiceEngine == 0;
         CardCodex.IsChecked = selectedVoiceEngine == 2;
         CardGemini.IsChecked = selectedVoiceEngine == 1;
@@ -760,17 +649,17 @@ public partial class StartSetup : Window
             : T("Audio stays 100% on this PC. Auto-downloads Whisper on first use.", "音訊 100% 留在本機，首次使用會自動下載 Whisper。", "音频 100% 留在本地，首次使用自动下载 Whisper。");
 
         bool hasFile = CodexPrivacy.AuthFileExists();
-        bool consented = ChatGPTAccount.HasCodexCredentialConsent();
         BadgeCodexText.Text = consented ? T("Allowed", "已允許", "已允许") : (hasFile ? T("Detected", "已偵測", "已检测") : "ChatGPT");
         BadgeCodexText.Foreground = (Brush)Resources[consented ? "Accent" : "Secondary"];
         CodexSub.Text = consented
-            ? T("Opted in — uses ChatGPT Voice directly (never uploaded to BlinkDive).", "已同意授權，直連 ChatGPT 語音轉寫（絕不上傳至 BlinkDive）。", "已同意授权，直连 ChatGPT 语音转写（绝不上传到 BlinkDive）。")
+            ? T("Select to send your audio to ChatGPT for transcription.", "選取後允許傳送音訊至 ChatGPT 轉寫。", "选择后允许发送音频至 ChatGPT 转写。")
             : T("Only reads ~/.codex/auth.json if you click Allow above.", "唯有點擊上方「允許」後才會讀取 ~/.codex/auth.json。", "仅在点击上方“允许”后才会读取 ~/.codex/auth.json。");
     }
 
     private void RefreshShortcutPreview()
     {
         SetupShortcutPreview.Text = chosenShortcut.Format();
+        HighlightKeys();
         ReadyKeySummon.Text = chosenShortcut.Format(spaced: false);
     }
 
@@ -868,7 +757,6 @@ public partial class StartSetup : Window
     private void CloseClicked(object sender, RoutedEventArgs e)
     {
         StopMicTest();
-        if (!previewOnly) MarkSeen();
         try { DialogResult = false; }
         catch (InvalidOperationException) { }
         Close();
@@ -879,8 +767,6 @@ public partial class StartSetup : Window
         StopMicTest();
         if (!previewOnly)
         {
-            MarkSeen();
-            SavePref("AppLanguage", lang);
             SavePref("ContinuousVoice", ContinuousToggle.IsChecked == true ? 1 : 0);
             SavePref("LiveVoice", selectedVoiceEngine);
             SavePrefString("ShortcutBinding", chosenShortcut.Serialize());
@@ -893,9 +779,14 @@ public partial class StartSetup : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        if (!previewOnly)
+        {
+            SavePref("AppLanguage", lang);
+            MarkSeen();
+        }
         micPollTimer.Stop();
         demoTimer.Stop();
-        waveIdleTimer.Stop();
+        playback.Stop();
         StopPermissionDemoAnimation();
         StopMicTest();
     }

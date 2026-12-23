@@ -140,24 +140,31 @@ public partial class UpdateWindow : Window
             });
             await UpdateChecker.DownloadFileAsync(release.PlatformAsset.DownloadUrl, zipPath, progress, cts.Token);
 
-            // 2. Verify SHA-256 against SHA256SUMS if provided by release
-            if (release.ChecksumAsset != null)
-            {
-                ProgressStatus.Text = AppUiLocale.T(lang, "Verifying integrity (SHA-256)…", "正在驗證完整性（SHA-256）…", "正在验证完整性（SHA-256）…");
-                string sumsPath = Path.Combine(workDir, "SHA256SUMS");
-                await UpdateChecker.DownloadFileAsync(release.ChecksumAsset.DownloadUrl, sumsPath, null, cts.Token);
-                var sums = UpdateChecker.ParseSha256Sums(await File.ReadAllTextAsync(sumsPath, cts.Token));
-                if (sums.TryGetValue(release.PlatformAsset.Name, out string? expected))
-                {
-                    string actual = UpdateChecker.ComputeSha256Hex(zipPath);
-                    if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException(AppUiLocale.T(
-                            lang,
-                            "Checksum mismatch. Download cancelled for your safety.",
-                            "SHA-256 校驗不符，已取消安裝以確保安全。",
-                            "SHA-256 校验不符，已取消安装以确保安全。"));
-                }
-            }
+            // 2. Verify SHA-256 against the required SHA256SUMS asset
+            if (release.ChecksumAsset == null)
+                throw new InvalidDataException(AppUiLocale.T(
+                    lang,
+                    "This release has no SHA256SUMS file. Update cancelled for your safety.",
+                    "此版本缺少 SHA256SUMS 校驗檔，已取消安裝以確保安全。",
+                    "此版本缺少 SHA256SUMS 校验文件，已取消安装以确保安全。"));
+            ProgressStatus.Text = AppUiLocale.T(lang, "Verifying integrity (SHA-256)…", "正在驗證完整性（SHA-256）…", "正在验证完整性（SHA-256）…");
+            string sumsPath = Path.Combine(workDir, "SHA256SUMS");
+            await UpdateChecker.DownloadFileAsync(release.ChecksumAsset.DownloadUrl, sumsPath, null, cts.Token);
+            var sums = UpdateChecker.ParseSha256Sums(await File.ReadAllTextAsync(sumsPath, cts.Token));
+            string assetName = Path.GetFileName(release.PlatformAsset.Name);
+            if (!sums.TryGetValue(assetName, out string? expected))
+                throw new InvalidDataException(AppUiLocale.T(
+                    lang,
+                    "SHA256SUMS does not list the update file. Update cancelled for your safety.",
+                    "SHA256SUMS 中沒有此更新檔的記錄，已取消安裝以確保安全。",
+                    "SHA256SUMS 中没有此更新文件的记录，已取消安装以确保安全。"));
+            string actual = UpdateChecker.ComputeSha256Hex(zipPath);
+            if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(AppUiLocale.T(
+                    lang,
+                    "Checksum mismatch. Download cancelled for your safety.",
+                    "SHA-256 校驗不符，已取消安裝以確保安全。",
+                    "SHA-256 校验不符，已取消安装以确保安全。"));
 
             // 3. Extract safely with zip-slip protection
             ProgressStatus.Text = AppUiLocale.T(lang, "Extracting package…", "正在解壓縮更新…", "正在解压更新…");

@@ -116,7 +116,7 @@ internal sealed class AgentOverlay : Window
                 Color.FromArgb(0, 56, 189, 248)),
             IsHitTestVisible = false
         };
-        // Plump, rounded teardrop-pointer inspired by OpenAI Computer Use (tip at local ~3,2 -> DIP 19,18).
+        // Plump, rounded teardrop-pointer inspired by OpenAI Computer Use (tip at local ~3,3 -> DIP 19,19).
         var cursorBodyBrush = new LinearGradientBrush(
             Color.FromRgb(26, 30, 44),
             Color.FromRgb(12, 16, 26),
@@ -125,24 +125,13 @@ internal sealed class AgentOverlay : Window
         cursorBodyBrush.Freeze();
         cursorArrow = new System.Windows.Shapes.Path
         {
-            Data = Geometry.Parse("M 4,2 C 1.8,1.2 1.0,2.8 1.6,5.2 L 5.8,21.5 C 6.6,24.4 10.2,24.8 11.7,22.2 L 14.5,17.4 C 14.9,16.7 15.6,16.2 16.4,16.0 L 21.8,14.5 C 24.5,13.7 24.6,9.8 21.9,8.7 Z"),
+            Data = Geometry.Parse("M8,2 C3,0.5 0.5,3 2,8 C4,14.67 5,22 8,27 C10.7,31.5 16,31 18,26 C19.8,21.5 21.5,19.8 26,18 C31,16 31.5,10.7 27,8 C22,5 14.67,4 8,2 Z"),
             Fill = cursorBodyBrush,
             Stroke = Brushes.White,
             StrokeThickness = 2.0,
             StrokeLineJoin = PenLineJoin.Round,
             Margin = new Thickness(16, 16, 0, 0),
             Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Opacity = 0.45, Color = Color.FromRgb(14, 165, 233) }
-        };
-        var cursorAccentDot = new Ellipse
-        {
-            Width = 5.0,
-            Height = 5.0,
-            Fill = new SolidColorBrush(Color.FromRgb(125, 211, 252)),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(25, 24, 0, 0),
-            Opacity = 0.9,
-            IsHitTestVisible = false
         };
         cursorCaption = new TextBlock
         {
@@ -159,7 +148,7 @@ internal sealed class AgentOverlay : Window
             BorderBrush = new SolidColorBrush(Color.FromArgb(145, 56, 189, 248)),
             BorderThickness = new Thickness(1.2),
             Padding = new Thickness(10, 4.5, 10, 4.5),
-            Margin = new Thickness(40, 28, 0, 0),
+            Margin = new Thickness(50, 34, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.42, Color = Colors.Black },
@@ -169,7 +158,6 @@ internal sealed class AgentOverlay : Window
         cursorCanvas.Children.Add(clickRipple);
         cursorCanvas.Children.Add(cursorHalo);
         cursorCanvas.Children.Add(cursorArrow);
-        cursorCanvas.Children.Add(cursorAccentDot);
         cursorCanvas.Children.Add(cursorPill);
 
         cursorWindow = new Window
@@ -307,6 +295,7 @@ internal sealed class AgentOverlay : Window
 
     internal async Task GlideCursorAsync(Point physicalTarget, string caption, bool guideMode, bool ripple = false, CancellationToken token = default)
     {
+        await UserTakeover.WaitWhilePausedAsync(token);
         clickRipple.Stroke = new SolidColorBrush(Color.FromRgb(56, 189, 248));
         cursorCaption.Text = caption;
 
@@ -321,15 +310,15 @@ internal sealed class AgentOverlay : Window
         }
 
         var (scaleX, scaleY) = GetMonitorDpiScale(physicalTarget);
-        // Rounded plump cursor tip sits at DIP (19, 18) inside cursorWindow (Margin 16 + curve start ~3,2).
+        // Rounded plump cursor tip sits at DIP (19, 19) inside cursorWindow.
         double hotX = 19.0 * scaleX;
-        double hotY = 18.0 * scaleY;
+        double hotY = 19.0 * scaleY;
 
         Point start = lastCursorPos;
         double dx = physicalTarget.X - start.X;
         double dy = physicalTarget.Y - start.Y;
         double distance = Math.Sqrt(dx * dx + dy * dy);
-        int speed = Desktop.ResolveActionSpeed();
+        int speed = FrontWindow.ResolveActionSpeed();
         int steps = speed switch
         {
             1 => Math.Clamp((int)(distance / 26.0), 12, 34), // Deliberate
@@ -339,7 +328,8 @@ internal sealed class AgentOverlay : Window
         int stepDelayMs = speed switch { 1 => 20, 2 => 8, _ => 16 };
         for (int i = 1; i <= steps; i++)
         {
-            token.ThrowIfCancellationRequested();
+            await UserTakeover.WaitWhilePausedAsync(token);
+            if (!cursorWindow.IsVisible) cursorWindow.Show();
             double t = i / (double)steps;
             double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
             int px = (int)Math.Round(start.X + (physicalTarget.X - start.X) * eased - hotX);
@@ -355,9 +345,9 @@ internal sealed class AgentOverlay : Window
             {
                 var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
                 var duration = TimeSpan.FromMilliseconds(460);
-                clickRipple.BeginAnimation(WidthProperty, new DoubleAnimation(14, 52, duration) { EasingFunction = ease });
-                clickRipple.BeginAnimation(HeightProperty, new DoubleAnimation(14, 52, duration) { EasingFunction = ease });
-                clickRipple.BeginAnimation(MarginProperty, new ThicknessAnimation(new Thickness(12, 11, 0, 0), new Thickness(-7, -8, 0, 0), duration) { EasingFunction = ease });
+                clickRipple.BeginAnimation(WidthProperty, new DoubleAnimation(14, 38, duration) { EasingFunction = ease });
+                clickRipple.BeginAnimation(HeightProperty, new DoubleAnimation(14, 38, duration) { EasingFunction = ease });
+                clickRipple.BeginAnimation(MarginProperty, new ThicknessAnimation(new Thickness(12, 12, 0, 0), new Thickness(0), duration) { EasingFunction = ease });
                 clickRipple.BeginAnimation(OpacityProperty, new DoubleAnimation(0.95, 0, duration) { EasingFunction = ease });
             }
             if (cursorWindow.Dispatcher.CheckAccess()) Ripple();

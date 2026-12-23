@@ -74,6 +74,14 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     public string Title => ReadTitle(Handle);
     public string ProcessName => ReadProcessName(Pid);
 
+    private static bool IsTrayWindow(nint handle)
+    {
+        var name = new StringBuilder(80);
+        Native.GetClassNameW(handle, name, name.Capacity);
+        return name.ToString() is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
+            or "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland";
+    }
+
     public bool SameWindow(FrontWindow? other) =>
         other != null && Handle != 0 && Handle == other.Handle && Pid == other.Pid;
 
@@ -85,7 +93,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             IsCloaked(handle) || !Native.GetWindowRect(handle, out var r) || r.Right <= r.Left || r.Bottom <= r.Top)
             return null;
         Native.GetWindowThreadProcessId(handle, out uint pid);
-        if (pid == 0 || handle == Native.GetShellWindow() || IsBlinkDiveProcess(pid)) return null;
+        if (pid == 0 || handle == Native.GetShellWindow() || IsTrayWindow(handle) || IsBlinkDiveProcess(pid)) return null;
         return new(handle, pid, new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
     }
 
@@ -111,7 +119,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         {
             if (hwnd == 0 || hwnd == shell || !Native.IsWindowVisible(hwnd) || IsCloaked(hwnd)) return true;
             long exStyle = Native.GetWindowLongPtrW(hwnd, GwlExStyle).ToInt64();
-            if ((exStyle & WsExToolWindow) != 0) return true;
+            if ((exStyle & WsExToolWindow) != 0 || IsTrayWindow(hwnd)) return true;
             Native.GetWindowThreadProcessId(hwnd, out uint pid);
             string process = ReadProcessName(pid);
             if (process.Equals("BlinkDive", StringComparison.OrdinalIgnoreCase)) return true;
@@ -134,13 +142,28 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         return results;
     }
 
-    public static WindowSummary? FindWindow(long? hwnd, string? match)
+    public static WindowSummary? FindWindow(long? hwnd, string? match, long? preferredHwnd = null)
     {
         var windows = ListWindows();
         if (hwnd is > 0)
             return windows.FirstOrDefault(w => w.Hwnd == hwnd.Value);
         if (string.IsNullOrWhiteSpace(match)) return null;
+        return MatchWindow(windows, match, preferredHwnd);
+    }
+
+    internal static WindowSummary? MatchWindow(IEnumerable<WindowSummary> windows, string match, long? preferredHwnd = null)
+    {
         string needle = match.Trim();
+        if (AppLauncher.TryBrowserRequest(needle, out var browser))
+        {
+            // A page or document named "Browser" must not intercept an app request.
+            return windows.Where(w => browser == null ? AppLauncher.IsBrowser(w.Process)
+                    : w.Process.Equals(browser, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(w => w.Hwnd == preferredHwnd)
+                .ThenByDescending(w => w.Active)
+                .ThenBy(w => w.Minimized)
+                .FirstOrDefault();
+        }
         return windows.FirstOrDefault(w => w.Title.Equals(needle, StringComparison.OrdinalIgnoreCase))
             ?? windows.FirstOrDefault(w => w.Process.Equals(needle, StringComparison.OrdinalIgnoreCase))
             ?? windows.FirstOrDefault(w => w.Title.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
@@ -149,6 +172,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
 
     public static async Task<FrontWindow> ActivateWindowAsync(nint handle, CancellationToken token)
     {
+        await UserTakeover.WaitWhilePausedAsync(token);
         if (handle == 0 || !Native.IsWindow(handle))
             throw new InvalidOperationException("Target window no longer exists.");
         Native.GetWindowThreadProcessId(handle, out uint pid);
@@ -159,12 +183,14 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             Native.ShowWindow(handle, SwRestore);
             await Task.Delay(80, token);
         }
+        await UserTakeover.WaitWhilePausedAsync(token);
         TryForceForeground(handle);
         for (int attempt = 0; attempt < 15; attempt++)
         {
             token.ThrowIfCancellationRequested();
             if (Native.GetForegroundWindow() == handle && Read(handle) is { } ready)
                 return ready;
+            await UserTakeover.WaitWhilePausedAsync(token);
             if (attempt is 3 or 7 or 11) TryForceForeground(handle);
             await Task.Delay(25, token);
         }
@@ -175,6 +201,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
 
     private static void TryForceForeground(nint target)
     {
+        if (UserTakeover.Paused) return;
         nint front = Native.GetForegroundWindow();
         uint currentThread = Native.GetCurrentThreadId();
         uint frontThread = front != 0 ? Native.GetWindowThreadProcessId(front, out _) : 0;
@@ -270,6 +297,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
 
     public async Task<List<Target>> ObserveAsync(Command command, CancellationToken token)
     {
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireFront();
         if (command.Kind == Operation.Follow && Vision.IsSquare(command.Text))
             return await Vision.SquaresAsync(this, command.Text, token);
@@ -279,7 +307,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         try { controls = await Reads.ReadAsync(Pid, Controls, TimeSpan.FromSeconds(4), token); }
         finally { observeName = null; }
         LocalTiming.Mark(TimingStage.UiaEnd);
-        token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireFront();
         if (command.Kind == Operation.Follow) return controls.Where(t => t.Role != "Text").ToList();
         if (command.Kind == Operation.Task || command.Steps != null ||
@@ -289,7 +317,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             AddWords(command, controls, await Vision.WordsAsync(this, command, token));
             LocalTiming.Mark(TimingStage.OcrEnd);
         }
-        token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireFront();
         return controls;
     }
@@ -503,18 +531,24 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
     }
 
+    private async Task CheckKeyboardTargetAsync(CancellationToken token)
+    {
+        do
+        {
+            await UserTakeover.WaitWhilePausedAsync(token);
+            if (await FocusedIsPasswordAsync(token))
+                throw new InvalidOperationException("Typing into password fields is blocked.");
+            token.ThrowIfCancellationRequested();
+        } while (UserTakeover.Paused);
+        RequireReady();
+    }
+
     public async Task SendShortcutAsync(KeyShortcut shortcut, Action admit, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
-        if (await FocusedIsPasswordAsync(token))
-            throw new InvalidOperationException("Keyboard shortcuts are blocked in password fields.");
-        token.ThrowIfCancellationRequested();
-        await UserTakeover.WaitWhilePausedAsync(token);
-        RequireReady();
-        if (await FocusedIsPasswordAsync(token))
-            throw new InvalidOperationException("Keyboard shortcuts are blocked in password fields.");
+        await CheckKeyboardTargetAsync(token);
         admit();
         var downModifiers = new List<ushort>();
         try
@@ -525,8 +559,8 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
                 downModifiers.Add(mod);
             }
             Native.Send(Native.Input.VirtualKey(shortcut.VirtualKey, up: false, shortcut.Extended));
-            await Task.Delay(12, token);
-            Native.Send(Native.Input.VirtualKey(shortcut.VirtualKey, up: true, shortcut.Extended));
+            try { await Task.Delay(12, token); }
+            finally { Native.Send(Native.Input.VirtualKey(shortcut.VirtualKey, up: true, shortcut.Extended)); }
             LocalTiming.Mark(TimingStage.InputSent);
         }
         finally
@@ -551,7 +585,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         string? targetKey = ElementKeyAt(point);
         LocalTiming.Mark(TimingStage.PointerPlaced);
         await Task.Delay(16, token);
-        token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         RequireReady();
         if (!VisibleOrUncover(point) || !Native.GetCursorPos(out var cursor) ||
             Math.Abs(cursor.X - px) > 2 || Math.Abs(cursor.Y - py) > 2)
@@ -587,8 +621,11 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         foreach (char c in text)
         {
             token.ThrowIfCancellationRequested();
-            await UserTakeover.WaitWhilePausedAsync(token);
-            if (editor != await FocusedEditorAsync(token)) throw new InvalidOperationException("The input field changed.");
+            do
+            {
+                await UserTakeover.WaitWhilePausedAsync(token);
+                if (editor != await FocusedEditorAsync(token)) throw new InvalidOperationException("The input field changed.");
+            } while (UserTakeover.Paused);
             token.ThrowIfCancellationRequested();
             RequireReady();
             if (!started) checkPreview();
@@ -606,10 +643,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         foreach (var rune in text.EnumerateRunes())
         {
             token.ThrowIfCancellationRequested();
-            await UserTakeover.WaitWhilePausedAsync(token);
-            RequireReady();
-            if (await FocusedIsPasswordAsync(token))
-                throw new InvalidOperationException("Typing into password fields is blocked.");
+            await CheckKeyboardTargetAsync(token);
             if (!started)
             {
                 admit();
@@ -635,9 +669,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         if (speed == 2)
         {
             // Fast: jump directly to target
-            bool jumped = Native.SetCursorPos(px, py);
-            UserTakeover.NoteAgentCursor();
-            return jumped;
+            return Native.MovePointer(px, py);
         }
         int maxSteps = speed == 1 ? 28 : 10;
         double lerp = speed == 1 ? 0.25 : 0.45;
@@ -646,23 +678,20 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         {
             token.ThrowIfCancellationRequested();
             await UserTakeover.WaitWhilePausedAsync(token);
-            if (!Native.GetCursorPos(out var now)) return Native.SetCursorPos(px, py);
+            if (!Native.GetCursorPos(out var now)) return Native.MovePointer(px, py);
             if (Math.Abs(now.X - px) <= 1 && Math.Abs(now.Y - py) <= 1)
             {
-                UserTakeover.NoteAgentCursor();
                 return true;
             }
             int x = now.X + (int)Math.Round((px - now.X) * lerp);
             int y = now.Y + (int)Math.Round((py - now.Y) * lerp);
             if (x == now.X) x = px;
             if (y == now.Y) y = py;
-            if (!Native.SetCursorPos(x, y)) return false;
-            UserTakeover.NoteAgentCursor();
+            if (!Native.MovePointer(x, y)) return false;
             await Task.Delay(delayMs, token);
         }
-        bool placed = Native.SetCursorPos(px, py);
-        UserTakeover.NoteAgentCursor();
-        return placed;
+        await UserTakeover.WaitWhilePausedAsync(token);
+        return Native.MovePointer(px, py);
     }
 
     internal void RequireReady()
@@ -707,7 +736,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             await UserTakeover.WaitWhilePausedAsync(token);
             token.ThrowIfCancellationRequested();
             await validateAfterHover();
-            token.ThrowIfCancellationRequested();
+            await UserTakeover.WaitWhilePausedAsync(token);
             if (!VisibleOrUncover(point) || !Native.GetCursorPos(out cursor) ||
                 Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
                 throw new InvalidOperationException("Paused. Re-check the target.");
@@ -748,6 +777,7 @@ internal static class Native
     [StructLayout(LayoutKind.Sequential)]
     internal struct Input
     {
+        internal const nint ExtraTag = 0x626C6E6B;
         private uint kind;
         private Payload data;
 
@@ -760,16 +790,20 @@ internal static class Native
             [FieldOffset(8)] public int mouseData;
             [FieldOffset(12)] public uint mouseFlags;
             [FieldOffset(16)] public uint time;
+            [FieldOffset(16)] public nint keyboardExtra;
             [FieldOffset(24)] public nint extra;
             [FieldOffset(0)] public ushort virtualKey;
             [FieldOffset(2)] public ushort scanCode;
             [FieldOffset(4)] public uint keyboardFlags;
         }
 
+        public static Input Move(int x, int y) =>
+            new() { data = new Payload { x = x, y = y, mouseFlags = 0xC001, extra = ExtraTag } }; // ABSOLUTE | VIRTUALDESK | MOVE
+
         public static Input Mouse(uint flags, int amount = 0) =>
-            new() { data = new Payload { mouseFlags = flags, mouseData = amount } };
+            new() { data = new Payload { mouseFlags = flags, mouseData = amount, extra = ExtraTag } };
         public static Input Unicode(char c, bool up) =>
-            new() { kind = 1, data = new Payload { scanCode = c, keyboardFlags = up ? 6u : 4u } };
+            new() { kind = 1, data = new Payload { scanCode = c, keyboardFlags = up ? 6u : 4u, keyboardExtra = ExtraTag } };
         public static Input VirtualKey(ushort vk, bool up, bool extended = false) =>
             new()
             {
@@ -778,10 +812,27 @@ internal static class Native
                 {
                     virtualKey = vk,
                     scanCode = (ushort)Native.MapVirtualKeyW(vk, 0),
-                    keyboardFlags = (up ? 2u : 0u) | (extended ? 1u : 0u)
+                    keyboardFlags = (up ? 2u : 0u) | (extended ? 1u : 0u),
+                    keyboardExtra = ExtraTag
                 }
             };
     }
+
+    // Tag motion just like clicks. Use pixel centers to avoid edge rounding
+    // across displays with different DPI and negative virtual origins.
+    public static bool MovePointer(int x, int y)
+    {
+        if (!UserTakeover.Armed) return SetCursorPos(x, y);
+        int width = GetSystemMetrics(78), height = GetSystemMetrics(79);
+        if (width <= 0 || height <= 0) return false;
+        int nx = (int)((x - GetSystemMetrics(76) + .5) * 65536 / width);
+        int ny = (int)((y - GetSystemMetrics(77) + .5) * 65536 / height);
+        if (nx is < 0 or > 65535 || ny is < 0 or > 65535) return false;
+        Send(Input.Move(nx, ny));
+        return true;
+    }
+
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
 
     public static void Send(params Input[] events)
     {
@@ -804,6 +855,7 @@ internal static class Native
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, nint lParam);
     [DllImport("user32.dll")] public static extern bool IsWindow(nint handle);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(nint handle, StringBuilder text, int maxCount);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(nint handle, StringBuilder text, int maxCount);
     [DllImport("user32.dll")] public static extern int GetWindowTextLengthW(nint handle);
     [DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint code, uint mapType);

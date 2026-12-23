@@ -8,6 +8,22 @@ internal sealed record AgentLoopResult(bool Succeeded, string Message, int Steps
 /// </summary>
 internal static class VisionAgentLoop
 {
+    internal static string? SpokenArrow(string text) => text.Trim().TrimEnd('.', '!', '。', '！').ToLowerInvariant() switch
+    {
+        "left" or "go left" or "left arrow" or "press left" or "左" or "向左" => "left",
+        "right" or "go right" or "right arrow" or "press right" or "右" or "向右" => "right",
+        "up" or "go up" or "up arrow" or "press up" or "上" or "向上" => "up",
+        "down" or "go down" or "down arrow" or "press down" or "下" or "向下" => "down",
+        _ => null
+    };
+
+    internal static string? RequestedFirstArrow(string goal)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(goal,
+            @"(?i)^\s*play\b[^\r\n]*?\barrow keys[,.]?\s+start(?:ing)? with (left|right|up|down)(?: arrow)?[.!]?$");
+        return match.Success ? SpokenArrow(match.Groups[1].Value) : null;
+    }
+
     public static async Task<AgentLoopResult> RunAsync(
         string goal,
         IDesktopPlanner planner,
@@ -18,14 +34,16 @@ internal static class VisionAgentLoop
         Action<string> progress,
         CancellationToken token,
         int? stepLimit = null,
-        IReadOnlyList<string>? priorHistory = null)
+        IReadOnlyList<string>? priorHistory = null,
+        string? firstArrow = null)
     {
         int maxSteps = stepLimit ?? (planner is LayaModel ? 20 : 8);
         var trace = new List<string>();
         if (priorHistory != null)
             trace.AddRange(priorHistory.TakeLast(6));
         FrontWindow? current = FrontWindow.Current() ?? getTargetWindow() ?? FrontWindow.TopExternal();
-        Native.Pixel? lastAgentCursor = null;
+        var gameWindow = planner is LayaModel && current != null && LayaModel.IsArrowGame(goal, current.ProcessName)
+            ? current : null;
         int antiPromiseRetries = 0;
         int duplicateClickGuards = 0;
         int consecutiveNoChange = 0;
@@ -39,25 +57,29 @@ internal static class VisionAgentLoop
 
         try
         {
+            if (gameWindow != null && planner is LayaModel laya && TileBoard.Requested(goal) &&
+                gameWindow.Title.StartsWith("2048", StringComparison.OrdinalIgnoreCase))
+            {
+                setTargetWindow(gameWindow);
+                return await ArrowTaskRunner.RunAsync(new TileBoard(), gameWindow, laya, goal, guideMode, progress, trace,
+                    firstArrow ?? RequestedFirstArrow(goal), stepLimit, token);
+            }
             for (int step = 1; step <= maxSteps; step++)
             {
                 token.ThrowIfCancellationRequested();
-                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
-                {
-                    string pausedDelta = UserTakeover.ConsumePausedContext(out int observedCount);
-                    if (!string.IsNullOrEmpty(pausedDelta))
-                    {
-                        trace.Add(pausedDelta);
-                        progress(PauseKeyConfig.ResumedStatus(Preferences.Read("AppLanguage", 0), observedCount));
-                    }
-                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
-                    step--;
-                    continue;
-                }
+                await UserTakeover.WaitWhilePausedAsync(token);
+                using var interval = UserTakeover.PlanningInterval(token);
+                ConsumePausedHandoff(trace, progress);
                 progress("Working…");
 
                 // Keep synced to the real foreground external window when user switches tabs/apps
-                if (FrontWindow.Current() is { } liveFg)
+                if (gameWindow != null)
+                {
+                    current = gameWindow.Refresh();
+                    if (current == null || (FrontWindow.Current() is { } active && !gameWindow.SameWindow(active)))
+                        return new AgentLoopResult(false, zhGoal ? "請切回遊戲視窗再繼續。" : "Return to the game window to continue.", step - 1, trace);
+                }
+                else if (FrontWindow.Current() is { } liveFg)
                 {
                     current = liveFg;
                     setTargetWindow(liveFg);
@@ -83,16 +105,18 @@ internal static class VisionAgentLoop
                     captureRect = ScreenVerify.VisibleRectFor(live);
                     if (captureRect.IsEmpty) captureRect = live.Bounds;
                     var targets = new List<Target>();
-                    try { targets.AddRange(await live.ReadControlsSnapshotAsync(token)); }
+                    try { targets.AddRange(await live.ReadControlsSnapshotAsync(interval.Token)); }
                     catch (Exception) when (!token.IsCancellationRequested) { }
+                    if (interval.IsCancellationRequested) { step--; continue; }
                     int contentControls = targets.Count(t => (t.Box.Top - captureRect.Top) >= 90);
-                    bool needsOcr = contentControls < 12 || (GroundingSkill.MentionsVisualColor(goal) &&
+                    bool needsOcr = gameWindow != null || contentControls < 12 || (GroundingSkill.MentionsVisualColor(goal) &&
                         GroundingSkill.RankCandidates(goal, ElementSnapshot.Build(live.Handle.ToInt64(), "", targets, maxElements: 140).Elements, captureRect, 3).Count == 0);
                     if (needsOcr)
                     {
-                        try { targets.AddRange(await Vision.WordsAsync(live, new Command(Operation.Find, ""), token)); }
+                        try { targets.AddRange(await Vision.WordsAsync(live, new Command(Operation.Find, ""), interval.Token)); }
                         catch (Exception) when (!token.IsCancellationRequested) { }
                     }
+                    if (interval.IsCancellationRequested) { step--; continue; }
                     snapshot = ElementSnapshot.Build(live.Handle.ToInt64(), "", targets, maxElements: 140, captureRect: captureRect);
                     var img = !planner.NeedsImage ? null : snapshot.Elements.Count > 0
                         ? SetOfMark.CaptureAnnotatedPngBase64(live, snapshot, maxWidth: 1600)
@@ -125,11 +149,12 @@ internal static class VisionAgentLoop
                 string plannerGoal = string.IsNullOrWhiteSpace(custom)
                     ? goal
                     : $"{goal}\n\n[User preferences: {custom.Trim()}]";
-                var action = await planner.NextActionAsync(plannerGoal, procName, title, snapshot.Elements, pngBase64, trace, token, captureRect, imgWidth, imgHeight);
-                token.ThrowIfCancellationRequested();
-                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
+                var action = gameWindow != null && step == 1 && (firstArrow ?? RequestedFirstArrow(goal)) is { } arrow
+                    ? new VisionAction("press", Key: arrow)
+                    : await UserTakeover.PlanAsync(interval, token,
+                        ct => planner.NextActionAsync(plannerGoal, procName, title, snapshot.Elements, pngBase64, trace, ct, captureRect, imgWidth, imgHeight));
+                if (action == null)
                 {
-                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
                     step--;
                     continue;
                 }
@@ -182,10 +207,9 @@ internal static class VisionAgentLoop
                             "The app is already open. What should I do next?", step - 1, trace, IsQuestion: true);
                     progress($"Opening {action.App}…");
                     var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(
-                        action.App!, url: null, newWindow: false, TimeSpan.FromSeconds(18), token);
+                        action.App!, url: null, newWindow: false, TimeSpan.FromSeconds(18), token, current?.Handle.ToInt64());
                     current = opened;
                     setTargetWindow(opened);
-                    lastAgentCursor = null;
                     lastClickBucket = null;
                     clickedBuckets.Clear();
                     hitScrollEdges.Clear();
@@ -199,6 +223,8 @@ internal static class VisionAgentLoop
                 if (current == null)
                     return new AgentLoopResult(false, "No target window active. Say which app to open first.", step - 1, trace);
 
+                if (gameWindow != null && FrontWindow.Current() is { } foreground && !gameWindow.SameWindow(foreground))
+                    return new AgentLoopResult(false, zhGoal ? "請切回遊戲視窗再繼續。" : "Return to the game window to continue.", step - 1, trace);
                 current = await FrontWindow.ActivateWindowAsync(current.Handle, token);
                 setTargetWindow(current);
 
@@ -254,7 +280,6 @@ internal static class VisionAgentLoop
                     overlay.ShowTarget(target.Box, label, guideMode: false, animate: true, hideAfterMs: 1200);
                     await overlay.GlideCursorAsync(target.Center, label, guideMode: false, ripple: true, token);
                     await current.ClickPointDirectAsync(target.Center, () => token.ThrowIfCancellationRequested(), token);
-                    lastAgentCursor = new Native.Pixel((int)Math.Round(target.Center.X), (int)Math.Round(target.Center.Y));
                     lastClickBucket = bucket;
                     clickedBuckets.Add(bucket);
                     consecutiveScrolls = 0;
@@ -284,7 +309,6 @@ internal static class VisionAgentLoop
                     overlay.ShowTarget(new Rect(pt.X - 14, pt.Y - 14, 28, 28), command.Text, guideMode: false, animate: true, hideAfterMs: 1200);
                     await overlay.GlideCursorAsync(pt, command.Text, guideMode: false, ripple: true, token);
                     await current.ClickPointDirectAsync(pt, () => token.ThrowIfCancellationRequested(), token);
-                    lastAgentCursor = new Native.Pixel((int)Math.Round(pt.X), (int)Math.Round(pt.Y));
                     lastClickBucket = bucket;
                     clickedBuckets.Add(bucket);
                     consecutiveScrolls = 0;
@@ -325,7 +349,6 @@ internal static class VisionAgentLoop
                     var center = new Point(Math.Round(scrollRect.X + scrollRect.Width / 2.0), Math.Round(scrollRect.Y + scrollRect.Height / 2.0));
                     await overlay.GlideCursorAsync(center, $"Scroll {dir}", guideMode: false, ripple: false, token);
                     await current.PointAsync(center, dir, token, () => { token.ThrowIfCancellationRequested(); return Task.CompletedTask; });
-                    lastAgentCursor = new Native.Pixel((int)center.X, (int)center.Y);
                     consecutiveScrolls++;
                     lastClickBucket = null;
                     actionKey = $"scroll:{dir}";
@@ -369,6 +392,9 @@ internal static class VisionAgentLoop
                     }
                     if (actionKey == lastNoChangeAction || consecutiveNoChange >= 3)
                     {
+                        if (gameWindow != null)
+                            return new AgentLoopResult(false, zhGoal ? "棋盤沒有變化。換哪個方向？" :
+                                "The board hasn't changed. Which direction should I try?", step, trace, IsQuestion: true);
                         return new AgentLoopResult(false, zhGoal
                             ? "畫面沒有再變化，可能有未填的必選項目或該按鈕目前無法點擊。要我幫你選哪一個？"
                             : "The page stopped changing—some required options may still be unselected or the target is disabled. How would you like to proceed?", step, trace, IsQuestion: true);
@@ -387,8 +413,14 @@ internal static class VisionAgentLoop
         }
     }
 
-    private static Task<bool> CheckPointerTakeover(Native.Pixel? lastAgentCursor, Action<string> progress, CancellationToken token) =>
-        UserTakeover.PauseIfUserMovedAsync(lastAgentCursor, token, progress);
+    internal static void ConsumePausedHandoff(List<string> trace, Action<string> progress)
+    {
+        if (UserTakeover.Paused || UserTakeover.ActivityLog.Count == 0) return;
+        string pausedDelta = UserTakeover.ConsumePausedContext(out int observedCount);
+        if (string.IsNullOrEmpty(pausedDelta)) return;
+        trace.Add(pausedDelta);
+        progress(PauseKeyConfig.ResumedStatus(Preferences.Read("AppLanguage", 1), observedCount));
+    }
 
     private static async Task<FrameDiff> WaitForSettleAsync(FrontWindow window, FrameSnapshot? before, TimeSpan maxWait, CancellationToken token)
     {

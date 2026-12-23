@@ -28,6 +28,22 @@ internal static class SystemCursorGuard
     private static readonly object Gate = new();
     private static bool hidden;
     private static bool hooksRegistered;
+    private static Process? watchdog;
+    private static EventWaitHandle? cleanExit;
+
+    internal static int RunWatchdog(int parentPid, string eventId)
+    {
+        if (!Guid.TryParseExact(eventId, "N", out _)) return 1;
+        try
+        {
+            using var signal = EventWaitHandle.OpenExisting(@"Local\BlinkDive.Cursor." + eventId);
+            using var parent = Process.GetProcessById(parentPid);
+            parent.WaitForExit();
+            if (signal.WaitOne(0)) return 0;
+        }
+        catch (Exception) { /* Parent might have died before the watchdog started. */ }
+        return SystemParametersInfo(SpiSetCursors, 0, 0, 0) ? 0 : 1;
+    }
 
     internal static bool IsHidden
     {
@@ -43,18 +59,17 @@ internal static class SystemCursorGuard
             EnsureSafetyHooks();
             try
             {
-                bool anyReplaced = false;
+                if (!EnsureWatchdog()) return;
                 foreach (uint id in StandardCursorIds)
                 {
                     nint blank = CreateBlankCursor();
                     if (blank == 0) continue;
                     // SetSystemCursor destroys the passed cursor handle upon success.
                     if (SetSystemCursor(blank, id))
-                        anyReplaced = true;
+                        hidden = true;
                     else
                         DestroyCursor(blank);
                 }
-                hidden = anyReplaced;
             }
             catch (Exception)
             {
@@ -74,10 +89,9 @@ internal static class SystemCursorGuard
     private static void RestoreLocked()
     {
         if (!hidden) return;
-        hidden = false;
         try
         {
-            SystemParametersInfo(SpiSetCursors, 0, 0, 0);
+            hidden = !SystemParametersInfo(SpiSetCursors, 0, 0, 0);
         }
         catch (Exception) { }
     }
@@ -86,8 +100,41 @@ internal static class SystemCursorGuard
     {
         if (hooksRegistered) return;
         hooksRegistered = true;
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => Restore();
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => Restore();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { Restore(); MarkCleanExit(); };
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => { Restore(); MarkCleanExit(); };
+    }
+
+    private static void MarkCleanExit()
+    {
+        lock (Gate)
+        {
+            if (!hidden) cleanExit?.Set();
+        }
+    }
+
+    private static bool EnsureWatchdog()
+    {
+        if (watchdog is { HasExited: false }) return true;
+        watchdog?.Dispose();
+        cleanExit?.Dispose();
+        string? exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe)) return false;
+        string eventId = Guid.NewGuid().ToString("N");
+        cleanExit = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\BlinkDive.Cursor." + eventId);
+        var psi = new ProcessStartInfo
+        {
+            FileName = exe,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+        if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            psi.ArgumentList.Add(typeof(SystemCursorGuard).Assembly.Location);
+        psi.ArgumentList.Add("--cursor-watchdog");
+        psi.ArgumentList.Add(Environment.ProcessId.ToString());
+        psi.ArgumentList.Add(eventId);
+        watchdog = Process.Start(psi);
+        return watchdog != null;
     }
 
     private static nint CreateBlankCursor()

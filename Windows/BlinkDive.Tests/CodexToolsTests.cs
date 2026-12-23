@@ -7,6 +7,37 @@ namespace BlinkDive.Tests;
 
 public class CodexToolsTests
 {
+    [Theory]
+    [InlineData("Browser")]
+    [InlineData("the web browser")]
+    [InlineData("瀏覽器")]
+    [InlineData("浏览器")]
+    [InlineData("Google Chrome")]
+    public void BrowserRequestsReuseTheTargetProcessInsteadOfMatchingPageTitles(string query)
+    {
+        WindowSummary[] windows = [
+            new(1, 10, "notepad", query, Rect.Empty, false, true),
+            new(2, 11, "chrome", "Other tab", Rect.Empty, false, false),
+            new(3, 11, "chrome", "2048", Rect.Empty, false, false)
+        ];
+        Assert.Equal(3L, FrontWindow.MatchWindow(windows, query, 3)?.Hwnd);
+        Assert.Equal(2L, FrontWindow.MatchWindow(windows, query, 1)?.Hwnd);
+        Assert.Null(FrontWindow.MatchWindow(windows[..1], query, 1));
+    }
+
+    [Fact]
+    public void BrowserFallbackPrefersVisibleWindowsAndRespectsExplicitBrowserNames()
+    {
+        WindowSummary[] windows = [
+            new(1, 10, "chrome", "2048", Rect.Empty, true, false),
+            new(2, 11, "msedge", "Chrome help", Rect.Empty, false, true)
+        ];
+        Assert.Equal(2L, FrontWindow.MatchWindow(windows, "Browser")?.Hwnd);
+        Assert.Equal(1L, FrontWindow.MatchWindow(windows, "Chrome", 2)?.Hwnd);
+        Assert.Null(FrontWindow.MatchWindow(windows, "Firefox"));
+        Assert.Equal(2L, FrontWindow.MatchWindow(windows, "Chrome help")?.Hwnd);
+    }
+
     [Fact]
     public void TallConfirmationUsesTheOtherSideWhenBothRightCornersCoverTheTarget()
     {

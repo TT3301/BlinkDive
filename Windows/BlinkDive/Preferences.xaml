@@ -748,7 +748,7 @@
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
                                     <DockPanel Margin="16,10">
-                                        <TextBlock DockPanel.Dock="Right" Text="Esc twice" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="Esc" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                                         <TextBlock x:Name="StopShortcut" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                 </StackPanel>
@@ -784,7 +784,7 @@
                                         <Button x:Name="CheckUpdatesBtn" Content="Check for updates" DockPanel.Dock="Right" Margin="14,0,0,0"
                                                 VerticalAlignment="Center" Style="{StaticResource PrimaryButton}"/>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock x:Name="UpdateVersionText" Text="BlinkDive v0.2.1" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="UpdateVersionText" Text="BlinkDive v0.2.2" Style="{StaticResource RowTitle}"/>
                                             <TextBlock x:Name="UpdateStatusText" Text="Checks official GitHub Releases (never preview tags)." Style="{StaticResource RowDesc}" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </DockPanel>
@@ -955,7 +955,7 @@
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock x:Name="VoiceModeTitle" Style="{StaticResource RowTitle}"/>
                                                 <TextBlock x:Name="BlinkDiveLiveHint" Style="{StaticResource RowDesc}"
-                                                           Text="Local dictation stays on this PC. Press Esc twice to stop."/>
+                                                           Text="Local dictation stays on this PC. Press Esc to stop."/>
                                             </StackPanel>
                                         </DockPanel>
                                         <StackPanel x:Name="GeminiKeyPanel" Visibility="Collapsed" Margin="0,10,0,0">

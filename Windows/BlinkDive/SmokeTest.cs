@@ -50,6 +50,7 @@ internal static class SmokeTest
                     if (!bar.TrayVisible) throw new InvalidOperationException("Tray icon is not visible.");
                 });
 
+                Check("command_bar_returns_after_activity", bar.VerifyActivityReturnSmoke);
                 Check("preferences_window_all_tabs", () =>
                 {
                     bar.VerifyPreferencesSmoke();
@@ -110,7 +111,7 @@ internal static class SmokeTest
                         throw new InvalidOperationException("Sequence parse failed.");
                 });
 
-                Check("dpapi_secret_store_roundtrip", () =>
+                if (ChatGPTAccount.HasCodexCredentialConsent()) Check("dpapi_secret_store_roundtrip", () =>
                 {
                     SecretStore.Save(SmokeSecretName, "blinkdive-smoke-value");
                     try

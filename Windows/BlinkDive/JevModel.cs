@@ -35,7 +35,7 @@ internal sealed class JevModel : ModelClient
         };
         for (int i = 0; i < labels.Length; i++) criteria.Add($"c{i}", labels[i]);
         string choice = await CompleteAsync(linked => SelectAsync(goal, criteria, linked), token);
-        if (choice == "none") throw new InvalidOperationException("No matching button. Try the visible label.");
+        if (choice == "none") throw Review.NoMatch();
         return ChatModel.ButtonPlan(goal, labels, criteria[choice]);
     }
 
@@ -81,7 +81,7 @@ internal sealed class JevModel : ModelClient
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         {
-            throw new InvalidOperationException("Invalid Jev selection. Try the visible label.");
+            throw Review.NoMatch();
         }
     }
 }

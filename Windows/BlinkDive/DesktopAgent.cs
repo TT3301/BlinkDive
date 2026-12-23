@@ -105,7 +105,6 @@ internal static class DesktopAgent
     {
         var trace = new List<string>();
         FrontWindow? current = getTargetWindow() ?? FrontWindow.TopExternal();
-        Native.Pixel? lastAgentCursor = null;
         string[] installedApps = AppLauncher.GetAvailableAppNames();
         int antiPromiseRetries = 0;
         int duplicateClickGuards = 0;
@@ -122,18 +121,9 @@ internal static class DesktopAgent
             for (int step = 1; step <= maxSteps; step++)
             {
                 token.ThrowIfCancellationRequested();
-                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
-                {
-                    string pausedDelta = UserTakeover.ConsumePausedContext(out int observedCount);
-                    if (!string.IsNullOrEmpty(pausedDelta))
-                    {
-                        trace.Add(pausedDelta);
-                        progress(PauseKeyConfig.ResumedStatus(Preferences.Read("AppLanguage", 0), observedCount));
-                    }
-                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
-                    step--;
-                    continue;
-                }
+                await UserTakeover.WaitWhilePausedAsync(token);
+                using var interval = UserTakeover.PlanningInterval(token);
+                ConsumePausedHandoff(trace, progress);
                 progress("Working…");
 
                 var openWindows = FrontWindow.ListWindows();
@@ -155,18 +145,20 @@ internal static class DesktopAgent
                 var targets = new List<Target>();
                 if (current != null && !Native.IsIconic(current.Handle))
                 {
-                    try { targets.AddRange(await current.ReadControlsSnapshotAsync(token)); }
+                    try { targets.AddRange(await current.ReadControlsSnapshotAsync(interval.Token)); }
                     catch (Exception) when (!token.IsCancellationRequested) { }
 
+                    if (interval.IsCancellationRequested) { step--; continue; }
                     int contentControls = targets.Count(t => captureRect.IsEmpty || (t.Box.Top - captureRect.Top) >= 90);
                     bool needsOcr = contentControls < 12 || (GroundingSkill.MentionsVisualColor(goal) &&
                         GroundingSkill.RankCandidates(goal, ElementSnapshot.Build(current.Handle.ToInt64(), "", targets, maxElements: 140).Elements, captureRect, 3).Count == 0);
                     if (needsOcr)
                     {
-                        try { targets.AddRange(await Vision.WordsAsync(current, new Command(Operation.Find, ""), token)); }
+                        try { targets.AddRange(await Vision.WordsAsync(current, new Command(Operation.Find, ""), interval.Token)); }
                         catch (Exception) when (!token.IsCancellationRequested) { }
                     }
                 }
+                if (interval.IsCancellationRequested) { step--; continue; }
                 var snapshot = ElementSnapshot.Build(current?.Handle.ToInt64() ?? 0, "", targets, maxElements: 140, captureRect: captureRect);
                 var topCandidates = GroundingSkill.RankCandidates(goal, snapshot.Elements, captureRect, maxCount: 8);
                 string? viewportHint = GroundingSkill.BuildViewportHint(goal, snapshot.Elements, topCandidates);
@@ -198,11 +190,10 @@ internal static class DesktopAgent
                 string effectivePrompt = string.IsNullOrWhiteSpace(custom)
                     ? SystemPrompt
                     : $"{SystemPrompt}\n\nUser custom instructions:\n{custom.Trim()}";
-                string rawReply = await model.CompleteAgentAsync(effectivePrompt, JsonSerializer.Serialize(payload), token);
-                token.ThrowIfCancellationRequested();
-                if (await CheckPointerTakeover(lastAgentCursor, progress, token))
+                var rawReply = await UserTakeover.PlanAsync(interval, token,
+                    ct => model.CompleteAgentAsync(effectivePrompt, JsonSerializer.Serialize(payload), ct));
+                if (rawReply == null)
                 {
-                    if (Native.GetCursorPos(out var resumed)) lastAgentCursor = resumed;
                     step--;
                     continue;
                 }
@@ -243,10 +234,9 @@ internal static class DesktopAgent
                         try
                         {
                             string? url = string.IsNullOrWhiteSpace(action.Url) ? null : Command.NormalizeUrl(action.Url);
-                            var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(appName, url, newWindow: false, TimeSpan.FromSeconds(10), token);
+                            var (opened, launched) = await AppLauncher.LaunchOrSwitchAsync(appName, url, newWindow: false, TimeSpan.FromSeconds(10), token, current?.Handle.ToInt64());
                             current = opened;
                             setTargetWindow(opened);
-                            lastAgentCursor = null;
                             trace.Add($"step {step}: {(launched ? "opened" : "switched to")} {opened.ProcessName}" + (url != null ? $" ({url})" : ""));
                             await Task.Delay(400, token);
                         }
@@ -275,7 +265,6 @@ internal static class DesktopAgent
                             current = browserWin;
                             setTargetWindow(browserWin);
                         }
-                        lastAgentCursor = null;
                         trace.Add($"step {step}: opened {url}");
                         break;
                     }
@@ -283,7 +272,7 @@ internal static class DesktopAgent
                     case "focus_window":
                     {
                         string query = action.App ?? "";
-                        var found = FrontWindow.FindWindow(null, query);
+                        var found = FrontWindow.FindWindow(null, query, current?.Handle.ToInt64());
                         if (found != null)
                         {
                             if (guideMode)
@@ -291,7 +280,6 @@ internal static class DesktopAgent
                             progress($"Switching to {found.Process}…");
                             current = await FrontWindow.ActivateWindowAsync((nint)found.Hwnd, token);
                             setTargetWindow(current);
-                            lastAgentCursor = null;
                             trace.Add($"step {step}: focused {found.Process} ({found.Title})");
                             await Task.Delay(250, token);
                         }
@@ -300,7 +288,6 @@ internal static class DesktopAgent
                             var (opened, _) = await AppLauncher.LaunchOrSwitchAsync(query, null, false, TimeSpan.FromSeconds(10), token);
                             current = opened;
                             setTargetWindow(opened);
-                            lastAgentCursor = null;
                             trace.Add($"step {step}: launched {opened.ProcessName}");
                         }
                         else
@@ -347,7 +334,6 @@ internal static class DesktopAgent
                         overlay.ShowTarget(elem.Box, elem.Name, guideMode: false, animate: true, hideAfterMs: 1200);
                         await overlay.GlideCursorAsync(elem.Center, elem.Name, guideMode: false, ripple: true, token);
                         await current.ClickPointDirectAsync(elem.Center, () => token.ThrowIfCancellationRequested(), token);
-                        lastAgentCursor = new Native.Pixel((int)Math.Round(elem.Center.X), (int)Math.Round(elem.Center.Y));
                         lastClickBucket = bucket;
                         clickedBuckets.Add(bucket);
                         consecutiveScrolls = 0;
@@ -426,7 +412,6 @@ internal static class DesktopAgent
                         if (scrollRect.IsEmpty) scrollRect = current.Bounds;
                         var center = new Point(Math.Round(scrollRect.X + scrollRect.Width / 2.0), Math.Round(scrollRect.Y + scrollRect.Height / 2.0));
                         await current.PointAsync(center, dir, token, () => { token.ThrowIfCancellationRequested(); return Task.CompletedTask; }, wheelDelta: amount * 150);
-                        lastAgentCursor = new Native.Pixel((int)center.X, (int)center.Y);
                         consecutiveScrolls++;
                         lastClickBucket = null;
                         await Task.Delay(320, token);
@@ -523,6 +508,10 @@ internal static class DesktopAgent
 
         var clauses = SplitClauses(trimmed);
         if (clauses.Count < 2) return null;
+        // A verified workflow belongs to one preview. A label such as "Settings"
+        // must not launch an application before that preview is confirmed.
+        if (clauses[^1].StartsWith("verify ", StringComparison.OrdinalIgnoreCase))
+            return null;
 
         var steps = new List<LocalCompositionalStep>();
         bool hasDesktopLaunch = false;
@@ -667,6 +656,13 @@ internal static class DesktopAgent
             : "No AI model is connected yet. Click “Connect AI model” to sign in with ChatGPT or connect any provider so BlinkDive can chat naturally, see your screen, and control apps autonomously.";
     }
 
-    private static Task<bool> CheckPointerTakeover(Native.Pixel? lastAgentCursor, Action<string> progress, CancellationToken token) =>
-        UserTakeover.PauseIfUserMovedAsync(lastAgentCursor, token, progress);
+    private static void ConsumePausedHandoff(List<string> trace, Action<string> progress)
+    {
+        if (UserTakeover.Paused || UserTakeover.ActivityLog.Count == 0) return;
+        string pausedDelta = UserTakeover.ConsumePausedContext(out int observedCount);
+        if (string.IsNullOrEmpty(pausedDelta)) return;
+        trace.Add(pausedDelta);
+        progress(PauseKeyConfig.ResumedStatus(Preferences.Read("AppLanguage", 1), observedCount));
+    }
+
 }

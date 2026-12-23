@@ -61,8 +61,7 @@ internal static class AppLauncher
             ["google chrome"] = ("chrome", ["Google Chrome", "chrome"], () => FirstExisting(ChromePaths()), false, "Google Chrome"),
             ["谷歌浏览器"] = ("chrome", ["Google Chrome", "chrome"], () => FirstExisting(ChromePaths()), false, "Google Chrome"),
             ["谷歌瀏覽器"] = ("chrome", ["Google Chrome", "chrome"], () => FirstExisting(ChromePaths()), false, "Google Chrome"),
-            ["浏览器"] = ("chrome", ["Google Chrome", "Microsoft Edge", "chrome", "msedge"], () => FirstExisting(ChromePaths()) ?? FirstExisting(EdgePaths()), false, "Browser"),
-            ["瀏覽器"] = ("chrome", ["Google Chrome", "Microsoft Edge", "chrome", "msedge"], () => FirstExisting(ChromePaths()) ?? FirstExisting(EdgePaths()), false, "Browser"),
+            ["browser"] = ("chrome", ["Google Chrome", "Microsoft Edge", "chrome", "msedge"], () => FirstExisting(ChromePaths()) ?? FirstExisting(EdgePaths()), false, "Browser"),
             ["edge"] = ("msedge", ["Microsoft Edge", "msedge"], () => FirstExisting(EdgePaths()), false, "Microsoft Edge"),
             ["microsoft edge"] = ("msedge", ["Microsoft Edge", "msedge"], () => FirstExisting(EdgePaths()), false, "Microsoft Edge"),
             ["msedge"] = ("msedge", ["Microsoft Edge", "msedge"], () => FirstExisting(EdgePaths()), false, "Microsoft Edge"),
@@ -258,7 +257,17 @@ internal static class AppLauncher
             if (s.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && s.Length > suffix.Length)
                 s = s[..^suffix.Length].Trim();
         }
-        return s;
+        return s.ToLowerInvariant() is "web browser" or "浏览器" or "瀏覽器" ? "browser" : s;
+    }
+
+    internal static bool TryBrowserRequest(string query, out string? process)
+    {
+        string name = NormalizeAppName(query);
+        process = null;
+        if (name.Equals("browser", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!Builtins.TryGetValue(name, out var app) || !IsBrowser(app.Process)) return false;
+        process = app.Process;
+        return true;
     }
 
     internal static AppResolution? Resolve(string app)
@@ -357,7 +366,7 @@ internal static class AppLauncher
     }
 
     internal static async Task<(FrontWindow Window, bool Launched)> LaunchOrSwitchAsync(
-        string app, string? url, bool newWindow, TimeSpan timeout, CancellationToken token)
+        string app, string? url, bool newWindow, TimeSpan timeout, CancellationToken token, long? preferredHwnd = null)
     {
         string? validUrl = null;
         if (!string.IsNullOrWhiteSpace(url))
@@ -368,8 +377,8 @@ internal static class AppLauncher
 
         string cleaned = NormalizeAppName(app);
         var resolved = Resolve(cleaned);
-        var existing = FrontWindow.FindWindow(null, cleaned);
-        if (existing == null && resolved != null)
+        var existing = FrontWindow.FindWindow(null, cleaned, preferredHwnd);
+        if (existing == null && resolved != null && !TryBrowserRequest(cleaned, out _))
         {
             foreach (string hint in resolved.WindowHints)
             {

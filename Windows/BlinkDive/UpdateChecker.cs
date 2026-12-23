@@ -27,7 +27,7 @@ internal sealed record SemVer(int Major, int Minor, int Patch) : IComparable<Sem
     public override string ToString() => $"{Major}.{Minor}.{Patch}";
 
     /// <summary>
-    /// Parses strict stable versions only (e.g. "0.2.1" or "v0.2.1").
+    /// Parses strict stable versions only (e.g. "0.2.2" or "v0.2.2").
     /// Rejects prerelease suffixes like -alpha, -beta, -rc, -preview.
     /// </summary>
     public static bool TryParseStable(string? raw, out SemVer? version)
@@ -105,7 +105,7 @@ internal static class UpdateChecker
         {
             Timeout = TimeSpan.FromSeconds(25)
         };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("BlinkDive-Updater", "0.2.1"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("BlinkDive-Updater", CurrentVersion().ToString()));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;
     }
@@ -115,7 +115,7 @@ internal static class UpdateChecker
         var v = typeof(UpdateChecker).Assembly.GetName().Version;
         if (v != null && (v.Major > 0 || v.Minor > 0 || v.Build > 0))
             return new SemVer(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build));
-        return new SemVer(0, 2, 1);
+        return new SemVer(0, 2, 2);
     }
 
     public static bool IsAllowedDownloadUrl(string? rawUrl)
@@ -151,7 +151,7 @@ internal static class UpdateChecker
         string name = root.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
             ? n.GetString()!.Trim() : tag;
         // Guard against an un-flagged internal preview release.
-        if (name.Contains("preview", StringComparison.OrdinalIgnoreCase) && semver.Major == 0 && semver.Minor == 4)
+        if (System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)(preview|pre[- ]?release|alpha|beta|nightly|release candidate|\brc\d*\b|預覽|预览|預發|预发|測試版|测试版)"))
             return null;
 
         string notes = root.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String
@@ -288,8 +288,11 @@ internal static class UpdateChecker
         using var archive = ZipFile.OpenRead(zipPath);
         foreach (var entry in archive.Entries)
         {
+            if (string.IsNullOrEmpty(entry.FullName) || Path.IsPathRooted(entry.FullName) ||
+                entry.FullName.Contains('\0'))
+                throw new InvalidDataException($"Blocked unsafe zip entry: {entry.FullName}");
             string targetPath = Path.GetFullPath(Path.Combine(fullDest, entry.FullName));
-            if (!targetPath.StartsWith(fullDest, StringComparison.Ordinal))
+            if (!targetPath.StartsWith(fullDest, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Blocked unsafe zip entry: {entry.FullName}");
 
             if (string.IsNullOrEmpty(entry.Name))

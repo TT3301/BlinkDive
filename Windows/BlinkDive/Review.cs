@@ -29,6 +29,8 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             var pointTarget = new Target(command.Text, new Rect(pt.X - 6, pt.Y - 6, 12, 12), "Point");
             return new(command, live, pointTarget, null);
         }
+        await UserTakeover.WaitWhilePausedAsync(token);
+        using var interval = UserTakeover.PlanningInterval(token);
         var labels = await window.ObserveAsync(command, token);
         if (command.Kind == Operation.Task)
         {
@@ -38,14 +40,31 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             // Only actionable names go to the model. Never include pixels or edit values.
             var names = labels.Where(Actionable)
                 .Select(t => t.Name).Where(n => !n.Any(char.IsControl)).Distinct(StringComparer.Ordinal).Take(150).ToArray();
-            command = await model.PlanAsync(command.Text, names, token);
+            var plan = await UserTakeover.PlanAsync(interval, token, ct => model.PlanAsync(command.Text, names, ct));
+            if (plan == null)
+            {
+                await UserTakeover.WaitWhilePausedAsync(token);
+                return await PrepareAsync(command, window, model, token);
+            }
+            command = plan;
             _ = First(command, labels);
             labels = await window.ObserveAsync(command, token);
             _ = First(command, labels);
         }
         token.ThrowIfCancellationRequested();
         window.RequireFront();
-        return new(command, window, First(command, labels), null);
+        try { return new(command, window, First(command, labels), null); }
+        catch (InvalidOperationException error) when (error.Data.Contains("BlinkDive.NoMatch") &&
+            command.Kind is Operation.Click or Operation.Find)
+        {
+            // Retry observation only. Never replay a planner request or an action.
+            await Task.Delay(160, token);
+            // ObserveAsync waits for resume before checking the foreground window.
+            labels = await window.ObserveAsync(command, token);
+            token.ThrowIfCancellationRequested();
+            window.RequireFront();
+            return new(command, window, First(command, labels), null);
+        }
     }
 
     private static bool Actionable(Target target) =>
@@ -67,8 +86,31 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         if (intent.Resolve(labels) is { } target)
             return Command.Sequence([target.Name], null) with { LocalGoal = goal };
         // A workflow can reveal a hidden destination. A one-button plan would have to guess.
-        if (singleButton) throw new InvalidOperationException("No matching button. Try the visible label.");
+        if (singleButton) throw NoMatch();
         return null;
+    }
+
+    internal static string LocalizedNoMatchMessage(string? label = null)
+    {
+        int language = Preferences.Read("AppLanguage", 1);
+        bool hasLabel = !string.IsNullOrWhiteSpace(label);
+        string english = hasLabel
+            ? $"I couldn't find “{label}” in the front window. Copy the exact label shown on screen, then try again."
+            : "I couldn't find that control in the front window. Copy the exact label shown on screen, then try again.";
+        string traditional = hasLabel
+            ? $"在目前的視窗中找不到「{label}」。請複製畫面上顯示的完整文字，再試一次。"
+            : "在目前的視窗中找不到這個控制項。請複製畫面上顯示的完整文字，再試一次。";
+        string simplified = hasLabel
+            ? $"在当前窗口中找不到“{label}”。请复制屏幕上显示的完整文字，再试一次。"
+            : "在当前窗口中找不到这个控件。请复制屏幕上显示的完整文字，再试一次。";
+        return AppUiLocale.T(language, english, traditional, simplified);
+    }
+
+    internal static InvalidOperationException NoMatch(string? label = null)
+    {
+        var error = new InvalidOperationException(LocalizedNoMatchMessage(label));
+        error.Data["BlinkDive.NoMatch"] = true;
+        return error;
     }
 
     private static Command? ExactPlan(Command direct, List<Target> labels)
@@ -96,7 +138,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     {
         var match = Target.Resolve(command.Text, labels, command.Kind == Operation.Find,
             command.Steps != null || command.Kind == Operation.Follow)
-            ?? throw new InvalidOperationException("No match. Try the full visible label.");
+            ?? throw NoMatch(command.Text);
         if (command.LocalGoal != null && LocalPlan(command.LocalGoal, labels)?.Text != match.Name)
             throw new InvalidOperationException("Target changed. Preview again.");
         if (command.Steps != null)
@@ -141,14 +183,14 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         return observed;
     }
 
-    public async Task<string> RunAsync(Action<string> progress, CancellationToken token)
+    public async Task<string> RunAsync(Action<string> progress, CancellationToken token, AgentOverlay? overlay = null)
     {
         if (Interlocked.Exchange(ref consumed, 1) != 0 || Expired || command.Kind == Operation.Find)
             throw new InvalidOperationException("Preview expired.");
         // Voice and a plain Enter are not holding Ctrl. Wait only while it is down.
         for (int attempt = 0; attempt < 8 && Native.GetAsyncKeyState(0x11) < 0; attempt++)
             await Task.Delay(8, token);
-        token.ThrowIfCancellationRequested();
+        await UserTakeover.WaitWhilePausedAsync(token);
         CheckPreview();
         window.RequireFront();
         Admit();
@@ -161,6 +203,8 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         {
             var live = window.Refresh() ?? window;
             var center = new Point(live.Bounds.X + live.Bounds.Width / 2, live.Bounds.Y + live.Bounds.Height / 2);
+            if (overlay != null)
+                await overlay.GlideCursorAsync(center, command.Summary, false, false, token);
             await live.PointAsync(center, command.Text, token, () =>
             {
                 CheckPreview();
@@ -184,6 +228,8 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         if (command.PointX.HasValue && command.PointY.HasValue && initial != null)
         {
             var live = window.Refresh() ?? window;
+            if (overlay != null)
+                await overlay.GlideCursorAsync(initial.Center, initial.Name, false, true, token);
             await live.ClickPointDirectAsync(initial.Center, () => { CheckPreview(); Admit(); }, token);
             return $"Clicked {command.Text}.";
         }
@@ -200,7 +246,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             // All later milestones must be new, not merely the immediate next step.
             var future = steps.Skip(i + 1).Append(command.Evidence).OfType<string>().ToArray();
             foreach (string milestone in future) RequireAbsent(milestone, labels);
-            await UserTakeover.WaitWhilePausedAsync(token, progress);
+            await UserTakeover.WaitWhilePausedAsync(token);
             if (UserTakeover.ConsumeResume() || UserTakeover.Paused)
             {
                 labels = await window.ObserveAsync(command, token);
@@ -216,6 +262,9 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             {
                 try
                 {
+                    // Repeating the control label in the overlay creates a second OCR match.
+                    if (overlay != null)
+                        await overlay.GlideCursorAsync(current.Center, "BlinkDive", false, true, token);
                     await window.PointAsync(current.Center, null, token, async () =>
                     {
                         var hovered = await window.ObserveAsync(command, token);
@@ -254,16 +303,24 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
     {
         var timer = Stopwatch.StartNew();
         var deadline = TimeSpan.FromSeconds(4);
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
-        budget.CancelAfter(deadline);
         Target? candidate = null;
         while (timer.Elapsed < deadline)
         {
+            if (UserTakeover.Paused)
+            {
+                await UserTakeover.WaitWhilePausedAsync(token);
+                candidate = null;
+                timer.Restart();
+            }
             var started = timer.Elapsed;
+            if (started >= deadline) break;
+            using var interval = UserTakeover.PlanningInterval(token);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(interval.Token);
+            budget.CancelAfter(deadline - started);
             try
             {
                 var labels = await window.ObserveAsync(command, budget.Token);
-                token.ThrowIfCancellationRequested();
+                budget.Token.ThrowIfCancellationRequested();
                 if (timer.Elapsed >= deadline) break;
                 foreach (string milestone in notYetExpected) RequireAbsent(milestone, labels);
                 Target? fresh;
@@ -280,7 +337,12 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && budget.IsCancellationRequested)
             {
-                break;
+                if (!interval.IsCancellationRequested) break;
+                // Never count the user's time against verification or treat
+                // observations spanning a pause as two matching samples.
+                candidate = null;
+                await UserTakeover.WaitWhilePausedAsync(token);
+                timer.Restart();
             }
         }
         throw new InvalidOperationException($"Could not verify “{next}”. Check the window.");
@@ -295,7 +357,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
             Admit();
             for (int attempt = 0; attempt < 3; attempt++)
             {
-                await UserTakeover.WaitWhilePausedAsync(token, progress);
+                await UserTakeover.WaitWhilePausedAsync(token);
                 var refreshed = await window.ObserveAsync(command, token);
                 target = SameControl(target, Target.Resolve(command.Text, refreshed));
                 try
@@ -328,7 +390,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
         Target? pending = null;
         while (clock.Elapsed < duration)
         {
-            await UserTakeover.WaitWhilePausedAsync(token, progress);
+            await UserTakeover.WaitWhilePausedAsync(token);
             await Task.Delay(16, token);
             var labels = await window.ObserveAsync(command, token);
             if (clock.Elapsed >= duration) break;

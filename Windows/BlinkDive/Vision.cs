@@ -18,7 +18,7 @@ internal static class Vision
         public int Height => (int)Bounds.Height;
     }
 
-    private static Frame Capture(FrontWindow window, CancellationToken token)
+    internal static Frame Capture(FrontWindow window, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         window.RequireFront();
