@@ -21,13 +21,20 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
     private const long WsExToolWindow = 0x00000080;
     private const int SwRestore = 9;
 
+    // Replacing a running app host can make Windows report its backup name.
+    internal static bool IsBlinkDiveHost(string name) =>
+        name.Equals("BlinkDive", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("BlinkDive.Tests", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("BlinkDive.exe.bak", StringComparison.OrdinalIgnoreCase) ||
+        name.EndsWith("-BlinkDive.exe.bak", StringComparison.OrdinalIgnoreCase);
+
     internal static bool IsBlinkDiveProcess(uint pid)
     {
         if (pid == 0 || pid == (uint)Environment.ProcessId) return true;
         try
         {
             using var proc = Process.GetProcessById((int)pid);
-            return proc.ProcessName.Equals("BlinkDive", StringComparison.OrdinalIgnoreCase);
+            return IsBlinkDiveHost(proc.ProcessName);
         }
         catch (Exception)
         {
@@ -122,7 +129,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             if ((exStyle & WsExToolWindow) != 0 || IsTrayWindow(hwnd)) return true;
             Native.GetWindowThreadProcessId(hwnd, out uint pid);
             string process = ReadProcessName(pid);
-            if (process.Equals("BlinkDive", StringComparison.OrdinalIgnoreCase)) return true;
+            if (IsBlinkDiveHost(process)) return true;
             string title = ReadTitle(hwnd);
             if (title.Length == 0) return true;
             bool minimized = Native.IsIconic(hwnd);

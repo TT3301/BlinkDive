@@ -2,7 +2,7 @@ name: Mac
 
 on:
   push:
-    branches: [main, "release/**"]
+    branches: [main, "release/mac-*"]
   pull_request:
 
 permissions:

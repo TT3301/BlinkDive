@@ -8,6 +8,14 @@ namespace BlinkDive.Tests;
 public class CodexToolsTests
 {
     [Theory]
+    [InlineData("BlinkDive", true)]
+    [InlineData("20261222-220510-BlinkDive.exe.bak", true)]
+    [InlineData("BlinkDive.Tests", true)]
+    [InlineData("BlinkDiveNotes", false)]
+    public void UpdatedAppCannotTargetItsPreviousHost(string name, bool excluded) =>
+        Assert.Equal(excluded, FrontWindow.IsBlinkDiveHost(name));
+
+    [Theory]
     [InlineData("Browser")]
     [InlineData("the web browser")]
     [InlineData("瀏覽器")]
