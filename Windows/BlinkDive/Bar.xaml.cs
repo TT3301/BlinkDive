@@ -33,6 +33,26 @@ public partial class Bar : Window
             CodexTools.Run();
             return 0;
         }
+        if (args.Length == 3 && args[0] == "--reset-after" && int.TryParse(args[1], out int previousPid))
+        {
+            // Only this app's explicitly confirmed, one-time reset can reach cleanup.
+            string nonce = Preferences.ReadString("PendingResetNonce");
+            if (nonce.Length != 32 || nonce != args[2]) return 2;
+            try
+            {
+                try { using var previous = System.Diagnostics.Process.GetProcessById(previousPid); if (!previous.WaitForExit(30000)) throw new InvalidOperationException("App did not exit."); }
+                catch (ArgumentException) { }
+                if (Preferences.ReadString("PendingResetNonce") != nonce) return 2;
+                ClearOwnedAppData();
+                if (!StartSetup.ShouldShow()) throw new InvalidOperationException("Reset did not clear setup.");
+            }
+            catch (Exception)
+            {
+                System.Windows.MessageBox.Show("BlinkDive reset could not finish. Restart the app and retry the reset.");
+                return 2;
+            }
+            args = [];
+        }
         bool replaceOlderFlag = args.Any(a => a.Equals("--replace-older", StringComparison.OrdinalIgnoreCase));
         if (args.Length > 0 && args[0].StartsWith("--smoke-test", StringComparison.OrdinalIgnoreCase))
         {
@@ -346,6 +366,7 @@ public partial class Bar : Window
             RefreshDiagnostics();
         };
         settings.SetupGuideCompleted += OnSetupGuideCompleted;
+        settings.ResetAllDataRequested += ResetAllDataAndRestart;
         Loaded += (_, _) =>
         {
             if (!preview && !SkipFirstRunSetup)
@@ -452,9 +473,42 @@ public partial class Bar : Window
         {
             UpdateTrayLocalization();
         }
+        Disconnect(clearSavedKey: false);
+        deferredConnectionsRestored = false;
         RestoreDeferredConnections();
         ApplyCustomizationToBarAndHud();
         ScheduleLaunchUpdateCheck();
+    }
+
+    private void ResetAllDataAndRestart()
+    {
+        try
+        {
+            Cancel();
+            Disconnect(clearSavedKey: false);
+            StopHandsFreeLoop();
+            ApplyLaunchAtLogin(false);
+            // The UI confirms before this nonce is generated. The old process
+            // must exit, releasing its file handles, before destructive cleanup.
+            string nonce = Guid.NewGuid().ToString("N");
+            Registry.SetValue(@"HKEY_CURRENT_USER\Software\BlinkDive", "PendingResetNonce", nonce);
+            string exe = Environment.ProcessPath ?? throw new InvalidOperationException("App path unavailable.");
+            var start = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false };
+            start.ArgumentList.Add("--reset-after"); start.ArgumentList.Add(Environment.ProcessId.ToString()); start.ArgumentList.Add(nonce);
+            System.Diagnostics.Process.Start(start);
+            QuitApplication();
+        }
+        catch (Exception)
+        {
+            settings.ShowFeedback("Could not start reset. Your data has not been reported as cleared.");
+        }
+    }
+
+    private static void ClearOwnedAppData()
+    {
+        ResetDataScope.Clear(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BlinkDive"));
+        using (var run = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable:true)) run?.DeleteValue("BlinkDive",throwOnMissingValue:false);
+        Registry.CurrentUser.DeleteSubKeyTree(@"Software\BlinkDive", throwOnMissingSubKey: false);
     }
 
     internal void QuitApplication()

@@ -59,6 +59,7 @@ public partial class Preferences : Window
     internal event Action<bool>? LaunchAtLoginChanged;
     internal event Action? QuitRequested;
     internal event Action? SetupGuideCompleted;
+    internal event Action? ResetAllDataRequested;
     internal event Action? CodexConsentChanged;
 
     private bool isRecordingShortcut;
@@ -269,12 +270,6 @@ public partial class Preferences : Window
             bool on = ExperienceLearning.IsChecked == true;
             Save("ExperienceLearning", on ? 1 : 0);
             if (!preview) DesktopExperience.Shared.Enabled = on;
-        };
-        ClearExperienceBtn.Click += (_, _) =>
-        {
-            if (preview) return;
-            DesktopExperience.Shared.Clear();
-            ExperienceResetTitle.Text = T("Task experience cleared.", "已清除任務經驗。", "已清除任务经验。");
         };
         ActionSpeed.SelectionChanged += (_, _) =>
         {
@@ -786,10 +781,14 @@ public partial class Preferences : Window
         CustomInstructionsTitle.Text = T("Custom instructions", "自訂指令", "自定义指令");
         CustomInstructionsDesc.Text = T("Extra guidance included when planning desktop actions and answers.", "規劃桌面操作與回答時會附加的個人偏好說明。", "规划桌面操作与回答时会附加的个人偏好说明。");
         ResetMemoryTitle.Text = T("Conversation memory", "本機對話記憶", "本地对话记忆");
-        ExperienceTitle.Text = T("Learn from tasks", "從任務學習", "从任务学习");
-        ExperienceDesc.Text = T("Keep local outcome fingerprints. Future plans still check the screen.", "在本機保留結果指紋。下次規劃仍需檢查畫面。", "在本地保留结果指纹。下次规划仍需检查画面。");
-        ExperienceResetTitle.Text = T("Task experience", "任務經驗", "任务经验");
-        ClearExperienceBtn.Content = T("Clear experience", "清除經驗", "清除经验");
+        ExperienceTitle.Text=T("Learn from tasks","從任務學習","从任务学习");
+        ExperienceDesc.Text=T("Local outcome fingerprints are advisory; actions still verify the screen.","本機結果指紋僅供參考，仍須驗證畫面。","本地结果指纹仅供参考，仍须验证画面。");
+        ExportExperienceBtn.Content=T("Export .bdive","匯出 .bdive","导出 .bdive");
+        ImportExperienceBtn.Content=T("Import .bdive","匯入 .bdive","导入 .bdive");
+        ClearExperienceBtn.Content=T("Clear","清除","清除");
+        ResetAllDataBtn.Content = T("Reset…", "重設…", "重置…");
+        ResetAllDataTitle.Text = T("Reset BlinkDive", "重設 BlinkDive", "重置 BlinkDive");
+        ResetAllDataDesc.Text = T("Clear local preferences, saved connections and experience, then run setup again.", "清除本機設定、已儲存連線及經驗，再重新引導。", "清除本地设置、已保存连接及经验，再重新引导。");
         ResetMemoryStatus.Text = T("Clear short-term follow-up context kept locally in memory.", "清除僅保留於本機記憶體中的短期追問上下文。", "清除仅保留在本地内存中的短期追问上下文。");
         ResetMemoryBtn.Content = T("Reset memory", "重設記憶", "重置记忆");
         CodexPrivacyTitle.Text = T("Local Codex credentials (privacy-first)", "本機 Codex 憑證（隱私優先）", "本地 Codex 凭证（隐私优先）");
@@ -1430,6 +1429,42 @@ public partial class Preferences : Window
         {
             ShowFeedback("Windows could not save this preference.");
         }
+    }
+
+    private void ExportExperienceClicked(object sender,RoutedEventArgs e)
+    {
+        if (preview) return;
+        var dialog=new SaveFileDialog { Filter="BlinkDive experience (*.bdive)|*.bdive",DefaultExt=".bdive",AddExtension=true,FileName="BlinkDive-Experience.bdive",Title=T("Export private experience archive","匯出私人經驗備份","导出私人经验备份") };
+        if(dialog.ShowDialog(this)!=true)return;
+        try { ExperienceStore.SaveAtomic(dialog.FileName,DesktopExperience.Shared.Export());ShowFeedback(T("Experience exported. Keep this private backup secure.","經驗已匯出，請妥善保存。","经验已导出，请妥善保存。")); }
+        catch { ShowFeedback("Experience export failed."); }
+    }
+    private void ImportExperienceClicked(object sender,RoutedEventArgs e)
+    {
+        if (preview) return;
+        var dialog=new OpenFileDialog { Filter="BlinkDive experience (*.bdive)|*.bdive",CheckFileExists=true,Multiselect=false };
+        if(dialog.ShowDialog(this)!=true)return;
+        try {
+            if(!System.IO.Path.GetExtension(dialog.FileName).Equals(".bdive",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException();
+            byte[] data=ExperienceStore.ReadBounded(dialog.FileName);
+            int records=DesktopExperience.Inspect(data);
+            if(MessageBox.Show(this,T($"Replace your local experience with {records} Windows outcome fingerprints? This never authorizes actions.",$"以 {records} 條 Windows 結果指紋取代本機經驗？匯入不會授權操作。",$"用 {records} 条 Windows 结果指纹替换本地经验？导入不会授权操作。"),T("Import experience?","匯入經驗？","导入经验？"),MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            DesktopExperience.Shared.Import(data);
+            ShowFeedback(T("Experience imported.","經驗已匯入。","经验已导入。"));
+        } catch {ShowFeedback(T("Import rejected. Existing experience was not replaced.","匯入失敗，現有經驗未被取代。","导入失败，现有经验未被替换。"));}
+    }
+    private void ClearExperienceClicked(object sender,RoutedEventArgs e)
+    {
+        if (preview) return;
+        if(MessageBox.Show(this,T("Clear learned experience?","清除學習經驗？","清除学习经验？"),"BlinkDive",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        try {DesktopExperience.Shared.Clear();ShowFeedback(T("Experience cleared.","經驗已清除。","经验已清除。"));}catch{ShowFeedback("Could not clear experience.");}
+    }
+
+    private void ResetAllDataClicked(object sender, RoutedEventArgs e)
+    {
+        if (preview) return;
+        if (MessageBox.Show(this, T("Permanently clear BlinkDive local settings, learned experience, saved keys, logs and downloaded speech models? Other apps, your documents, cloud machines and subscriptions are not changed. BlinkDive will restart into setup.", "永久清除 BlinkDive 本機設定、學習紀錄、金鑰、日誌及下載的語音模型？不影響其他應用程式、文件、雲端機器或訂閱。之後重新啟動引導。", "永久清除 BlinkDive 本地设置、学习记录、密钥、日志和下载的语音模型？不影响其他应用、文件、云端机器或订阅。之后重新启动引导。"), T("Reset BlinkDive?", "重設 BlinkDive？", "重置 BlinkDive？"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+            ResetAllDataRequested?.Invoke();
     }
 
     private void OpenSetupGuideClicked(object sender, RoutedEventArgs e)

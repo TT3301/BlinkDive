@@ -61,6 +61,82 @@ import CryptoKit
             state = State(secret: SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
         }
     }
+    private struct Archive: Codable {
+        let format: String
+        let version: Int
+        let platform: String
+        let payload: Data
+        let sha256: String
+    }
+    public enum ArchiveError: LocalizedError {
+        case invalid
+        public var errorDescription: String? { "Invalid, incompatible, or damaged BlinkDive experience file." }
+    }
+    public static let archiveMaxBytes = 800_000
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    private static func validFingerprint(_ key: String) -> Bool {
+        key.utf8.count == 64 && key.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+    private static func validated(_ candidate: State) -> Bool {
+        let latest = Date().addingTimeInterval(300)
+        guard candidate.secret.count == 32, candidate.entries.count <= 256,
+              (candidate.rules?.count ?? 0) <= 128 else { return false }
+        for (key, entry) in candidate.entries {
+            guard validFingerprint(key), (0...20).contains(entry.verified),
+                  (0...20).contains(entry.transitions), (0...20).contains(entry.unchanged),
+                  entry.updated <= latest else { return false }
+        }
+        for (key, rule) in candidate.rules ?? [:] {
+            guard validFingerprint(key), rule.updated <= latest,
+                  rule.positive.count <= 8, rule.negative.count <= 8,
+                  Set(rule.positive).count == rule.positive.count,
+                  Set(rule.negative).count == rule.negative.count,
+                  Set(rule.positive).isDisjoint(with: rule.negative),
+                  (rule.positive + rule.negative).allSatisfy(validFingerprint) else { return false }
+        }
+        return true
+    }
+    /// A private portable backup of only bounded, keyed outcome fingerprints.
+    /// Includes its fingerprint salt/key (not API keys or authentication credentials).
+    /// The checksum detects corruption, not authenticity; imported advice is untrusted.
+    public func exportArchive() throws -> Data {
+        guard Self.validated(state) else { throw ArchiveError.invalid }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let payload = try encoder.encode(state)
+        let result = try encoder.encode(Archive(format: "BlinkDiveExperience", version: 1,
+            platform: "macOS", payload: payload, sha256: Self.digest(payload)))
+        guard result.count <= Self.archiveMaxBytes else { throw ArchiveError.invalid }
+        return result
+    }
+    public func inspectArchive(_ data: Data) throws -> Int {
+        let candidate = try Self.decodeArchive(data)
+        return candidate.entries.count
+    }
+    private static func decodeArchive(_ data: Data) throws -> State {
+        guard !data.isEmpty, data.count <= archiveMaxBytes,
+              let archive = try? JSONDecoder().decode(Archive.self, from: data),
+              archive.format == "BlinkDiveExperience", archive.version == 1,
+              archive.platform == "macOS", archive.payload.count <= 512_000,
+              archive.sha256 == digest(archive.payload),
+              let candidate = try? JSONDecoder().decode(State.self, from: archive.payload),
+              validated(candidate) else { throw ArchiveError.invalid }
+        return candidate
+    }
+    /// Replace, never merge unrelated fingerprint keys; invalidate in-flight observations.
+    public func importArchive(_ data: Data) throws {
+        var next = try Self.decodeArchive(data)
+        let cutoff = Date().addingTimeInterval(-30 * 86400)
+        next.entries = next.entries.filter { $0.value.updated >= cutoff }
+        next.rules = next.rules?.filter { $0.value.updated >= cutoff }
+        let encoded = try JSONEncoder().encode(next)
+        defaults.set(encoded, forKey: storageKey)
+        guard defaults.data(forKey: storageKey) == encoded else { throw ArchiveError.invalid }
+        state = next
+        generation = UUID()
+    }
     public func clear() {
         state = State(secret: SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
         generation = UUID()

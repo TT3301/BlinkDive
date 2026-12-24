@@ -302,6 +302,7 @@
                         <StackPanel VerticalAlignment="Center" MaxWidth="580" HorizontalAlignment="Center" Margin="0,6">
                             <TextBlock x:Name="S1Title" Text="Microphone &amp; permissions" FontSize="24" FontWeight="SemiBold"
                                        Foreground="{DynamicResource Ink}" TextAlignment="Center"/>
+                            <CheckBox x:Name="KeyboardOnlySetup" Margin="0,10,0,4" HorizontalAlignment="Center" Foreground="{DynamicResource Ink}" Content="Use keyboard only (voice off)" Checked="InputModeChanged" Unchecked="InputModeChanged"/>
                             <TextBlock x:Name="S1Subtitle" Text="Test your microphone live. Local Whisper keeps offline voice audio on this PC."
                                        FontSize="13.5" Foreground="{DynamicResource Secondary}" Margin="0,6,0,16"
                                        TextAlignment="Center" TextWrapping="Wrap"/>
@@ -480,7 +481,28 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- ==================== STEP 4: READY ==================== -->
+                <Grid x:Name="StepModels" Visibility="Collapsed" Opacity="0">
+                    <Grid.RenderTransform><TranslateTransform X="0" Y="0"/></Grid.RenderTransform>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Width="510" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,12">
+                            <TextBlock x:Name="ModelHeading" FontSize="24" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextAlignment="Center"/>
+                            <TextBlock x:Name="ModelDescription" TextWrapping="Wrap" Foreground="{DynamicResource Secondary}" Margin="0,8,0,16" TextAlignment="Center"/>
+                            <ComboBox x:Name="SetupProvider" DisplayMemberPath="Name" SelectionChanged="SetupProviderChanged" Margin="0,0,0,10"/>
+                            <TextBlock Text="Model ID" Foreground="{DynamicResource Ink}"/>
+                            <TextBox x:Name="SetupModelId" TextChanged="ModelFieldChanged" Margin="0,4,0,10"/>
+                            <TextBlock Text="API endpoint" Foreground="{DynamicResource Ink}"/>
+                            <TextBox x:Name="SetupModelUrl" TextChanged="ModelFieldChanged" Margin="0,4,0,10"/>
+                            <TextBlock Text="API key (if required)" Foreground="{DynamicResource Ink}"/>
+                            <PasswordBox x:Name="SetupModelKey" PasswordChanged="ModelFieldChanged" Margin="0,4,0,12"/>
+                            <WrapPanel HorizontalAlignment="Center">
+                                <Button x:Name="SetupModelTest" Style="{StaticResource PrimaryPillBtn}" Click="TestSetupModel" Margin="0,0,10,0"/>
+                                <Button x:Name="SetupModelSkip" Style="{StaticResource PillBtn}" Click="SkipSetupModel"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="SetupModelStatus" Foreground="{DynamicResource Secondary}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+                <!-- ==================== READY ==================== -->
                 <Grid x:Name="Step4" Visibility="Collapsed" Opacity="0">
                     <Grid.RenderTransform><TranslateTransform X="0" Y="0"/></Grid.RenderTransform>
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="620">
@@ -517,6 +539,7 @@
                             </Border>
                         </WrapPanel>
 
+                        <TextBlock x:Name="SetupReadySummary" Foreground="{DynamicResource Ink}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,8"/>
                         <TextBlock x:Name="ReadyLockHint" Text="While BlinkDive acts, your keyboard and mouse stay locked. Press Space to pause &amp; take over · Esc to exit."
                                    FontSize="11.5" Foreground="{DynamicResource Secondary}" TextAlignment="Center"
                                    TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Center" Margin="0,10,0,0"/>
@@ -536,7 +559,7 @@
                         <Border x:Name="Dot1" Width="10" Height="5" CornerRadius="2.5" Margin="3,0"/>
                         <Border x:Name="Dot2" Width="10" Height="5" CornerRadius="2.5" Margin="3,0"/>
                         <Border x:Name="Dot3" Width="10" Height="5" CornerRadius="2.5" Margin="3,0"/>
-                        <Border x:Name="Dot4" Width="10" Height="5" CornerRadius="2.5" Margin="3,0"/>
+                        <Border x:Name="Dot4" Width="10" Height="5" CornerRadius="2.5" Margin="3,0"/><Border x:Name="Dot5" Width="10" Height="5" CornerRadius="2.5" Margin="3,0"/>
                     </StackPanel>
                 </DockPanel>
             </Border>

@@ -44,7 +44,7 @@ final class Session: ObservableObject {
     private var workflow: Workflow?
     private var buttonSequence: ButtonSequence?
     private var follow: Follow?
-    private var lastScroll: (up: Bool, lines: Int, window: DiveCore.Window, at: TimeInterval)?
+    private var lastScroll: (up: Bool, lines: Int, paced: Bool, window: DiveCore.Window, at: TimeInterval)?
     private var visualTarget: VisualTarget?
     private var streamBadge: DiveCore.Window?
     private var startingStream = false
@@ -57,6 +57,14 @@ final class Session: ObservableObject {
     /// Called only after onboarding completes (or when already completed on launch)
     /// so Keychain never prompts the user before the UI and consent dialog appear.
     func restoreSavedConnectionsIfAllowed() {
+        // Local providers explicitly saved by the user need no credential consent.
+        // Do not query the keychain or Codex file before consent is granted.
+        if planner == nil {
+            planner = ModelSettings.restoredExplicitProvider() ?? ModelSettings.restoredKeylessLocal()
+        }
+        if UserDefaults.standard.string(forKey: "SetupModelChoice") == "skipped",
+           UserDefaults.standard.string(forKey: "PlannerModel") == nil,
+           UserDefaults.standard.string(forKey: "PlannerAPI") != "chatgpt-oauth" { return }
         guard CodexPrivacy.hasCredentialConsent(), !restoredSavedConnections else { return }
         restoredSavedConnections = true
         let prefs = AppPreferencesStore()
@@ -1217,7 +1225,7 @@ final class Session: ObservableObject {
 
         if isFreeFormNatural {
             if let clarification, planner?.api == .laya, complete {
-                runAutonomousAgent("\(clarification)\n[Clarification: \(submittedRaw)]")
+                runAutonomousAgent("\(clarification)\n[Clarification: \(submittedRaw)]", pinned: pinnedKeyboardWindow)
                 return
             }
             if let bareUrl = DesktopAgent.normalizeURL(submittedRaw) {
@@ -1231,7 +1239,7 @@ final class Session: ObservableObject {
                 return
             }
             if let planner, planner.api != .jev {
-                runAutonomousAgent(submittedRaw)
+                runAutonomousAgent(submittedRaw, pinned: pinnedKeyboardWindow)
                 return
             }
             if DesktopAgent.isGreetingOrIdentityQuery(submittedRaw) ||
@@ -1248,12 +1256,12 @@ final class Session: ObservableObject {
         //    Autonomous OS-wide DesktopAgent loop (no hardcoding, tracks window changes seamlessly!)
         if let planner, planner.api != .jev {
             if case .task(let goal) = intent {
-                runAutonomousAgent(goal)
+                runAutonomousAgent(goal, pinned: pinnedKeyboardWindow)
                 return
             }
             if DesktopAgent.splitClauses(submittedRaw).count >= 2,
                case .click = intent {
-                runAutonomousAgent(submittedRaw)
+                runAutonomousAgent(submittedRaw, pinned: pinnedKeyboardWindow)
                 return
             }
         }
@@ -1285,7 +1293,7 @@ final class Session: ObservableObject {
             }
             // No open window yet, but an AI model IS connected -> let the autonomous agent launch & complete!
             if let planner, planner.api != .jev {
-                runAutonomousAgent(submittedRaw)
+                runAutonomousAgent(submittedRaw, pinned: pinnedKeyboardWindow)
                 return
             }
             showConnectModelAction = true
@@ -1316,7 +1324,7 @@ final class Session: ObservableObject {
         observe(intent, in: window, complete: complete)
     }
 
-    private func runAutonomousAgent(_ goal: String) {
+    private func runAutonomousAgent(_ goal: String, pinned: DiveCore.Window? = nil) {
         guard let planner, planner.api != .jev else {
             showConnectModelAction = true
             finish(DesktopAgent.offlineAssistantReply(for: goal), reply: nil, succeeded: true)
@@ -1330,9 +1338,27 @@ final class Session: ObservableObject {
         busy = true
         status = "Thinking…"
         guard beginActiveControl() else { return }
+        // Capture the original external target before withdrawing the keyboard overlay.
+        // The current window can disappear during the focus handoff; don't ask the model
+        // to pick an arbitrary app when the user already had a visible target.
+        let intendedWindow = (try? Desktop.current()) ?? pinned
         showPanel(false)
         work = Task { [weak self] in
             guard let self else { return }
+            if let intendedWindow, let live = Desktop.resolveWindow(windowId: intendedWindow.id),
+               live.pid == intendedWindow.pid, (try? Desktop.current()) != live.window,
+               !Task.isCancelled, ticket == self.control.ticket, !UserTakeover.paused {
+                do {
+                    _ = try await Desktop.activateWindow(windowId: live.windowId)
+                    Timings.event("planner_initial_target_restored")
+                } catch {
+                    guard !Task.isCancelled, ticket == self.control.ticket else { return }
+                    self.autonomousRunning = false
+                    self.finish("The original target window could not be restored.", reply: nil, succeeded: false)
+                    return
+                }
+            }
+            guard !Task.isCancelled, ticket == self.control.ticket else { return }
             let result = await DesktopAgent.runAutonomous(
                 goal: effectiveGoal,
                 planner: planner,
@@ -1731,14 +1757,14 @@ final class Session: ObservableObject {
                     if codexResult != nil { reviewedEditor = try Desktop.reviewedEditor(in: window) }
                     action = .type(value)
                 case .scroll(let up, let amount):
-                    action = .scroll(up: up, lines: amount.lines(in: window))
+                    action = .scroll(up: up, lines: amount.lines(in: window), paced: amount.paced)
                 case .repeatScroll(let scale):
                     guard let lastScroll, lastScroll.window == window, now - lastScroll.at <= 15 else {
                         stop("Scroll first, then say Again within fifteen seconds.")
                         return
                     }
                     let lines = max(1, Int((Double(lastScroll.lines) * scale).rounded()))
-                    action = .scroll(up: lastScroll.up, lines: lines)
+                    action = .scroll(up: lastScroll.up, lines: lines, paced: lastScroll.paced)
                 case .key(let key): action = .key(key)
                 case .shortcut(let shortcut): action = .shortcut(shortcut)
                 case .openApplication(let name): action = .openApplication(name)
@@ -2581,8 +2607,11 @@ final class Session: ObservableObject {
         switch Intent.parse(trimmed) {
         case .scroll(let up, let amount):
             if let window = target ?? (try? Desktop.current()) {
-                try? await Desktop.perform(.scroll(up: up, lines: amount.lines(in: window)), in: window, streamBadge: streamBadge)
-                recordJournal(.scroll(up: up, lines: amount.lines(in: window)), in: window)
+                do {
+                    try await Desktop.perform(.scroll(up: up, lines: amount.lines(in: window), paced: amount.paced), in: window, streamBadge: streamBadge)
+                    lastScroll = (up: up, lines: amount.lines(in:window), paced:amount.paced,window:window,at:now)
+                    recordJournal(.scroll(up: up, lines: amount.lines(in: window),paced:amount.paced), in: window)
+                } catch { status = error.localizedDescription }
             }
         case .key(let key) where [.escape, .up, .down, .left, .right].contains(key):
             if let window = target ?? (try? Desktop.current()) {
@@ -2669,9 +2698,9 @@ final class Session: ObservableObject {
         try await Desktop.perform(action, in: window, editor: reviewedEditor)
         try Task.checkCancellation()
         switch action {
-        case .scroll(let up, let lines):
-            lastScroll = (up: up, lines: lines, window: window, at: now)
-            recordJournal(.scroll(up: up, lines: lines), in: window)
+        case .scroll(let up, let lines, let paced):
+            lastScroll = (up: up, lines: lines, paced: paced, window: window, at: now)
+            recordJournal(.scroll(up: up, lines: lines, paced: paced), in: window)
         case .type(let value), .typeIn(_, let value, _):
             recordJournal(.type(value), in: window)
         case .shortcut(let shortcut):
@@ -2745,8 +2774,8 @@ final class Session: ObservableObject {
             }
             do {
                 switch last {
-                case .scroll(let up, let lines):
-                    try await Desktop.perform(.scroll(up: !up, lines: lines), in: window, streamBadge: self.streamBadge)
+                case .scroll(let up, let lines, let paced):
+                    try await Desktop.perform(.scroll(up: !up, lines: lines, paced: paced), in: window, streamBadge: self.streamBadge)
                 case .click, .type, .shortcut:
                     try await Desktop.perform(.shortcut(.commandZ), in: window, streamBadge: self.streamBadge)
                 case .open, .other:

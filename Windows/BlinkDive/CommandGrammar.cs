@@ -108,6 +108,7 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
     internal int? PointX { get; init; }
     internal int? PointY { get; init; }
     internal KeyShortcut? Shortcut { get; init; }
+    internal bool SlowScroll { get; init; }
 
     internal static string? NormalizeUrl(string raw)
     {
@@ -219,7 +220,10 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
             }
             return new(Operation.Task, goal);
         }
-        if (Regex.IsMatch(text, "^scroll (up|down)$", Options)) return new(Operation.Scroll, text[7..].ToLowerInvariant());
+        if (Regex.Match(text, @"^(?:slowly\s+scroll\s+(up|down)|scroll\s+(?:slowly\s+(up|down)|(up|down)\s+(?:slowly|gently|a little at a time)))\s*[.!?]?$", Options) is { Success: true } slow)
+            return new Command(Operation.Scroll, slow.Groups.Cast<Group>().Skip(1).First(g => g.Success).Value.ToLowerInvariant()) { SlowScroll = true };
+        if (Regex.Match(text, @"^scroll (up|down)[.!?]?$", Options) is { Success: true } scroll)
+            return new(Operation.Scroll, scroll.Groups[1].Value.ToLowerInvariant());
         if (ClickIndexRegex.Match(text) is { Success: true } indexMatch)
         {
             int idx = int.Parse(indexMatch.Groups[1].Value);
@@ -365,7 +369,7 @@ internal sealed record Command(Operation Kind, string Text, string[]? Steps = nu
     public string Summary => Kind switch
     {
         Operation.Type => $"Type “{Text}”",
-        Operation.Scroll => "Scroll " + Text,
+        Operation.Scroll => "Scroll " + Text + (SlowScroll ? " slowly" : ""),
         Operation.Press => $"Press {Text}",
         Operation.Open => $"Open {Text}",
         Operation.Launch => $"Open {Text}",

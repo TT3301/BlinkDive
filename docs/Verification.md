@@ -13,6 +13,10 @@ swift run -c release DiveReplay
 
 The portable replay checks late-result cancellation and times label lookup on a cached list.
 
+## v0.2.4 release checks
+
+See [v0.2.4 release notes](Release-0.2.4.md) for exact local evidence and limitations. The release workflow verifies the current commit using native CI before creating the tag. The portable Windows suite passed 202 tests, including the original v0.2.3 learning tests, same-OS .bdive migration, invalid-file rejection, and scoped reset tests. The controlled native Windows checks ran against the final compiled executable. The Mac native package was compiled and signature-verified; standalone experience checks passed. The actual new signature correctly requested reconfiguration rather than claiming missing OS permissions were granted.
+
 ## v0.2.3 release checks
 The local release candidate (Mac Build 20) passed independent Swift harnesses for display geometry, speech recovery, Qwen3-VL request shape, and local experience. The native Mac application compiled, was ad hoc signed and launched. The portable Windows suite passed 169 tests; the WPF suite compiled, and the x64 bundle published from the cross-build host. See [release notes](Release-0.2.3.md), [desktop QA](DESKTOP-UPGRADE-QA.md), and [experience tests](desktop-experience.md).
 

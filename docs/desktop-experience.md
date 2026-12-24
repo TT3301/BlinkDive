@@ -1,4 +1,4 @@
-# Local task experience (BlinkDive 0.2.3)
+# Local task experience (BlinkDive 0.2.4)
 This is an evidence-driven desktop adaptation layer inspired by NY's reported experience, cross-context learning and counterevidence design. It is not the NY engine, a trained model, a causal-discovery system, or a general reasoning benchmark.
 
 ## What is learned
@@ -10,6 +10,8 @@ This is an evidence-driven desktop adaptation layer inspired by NY's reported ex
 
 ## Privacy and controls
 Settings → Voice & control → Personalization & memory → Learn from tasks (default on), Clear experience. The store saves per-install keyed fingerprints and bounded counts only, never raw commands, titles, labels, images, input text, credentials, coordinates or model outputs. The key is stored locally alongside the fingerprints, so this is data minimization, not protection from an attacker who can read the user's local files. Do not copy user experience files into releases. The store expires old entries after 30 days and bounds exact entries and transferable rules to 256 and 128 respectively. The toggle and clear invalidate outstanding observation handles. Existing inference routes may receive only advisory current-control IDs as part of their normal context. There is no dedicated network request for experience learning or export.
+
+Use **Export .bdive** and **Import .bdive** to migrate experience between installations on the same operating system. The versioned archive contains only keyed outcome fingerprints, bounded evidence and its local fingerprint key; it is private data and should not be posted publicly. It contains no provider key, raw screen image, raw command or conversation. Import verifies size, platform, version, checksum and record shape before prompting to replace local experience. The checksum detects accidental damage, not trustworthiness. Import never authorizes a click, and replacing or clearing experience invalidates pending observations. Windows keeps its existing experience-v1.json store and fingerprint compatibility. macOS and Windows do not exchange the same fingerprints because their native control identities differ.
 
 ## Verification
 `scripts/test-desktop-experience.sh` tests native Swift storage, isolation, remapped IDs, persistence, transfer across independent layouts, no-learning control, counterevidence and repair. Windows portable tests mirror these and compare a deterministic fixture ranker across 24 held-out synthetic layouts with and without prior experience. That is evidence of the adaptive ranking mechanism, **not** a live Laya/Qwen success-rate or latency benchmark. Real application tasks, actual inferencing, ambiguous user intents, cross-app transfer, and independently verified final outcomes beyond visible postconditions require further evaluation.

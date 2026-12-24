@@ -290,8 +290,8 @@ final class CodexTools {
                 do {
                     let live = try await Desktop.activateWindow(windowId: target.windowId)
                     if lastActionWindow == target.windowId,
-                       case .scroll(let up, _) = Intent.parse(lastActionCommand) {
-                        try await Desktop.perform(.scroll(up: !up, lines: 5), in: live.window)
+                       case .scroll(let up, let amount) = Intent.parse(lastActionCommand) {
+                        try await Desktop.perform(.scroll(up: !up, lines: amount.lines(in: live.window), paced: amount.paced), in: live.window)
                     } else {
                         try await Desktop.perform(.shortcut(.commandZ), in: live.window)
                     }
@@ -547,7 +547,7 @@ final class CodexTools {
                     try await Desktop.perform(.click(match), in: liveTarget.window)
                     message = "Clicked “\(match.text)”."
                 case .scroll(let up, let amount):
-                    try await Desktop.perform(.scroll(up: up, lines: amount.lines(in: liveTarget.window)), in: liveTarget.window)
+                    try await Desktop.perform(.scroll(up: up, lines: amount.lines(in: liveTarget.window), paced: amount.paced), in: liveTarget.window)
                     message = up ? "Scrolled up." : "Scrolled down."
                 case .type(let text):
                     try await Desktop.perform(.type(text), in: liveTarget.window)

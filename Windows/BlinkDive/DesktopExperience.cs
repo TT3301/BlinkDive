@@ -42,19 +42,74 @@ internal sealed class DesktopExperience
         {
             if (File.Exists(path) && new FileInfo(path).Length < 512000 &&
                 JsonSerializer.Deserialize<State>(File.ReadAllBytes(path)) is { Secret.Length: 32 } data &&
-                data.Entries is { Count: <= 256 } && (data.Rules?.Count ?? 0) <= 128)
+                Valid(data))
                 state = data;
         }
         catch { /* Corrupt or inaccessible experience never blocks execution. */ }
     }
+    internal const int ArchiveMaxBytes = 800_000;
+    private static readonly JsonSerializerOptions ArchiveJson = new(JsonSerializerDefaults.Web);
+    private sealed record Archive(string Format, int Version, string Platform, byte[] Payload, string Sha256);
+    private static string Digest(byte[] data) => Convert.ToHexStringLower(SHA256.HashData(data));
+    private static bool Fingerprint(string key) => key != null && key.Length == 64 &&
+        key.All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F');
+    private static bool Valid(State data)
+    {
+        var latest=DateTimeOffset.UtcNow.AddMinutes(5);
+        return data.Secret is { Length:32 } && data.Entries is { Count:<=256 } && (data.Rules?.Count ?? 0)<=128 &&
+            data.Entries.All(kv=>Fingerprint(kv.Key) && kv.Value is {Verified:>=0 and <=20,Transitions:>=0 and <=20,Unchanged:>=0 and <=20} e && e.Updated<=latest) &&
+            (data.Rules?.All(kv=>Fingerprint(kv.Key) && kv.Value is {Positive:{Length:<=8},Negative:{Length:<=8}} rule &&
+                rule.Updated<=latest && rule.Positive.All(Fingerprint) && rule.Negative.All(Fingerprint) &&
+                rule.Positive.Distinct().Count()==rule.Positive.Length && rule.Negative.Distinct().Count()==rule.Negative.Length &&
+                !rule.Positive.Intersect(rule.Negative).Any()) ?? true);
+    }
+    internal byte[] Export()
+    {
+        lock(gate) {
+            if(!Valid(state))throw new InvalidDataException("Invalid experience state.");
+            byte[] payload=JsonSerializer.SerializeToUtf8Bytes(state);
+            byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(new Archive("BlinkDiveExperience",1,"Windows",payload,Digest(payload)),ArchiveJson);
+            if(bytes.Length>ArchiveMaxBytes)throw new InvalidDataException("Experience archive too large.");
+            return bytes;
+        }
+    }
+    private static State DecodeArchive(byte[] data)
+    {
+        if(data.Length is 0 or >ArchiveMaxBytes)throw new InvalidDataException("Invalid archive size.");
+        var archive=JsonSerializer.Deserialize<Archive>(data,ArchiveJson);
+        if(archive==null || archive.Format!="BlinkDiveExperience" || archive.Version!=1 || archive.Platform!="Windows" ||
+           archive.Payload is not {Length:<=512000} || archive.Sha256!=Digest(archive.Payload))
+            throw new InvalidDataException("Invalid, incompatible or damaged experience archive.");
+        var candidate=JsonSerializer.Deserialize<State>(archive.Payload);
+        if(candidate==null || !Valid(candidate))throw new InvalidDataException("Invalid experience records.");
+        return candidate;
+    }
+    internal static int Inspect(byte[] archive)=>DecodeArchive(archive).Entries.Count;
+    internal void Import(byte[] archive)
+    {
+        var candidate=DecodeArchive(archive);
+        lock(gate) {
+            var cutoff=DateTimeOffset.UtcNow.AddDays(-30);
+            candidate=candidate with {Entries=candidate.Entries.Where(x=>x.Value.Updated>=cutoff).ToDictionary(),
+                Rules=candidate.Rules?.Where(x=>x.Value.Updated>=cutoff).ToDictionary()};
+            // Save before replacing memory; a failed write leaves current experience intact.
+            string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllBytes(tmp,JsonSerializer.SerializeToUtf8Bytes(candidate));
+                File.Move(tmp,path,overwrite:true);
+            } finally { if(File.Exists(tmp))File.Delete(tmp); }
+            state=candidate;generation=Guid.NewGuid();
+        }
+    }
+
     internal void Clear()
     {
         lock (gate)
         {
+            File.Delete(path);
             state = NewState();
             generation = Guid.NewGuid();
-            try { File.Delete(path); }
-            catch { Save(); }
         }
     }
     private static string Canonical(string s) =>

@@ -53,11 +53,36 @@ public enum ModelAPI: String, CaseIterable, Sendable {
         return url
     }
 
+    /// A manually saved, keyless local provider does not require access to
+    /// ChatGPT/Codex credentials or any keychain entry when the app relaunches.
+    public static func canRestoreKeylessLocal(model: String?, api: String?, endpoint: String,
+                                              requiresKey: Bool, staleTunnelEndpoint: String?) -> Bool {
+        guard !requiresKey, let model, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let api, let format = Self(rawValue: api),
+              [.chat, .ollama, .laya, .adapter].contains(format),
+              staleTunnelEndpoint != endpoint,
+              let url = try? format.url(endpoint: endpoint, model: model),
+              let host = url.host?.lowercased()
+        else { return false }
+        return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
+    }
+
+    /// Slow local devices can explicitly opt into a longer inference deadline.
+    /// Never extend the timeout of a remote provider or silently change the default.
+    public static func requestTimeout(defaultTimeout: TimeInterval, endpoint: URL, localOverride: Double?) -> TimeInterval {
+        guard let host = endpoint.host?.lowercased(), ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host),
+              let localOverride, localOverride.isFinite, (5...120).contains(localOverride)
+        else { return defaultTimeout }
+        return max(defaultTimeout, localOverride)
+    }
+
     func request(url: URL, model: String, apiKey: String, instruction: String,
                  input: String) throws -> URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = ModelRuntimeProfile.resolve(model: model, api: self).requestTimeout
+        let profile = ModelRuntimeProfile.resolve(model: model, api: self)
+        request.timeoutInterval = Self.requestTimeout(defaultTimeout: profile.requestTimeout, endpoint: url,
+            localOverride: UserDefaults.standard.object(forKey: "PlannerLocalTimeoutSeconds") as? Double)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !apiKey.isEmpty {
             switch self {

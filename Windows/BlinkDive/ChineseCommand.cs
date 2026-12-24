@@ -39,6 +39,8 @@ internal static class ChineseCommand
         string trimmed = StripPolitePrefix(text).Trim(Punctuation);
         string flat = trimmed.Replace(" ", "");
         if (flat is "停止" or "取消" or "停" or "停下来" or "停下" or "停下來") return "stop";
+        var slow = Regex.Match(flat, @"^(?:(?:缓慢|緩慢|慢慢|缓缓|緩緩)(?:向|往)([上下])|(?:向|往)([上下])(?:缓慢|緩慢|慢慢|缓缓|緩緩))(?:滚动|滾動|滚|滾|滑动|滑動|滑)$");
+        if (slow.Success) return "scroll " + ((slow.Groups[1].Success ? slow.Groups[1].Value : slow.Groups[2].Value) == "上" ? "up" : "down") + " slowly";
         if (flat is "向下滚动" or "往下滚" or "向下滚" or "向下滾動" or "往下滾" or "向下滾" or "往下滑") return "scroll down";
         if (flat is "向上滚动" or "往上滚" or "向上滚" or "向上滾動" or "往上滾" or "向上滾" or "往上滑") return "scroll up";
         if (Remainder(trimmed, "输入") is { Length: > 0 } typed) return "type " + typed;

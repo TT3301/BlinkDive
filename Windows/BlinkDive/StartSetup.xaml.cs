@@ -11,7 +11,7 @@ namespace BlinkDive;
 public partial class StartSetup : Window
 {
     private const int BarCount = 16;
-    private const int TotalSteps = 5;
+    private const int TotalSteps = 6;
 
     private enum MicPermissionState
     {
@@ -43,6 +43,12 @@ public partial class StartSetup : Window
     private MicPermissionState lastMicState = MicPermissionState.Allowed;
     private bool? guideOverride;
     private bool permAnimRunning;
+    private bool initialized, micVerified, micSignal, inputSelected, modelBusy, modelVerified, modelSkipped, shortcutVerified;
+    private CancellationTokenSource? setupWork;
+    private bool KeyboardOnly => KeyboardOnlySetup.IsChecked == true;
+    private bool PrivacyChosen => ChatGPTAccount.HasCodexCredentialConsent() || ChatGPTAccount.HasDeclinedCodexCredentials();
+    private bool VoiceReady => KeyboardOnly || (micVerified && ProbeMicPermission() == MicPermissionState.Allowed &&
+        LocalWhisperAsr.IsModelDownloaded(Math.Clamp(Preferences.Read("WhisperModelTier", 0), 0, LocalWhisperAsr.Models.Length - 1)));
     private Storyboard? permGuideStoryboard;
 
     public StartSetup(bool previewOnly = false)
@@ -57,8 +63,8 @@ public partial class StartSetup : Window
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 24);
         ApplyTheme();
 
-        steps = [Step0, Step1, Step2, Step3, Step4];
-        dots = [Dot0, Dot1, Dot2, Dot3, Dot4];
+        steps = [Step0, Step1, Step2, Step3, StepModels, Step4];
+        dots = [Dot0, Dot1, Dot2, Dot3, Dot4, Dot5];
 
         string savedShortcut = Preferences.ReadString("ShortcutBinding");
         if (ShortcutConfig.TryParse(savedShortcut, Preferences.ReadString("ShortcutBindingSource"), out var parsed) && parsed != null)
@@ -74,7 +80,11 @@ public partial class StartSetup : Window
         BuildWaveformBars();
 
         ContinuousToggle.IsChecked = Preferences.Read("ContinuousVoice", 1) == 1;
-        selectedVoiceEngine = Math.Clamp(Preferences.Read("LiveVoice", 0), 0, 2);
+        selectedVoiceEngine = 0;
+        KeyboardOnlySetup.IsChecked = Preferences.ReadString("SetupInputMode") == "keyboard";
+        SetupProvider.ItemsSource = ProviderCatalog.All.Where(x => !x.IsChatGpt && !x.IsJev && !string.IsNullOrWhiteSpace(x.Api)).ToArray();
+        SetupProvider.SelectedIndex = 0;
+        initialized = true;
         ApplyLocale();
         RefreshEngineCards();
         RefreshCodexCard();
@@ -222,7 +232,7 @@ public partial class StartSetup : Window
         LocalTitle.Text = T("BlinkDive Live (Local Whisper)", "BlinkDive Live（本機離線 Whisper）", "BlinkDive Live（本地离线 Whisper）");
         CodexTitle.Text = T("Codex Voice (ChatGPT transcription)", "Codex 語音（ChatGPT 轉寫）", "Codex 语音（ChatGPT 转写）");
         GeminiTitle.Text = T("Gemini Live (bring your own API key)", "Gemini Live（使用自己的 API 金鑰）", "Gemini Live（使用自己的 API 密钥）");
-        GeminiSub.Text = T("Configure your Gemini API key later in Settings.", "之後可隨時在設定頁面填入 Gemini API 金鑰。", "之后可随时在设置页面填写 Gemini API 密钥。");
+        GeminiSub.Text = T("Optional cloud voice can be configured in Settings after setup.", "可在完成引導後於設定中選用雲端語音。", "可在完成引导后于设置中选用云端语音。");
         ContinuousLabel.Text = T("Continuous hands-free conversation", "連續免持對話", "连续免提对话");
 
         S3Title.Text = T("Choose your global shortcut", "設定全域快捷鍵", "设置全局快捷键");
@@ -254,6 +264,11 @@ public partial class StartSetup : Window
         ReadyLockHint.Text = S0LockHint.Text;
 
         BackBtn.Content = T("Back", "上一步", "上一步");
+        KeyboardOnlySetup.Content = T("Use keyboard only (voice off)", "僅使用鍵盤（關閉語音）", "仅使用键盘（关闭语音）");
+        ModelHeading.Text = T("Connect a model", "連接模型", "连接模型");
+        ModelDescription.Text = T("Test and save your model here, or explicitly continue with local commands only.", "在此測試並儲存模型，或先使用本機指令。", "在此测试并保存模型，或先使用本地指令。");
+        SetupModelTest.Content = T("Test & save", "測試並儲存", "测试并保存");
+        SetupModelSkip.Content = T("Skip model for now", "暫時略過模型", "暂时跳过模型");
     }
 
     private void BuildWaveformBars()
@@ -279,7 +294,7 @@ public partial class StartSetup : Window
 
     private void BackClicked(object sender, RoutedEventArgs e)
     {
-        if (stepIndex > 0)
+        if (stepIndex > 0 && !modelBusy)
         {
             isRecordingShortcut = false;
             stepIndex--;
@@ -287,9 +302,33 @@ public partial class StartSetup : Window
         }
     }
 
-    private void NextClicked(object sender, RoutedEventArgs e)
+    private async void NextClicked(object sender, RoutedEventArgs e)
     {
+        if (modelBusy) return;
         isRecordingShortcut = false;
+        if (!previewOnly)
+        {
+            if (stepIndex == 1 && !KeyboardOnly)
+            {
+                if (!micVerified || ProbeMicPermission() != MicPermissionState.Allowed)
+                { MicHint.Text = T("Test your microphone with real speech, or choose keyboard only.", "請實際測試麥克風，或選擇僅鍵盤。", "请实际测试麦克风，或选择仅键盘。"); return; }
+                int tier = Math.Clamp(Preferences.Read("WhisperModelTier", 0), 0, LocalWhisperAsr.Models.Length - 1);
+                modelBusy = true; NextBtn.IsEnabled = false; BackBtn.IsEnabled = false;
+                using var cts = new CancellationTokenSource(); setupWork = cts;
+                try
+                {
+                    MicHint.Text = "Preparing local speech recognition…";
+                    await LocalWhisperAsr.EnsureModelDownloadedAsync(tier, percent => Dispatcher.InvokeAsync(() => MicHint.Text = $"Preparing local speech recognition: {percent}%"), cts.Token);
+                    if (!VoiceReady) { MicHint.Text = "Speech setup is not ready. Try again."; return; }
+                }
+                catch { MicHint.Text = "Speech setup failed. Retry or choose keyboard only."; return; }
+                finally { setupWork = null; modelBusy = false; NextBtn.IsEnabled = true; BackBtn.IsEnabled = true; }
+            }
+            if (stepIndex == 1) inputSelected = true;
+            if (stepIndex == 2 && !PrivacyChosen) { CodexConsentStateText.Text = T("Choose Allow or Keep off before continuing.", "請先選擇允許或保持關閉。", "请先选择允许或保持关闭。"); CodexConsentStateText.Visibility = Visibility.Visible; return; }
+            if (stepIndex == 3 && !VerifyShortcut()) return;
+            if (stepIndex == 4 && !modelVerified && !modelSkipped) { SetupModelStatus.Text = "Test and save a model, or explicitly skip."; return; }
+        }
         if (stepIndex < TotalSteps - 1)
         {
             stepIndex++;
@@ -341,7 +380,12 @@ public partial class StartSetup : Window
         if (stepIndex == 1 && MicPermissionGuide.Visibility == Visibility.Visible) StartPermissionDemoAnimation();
         else StopPermissionDemoAnimation();
 
-        if (stepIndex == 4) RefreshShortcutPreview();
+        if (stepIndex == 5)
+        {
+            RefreshShortcutPreview();
+            SetupReadySummary.Text = (KeyboardOnly ? T("Keyboard only", "僅鍵盤", "仅键盘") : T("Microphone and local speech configured", "麥克風及本機語音已設定", "麦克风及本地语音已配置")) + " · " +
+                (modelVerified ? T("Model verified", "模型已驗證", "模型已验证") : T("Local commands only", "僅本機指令", "仅本地指令"));
+        }
     }
 
     private static MicPermissionState ProbeMicPermission()
@@ -369,7 +413,8 @@ public partial class StartSetup : Window
     private void RefreshMicPermission(bool fromPoll)
     {
         var state = ProbeMicPermission();
-        if (state != lastMicState) guideOverride = null;
+        if (state != lastMicState) { guideOverride = null; if (state != MicPermissionState.Allowed) micVerified = false; }
+        TestMicBtn.IsEnabled = !KeyboardOnly && !modelBusy;
         lastMicState = state;
         var emerald = Color.FromRgb(62, 207, 142);
         var amber = Color.FromRgb(245, 158, 11);
@@ -385,8 +430,16 @@ public partial class StartSetup : Window
                 MicPermBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(90, 62, 207, 142));
                 if (micTester == null)
                 {
-                    MicStatus.Text = fromPoll ? T("Permission granted — ready", "已取得權限，可以測試", "已获得权限，可以测试") : T("Ready to test", "準備測試", "准备测试");
-                    MicHint.Text = T("Say a quick phrase to watch the live waveform react.", "說一句話看看下方即時波形跳動。", "说一句话看看下方实时波形跳动。");
+                    if (KeyboardOnly) {
+                        MicStatus.Text=T("Keyboard only","僅鍵盤","仅键盘");
+                        MicHint.Text=T("Voice is not configured.","未設定語音。","未配置语音。");
+                    } else if (micVerified) {
+                        MicStatus.Text=T("Speech verified","語音已驗證","语音已验证");
+                        MicHint.Text=T("Offline recognition succeeded.","本機語音辨識成功。","本地语音识别成功。");
+                    } else {
+                        MicStatus.Text = fromPoll ? T("Permission granted — ready", "已取得權限，可以測試", "已获得权限，可以测试") : T("Ready to test", "準備測試", "准备测试");
+                        MicHint.Text = T("Say a quick phrase to watch the live waveform react.", "說一句話看看下方即時波形跳動。", "说一句话看看下方实时波形跳动。");
+                    }
                 }
                 break;
             case MicPermissionState.DeniedSystem:
@@ -495,7 +548,9 @@ public partial class StartSetup : Window
 
     private async void ToggleMicTest(object sender, RoutedEventArgs e)
     {
-        if (micTester != null) { StopMicTest(); return; }
+        if (micTester != null) { micTester.StopAndSubmit(); return; }
+        if (modelBusy || KeyboardOnly || previewOnly) return;
+        micVerified = false; micSignal = false;
         var state = ProbeMicPermission();
         if (state is MicPermissionState.DeniedSystem or MicPermissionState.DeniedDesktopApps)
         {
@@ -507,7 +562,7 @@ public partial class StartSetup : Window
         RemoteVoiceRecorder? tester = null;
         tester = new RemoteVoiceRecorder(level => Dispatcher.InvokeAsync(() =>
         {
-            if (micTester == tester) UpdateWaveform(level);
+            if (micTester == tester) { if (level >= 4) micSignal = true; UpdateWaveform(level); }
         }));
         micTester = tester;
         TestMicBtn.Content = T("Stop test", "停止測試", "停止测试");
@@ -516,7 +571,17 @@ public partial class StartSetup : Window
         bool failed = false;
         try
         {
-            await tester.RecordUtteranceAsync(cts.Token);
+            byte[]? audio = await tester.RecordUtteranceAsync(cts.Token);
+            if (audio == null || !micSignal || cts.IsCancellationRequested) return;
+            modelBusy = true; NextBtn.IsEnabled = false; BackBtn.IsEnabled = false;
+            int tier = Math.Clamp(Preferences.Read("WhisperModelTier", 0), 0, LocalWhisperAsr.Models.Length - 1);
+            int speechLanguage = lang == 2 ? 2 : lang == 3 ? 2 : 1;
+            MicStatus.Text = "Testing offline speech recognition…";
+            string recognized = await LocalWhisperAsr.TranscribePcm16Async(audio, tier, speechLanguage,
+                status => Dispatcher.InvokeAsync(() => MicHint.Text = status), cts.Token);
+            micVerified = !string.IsNullOrWhiteSpace(recognized);
+            if (!micVerified) { failed = true; MicHint.Text = "No words recognized. Please retry."; }
+            else { MicHint.Text = "Speech recognized successfully."; SavePref("SpeechLanguage", speechLanguage); }
         }
         catch (OperationCanceledException) { }
         catch (Exception err)
@@ -527,6 +592,7 @@ public partial class StartSetup : Window
         }
         finally
         {
+            modelBusy = false; NextBtn.IsEnabled = true; BackBtn.IsEnabled = true;
             if (micTester == tester) StopMicTest(failed);
             else tester.Dispose();
         }
@@ -554,7 +620,7 @@ public partial class StartSetup : Window
         var tester = micTester; micTester = null;
         cts?.Cancel(); cts?.Dispose(); tester?.Dispose();
         TestMicBtn.Content = T("Test mic", "測試麥克風", "测试麦克风");
-        if (tester != null && !failed && lastMicState == MicPermissionState.Allowed)
+        if (tester != null && !failed && micVerified && lastMicState == MicPermissionState.Allowed)
         {
             MicStatus.Text = T("Test complete", "測試完成", "测试完成");
             MicHint.Text = T("Click Test mic to check again anytime.", "隨時可再次點擊測試麥克風。", "随时可再次点击测试麦克风。");
@@ -644,7 +710,9 @@ public partial class StartSetup : Window
     private void RefreshEngineCards()
     {
         bool consented = ChatGPTAccount.HasCodexCredentialConsent();
-        CardCodex.IsEnabled = consented;
+        CardCodex.IsEnabled = false;
+        CardGemini.IsEnabled = false;
+        selectedVoiceEngine = 0;
         if (selectedVoiceEngine == 2 && (!consented || !ChatGPTAccount.HasCodexVoiceConsent()))
             selectedVoiceEngine = 0;
         CardLocal.IsChecked = selectedVoiceEngine == 0;
@@ -771,16 +839,112 @@ public partial class StartSetup : Window
         catch (InvalidOperationException) { Close(); }
     }
 
+    private void InputModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (!initialized) return;
+        inputSelected = false;
+        if (KeyboardOnly) StopMicTest();
+        RefreshMicPermission(fromPoll:false);
+    }
+
+    private bool VerifyShortcut()
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (Owner != null && chosenShortcut.IsValid && chosenShortcut.Serialize() == Preferences.ReadString("ShortcutBinding"))
+        { shortcutVerified = true; return true; }
+        if (chosenShortcut.IsValid && chosenShortcut.VirtualKey is { } vk &&
+            Native.RegisterHotKey(hwnd, 716, chosenShortcut.Win32Modifiers, vk))
+        {
+            Native.UnregisterHotKey(hwnd, 716);
+            shortcutVerified = true; return true;
+        }
+        shortcutVerified = false;
+        SetupShortcutNote.Text = T("This shortcut is unavailable. Choose a different one.", "此快捷鍵無法使用，請更換。", "此快捷键无法使用，请更换。");
+        return false;
+    }
+
+    private void SetupProviderChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SetupProvider.SelectedItem is not ProviderInfo provider || SetupModelId == null) return;
+        SetupModelId.Text = provider.Models.FirstOrDefault() ?? "";
+        SetupModelUrl.Text = provider.Api;
+        SetupModelKey.Clear();
+        ModelFieldChanged(sender, e);
+    }
+
+    private void ModelFieldChanged(object sender, RoutedEventArgs e)
+    {
+        if (!initialized || modelBusy) return;
+        modelVerified = false; modelSkipped = false;
+        SetupModelStatus.Text = "";
+    }
+
+    private void SkipSetupModel(object sender, RoutedEventArgs e)
+    {
+        if (modelBusy) return;
+        modelSkipped = true; modelVerified = false;
+        SetupModelKey.Clear();
+        modelSkipped = true;
+        SetupModelStatus.Text = T("Model skipped. Local commands remain available.", "已略過模型，仍可使用本機指令。", "已跳过模型，仍可使用本地指令。");
+    }
+
+    private async void TestSetupModel(object sender, RoutedEventArgs e)
+    {
+        if (modelBusy || previewOnly || SetupProvider.SelectedItem is not ProviderInfo info) return;
+        string key = SetupModelKey.Password.Trim(), rawUrl = SetupModelUrl.Text.Trim(), modelId = SetupModelId.Text.Trim();
+        if (info.RequiresKey && key.Length == 0) { SetupModelStatus.Text = "Enter your provider API key."; return; }
+        modelBusy = true; modelVerified = false; modelSkipped = false;
+        SetupProvider.IsEnabled = SetupModelId.IsEnabled = SetupModelUrl.IsEnabled = SetupModelKey.IsEnabled = false;
+        BackBtn.IsEnabled = NextBtn.IsEnabled = SetupModelTest.IsEnabled = SetupModelSkip.IsEnabled = false;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25)); setupWork = cts;
+        try {
+            var proto = info.IsAnthropic ? ProviderProtocol.Anthropic : ProviderProtocol.OpenAI;
+            string endpoint = ProviderCatalog.NormalizeEndpoint(rawUrl, proto);
+            using var client = new ChatModel(endpoint, modelId, false, key, proto, info.Name);
+            SetupModelStatus.Text = "Testing connection with a sample request…";
+            var plan = await client.PlanAsync("Start a blank document", ["New Document", "Open", "Export"], cts.Token);
+            if (plan.Steps is not { Length: 1 } || plan.Steps[0] != "New Document") throw new InvalidOperationException("Model did not select the requested control.");
+            cts.Token.ThrowIfCancellationRequested();
+            if (key.Length > 0 && !SecretStore.SaveExplicitProvider(info, rawUrl, key)) throw new InvalidOperationException("Secure storage failed.");
+            SavePrefString($"ProviderModel:{info.Id}", modelId);
+            SavePrefString($"ProviderUrl:{info.Id}", rawUrl);
+            SavePrefString("ActiveProviderId", info.Id);
+            SavePrefString("ActiveProviderModel", modelId);
+            SavePrefString("ActiveProviderUrl", rawUrl);
+            SavePrefString("SetupVerifiedProvider", info.Id);
+            if (Preferences.ReadString("ActiveProviderId") != info.Id || Preferences.ReadString("ActiveProviderModel") != modelId || Preferences.ReadString("ActiveProviderUrl") != rawUrl)
+                throw new InvalidOperationException("Could not save the model.");
+            SetupModelKey.Clear(); modelVerified = true;
+            SetupModelStatus.Text = T("Connection verified and saved.", "連線已驗證並儲存。", "连接已验证并保存。");
+        } catch { SetupModelStatus.Text = T("Model connection or secure save failed. Check settings and retry.", "模型連線或安全儲存失敗，請檢查後重試。", "模型连接或安全保存失败，请检查后重试。"); }
+        finally {
+            setupWork = null; modelBusy = false;
+            SetupProvider.IsEnabled = SetupModelId.IsEnabled = SetupModelUrl.IsEnabled = SetupModelKey.IsEnabled = true;
+            BackBtn.IsEnabled = NextBtn.IsEnabled = SetupModelTest.IsEnabled = SetupModelSkip.IsEnabled = true;
+        }
+    }
+
     private void Finish(object sender, RoutedEventArgs e)
     {
         StopMicTest();
         if (!previewOnly)
         {
+            if (!SetupGate.CanFinish(inputSelected, VoiceReady, PrivacyChosen, shortcutVerified && VerifyShortcut(), modelVerified, modelSkipped))
+            {
+                MessageBox.Show(T("Setup is incomplete. Return to the unfinished step.", "引導未完成，請回到尚未完成的步驟。", "引导未完成，请回到未完成的步骤。"));
+                return;
+            }
+            SavePrefString("SetupInputMode", KeyboardOnly ? "keyboard" : "voice");
+            SavePrefString("SetupModelChoice", modelVerified ? "verified" : "skipped");
+            if (modelSkipped) { SavePrefString("ActiveProviderId", ""); SavePrefString("ActiveProviderModel", ""); SavePrefString("ActiveProviderUrl", ""); SavePrefString("SetupVerifiedProvider", ""); }
             SavePref("AppLanguage", lang);
-            SavePref("ContinuousVoice", ContinuousToggle.IsChecked == true ? 1 : 0);
+            SavePref("ContinuousVoice", !KeyboardOnly && ContinuousToggle.IsChecked == true ? 1 : 0);
             SavePref("LiveVoice", selectedVoiceEngine);
             SavePrefString("ShortcutBinding", chosenShortcut.Serialize());
             SavePrefString("ShortcutBindingSource", chosenShortcut.Source);
+            if (Preferences.ReadString("SetupInputMode") != (KeyboardOnly ? "keyboard" : "voice") ||
+                Preferences.ReadString("SetupModelChoice") != (modelVerified ? "verified" : "skipped"))
+            { MessageBox.Show("Could not save setup preferences."); return; }
             MarkCompleted();
             if (ShouldShow())
             {
@@ -794,6 +958,7 @@ public partial class StartSetup : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        setupWork?.Cancel();
         micPollTimer.Stop();
         demoTimer.Stop();
         playback.Stop();

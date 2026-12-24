@@ -116,9 +116,12 @@ enum Desktop {
         case recognitionFailed
         case targetNotVisible
         case pointerMoved
+        case actionSuperseded
         case invalidText
         case noEditableFocus
+        case fieldValueUnverified
         case secureInputFocused
+        case systemConfirmation
 
         var errorDescription: String? {
             switch self {
@@ -140,12 +143,18 @@ enum Desktop {
                 return "The target is covered or no longer visible."
             case .pointerMoved:
                 return "Pointer moved. Stopped."
+            case .actionSuperseded:
+                return "The user paused or took over. The old action was discarded; observe the current desktop before replanning."
             case .invalidText:
                 return "Use 1–128 plain characters on one line."
             case .noEditableFocus:
                 return "Keep focus in a non-secure editable text control in the target window."
+            case .fieldValueUnverified:
+                return "The editor did not confirm the requested text. No submit action was sent."
             case .secureInputFocused:
                 return "Key presses are blocked while a secure password field is focused."
+            case .systemConfirmation:
+                return "macOS is waiting for a system security or permission confirmation. Complete it before continuing."
             }
         }
     }
@@ -157,7 +166,7 @@ enum Desktop {
         let ownPID = Int32(ProcessInfo.processInfo.processIdentifier)
         guard let frontmost = NSWorkspace.shared.frontmostApplication else { throw Failure.noWindow }
         let pid = frontmost.processIdentifier
-        guard pid != ownPID else { throw Failure.noWindow }
+        guard pid != ownPID, frontmost.bundleIdentifier != Bundle.main.bundleIdentifier else { throw Failure.noWindow }
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let entries = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             throw Failure.noWindow
@@ -252,39 +261,36 @@ enum Desktop {
         }.value
     }
 
+    private static func requireCurrent(_ epoch: ActionEpoch) throws {
+        try Task.checkCancellation()
+        guard epoch.allowsMutation(currentGeneration: UserTakeover.pauseGeneration,
+                                   paused: UserTakeover.paused)
+        else { throw Failure.actionSuperseded }
+    }
+
     static func perform(_ action: DiveCore.Action, in window: DiveCore.Window,
                         streamBadge: DiveCore.Window? = nil, editor: AXUIElement? = nil) async throws {
-        try Task.checkCancellation()
-        let waitedForUser = UserTakeover.paused
-        try await UserTakeover.waitWhilePaused()
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         try validate(window, streamBadge: streamBadge)
         try ensureAccessibility()
-        if waitedForUser, case .click(let label) = action {
-            let live = try await controls(in: window)
-            guard live.contains(where: { normalize($0.text) == normalize(label.text) }) else {
-                throw Failure.targetNotVisible
-            }
-        }
         switch action {
         case .click(let label):
             try validate(window, requireExactBounds: true, streamBadge: streamBadge)
             try await click(label, in: window, streamBadge: streamBadge)
-        case .scroll(let up, let lines):
-            try scroll(up: up, lines: lines, in: window)
+        case .scroll(let up, let lines, let paced):
+            try await scroll(up: up, lines: lines, paced: paced, in: window,streamBadge:streamBadge,epoch:epoch)
         case .type(let text):
             try await type(text, in: window, editor: editor)
         case .typeIn(let label, let text, let submit):
             try await click(label, in: window, streamBadge: streamBadge)
             await pause(35)
-            try await UserTakeover.waitWhilePaused()
+            try requireCurrent(epoch)
             try validate(window, streamBadge: streamBadge)
             guard editableFocusMatches(label, in: window) else { throw Failure.noEditableFocus }
-            try await type(text, in: window, editor: editor)
-            if submit {
-                try await UserTakeover.waitWhilePaused()
-                guard editableFocusMatches(label, in: window) else { throw Failure.noEditableFocus }
-                try await press(.return, in: window)
-            }
+            let selectedEditor = try reviewedEditor(in: window)
+            if let editor, !CFEqual(selectedEditor, editor) { throw Failure.noEditableFocus }
+            try await typeVerified(text, submit: submit, in: window)
         case .key(let key):
             try await press(key, in: window)
         case .shortcut(let shortcut):
@@ -299,10 +305,31 @@ enum Desktop {
             try await drag(fromX: fromX, fromY: fromY, toX: toX, toY: toY,
                            in: window, streamBadge: streamBadge)
         }
+        try requireCurrent(epoch)
+    }
+
+    /// Read only window ownership and geometry. A protected system confirmation
+    /// above the target is never an actionable UI element for BlinkDive.
+    static func hasProtectedConsentOverlay(over window: DiveCore.Window?) -> Bool {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let entries = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return false }
+        let protectedOwners = ["usernotificationcenter", "securityagent", "coreauthui", "authorizationhost"]
+        for entry in entries {
+            if let window, number(entry[kCGWindowNumber as String])?.uint32Value == window.id { break }
+            guard let owner = entry[kCGWindowOwnerName as String] as? String,
+                  protectedOwners.contains(owner.lowercased()),
+                  (number(entry[kCGWindowAlpha as String])?.doubleValue ?? 1) > 0,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.width >= 80, rect.height >= 60
+            else { continue }
+            if window == nil || window.map({ rect.intersects($0.bounds) }) == true { return true }
+        }
+        return false
     }
 
     private static func validate(_ window: DiveCore.Window, requireExactBounds: Bool = false,
                                  streamBadge: DiveCore.Window? = nil) throws {
+        guard !hasProtectedConsentOverlay(over: window) else { throw Failure.systemConfirmation }
         // Query the target window directly. Only require exact pixel bounds right before
         // dispatching a manually previewed click; normal window resizes/scrolls must not abort.
         guard let front = try? current(streamBadge: streamBadge),
@@ -328,7 +355,8 @@ enum Desktop {
     }
 
     static func sendShortcutString(_ rawKeys: String, in window: DiveCore.Window) async throws {
-        try await UserTakeover.waitWhilePaused()
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         let lower = rawKeys.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             .replacingOccurrences(of: " ", with: "")
         switch lower {
@@ -383,6 +411,7 @@ enum Desktop {
         default:
             throw Failure.invalidText
         }
+        try requireCurrent(epoch)
     }
 
     private static func number(_ value: Any?) -> NSNumber? {
@@ -659,10 +688,11 @@ enum Desktop {
             "AXButton", "AXLink", "AXRadioButton", "AXCheckBox",
             "AXMenuButton", "AXPopUpButton", "AXTab"
         ]
-        let textRoles: Set<String> = ["AXStaticText", "AXTextField", "AXTextArea"]
+        let editableRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
+        let textRoles: Set<String> = ["AXStaticText", "AXTextField", "AXTextArea", "AXComboBox"]
         // Named tracking needs only controls. Keep walking children of every role.
         if let role = elementRole,
-           actionRoles.contains(role) || (!controlsOnly && textRoles.contains(role)),
+           actionRoles.contains(role) || editableRoles.contains(role) || (!controlsOnly && textRoles.contains(role)),
            let position: CGPoint = copyValueAttribute(element, kAXPositionAttribute),
            let size: CGSize = copyValueAttribute(element, kAXSizeAttribute),
            size.width >= 2, size.height >= 2 {
@@ -674,9 +704,12 @@ enum Desktop {
                 let center = CGPoint(x: visible.midX, y: visible.midY)
                 if !secure, hitElement(at: center).map({ isSameOrDescendant($0, of: element) }) == true {
                     let search = role == kAXTextFieldRole && isSearchField(element, subrole: subrole)
-                    if let text = search ? "Search" : labelText(element, includeValue: !observingPause && role == "AXStaticText", maxLength: role == "AXStaticText" ? 4096 : 120) {
+                    let editable = editableRoles.contains(role)
+                    let placeholder: String? = editable ? copyAttribute(element, kAXPlaceholderValueAttribute) : nil
+                    let fallback = editable ? (role == "AXTextArea" ? "Text area" : "Text field") : nil
+                    if let text = search ? "Search" : (labelText(element, includeValue: !observingPause && role == "AXStaticText", maxLength: role == "AXStaticText" ? 4096 : 120) ?? placeholder.flatMap { $0.isEmpty ? nil : String($0.prefix(120)) } ?? fallback) {
                         let enabled = boolAttribute(element, kAXEnabledAttribute) == true
-                        let actionRole = (actionRoles.contains(role) || search) && enabled ? role : nil
+                        let actionRole = (actionRoles.contains(role) || editable || search) && enabled ? role : nil
                         let focused = boolAttribute(element, kAXFocusedAttribute)
                         let local = visible.offsetBy(dx: -window.bounds.minX, dy: -window.bounds.minY)
                         let supportsCheck = actionRole == "AXCheckBox" || actionRole == "AXRadioButton"
@@ -774,6 +807,8 @@ enum Desktop {
 
     private static func click(_ label: DiveCore.Label, in window: DiveCore.Window,
                               streamBadge: DiveCore.Window?) async throws {
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         let center = CGPoint(x: window.bounds.minX + label.rect.midX,
                              y: window.bounds.minY + label.rect.midY)
         guard streamBadge?.bounds.contains(center) != true else { throw Failure.targetNotVisible }
@@ -784,12 +819,12 @@ enum Desktop {
             try validate(window, requireExactBounds: true, streamBadge: streamBadge)
             try ensureActionPoint(center, in: window)
             if let element = matchingPressControl(at: center, label: label, in: window) {
-                try await UserTakeover.waitWhilePaused()
+                try requireCurrent(epoch)
                 try validate(window, requireExactBounds: true, streamBadge: streamBadge)
                 try ensureActionPoint(center, in: window)
                 guard let fresh = matchingPressControl(at: center, label: label, in: window),
                       CFEqual(element, fresh) else { throw Failure.targetNotVisible }
-                try Task.checkCancellation()
+                try requireCurrent(epoch)
                 AXUIElementSetMessagingTimeout(fresh, 0.35)
                 let result = AXUIElementPerformAction(fresh, kAXPressAction as CFString)
                 guard result == .success else { throw Failure.targetNotVisible }
@@ -799,6 +834,7 @@ enum Desktop {
                 return
             }
         }
+        try requireCurrent(epoch)
         try await clickAt(center, in: window, streamBadge: streamBadge)
     }
 
@@ -839,6 +875,23 @@ enum Desktop {
         try await clickAt(center, kind: kind, in: window, streamBadge: streamBadge)
     }
 
+    // A successful synthetic move submission does not prove pointer arrival.
+    // On VM input surfaces a click may use the previous cursor position.
+    // Wait briefly for the event to land, but never click at an unverified point.
+    private static func waitForPointerArrival(at target: CGPoint, previous: CGPoint?,
+                                              epoch: ActionEpoch) async throws {
+        for _ in 0..<12 {
+            try requireCurrent(epoch)
+            if let current = CGEvent(source: nil)?.location {
+                if hypot(current.x - target.x, current.y - target.y) <= 3 { return }
+                guard let previous, hypot(current.x - previous.x, current.y - previous.y) <= 3
+                else { throw Failure.pointerMoved }
+            }
+            try await Task.sleep(for: .milliseconds(12))
+        }
+        throw Failure.pointerMoved
+    }
+
     private static func clickAt(_ center: CGPoint, kind: PointClickKind = .single,
                                 in window: DiveCore.Window,
                                 streamBadge: DiveCore.Window?) async throws {
@@ -846,17 +899,12 @@ enum Desktop {
         // immediately before pressing the button instead of paying for two AX reads.
         guard window.bounds.contains(center), isOnScreen(center) else { throw Failure.targetNotVisible }
         guard let source = CGEventSource(stateID: .combinedSessionState) else { throw Failure.targetNotVisible }
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         let before = CGEvent(source: nil)?.location
-        try await glidePointer(to: center, from: before, source: source)
-        try await Task.sleep(for: .milliseconds(4))
-        try await UserTakeover.waitWhilePaused()
-        if let now = CGEvent(source: nil)?.location, let before {
-            let atTarget = hypot(now.x - center.x, now.y - center.y) <= 3
-            let unmoved = hypot(now.x - before.x, now.y - before.y) <= 3
-            // A hand on the mouse wins. A move that has not landed yet stays put.
-            if !atTarget && !unmoved { throw Failure.pointerMoved }
-        }
-        try validate(window, streamBadge: streamBadge)
+        try await glidePointer(to: center, from: before, source: source, epoch: epoch)
+        try await waitForPointerArrival(at: center, previous: before, epoch: epoch)
+        try validate(window, requireExactBounds: true, streamBadge: streamBadge)
         try ensureActionPoint(center, in: window)
         try Task.checkCancellation()
         let button: CGMouseButton = kind == .secondary ? .right : .left
@@ -864,8 +912,8 @@ enum Desktop {
         let upType: CGEventType = kind == .secondary ? .rightMouseUp : .leftMouseUp
         let clickCount = kind == .double ? 2 : 1
         for clickIndex in 1...clickCount {
+            try requireCurrent(epoch)
             if clickIndex > 1 {
-                try await UserTakeover.waitWhilePaused()
                 try validate(window, requireExactBounds: true, streamBadge: streamBadge)
                 try ensureActionPoint(center, in: window)
             }
@@ -887,7 +935,7 @@ enum Desktop {
             Timings.event("mouse_up", at: released)
             if clickIndex < clickCount { await pause(35) }
         }
-        try Task.checkCancellation()
+        try requireCurrent(epoch)
     }
 
     private static func drag(fromX: Int, fromY: Int, toX: Int, toY: Int,
@@ -925,50 +973,99 @@ enum Desktop {
             else { throw Failure.targetNotVisible }
             dragEvents.append(event)
         }
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         let before = CGEvent(source: nil)?.location
         UserTakeover.notePointer(start)
         move.postTagged(tap: .cghidEventTap)
-        try await Task.sleep(for: .milliseconds(4))
-        try await UserTakeover.waitWhilePaused()
-        if let now = CGEvent(source: nil)?.location, let before {
-            let atTarget = hypot(now.x - start.x, now.y - start.y) <= 3
-            let unmoved = hypot(now.x - before.x, now.y - before.y) <= 3
-            if !atTarget && !unmoved { throw Failure.pointerMoved }
-        }
+        try await waitForPointerArrival(at: start, previous: before, epoch: epoch)
         try validate(window, streamBadge: streamBadge)
         try ensureActionPoint(start, in: window)
         try Task.checkCancellation()
-        let generation = UserTakeover.pauseGeneration
+        try requireCurrent(epoch)
         down.postTagged(tap: .cghidEventTap)
         // Release at the last delivered point, never jump to the end of an interrupted drag.
         up.location = start
         defer { up.postTagged(tap: .cghidEventTap) }
         await pause(8)
         for event in dragEvents {
-            try Task.checkCancellation()
-            guard generation == UserTakeover.pauseGeneration else { throw Failure.pointerMoved }
+            try requireCurrent(epoch)
             UserTakeover.notePointer(event.location)
             up.location = event.location
             if UserTakeover.state == .active { AgentCursorOverlay.shared.move(to: event.location) }
             event.postTagged(tap: .cghidEventTap)
             await pause(11)
         }
+        try requireCurrent(epoch)
         UserTakeover.notePointer(end)
-        try Task.checkCancellation()
     }
 
-    private static func scroll(up: Bool, lines: Int, in window: DiveCore.Window) throws {
-        let pointer = CGEvent(source: nil)?.location
-        let windowCenter = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-        let center = pointer.map { window.bounds.contains($0) ? $0 : windowCenter } ?? windowCenter
-        try ensureActionPoint(center, in: window)
-        let source = CGEventSource(stateID: .combinedSessionState)
-        let amount: Int32 = Int32(max(1, min(60, lines)) * (up ? 1 : -1))
-        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1,
-                                  wheel1: amount, wheel2: 0, wheel3: 0)
-        else { throw Failure.targetNotVisible }
-        event.location = center
-        event.postTagged(tap: .cghidEventTap)
+    /// Prefer a real scrollable content viewport over toolbar chrome or
+    /// the command-overlay's last pointer location. Never select another
+    /// window, and never silently switch panes during a paced gesture.
+    private static func scrollViewport(at point:CGPoint,in window:DiveCore.Window)->AXUIElement? {
+        guard pointVisible(point,in:window),let hit=hitElement(at:point),let root=axWindow(for:window) else{return nil}
+        var current:AXUIElement?=hit
+        for _ in 0..<16 {
+            guard let node=current else{return nil}
+            if CFEqual(node,root){return nil}
+            let role:String?=copyAttribute(node,kAXRoleAttribute)
+            if role=="AXScrollArea" || role=="AXWebArea" {return node}
+            current=copyElementAttribute(node,kAXParentAttribute)
+        }
+        return nil
+    }
+    private static func scrollPoint(in window:DiveCore.Window, pointer:CGPoint?)->CGPoint? {
+        if let pointer,scrollViewport(at:pointer,in:window) != nil {return pointer}
+        let center=CGPoint(x:window.bounds.midX,y:window.bounds.midY)
+        // The central content region is normally the main viewport. Check
+        // native ownership before using it, not merely window containment.
+        if scrollViewport(at:center,in:window) != nil {return center}
+        guard pointVisible(center,in:window) else{return nil}
+        // Custom-rendered surfaces may not expose a scroll-area role.
+        // Window center is a conservative fallback, never the toolbar cursor.
+        return center
+    }
+
+    private static func scroll(up: Bool, lines: Int, paced:Bool, in window: DiveCore.Window,
+                               streamBadge:DiveCore.Window?,epoch:ActionEpoch) async throws {
+        let pointer = CGEvent(source:nil)?.location
+        guard let center=scrollPoint(in:window,pointer:pointer),
+              let source=CGEventSource(stateID:.combinedSessionState),
+              streamBadge?.bounds.contains(center) != true else{throw Failure.targetNotVisible}
+        try requireCurrent(epoch)
+        // Some apps route wheel events through the actual pointer rather than
+        // the event location. Move only when our verified viewport differs.
+        if pointer.map({hypot($0.x-center.x,$0.y-center.y)>3}) ?? true {
+            try await glidePointer(to:center,from:pointer,source:source,epoch:epoch)
+            try await waitForPointerArrival(at:center,previous:pointer,epoch:epoch)
+        }
+        try validate(window,requireExactBounds:true,streamBadge:streamBadge)
+        try ensureActionPoint(center,in:window)
+        let pinned=scrollViewport(at:center,in:window)
+        // Pixel events have a measured receiver-side effect in the native
+        // browser; a single line event may be accepted but never reach it.
+        // Both cadences stay bounded and retain the same scope/cancel checks.
+        let schedule=ScrollPulseSchedule(lines:lines,up:up,paced:paced)
+        for (index,delta) in schedule.deltas.enumerated() {
+            if index>0 {try await Task.sleep(for:.milliseconds(schedule.intervalMS))}
+            try requireCurrent(epoch)
+            try validate(window,requireExactBounds:true,streamBadge:streamBadge)
+            try ensureActionPoint(center,in:window)
+            if let pinned {
+                guard let current=scrollViewport(at:center,in:window),CFEqual(current,pinned) else{throw Failure.targetNotVisible}
+            }
+            if let livePointer=CGEvent(source:nil)?.location,
+               hypot(livePointer.x-center.x,livePointer.y-center.y)>3 {throw Failure.pointerMoved}
+            guard let event=CGEvent(scrollWheelEvent2Source:source,units:.pixel,wheelCount:1,
+                                    wheel1:Int32(delta),wheel2:0,wheel3:0) else{throw Failure.targetNotVisible}
+            event.location=center
+            event.setIntegerValueField(.scrollWheelEventIsContinuous,value:1)
+            try requireCurrent(epoch)
+            event.postTagged(tap:.cghidEventTap)
+            Timings.event(paced ? "paced_scroll_pulse" : "scroll_dispatch")
+        }
+        try requireCurrent(epoch)
     }
 
     static func reviewedEditor(in window: DiveCore.Window) throws -> AXUIElement {
@@ -1051,6 +1148,8 @@ enum Desktop {
     }
 
     static func openAddressDirect(_ address: String) throws -> String {
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         guard let components = URLComponents(string: address),
               ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
               components.host?.isEmpty == false, components.user == nil, components.password == nil,
@@ -1146,6 +1245,220 @@ enum Desktop {
         }
     }
 
+    /// Read only the equality of an exact current editable target to a
+    /// literal already supplied by the user. Never sends the field value
+    /// outside this method, never focuses, types, or changes the control.
+    static func reviewedFieldMatches(_ label:DiveCore.Label, text:String, in window:DiveCore.Window) -> Bool? {
+        guard label.isEditableTarget, label.actionRole != nil, !text.isEmpty,
+              (try? current()) == window else { return nil }
+        let center=CGPoint(x:window.bounds.minX+label.rect.midX,y:window.bounds.minY+label.rect.midY)
+        guard let target=matchingEditableControl(at:center,label:label,in:window),
+              let actual:String=copyAttribute(target,kAXValueAttribute) else{return nil}
+        return actual==text
+    }
+
+    /// Read-only equality check for a named native popup's current value.
+    /// Only a Boolean is sent to the planner, never unrelated field values.
+    static func reviewedPopupMatches(_ label:DiveCore.Label,text:String,in window:DiveCore.Window)->Bool? {
+        guard label.actionRole=="AXPopUpButton",!text.isEmpty,(try? current())==window else{return nil}
+        let center=CGPoint(x:window.bounds.minX+label.rect.midX,y:window.bounds.minY+label.rect.midY)
+        guard let popup=matchingPressControl(at:center,label:label,in:window),
+              let actual:String=copyAttribute(popup,kAXValueAttribute) else{return nil}
+        return PopupOptionEvidence.matches(actual,text)
+    }
+
+    /// Use only a unique enabled AXMenuItem belonging to the exact
+    /// user-named popup. Never search other menus or click guessed points.
+    /// A successful AXPress is not completion until the popup value
+    /// is independently read back from the same current control.
+    static func selectReviewedPopupOption(_ label:DiveCore.Label,text:String,in window:DiveCore.Window) async throws ->Bool {
+        guard label.actionRole=="AXPopUpButton",!text.isEmpty,text.utf16.count<=128,
+              text.rangeOfCharacter(from:.controlCharacters)==nil else{throw Failure.targetNotVisible}
+        let epoch=ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
+        try validate(window,requireExactBounds:true)
+        let center=CGPoint(x:window.bounds.minX+label.rect.midX,y:window.bounds.minY+label.rect.midY)
+        try ensureActionPoint(center,in:window)
+        guard let popup=matchingPressControl(at:center,label:label,in:window),
+              let before:String=copyAttribute(popup,kAXValueAttribute) else{throw Failure.fieldValueUnverified}
+        if PopupOptionEvidence.matches(before,text) {return false}
+        try requireCurrent(epoch)
+        guard !hasProtectedConsentOverlay(over:window) else{throw Failure.targetNotVisible}
+        guard AXUIElementPerformAction(popup,kAXPressAction as CFString) == .success else{throw Failure.targetNotVisible}
+        try await Task.sleep(for:.milliseconds(180))
+        try requireCurrent(epoch)
+        try validate(window,requireExactBounds:true)
+        guard !hasProtectedConsentOverlay(over:window),let root=axWindow(for:window),
+              isSameOrDescendant(popup,of:root),
+              let direct:[AXUIElement]=copyAttribute(popup,kAXChildrenAttribute) else{throw Failure.targetNotVisible}
+        var items=[AXUIElement]()
+        for child in direct {
+            let role:String?=copyAttribute(child,kAXRoleAttribute)
+            if role=="AXMenuItem" {items.append(child)}
+            else if role=="AXMenu",let children:[AXUIElement]=copyAttribute(child,kAXChildrenAttribute) {
+                for entry in children {
+                    let role:String?=copyAttribute(entry,kAXRoleAttribute)
+                    if role=="AXMenuItem" {items.append(entry)}
+                }
+            }
+        }
+        let options=items.map { item in
+            PopupOptionEvidence.Option(name:labelText(item,includeValue:false) ?? "",
+                enabled:boolAttribute(item,kAXEnabledAttribute)==true,
+                belongsToPopup:isSameOrDescendant(item,of:popup))
+        }
+        guard let index=PopupOptionEvidence.uniqueIndex(requested:text,options:options) else{throw Failure.targetNotVisible}
+        let item=items[index]
+        var actions:CFArray?
+        guard AXUIElementCopyActionNames(item,&actions) == .success,
+              (actions as? [String])?.contains(kAXPressAction as String)==true else{throw Failure.targetNotVisible}
+        try requireCurrent(epoch)
+        try validate(window,requireExactBounds:true)
+        guard !hasProtectedConsentOverlay(over:window),isSameOrDescendant(item,of:popup),
+              boolAttribute(item,kAXEnabledAttribute)==true,
+              let title=labelText(item,includeValue:false),PopupOptionEvidence.matches(title,text) else{throw Failure.targetNotVisible}
+        guard AXUIElementPerformAction(item,kAXPressAction as CFString) == .success else{throw Failure.targetNotVisible}
+        try await Task.sleep(for:.milliseconds(180))
+        try requireCurrent(epoch)
+        try validate(window,requireExactBounds:true)
+        guard reviewedPopupMatches(label,text:text,in:window)==true else{throw Failure.fieldValueUnverified}
+        return true
+    }
+
+    static func fillReviewedField(_ label: DiveCore.Label, text: String, replace: Bool,
+                                  submit: Bool, in window: DiveCore.Window) async throws -> Bool {
+        guard label.isEditableTarget, label.actionRole != nil, !text.isEmpty,
+              text.utf16.count <= 128, text.rangeOfCharacter(from: .controlCharacters) == nil
+        else { throw Failure.invalidText }
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
+        try validate(window, requireExactBounds: true)
+        let center = CGPoint(x: window.bounds.minX + label.rect.midX,
+                             y: window.bounds.minY + label.rect.midY)
+        try ensureActionPoint(center, in: window)
+        guard let target = matchingEditableControl(at: center, label: label, in: window)
+        else { throw Failure.noEditableFocus }
+        try requireCurrent(epoch)
+        if focusedEditableControl(in: window.pid).map({ CFEqual($0, target) }) != true {
+            let result = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            if result != .success {
+                // Some native editors do not support setting AXFocused.
+                // A coordinate fallback is permitted only for the same live control.
+                try validate(window, requireExactBounds: true)
+                try requireCurrent(epoch)
+                guard let fresh = matchingEditableControl(at: center, label: label, in: window),
+                      CFEqual(fresh, target) else { throw Failure.noEditableFocus }
+                try await perform(.click(label), in: window)
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try requireCurrent(epoch)
+        guard editableFocusMatches(label, in: window) else { throw Failure.noEditableFocus }
+        let editor = try reviewedEditor(in: window)
+        guard CFEqual(editor, target) else { throw Failure.noEditableFocus }
+        let before: String? = copyAttribute(editor, kAXValueAttribute)
+        if replace {
+            guard before != nil else { throw Failure.fieldValueUnverified }
+            if before != text {
+                try await perform(.shortcut(.commandA), in: window)
+                try requireCurrent(epoch)
+                guard editableFocusMatches(label, in: window), CFEqual(try reviewedEditor(in: window), editor)
+                else { throw Failure.noEditableFocus }
+                try await perform(.type(text), in: window, editor: editor)
+                try await Task.sleep(for: .milliseconds(150))
+                try validate(window, requireExactBounds: true)
+                try requireCurrent(epoch)
+                guard editableFocusMatches(label, in: window), CFEqual(try reviewedEditor(in: window), editor)
+                else { throw Failure.noEditableFocus }
+                let typed: String? = copyAttribute(editor, kAXValueAttribute)
+                if typed == before {
+                    // Some editors ignore synthetic Unicode keyboard events.
+                    // A focused, visible, non-secure and writable AX editor is
+                    // a native alternative; never repeat a partial edit.
+                    try requireCurrent(epoch)
+                    guard AXUIElementSetAttributeValue(editor, kAXValueAttribute as CFString, text as CFString) == .success
+                    else { throw Failure.fieldValueUnverified }
+                    try await Task.sleep(for: .milliseconds(150))
+                }
+            }
+            try validate(window, requireExactBounds: true)
+            try requireCurrent(epoch)
+            guard editableFocusMatches(label, in: window), CFEqual(try reviewedEditor(in: window), editor)
+            else { throw Failure.noEditableFocus }
+            let verified: String? = copyAttribute(editor, kAXValueAttribute)
+            guard verified == text else { throw Failure.fieldValueUnverified }
+        } else {
+            try await perform(.type(text), in: window, editor: editor)
+        }
+        if submit {
+            try requireCurrent(epoch)
+            guard editableFocusMatches(label, in: window), CFEqual(try reviewedEditor(in: window), editor)
+            else { throw Failure.noEditableFocus }
+            try await perform(.key(.return), in: window)
+        }
+        return !replace || before != text
+    }
+
+    /// A typed insertion must be independently read back before the planner
+    /// can claim it succeeded or send Enter. This is not a credential path.
+    static func typeVerified(_ text: String, submit: Bool, in window: DiveCore.Window) async throws {
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
+        let editor = try reviewedEditor(in: window)
+        let before: String? = copyAttribute(editor, kAXValueAttribute)
+        var selectedValue: CFTypeRef?
+        guard let before,
+              AXUIElementCopyAttributeValue(editor, kAXSelectedTextRangeAttribute as CFString, &selectedValue) == .success,
+              let object = selectedValue, CFGetTypeID(object) == AXValueGetTypeID()
+        else { throw Failure.fieldValueUnverified }
+        let axRange = unsafeBitCast(object, to: AXValue.self)
+        var selected = CFRange()
+        guard AXValueGetType(axRange) == .cfRange, AXValueGetValue(axRange, .cfRange, &selected),
+              let expected = EditReadback.expected(before: before, selectionLocation: selected.location,
+                                                   selectionLength: selected.length, insertion: text)
+        else { throw Failure.fieldValueUnverified }
+        try await type(text, in: window, editor: editor)
+        try await Task.sleep(for: .milliseconds(150))
+        try requireCurrent(epoch)
+        guard CFEqual(try reviewedEditor(in: window), editor) else { throw Failure.noEditableFocus }
+        let actual: String? = copyAttribute(editor, kAXValueAttribute)
+        guard actual == expected else { throw Failure.fieldValueUnverified }
+        if submit {
+            try requireCurrent(epoch)
+            try await press(.return, in: window)
+        }
+    }
+
+    private static func matchingEditableControl(at point: CGPoint, label: DiveCore.Label,
+                                               in window: DiveCore.Window) -> AXUIElement? {
+        guard let root = axWindow(for: window) else { return nil }
+        var current = hitElement(at: point)
+        var found: AXUIElement?
+        for _ in 0..<16 {
+            guard let element = current, !CFEqual(element, root) else { break }
+            let role: String? = copyAttribute(element, kAXRoleAttribute)
+            let subrole: String? = copyAttribute(element, kAXSubroleAttribute)
+            if role == label.actionRole, subrole != "AXSecureTextField",
+               boolAttribute(element, kAXEnabledAttribute) == true,
+               isSameOrDescendant(element, of: root), elementVisible(element, in: window) {
+                let search = role == kAXTextFieldRole && isSearchField(element, subrole: subrole)
+                let placeholder: String? = copyAttribute(element, kAXPlaceholderValueAttribute)
+                let fallback = role == "AXTextArea" ? "Text area" : "Text field"
+                let name = search ? "Search" : (labelText(element, includeValue: false)
+                    ?? placeholder.flatMap { $0.isEmpty ? nil : String($0.prefix(120)) } ?? fallback)
+                var writable = DarwinBoolean(false)
+                if normalize(name) == normalize(label.text),
+                   AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &writable) == .success,
+                   writable.boolValue {
+                    guard found == nil else { return nil }
+                    found = element
+                }
+            }
+            current = copyElementAttribute(element, kAXParentAttribute)
+        }
+        return found
+    }
+
     private static func editableFocusMatches(_ label: DiveCore.Label, in window: DiveCore.Window) -> Bool {
         guard let focused = focusedEditableControl(in: window.pid),
               let position: CGPoint = copyValueAttribute(focused, kAXPositionAttribute),
@@ -1161,12 +1474,13 @@ enum Desktop {
         guard !text.isEmpty, text.utf16.count <= 128,
               text.rangeOfCharacter(from: .controlCharacters) == nil
         else { throw Failure.invalidText }
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         let initial = try reviewedEditor(in: window)
         if let editor, !CFEqual(editor, initial) { throw Failure.noEditableFocus }
         let source = CGEventSource(stateID: .combinedSessionState)
         for character in text {
-            try Task.checkCancellation()
-            try await UserTakeover.waitWhilePaused()
+            try requireCurrent(epoch)
             try validate(window)
             guard let focused = focusedEditableControl(in: window.pid),
                   CFEqual(focused, initial), elementVisible(focused, in: window)
@@ -1176,6 +1490,8 @@ enum Desktop {
                   let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
             else { throw Failure.invalidText }
+            down.flags = []
+            up.flags = []
             units.withUnsafeBufferPointer { buffer in
                 down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: buffer.baseAddress)
                 up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: buffer.baseAddress)
@@ -1185,6 +1501,7 @@ enum Desktop {
             up.postTagged(tap: .cghidEventTap)
             await pause(2)
         }
+        try requireCurrent(epoch)
     }
 
     private static func pause(_ milliseconds: UInt64) async {
@@ -1193,14 +1510,13 @@ enum Desktop {
 
     /// Moves pointer smoothly according to the 3-tier ActionSpeed (deliberate / balanced / fast),
     /// animating the plump rounded AI cursor overlay alongside the real pointer.
-    private static func glidePointer(to center: CGPoint, from start: CGPoint?, source: CGEventSource) async throws {
+    private static func glidePointer(to center: CGPoint, from start: CGPoint?, source: CGEventSource, epoch: ActionEpoch) async throws {
         let origin = start ?? center
         let speed = AppPreferencesStore().actionSpeed
         let steps = max(1, speed.pointerSteps)
         let delayMs = speed.stepDelayMilliseconds
         for step in 1...steps {
-            try Task.checkCancellation()
-            try await UserTakeover.waitWhilePaused()
+            try requireCurrent(epoch)
             let progress = CGFloat(step) / CGFloat(steps)
             let point = CGPoint(x: origin.x + (center.x - origin.x) * progress,
                                 y: origin.y + (center.y - origin.y) * progress)
@@ -1513,22 +1829,25 @@ enum Desktop {
     }
 
     static func activateWindow(windowId: UInt32) async throws -> WindowInfo {
-        try await UserTakeover.waitWhilePaused()
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         guard let target = resolveWindow(windowId: windowId) else {
             throw Failure.windowUnavailable
         }
         guard let app = NSRunningApplication(processIdentifier: target.pid) else {
             throw Failure.windowUnavailable
         }
+        try requireCurrent(epoch)
         app.activate()
         if let element = axWindow(for: target.window) {
+            try requireCurrent(epoch)
             AXUIElementSetMessagingTimeout(element, 0.35)
             _ = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
         }
         // Activation alone brings an application forward, not necessarily the
         // requested window (particularly when it has windows on two monitors).
         for _ in 0..<12 {
-            try Task.checkCancellation()
+            try requireCurrent(epoch)
             if let current = try? current(), current.id == target.windowId, current.pid == target.pid,
                let live = resolveWindow(windowId: windowId), live.pid == target.pid {
                 return live
@@ -1539,7 +1858,8 @@ enum Desktop {
     }
 
     static func launchApplication(named rawName: String, url rawURL: String? = nil) async throws -> String {
-        try await UserTakeover.waitWhilePaused()
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         if let rawURL, !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let urlText = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1555,7 +1875,9 @@ enum Desktop {
                 else { throw Failure.invalidText }
                 let config = NSWorkspace.OpenConfiguration()
                 config.activates = true
+                try requireCurrent(epoch)
                 _ = try await NSWorkspace.shared.open([url], withApplicationAt: resolved.url, configuration: config)
+                try requireCurrent(epoch)
                 return "Requested navigation in \(resolved.name). Destination not yet verified."
             }
             guard NSWorkspace.shared.open(url) else { throw Failure.targetNotVisible }
@@ -1565,8 +1887,10 @@ enum Desktop {
         if let resolved = resolveApplication(named: trimmed) {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
+            try requireCurrent(epoch)
             _ = try await NSWorkspace.shared.openApplication(at: resolved.url, configuration: config)
             await pause(320)
+            try requireCurrent(epoch)
             return "Opened \(resolved.name)."
         }
 
@@ -1576,22 +1900,22 @@ enum Desktop {
            let prefsURL = URL(string: "x-apple.systempreferences:"),
            NSWorkspace.shared.open(prefsURL) {
             await pause(320)
+            try requireCurrent(epoch)
             return "Opened System Settings."
         }
         throw Failure.targetNotVisible
     }
 
     static func launchAndWaitForWindow(named rawName: String, timeoutSeconds: Double = 4.5) async throws -> (message: String, window: DiveCore.Window?) {
+        let epoch = ActionEpoch(UserTakeover.pauseGeneration)
+        try requireCurrent(epoch)
         let message = try await launchApplication(named: rawName, url: nil)
+        try requireCurrent(epoch)
         let resolvedName = resolveApplication(named: rawName)?.name.lowercased()
             ?? rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let deadline = ProcessInfo.processInfo.systemUptime + timeoutSeconds
         while ProcessInfo.processInfo.systemUptime < deadline {
-            try Task.checkCancellation()
-            if UserTakeover.paused {
-                try await UserTakeover.waitWhilePaused()
-                return (message, try? Desktop.current())
-            }
+            try requireCurrent(epoch)
             if let current = try? Desktop.current() {
                 let owner = NSRunningApplication(processIdentifier: current.pid)?.localizedName?.lowercased() ?? ""
                 if !owner.isEmpty && (owner.contains(resolvedName) || resolvedName.contains(owner)) {
@@ -1602,7 +1926,9 @@ enum Desktop {
                 let a = $0.app.lowercased()
                 return a == resolvedName || a.contains(resolvedName) || resolvedName.contains(a)
             }) {
+                try requireCurrent(epoch)
                 if let active = try? await activateWindow(windowId: matching.windowId) {
+                    try requireCurrent(epoch)
                     return (message, active.window)
                 }
             }

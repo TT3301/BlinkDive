@@ -50,15 +50,15 @@ BlinkDive runs in the **macOS menu bar**, the **Windows system tray**, and on **
 - **Fast local-first voice**: Predictive on-device Earlybird-29M streaming on macOS & iOS; **BlinkDive Live** (offline Whisper / local ASR), **Codex Live** (ChatGPT Voice over open-mic), and **Gemini Live** on Windows. Hands-free continuous listening supports stopping and steering. Incremental execution while still speaking is experimental; for predictable multi-step tasks, finish the command before starting.
 - **Models** — Connect ChatGPT, an InstaBox GPU or a provider from [models.dev](https://models.dev). Both desktops can deploy models, switch loaded planners and use optional GPU speech recognition.
 - **Desktop observation**: Explicit display targeting, more conservative website/app/control routing, speech correction with visible review, and a dedicated Qwen3-VL current-window image path.
-- **Local experience**: Verified outcomes and repeated failures adjust future candidate rankings without retraining a model. Rules are scoped to the same app and goal; they never replay old coordinates.
+- **Local experience**: Verified outcomes and repeated failures adjust future candidate rankings without retraining a model. Rules are scoped to the same app and goal; they never replay old coordinates. Back up and restore local experience with private, platform-specific `.bdive` files, or reset the app and run first-time setup again.
 - **Visual Grounding & Anti-Loop Safety**: Pure-English grounding skill ([`skills/blinkdive-grounding/SKILL.md`](skills/blinkdive-grounding/SKILL.md)), Set-of-Mark visual annotations with per-monitor DPI alignment, selection-state detection (`[SELECTED]`), and programmatic repeat-click / scroll-edge / no-change circuit breakers.
 - **MCP Server for Coding Agents**: Register BlinkDive with Codex CLI, Claude Desktop, Cursor, or VS Code (`--mcp`) with one-time user-authorized `session_manage` scoping and before/after frame-diff verification.
 
 ## Install
 
-**[Download BlinkDive v0.2.3](https://github.com/byte271/BlinkDive/releases/tag/v0.2.3)** · [Release notes and checksums](docs/Release-0.2.3.md)
+**[Download BlinkDive v0.2.4](https://github.com/byte271/BlinkDive/releases/tag/v0.2.4)** · [Release notes and checksums](docs/Release-0.2.4.md)
 
-The [macOS ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.3/BlinkDive-0.2.3-macOS-arm64.zip) is for Apple silicon. Extract it and move `BlinkDive.app` to Applications. The [Windows ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.3/BlinkDive-0.2.3-Windows-x64.zip) includes the x64 runtime. Extract the whole folder before starting `BlinkDive.exe`.
+The [macOS ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.4/BlinkDive-0.2.4-macOS-arm64.zip) is for Apple silicon. Extract it and move `BlinkDive.app` to Applications. The [Windows ZIP](https://github.com/byte271/BlinkDive/releases/download/v0.2.4/BlinkDive-0.2.4-Windows-x64.zip) includes the x64 runtime. Extract the whole folder before starting `BlinkDive.exe`.
 
 **macOS 14+** — one command clones, builds, signs, installs, and launches:
 

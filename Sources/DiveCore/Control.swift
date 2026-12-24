@@ -144,10 +144,13 @@ public enum BrowserMatch {
 public enum ScrollAmount: Equatable, Sendable {
     case lines(Int)
     case pages(Double)
+    case slowLines(Int)
+
+    public var paced:Bool { if case .slowLines = self { return true }; return false }
 
     public func lines(in window: Window) -> Int {
         switch self {
-        case .lines(let count): return max(1, min(10, count))
+        case .lines(let count), .slowLines(let count): return max(1, min(10, count))
         case .pages(let count):
             let lines = Int((abs(count) * window.bounds.height * 0.85 / 40).rounded())
             return max(1, min(60, lines))
@@ -171,7 +174,7 @@ public enum PointClickKind: String, Equatable, Sendable {
 
 public enum Action: Equatable, Sendable {
     case click(Label)
-    case scroll(up: Bool, lines: Int)
+    case scroll(up: Bool, lines: Int, paced: Bool = false)
     case type(String)
     case typeIn(Label, String, submit: Bool)
     case key(KeyboardKey)
@@ -184,7 +187,7 @@ public enum Action: Equatable, Sendable {
     public var description: String {
         switch self {
         case .click(let label): return "Click “\(label.text)”"
-        case .scroll(let up, _): return up ? "Scroll up" : "Scroll down"
+        case .scroll(let up, _, let paced): return (up ? "Scroll up" : "Scroll down") + (paced ? " slowly" : "")
         case .type(let value): return "Type “\(value)”"
         case .typeIn(let label, let value, let submit):
             return "Type “\(value)” in “\(label.text)”" + (submit ? " and press Return" : "")

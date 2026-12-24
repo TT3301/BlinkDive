@@ -31,6 +31,9 @@ internal static class UserTakeover
     private static int pauseKey;
     private static CancellationTokenSource? planning;
     private static volatile ControlSessionState state;
+    private static int stopRequested;
+    internal static bool StopRequested => Volatile.Read(ref stopRequested)!=0;
+    internal static void ThrowIfStopRequested(){ if(StopRequested) throw new OperationCanceledException("Stopped by user."); }
 
     internal static PauseActivityLog ActivityLog { get; } = new();
     internal static ControlSessionState State => state;
@@ -68,7 +71,8 @@ internal static class UserTakeover
     internal static void Begin(bool isGuideMode = false)
     {
         // A local sequence may hand off to an autonomous planner in the same run.
-        if (Armed) return;
+        if (Armed) { ThrowIfStopRequested(); return; }
+        Interlocked.Exchange(ref stopRequested,0);
         ActivityLog.Reset();
         if (isGuideMode) return;
         pauseKey = PauseKeyConfig.VirtualKey(CurrentPauseKey());
@@ -151,9 +155,10 @@ internal static class UserTakeover
     internal static async Task WaitWhilePausedAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        while (Paused)
-            await Task.Delay(50, token);
+        ThrowIfStopRequested();
+        while (Paused) { ThrowIfStopRequested(); await Task.Delay(50, token); }
         token.ThrowIfCancellationRequested();
+        ThrowIfStopRequested();
     }
 
     private static nint MouseHook(int code, nint wParam, nint lParam)
@@ -180,7 +185,15 @@ internal static class UserTakeover
                 if ((int)wParam is WmKeyDown or WmSysKeyDown)
                 {
                     if (vk == pauseKey) BeginPause();
-                    else if (vk == PauseKeyConfig.VkEscape) ExitRequested?.Invoke();
+                    else if (vk == PauseKeyConfig.VkEscape)
+                    {
+                        // Set the dispatch fence synchronously in the hook.
+                        // Dispatcher cleanup can run later, but another wheel
+                        // pulse or keystroke must not slip through in between.
+                        Interlocked.Exchange(ref stopRequested,1);
+                        if (planning != null) _ = planning.CancelAsync();
+                        ExitRequested?.Invoke();
+                    }
                     return 1;
                 }
                 // Let Windows release keys held before control (e.g. Ctrl+Enter).

@@ -61,6 +61,7 @@ internal static class VisionAgentLoop
         string? lastNoChangeAction = null;
         var clickedBuckets = new HashSet<string>(StringComparer.Ordinal);
         var hitScrollEdges = new HashSet<string>(StringComparer.Ordinal);
+        var attemptedText = new HashSet<(long Window, string Editor, string Text)>();
         bool multiStepGoal = GroundingSkill.IsMultiStepGoal(goal);
         string? finalEvidence = gameWindow == null ? DesktopExperience.FinalEvidence(goal) ?? (planner is LayaModel ? LayaEvidence.Extract(goal) : null) : null;
         var experience = DesktopExperience.Shared;
@@ -229,7 +230,8 @@ internal static class VisionAgentLoop
                 if (action.Action == "reply")
                 {
                     string replyText = string.IsNullOrWhiteSpace(action.Text) ? (action.Summary ?? "Hi! How can I help you?") : action.Text!.Trim();
-                    if (antiPromiseRetries < 2 && GroundingSkill.IsActionGoal(goal) && GroundingSkill.IsVerbalPromise(replyText))
+                    if (antiPromiseRetries < 2 && !guideMode &&
+                        (DesktopExecutionGuard.ExplicitExecution(goal) || GroundingSkill.IsActionGoal(goal) && GroundingSkill.IsVerbalPromise(replyText)))
                     {
                         antiPromiseRetries++;
                         var topCands = GroundingSkill.RankCandidates(goal, snapshot.Elements, captureRect, 4);
@@ -237,6 +239,8 @@ internal static class VisionAgentLoop
                         trace.Add(GroundingSkill.BuildAntiPromiseCorrection(goal, topCands, vpHint));
                         continue;
                     }
+                    if (!guideMode && DesktopExecutionGuard.ExplicitExecution(goal))
+                        return new AgentLoopResult(false,"The model replied without independently completing the requested action.",step-1,trace,IsQuestion:true);
                     return new AgentLoopResult(true, replyText, step - 1, trace, IsReply: true);
                 }
                 if (qwenVision && action.Action == "focus_window")
@@ -280,7 +284,7 @@ internal static class VisionAgentLoop
                     string summary = string.IsNullOrWhiteSpace(action.Summary) ? "Done." : action.Summary!;
                     // Laya is a one-choice model, not an independent verifier.
                     // A high-confidence done prediction is not task completion evidence.
-                    if ((planner is LayaModel || finalEvidence != null) && !guideMode)
+                    if (!guideMode && (planner is LayaModel || finalEvidence != null || DesktopExecutionGuard.ExplicitExecution(goal)))
                         return new AgentLoopResult(false, LoopMsg(zhGoal,
                             "The model selected done, but the requested final state was not independently verified.",
                             "模型選擇完成，但尚未獨立驗證最終狀態。",
@@ -467,7 +471,10 @@ internal static class VisionAgentLoop
                 else if (command.Kind == Operation.Type)
                 {
                     progress("Typing…");
-                    await current.TypeDirectAsync(command.Text, () => token.ThrowIfCancellationRequested(), token);
+                    var editor = await current.FocusedEditorAsync(token);
+                    if (!attemptedText.Add((current.Handle.ToInt64(), editor.Id, command.Text)))
+                        return new AgentLoopResult(false,"The input was already dispatched to this field. Stopped rather than typing it again.",step-1,trace);
+                    await current.TypeAsync(command.Text, editor, () => token.ThrowIfCancellationRequested(), token);
                     lastClickBucket = null;
                     consecutiveScrolls = 0;
                     actionKey = $"type:{command.Text}";
