@@ -198,12 +198,23 @@ internal static class ProviderCatalog
         return null;
     }
 
-    public static bool HasSavedKey(ProviderInfo provider) =>
-        SecretStore.Load(provider.SecretKeyName).Length > 0;
+    public static bool HasSavedKey(ProviderInfo provider)
+    {
+        string savedUrl = Preferences.ReadString($"ProviderUrl:{provider.Id}");
+        return SecretStore.LoadExplicitProvider(provider, string.IsNullOrWhiteSpace(savedUrl) ? provider.Api : savedUrl).Length > 0 ||
+            SecretStore.Load(provider.SecretKeyName).Length > 0;
+    }
 
-    public static string ResolveApiKey(ProviderInfo provider, string? typedKey)
+    public static string ResolveApiKey(ProviderInfo provider, string? typedKey, string? requestedUrl = null)
     {
         if (!string.IsNullOrWhiteSpace(typedKey)) return typedKey.Trim();
+        string savedUrl = Preferences.ReadString($"ProviderUrl:{provider.Id}");
+        if (string.IsNullOrWhiteSpace(savedUrl)) savedUrl = provider.Api;
+        string endpoint = string.IsNullOrWhiteSpace(requestedUrl) ? savedUrl : requestedUrl;
+        string explicitKey = SecretStore.LoadExplicitProvider(provider, endpoint);
+        if (explicitKey.Length > 0) return explicitKey;
+        // Existing legacy credentials must not follow an edited endpoint.
+        if (!string.Equals(endpoint.TrimEnd('/'),savedUrl.TrimEnd('/'),StringComparison.OrdinalIgnoreCase)) return "";
         string saved = SecretStore.Load(provider.SecretKeyName);
         if (saved.Length > 0) return saved;
         return ResolveEnvironmentKey(provider) ?? "";

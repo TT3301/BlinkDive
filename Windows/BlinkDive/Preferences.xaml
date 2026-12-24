@@ -714,6 +714,14 @@
                                             <TextBlock x:Name="GuideRowDesc" Style="{StaticResource RowDesc}"/>
                                         </StackPanel>
                                     </DockPanel>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <DockPanel Margin="20,16">
+                                        <Button x:Name="ResetAllDataBtn" DockPanel.Dock="Right" Margin="14,0,0,0" VerticalAlignment="Center" Click="ResetAllDataClicked"/>
+                                        <StackPanel>
+                                            <TextBlock x:Name="ResetAllDataTitle" Style="{StaticResource RowTitle}"/>
+                                            <TextBlock x:Name="ResetAllDataDesc" Style="{StaticResource RowDesc}"/>
+                                        </StackPanel>
+                                    </DockPanel>
                                 </StackPanel>
                             </Border>
 
@@ -926,18 +934,17 @@
                                         </StackPanel>
                                     </DockPanel>
                                     <Border Style="{StaticResource RowDivider}"/>
-                                    <DockPanel Margin="16,12">
-                                        <CheckBox x:Name="ExperienceLearning" DockPanel.Dock="Right" Margin="14,0,0,0" AutomationProperties.Name="Learn from tasks"/>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock x:Name="ExperienceTitle" Text="Learn from tasks" Style="{StaticResource RowTitle}"/>
-                                            <TextBlock x:Name="ExperienceDesc" Text="Keep local outcome fingerprints. Future plans still check the screen." Style="{StaticResource RowDesc}"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <Border Style="{StaticResource RowDivider}"/>
-                                    <DockPanel Margin="16,12">
-                                        <Button x:Name="ClearExperienceBtn" Content="Clear experience" DockPanel.Dock="Right" Margin="14,0,0,0"/>
-                                        <TextBlock x:Name="ExperienceResetTitle" Text="Task experience" Style="{StaticResource RowTitle}" VerticalAlignment="Center"/>
-                                    </DockPanel>
+                                    <StackPanel Margin="16,12">
+                                        <DockPanel>
+                                            <CheckBox x:Name="ExperienceLearning" DockPanel.Dock="Right" Margin="14,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Learn from tasks"/>
+                                            <StackPanel><TextBlock x:Name="ExperienceTitle" Style="{StaticResource RowTitle}"/><TextBlock x:Name="ExperienceDesc" Style="{StaticResource RowDesc}"/></StackPanel>
+                                        </DockPanel>
+                                        <WrapPanel Margin="0,10,0,0">
+                                            <Button x:Name="ExportExperienceBtn" Click="ExportExperienceClicked" Margin="0,0,8,0"/>
+                                            <Button x:Name="ImportExperienceBtn" Click="ImportExperienceClicked" Margin="0,0,8,0"/>
+                                            <Button x:Name="ClearExperienceBtn" Click="ClearExperienceClicked"/>
+                                        </WrapPanel>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 

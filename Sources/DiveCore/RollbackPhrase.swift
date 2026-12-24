@@ -34,7 +34,7 @@ public struct ActionJournal: Sendable {
     public enum Entry: Equatable, Sendable {
         case click(String)
         case type(String)
-        case scroll(up: Bool, lines: Int)
+        case scroll(up: Bool, lines: Int, paced: Bool = false)
         case shortcut(String)
         case open(String)
         case other(String)

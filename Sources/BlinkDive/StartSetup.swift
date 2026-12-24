@@ -4,6 +4,8 @@ import AVFoundation
 import CoreGraphics
 import DiveCore
 import SwiftUI
+import Speech
+import ScreenCaptureKit
 
 /// Skydive-aligned 5-step interactive onboarding for macOS.
 /// Zero Keychain or ~/.codex/auth.json reads happen before explicit user consent.
@@ -24,7 +26,7 @@ final class StartSetupController: NSObject, NSWindowDelegate {
             window.makeKeyAndOrderFront(nil)
             return
         }
-        let root = StartSetupView(finish: { [weak self] in self?.finish() })
+        let root = StartSetupView(previewOnly: previewOnly, finish: { [weak self] in self?.finish() })
         let hosting = NSHostingView(rootView: root)
         hosting.sizingOptions = []
         let size = NSSize(width: 740, height: 612)
@@ -57,10 +59,11 @@ final class StartSetupController: NSObject, NSWindowDelegate {
     }
 
     private func finish() {
-        if UserDefaults.standard.string(forKey: AppPreferencesStore.appLanguageKey) == nil {
+        if !previewOnly && UserDefaults.standard.string(forKey: AppPreferencesStore.appLanguageKey) == nil {
             AppPreferencesStore().appLanguage = .english
         }
         if !previewOnly {
+            guard Desktop.isAccessibilityTrusted(), Desktop.isScreenRecordingTrusted() else { return }
             let preferences = AppPreferencesStore()
             preferences.sawStartSetup = true
             preferences.completedStartSetup = true
@@ -74,6 +77,7 @@ final class StartSetupController: NSObject, NSWindowDelegate {
 }
 
 private struct StartSetupView: View {
+    let previewOnly: Bool
     let finish: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -94,7 +98,20 @@ private struct StartSetupView: View {
     @State private var shortcutNote = ""
     @State private var recorderMonitor: Any?
 
-    private let lastStep = 4
+    @State private var screenVerified = false
+    @State private var voiceVerified = false
+    @State private var inputMode = ""
+    @State private var setupBusy = false
+    @State private var permissionNote = ""
+    @State private var modelAPI = ModelAPI(rawValue: UserDefaults.standard.string(forKey:"PlannerAPI") ?? "") ?? .chat
+    @State private var modelName = UserDefaults.standard.string(forKey:"PlannerModel") ?? ""
+    @State private var modelEndpoint = ModelSettings.savedEndpoint(.standard)
+    @State private var modelKey = ""
+    @State private var modelVerified = false
+    @State private var modelSkipped = false
+    @State private var modelNote = ""
+    @State private var setupWork: Task<Void, Never>?
+    private let lastStep = 5
     private let skyBlue = Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255)
     private let emerald = Color(red: 62 / 255, green: 207 / 255, blue: 142 / 255)
 
@@ -132,6 +149,7 @@ private struct StartSetupView: View {
                     case 1: permissionsStep.padding(.horizontal, 30).padding(.top, 60)
                     case 2: privacyCodexStep.padding(.horizontal, 30).padding(.top, 60)
                     case 3: shortcutStep
+                    case 4: modelsStep.padding(.horizontal, 32).padding(.top, 54)
                     default: readyStep
                     }
                 }
@@ -157,11 +175,12 @@ private struct StartSetupView: View {
         .ignoresSafeArea(.container, edges: .top)
         .background(canvasBg)
         .onAppear {
-            if !AppPreferencesStore().sawStartSetup { AppPreferencesStore().appLanguage = lang }
+            if !previewOnly && !AppPreferencesStore().sawStartSetup { AppPreferencesStore().appLanguage = lang }
             refreshPermissions()
         }
         .onDisappear {
             stopRecording()
+            setupWork?.cancel()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermissions()
@@ -195,7 +214,7 @@ private struct StartSetupView: View {
         let active = lang.resolved == choice
         return Button {
             lang = choice
-            AppPreferencesStore().appLanguage = choice
+            if !previewOnly { AppPreferencesStore().appLanguage = choice }
         } label: {
             Text(title)
                 .font(.system(size: 11, weight: active ? .semibold : .regular))
@@ -256,9 +275,9 @@ private struct StartSetupView: View {
                 Text(t("Allow macOS permissions", "開啟 macOS 權限", "开启 macOS 权限"))
                     .font(.system(size: 24, weight: .semibold))
                 Text(t(
-                    "Grant each permission when ready. Typing still works even if you skip the microphone.",
-                    "依需要開啟權限。略過麥克風仍可隨時打字操作。",
-                    "按需要开启权限。跳过麦克风仍可随时打字操作。"
+                    "Verify accessibility and screen capture, then choose and test your input mode.",
+                    "驗證輔助使用與螢幕擷取，再選擇並測試輸入模式。",
+                    "验证辅助功能和屏幕捕获，再选择并测试输入模式。"
                 ))
                 .font(.system(size: 13.5))
                 .foregroundStyle(.secondary)
@@ -271,6 +290,7 @@ private struct StartSetupView: View {
                     detail: t("Lets BlinkDive click buttons and type text.", "讓 BlinkDive 能點擊按鈕與輸入文字。", "让 BlinkDive 能点击按钮与输入文字。"),
                     granted: accessibility
                 ) {
+                    guard !previewOnly else { return }
                     let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue()
                     _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
                     openPrivacy("Privacy_Accessibility")
@@ -279,23 +299,41 @@ private struct StartSetupView: View {
                 permissionRow(
                     title: t("Screen Recording", "螢幕錄製", "屏幕录制"),
                     detail: t("Lets BlinkDive read labels inside the front window.", "讓 BlinkDive 能辨識目前視窗的文字與控制項。", "让 BlinkDive 能识别当前窗口的文字与控件。"),
-                    granted: screen
+                    granted: screen && screenVerified
                 ) {
-                    _ = CGRequestScreenCaptureAccess()
-                    openPrivacy("Privacy_ScreenCapture")
+                    guard !previewOnly else { return }
+                    if !screen {
+                        _ = CGRequestScreenCaptureAccess()
+                        openPrivacy("Privacy_ScreenCapture")
+                    } else { verifySetupScreen() }
                 }
                 Divider().overlay(lineColor)
                 permissionRow(
                     title: t("Microphone", "麥克風", "麦克风"),
                     detail: t("Used only while you press voice dictation.", "僅在你啟動語音聽寫時使用。", "仅在你启动语音听写时使用。"),
-                    granted: microphone
+                    granted: voiceVerified && microphone
                 ) {
-                    Task { microphone = await AVCaptureDevice.requestAccess(for: .audio) }
+                    verifySetupVoice()
                 }
             }
             .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(lineColor, lineWidth: 1))
 
+            HStack(spacing: 12) {
+                Button(t("Verify screen capture", "驗證螢幕擷取", "验证屏幕捕获")) { verifySetupScreen() }
+                    .disabled(!screen || setupBusy)
+                Button(t("Test voice input", "測試語音輸入", "测试语音输入")) { verifySetupVoice() }
+                    .disabled(setupBusy)
+                Button(t("Keyboard only", "僅鍵盤", "仅键盘")) {
+                    inputMode = "keyboard"; voiceVerified = false
+                    permissionNote = t("Keyboard mode selected; voice is not configured.", "已選擇僅鍵盤，未設定語音。", "已选择仅键盘，未配置语音。")
+                }.disabled(setupBusy)
+                Button(t("Relaunch", "重新啟動", "重新启动")) { Desktop.relaunchApp() }
+                    .disabled(previewOnly || setupBusy)
+            }
+            .buttonStyle(.bordered)
+            Text(permissionNote).font(.system(size: 12)).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
             // Skydive-style draggable app icon card
             HStack(spacing: 14) {
                 ZStack {
@@ -407,18 +445,20 @@ private struct StartSetupView: View {
 
                 HStack(spacing: 10) {
                     Button(t("Allow local Codex read", "允許讀取本機 Codex", "允许读取本地 Codex")) {
-                        CodexPrivacy.grantCredentialConsent()
+                        if !previewOnly { CodexPrivacy.grantCredentialConsent() }
                         codexAllowed = true
                         codexDeclined = false
                     }
                     .buttonStyle(.borderedProminent)
                     Button(t("Skip / keep local", "略過 / 僅用本機", "跳过 / 仅用本地")) {
-                        CodexPrivacy.declineCredentials()
-                        CodexPrivacy.revokeVoiceConsent()
+                        if !previewOnly {
+                            CodexPrivacy.declineCredentials()
+                            CodexPrivacy.revokeVoiceConsent()
+                        }
                         codexAllowed = false
                         codexDeclined = true
                         codexVoiceOptIn = false
-                        AppPreferencesStore().codexVoiceAssist = false
+                        if !previewOnly { AppPreferencesStore().codexVoiceAssist = false }
                     }
                     .buttonStyle(.bordered)
                 }
@@ -431,9 +471,11 @@ private struct StartSetupView: View {
                 get: { codexVoiceOptIn },
                 set: { enabled in
                     codexVoiceOptIn = enabled
-                    AppPreferencesStore().codexVoiceAssist = enabled
-                    if enabled { CodexPrivacy.grantVoiceConsent() }
-                    else { CodexPrivacy.revokeVoiceConsent() }
+                    if !previewOnly {
+                        AppPreferencesStore().codexVoiceAssist = enabled
+                        if enabled { CodexPrivacy.grantVoiceConsent() }
+                        else { CodexPrivacy.revokeVoiceConsent() }
+                    }
                 }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -449,7 +491,7 @@ private struct StartSetupView: View {
             .padding(.vertical, 10)
             .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(lineColor, lineWidth: 1))
-            .disabled(!codexAllowed)
+            .disabled(!codexAllowed || inputMode == "keyboard")
 
             Text(t(
                 "You can enable or disable this later in Settings → Models.",
@@ -490,7 +532,7 @@ private struct StartSetupView: View {
                     Button(t("Skydive (⌃ Space)", "Skydive 預設 (⌃ Space)", "Skydive 默认 (⌃ Space)")) {
                         stopRecording()
                         chosenShortcut = .skydiveDefault
-                        AppPreferencesStore().shortcutBinding = .skydiveDefault
+                        if !previewOnly { AppPreferencesStore().shortcutBinding = .skydiveDefault }
                         shortcutNote = t(
                             "Applied Skydive default (⌃ Space). Change anytime in Settings if it conflicts with ChatGPT.",
                             "已套用 Skydive 預設（⌃ Space），若與 ChatGPT 衝突可隨時更換。",
@@ -501,7 +543,7 @@ private struct StartSetupView: View {
                     Button(t("BlinkDive (⌃ ⌥ Space)", "BlinkDive 預設 (⌃ ⌥ Space)", "BlinkDive 默认 (⌃ ⌥ Space)")) {
                         stopRecording()
                         chosenShortcut = .blinkDiveDefault
-                        AppPreferencesStore().shortcutBinding = .blinkDiveDefault
+                        if !previewOnly { AppPreferencesStore().shortcutBinding = .blinkDiveDefault }
                         shortcutNote = t(
                             "Applied BlinkDive default (⌃ ⌥ Space) — avoids conflicts with ChatGPT.",
                             "已套用 BlinkDive 預設（⌃ ⌥ Space），避免與 ChatGPT 預設衝突。",
@@ -521,11 +563,12 @@ private struct StartSetupView: View {
                     .buttonStyle(.bordered)
                     Button(t("Allow & import from ChatGPT", "允許並從 ChatGPT 匯入", "允许并从 ChatGPT 导入")) {
                         stopRecording()
+                        guard !previewOnly else { return }
                         AppPreferencesStore().allowChatGPTShortcutImport = true
                         let imported = ChatGPTShortcutImporter.importIfPermitted()
                         if imported.found, let binding = imported.binding {
                             chosenShortcut = binding
-                            AppPreferencesStore().shortcutBinding = binding
+                            if !previewOnly { AppPreferencesStore().shortcutBinding = binding }
                             shortcutNote = t(
                                 "Imported \(binding.displaySymbols) from ChatGPT configuration.",
                                 "已從 ChatGPT 設定匯入 \(binding.displaySymbols)。",
@@ -562,12 +605,15 @@ private struct StartSetupView: View {
                 SetupLanding { setupBirdGlyph(size: 40) }
             }
             .frame(height: 352)
-            VStack(spacing: 14) {
+            VStack(spacing: 10) {
                 Text(t("BlinkDive is ready", "BlinkDive 已準備就緒", "BlinkDive 已准备就绪"))
                     .font(.system(size: 25, weight: .semibold))
+                Text(previewOnly ? t("Preview · settings are not applied", "預覽 · 不會套用設定", "预览 · 不会应用设置") : (inputMode == "keyboard" ? t("Keyboard only", "僅鍵盤", "仅键盘") : t("Voice input verified", "語音輸入已驗證", "语音输入已验证")) + " · " +
+                    (modelVerified ? t("Model verified", "模型已驗證", "模型已验证") : t("Local commands only", "僅本機指令", "仅本地指令")))
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     keycapSummary(chosenShortcut.displaySymbols, t("Open bar", "喚起輸入列", "唤起输入栏"))
-                    keycapSummary("⌘ D", t("Talk", "語音", "语音"))
+                    if inputMode != "keyboard" { keycapSummary("⌘ D", t("Talk", "語音", "语音")) }
                     keycapSummary(pauseKey, t("Pause & take over", "暫停接管", "暂停接管"))
                     keycapSummary("Esc", t("Stop", "停止", "停止"))
                 }
@@ -607,6 +653,7 @@ private struct StartSetupView: View {
                     }
                 }
                 .buttonStyle(.bordered)
+                .disabled(setupBusy)
             } else {
                 Text(t("Setup required", "必須完成引導", "必须完成引导"))
                     .font(.system(size: 13))
@@ -624,9 +671,22 @@ private struct StartSetupView: View {
             Spacer()
             Button {
                 stopRecording()
+                refreshPermissions()
+                guard canAdvance else { return }
                 if step >= lastStep {
-                    AppPreferencesStore().appLanguage = lang
-                    AppPreferencesStore().shortcutBinding = chosenShortcut
+                    if !previewOnly {
+                        AppPreferencesStore().appLanguage = lang
+                        AppPreferencesStore().shortcutBinding = chosenShortcut
+                        AppPreferencesStore().liveVoice = .blinkdive
+                        let defaults = UserDefaults.standard
+                        defaults.set(inputMode, forKey: "SetupInputMode")
+                        defaults.set(modelVerified ? "verified" : "skipped", forKey: "SetupModelChoice")
+                        if inputMode == "keyboard" { AppPreferencesStore().codexVoiceAssist = false }
+                        if modelSkipped {
+                            for key in ModelSettings.preferenceKeys { defaults.removeObject(forKey: key) }
+                            defaults.removeObject(forKey: "InstaBoxPlannerEndpoint")
+                        }
+                    }
                     finish()
                 } else {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.26)) {
@@ -643,6 +703,157 @@ private struct StartSetupView: View {
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
+            .disabled(!canAdvance)
+        }
+    }
+
+    private var permissionsComplete: Bool {
+        accessibility && screen && screenVerified &&
+        (inputMode == "keyboard" || (inputMode == "voice" && voiceVerified && microphone &&
+             SFSpeechRecognizer.authorizationStatus() == .authorized))
+    }
+
+    private var canAdvance: Bool {
+        if setupBusy { return false }
+        if previewOnly { return true }
+        switch step {
+        case 1: return permissionsComplete
+        case 2: return codexAllowed || codexDeclined
+        case 3: return chosenShortcut.isValid && !isRecording
+        case 4: return modelVerified || modelSkipped
+        case 5: return permissionsComplete && (codexAllowed || codexDeclined) &&
+            chosenShortcut.isValid && (modelVerified || modelSkipped)
+        default: return true
+        }
+    }
+
+    private func verifySetupScreen() {
+        guard !previewOnly, !setupBusy, Desktop.isScreenRecordingTrusted() else { return }
+        setupBusy = true; screenVerified = false
+        permissionNote = t("Checking actual screen capture…", "正在驗證螢幕擷取…", "正在验证屏幕捕获…")
+        setupWork = Task { @MainActor in
+            defer { setupBusy = false }
+            do {
+                guard let id = NSApp.keyWindow?.windowNumber,
+                      let window = try await SCShareableContent.current.windows.first(where: {
+                          $0.windowID == UInt32(id) && $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier
+                      }) else { permissionNote = "Setup window is unavailable. Retry after relaunch."; return }
+                let config = SCStreamConfiguration()
+                config.width = 160; config.height = 120; config.showsCursor = false
+                let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: config)
+                try Task.checkCancellation()
+                screenVerified = image.width > 0 && image.height > 0 && Desktop.isScreenRecordingTrusted()
+                permissionNote = screenVerified ? t("Screen capture verified.", "螢幕擷取已驗證。", "屏幕捕获已验证。") : "Screen capture unavailable."
+            } catch { permissionNote = t("Screen capture failed. Allow access in System Settings, then relaunch and retry.", "螢幕擷取失敗。請允許權限、重新啟動後再試。", "屏幕捕获失败。请允许权限、重新启动后重试。") }
+        }
+    }
+
+    private func verifySetupVoice() {
+        guard !previewOnly, !setupBusy else { return }
+        setupBusy = true; voiceVerified = false; inputMode = ""
+        permissionNote = t("Allow microphone and speech recognition, then speak normally.", "允許麥克風與語音辨識後，請正常說話。", "允许麦克风和语音识别后，请正常说话。")
+        setupWork = Task { @MainActor in
+            defer { setupBusy = false }
+            let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+            let speech: SFSpeechRecognizerAuthorizationStatus = await withCheckedContinuation { c in
+                SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) }
+            }
+            refreshPermissions()
+            guard allowed, speech == .authorized, AudioInput.hasAvailableDevice,
+                  AudioInjection.path == nil, !Task.isCancelled else {
+                permissionNote = t("Voice access or microphone unavailable. Retry or choose keyboard only.", "語音權限或麥克風不可用。請重試或選擇僅鍵盤。", "语音权限或麦克风不可用。请重试或选择仅键盘。"); return
+            }
+            let dictation = Dictation()
+            defer { dictation.stop() }
+            let language = lang == .zhHans ? "zh-Hans-CN" : lang == .zhHant ? "zh-Hant-TW" : "en-US"
+            UserDefaults.standard.set(language, forKey: "SpeechLanguage")
+            var recognized = false
+            var failed = false
+            do {
+                try await dictation.start(update: { text, final, _ in
+                    if final && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { recognized = true }
+                }, failure: { _ in failed = true })
+                for _ in 0..<150 {
+                    try await Task.sleep(for: .milliseconds(100))
+                    if recognized || failed { break }
+                }
+                guard recognized && !failed else {
+                    permissionNote = t("No completed speech recognition. Please speak and retry.", "未完成語音辨識，請說話並重試。", "未完成语音识别，请说话并重试。"); return
+                }
+                voiceVerified = true; inputMode = "voice"
+                permissionNote = t("Speech recognition verified.", "語音辨識已驗證。", "语音识别已验证。")
+            } catch { permissionNote = "Microphone or speech recognition test failed. Try again." }
+        }
+    }
+
+    private var modelsStep: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(t("Connect a model", "連接模型", "连接模型")).font(.system(size: 24, weight: .semibold))
+                Text(t("Test a model with a sample request. No private screen content is sent. Or skip to use local commands.", "以範例請求測試模型，不傳送私人螢幕內容。亦可先使用本機指令。", "用示例请求测试模型，不发送私人屏幕内容。也可以先使用本地指令。"))
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                Picker("API", selection: $modelAPI) {
+                    ForEach(ModelAPI.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.onChange(of: modelAPI) { _, value in modelEndpoint = value.defaultEndpoint; invalidateModel() }
+                TextField("Model ID", text: $modelName).onChange(of: modelName) { _, _ in invalidateModel() }
+                TextField("API endpoint", text: $modelEndpoint).onChange(of: modelEndpoint) { _, _ in invalidateModel() }
+                SecureField("API key (if required)", text: $modelKey).onChange(of: modelKey) { _, _ in invalidateModel() }
+                HStack {
+                    Button(t("Test & save", "測試並儲存", "测试并保存")) { verifySetupModel() }.buttonStyle(.borderedProminent)
+                    Button(t("Skip model for now", "暫時略過模型", "暂时跳过模型")) {
+                        modelSkipped = true; modelVerified = false
+                        modelNote = t("Model skipped. Local commands remain available.", "已略過模型，仍可使用本機指令。", "已跳过模型，仍可使用本地指令。")
+                    }
+                }
+                Text(modelNote).font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            .padding(20).frame(maxWidth: 560)
+            .disabled(setupBusy)
+        }.frame(maxWidth: 610)
+    }
+
+    private func invalidateModel() {
+        guard !setupBusy else { return }
+        modelVerified = false; modelSkipped = false; modelNote = ""
+    }
+
+    private func verifySetupModel() {
+        guard !previewOnly, !setupBusy else { return }
+        setupBusy = true; modelVerified = false; modelSkipped = false
+        let api = modelAPI, name = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = modelEndpoint.trimmingCharacters(in: .whitespacesAndNewlines), key = modelKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        modelNote = t("Testing connection…", "正在測試連線…", "正在测试连接…")
+        setupWork = Task { @MainActor in
+            defer { setupBusy = false }
+            do {
+                // The user explicitly pressed Test & save. Reuse a previous key only
+                // for the exact configured endpoint, under its existing consent.
+                let saved = UserDefaults.standard
+                let reuse = key.isEmpty && saved.bool(forKey:"PlannerRequiresKey") &&
+                    ModelSettings.savedEndpoint(saved) == endpoint
+                let resolvedKey = reuse ? KeychainStore.loadPlannerKey(endpoint:endpoint) : key
+                if reuse && resolvedKey.isEmpty { modelNote = "Enter the model API key again."; return }
+                let planner = try Planner(model: name, api: api, endpoint: endpoint, apiKey: resolvedKey, onTiming: Timings.network)
+                let samples = ["New Document", "Open", "Export"].map { DiveCore.Label($0, .zero, actionRole: "AXButton") }
+                let result = try await planner.plan(goal: "Start a blank document", labels: samples, mode: .target)
+                try Task.checkCancellation()
+                guard case .propose(let plan) = result, plan.clicks.first == "New Document" else {
+                    modelNote = t("Model replied but chose the wrong control. Check model settings.", "模型已回覆，但選錯控制項。請檢查模型。", "模型已回复，但选错控件。请检查模型。"); return
+                }
+                if !key.isEmpty && !KeychainStore.saveExplicitPlannerKey(key, endpoint: endpoint) {
+                    modelNote = "Secure key storage failed. Retry."; return
+                }
+                let defaults = UserDefaults.standard
+                defaults.set(name, forKey: "PlannerModel")
+                defaults.set(api.rawValue, forKey: "PlannerAPI")
+                defaults.set(endpoint, forKey: "PlannerEndpoint")
+                defaults.set(!resolvedKey.isEmpty, forKey: "PlannerRequiresKey")
+                defaults.set(true, forKey: "PlanUnmatchedRequests")
+                defaults.set(endpoint, forKey: "SetupVerifiedEndpoint")
+                defaults.removeObject(forKey: "InstaBoxPlannerEndpoint")
+                modelVerified = true
+                modelNote = t("Model verified and saved.", "模型已驗證並儲存。", "模型已验证并保存。")
+            } catch { modelNote = t("Connection or model validation failed. Check your settings and retry.", "連線或模型驗證失敗，請檢查後重試。", "连接或模型验证失败，请检查后重试。") }
         }
     }
 
@@ -691,7 +902,7 @@ private struct StartSetupView: View {
             let candidate = ShortcutBinding(modifiers: mods, key: keyName, source: "custom")
             if candidate.isValid {
                 chosenShortcut = candidate
-                AppPreferencesStore().shortcutBinding = candidate
+                if !previewOnly { AppPreferencesStore().shortcutBinding = candidate }
                 stopRecording()
                 shortcutNote = t("Set to \(candidate.displaySymbols).", "已設定為 \(candidate.displaySymbols)。", "已设置为 \(candidate.displaySymbols)。")
             } else {
@@ -713,6 +924,8 @@ private struct StartSetupView: View {
         accessibility = Desktop.isAccessibilityTrusted()
         screen = Desktop.isScreenRecordingTrusted()
         microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if !screen { screenVerified = false }
+        if !microphone { voiceVerified = false }
     }
 
     private func openPrivacy(_ pane: String) {

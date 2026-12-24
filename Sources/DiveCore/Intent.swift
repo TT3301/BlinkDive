@@ -145,6 +145,13 @@ public enum Intent: Equatable {
             if flat.contains("上一页") || flat.contains("往回翻") { return .scroll(up: true, amount: .pages(1)) }
             if flat.contains("下一页") || flat.contains("翻页") { return .scroll(up: false, amount: .pages(1)) }
             let small = flat.contains("一点")
+            let slow = flat.contains("慢") || flat.contains("缓缓") || flat.contains("緩緩")
+            if slow {
+                guard !["不要","别","別","停止","取消","不许","不許","如果","除非"].contains(where:{flat.contains($0)}) else{return nil}
+                let up=flat.contains("上"),down=flat.contains("下")
+                if up != down {return .scroll(up:up,amount:.slowLines(small ? 2 : 5))}
+                return nil
+            }
             if flat.contains("上") { return .scroll(up: true, amount: .lines(small ? 2 : 5)) }
             if flat.contains("下") { return .scroll(up: false, amount: .lines(small ? 2 : 5)) }
         }
@@ -246,6 +253,12 @@ public enum Intent: Equatable {
             return .repeatScroll(scale: 1)
         }
         if ["a little more", "little more"].contains(lower) { return .repeatScroll(scale: 0.5) }
+        for (direction,up) in [("down",false),("up",true)] {
+            if ["scroll \(direction) slowly","slowly scroll \(direction)","scroll slowly \(direction)",
+                "go \(direction) slowly","scroll \(direction) gently","scroll \(direction) a little at a time"].contains(lower) {
+                return .scroll(up:up,amount:.slowLines(5))
+            }
+        }
         if lower == "page down" { return .scroll(up: false, amount: .pages(1)) }
         if lower == "page up" { return .scroll(up: true, amount: .pages(1)) }
         if ["another page", "one more page"].contains(lower) { return .scroll(up: false, amount: .pages(1)) }

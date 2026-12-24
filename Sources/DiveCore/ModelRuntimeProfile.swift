@@ -7,6 +7,7 @@ public struct ModelRuntimeProfile: Equatable, Sendable {
         case laya
         case jev
         case qwenVision
+        case lfmVision
         case generative
     }
 
@@ -18,6 +19,11 @@ public struct ModelRuntimeProfile: Equatable, Sendable {
     public let sendsScreenshot: Bool
     public let usesTypedChoice: Bool
     public let supportsConversation: Bool
+
+    /// Compact screenshot/control protocol, not a claim of support for every multimodal API.
+    public var usesGroundedWindowImage: Bool {
+        family == .qwenVision || family == .lfmVision
+    }
 
     public static func resolve(model: String, api: ModelAPI) -> ModelRuntimeProfile {
         let name = model.lowercased()
@@ -54,6 +60,19 @@ public struct ModelRuntimeProfile: Equatable, Sendable {
                 temperature: 0,
                 requestTimeout: large ? 24 : 16,
                 maxAutonomousSteps: compact ? 18 : 16,
+                sendsScreenshot: true,
+                usesTypedChoice: false,
+                supportsConversation: true
+            )
+        }
+        if name.contains("lfm3") && (name.contains("-vl") || name.contains("vision")),
+           api == .chat || api == .ollama {
+            return ModelRuntimeProfile(
+                family: .lfmVision,
+                maxTokens: 192,
+                temperature: 0,
+                requestTimeout: 30,
+                maxAutonomousSteps: 18,
                 sendsScreenshot: true,
                 usesTypedChoice: false,
                 supportsConversation: true

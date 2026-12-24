@@ -162,6 +162,7 @@ public partial class Bar
         {
             if (settings.SelectedProvider is not { } p) return;
             SecretStore.Delete(p.SecretKeyName);
+            SecretStore.DeleteExplicitProvider(p);
             settings.ProviderApiKey.Clear();
             settings.ShowProviderDetail(p, settings.ProviderModelBox.Text, settings.ProviderBaseUrl.Text);
             settings.ProviderTestStatus.Text = $"Saved key for {p.Name} cleared.";
@@ -205,7 +206,11 @@ public partial class Bar
 
     internal void RestoreDeferredConnections()
     {
-        if (deferredConnectionsRestored || !ChatGPTAccount.HasCodexCredentialConsent()) return;
+        if (deferredConnectionsRestored) return;
+        bool codexConsent = ChatGPTAccount.HasCodexCredentialConsent();
+        string active = Preferences.ReadString("ActiveProviderId");
+        bool explicitProvider = active.Length > 0 && active == Preferences.ReadString("SetupVerifiedProvider");
+        if (!codexConsent && !explicitProvider) return;
         deferredConnectionsRestored = true;
         try
         {
@@ -215,7 +220,8 @@ public partial class Bar
             if (savedInstaBoxKey.Length > 0) settings.LoadSavedInstaBoxKey(savedInstaBoxKey);
             string savedInstaBoxToken = SecretStore.Load("InstaBoxServerToken");
             if (savedInstaBoxToken.Length > 0) settings.LoadSavedInstaBoxServerToken(savedInstaBoxToken);
-            RestoreLastModel();
+            if (!(active.Length == 0 && Preferences.ReadString("SetupModelChoice") == "skipped"))
+                RestoreLastModel();
             LocalWhisperAsr.WarmLoadInBackground(settings.WhisperModelTier.SelectedIndex);
             RefreshDiagnostics();
         }
@@ -576,7 +582,8 @@ public partial class Bar
                 var proto = provider.IsAnthropic ? ProviderProtocol.Anthropic : ProviderProtocol.OpenAI;
                 string endpoint = ProviderCatalog.NormalizeEndpoint(
                     string.IsNullOrWhiteSpace(savedUrl) ? provider.Api : savedUrl, proto);
-                string key = ProviderCatalog.ResolveApiKey(provider, null);
+                string key = SecretStore.LoadExplicitProvider(provider, string.IsNullOrWhiteSpace(savedUrl) ? provider.Api : savedUrl);
+                if (key.Length == 0) key = ProviderCatalog.ResolveApiKey(provider, null);
                 if (!string.IsNullOrWhiteSpace(endpoint) && !string.IsNullOrWhiteSpace(savedModel) &&
                     (!provider.RequiresKey || key.Length > 0))
                 {
@@ -591,6 +598,8 @@ public partial class Bar
                 }
             }
         }
+
+        if (!ChatGPTAccount.HasCodexCredentialConsent()) return;
 
         // 2. Fallback: legacy saved Jev key
         string savedJevKey = SecretStore.Load("JevApiKey");
@@ -642,7 +651,7 @@ public partial class Bar
         if (rawBase.Length == 0) rawBase = info.Api;
         normalizedEndpoint = ProviderCatalog.NormalizeEndpoint(rawBase, proto);
         modelId = settings.ProviderModelBox.Text.Trim();
-        resolvedKey = ProviderCatalog.ResolveApiKey(info, settings.ProviderApiKey.Password);
+        resolvedKey = ProviderCatalog.ResolveApiKey(info, settings.ProviderApiKey.Password, rawBase);
         if (info.RequiresKey && resolvedKey.Length == 0)
             throw new InvalidOperationException($"Enter an API key for {info.Name}.");
         if (modelId.Length == 0)
@@ -679,10 +688,13 @@ public partial class Bar
 
             var client = BuildProviderClient(info, out string keyValue, out string endpoint, out string modelId);
             Cancel();
-            if (keyValue.Length > 0 && settings.ProviderApiKey.Password.Trim().Length > 0)
-                SecretStore.Save(info.SecretKeyName, keyValue);
-
             string rawBase = settings.ProviderBaseUrl.Text.Trim();
+            if (rawBase.Length == 0) rawBase = info.Api;
+            if (keyValue.Length > 0 && settings.ProviderApiKey.Password.Trim().Length > 0)
+            {
+                if(!SecretStore.SaveExplicitProvider(info,rawBase,keyValue)) { client.Dispose(); throw new InvalidOperationException("Could not save the provider key securely."); }
+            }
+            settings.SaveString("SetupVerifiedProvider",info.Id);
             settings.SaveString($"ProviderModel:{info.Id}", modelId);
             settings.SaveString($"ProviderUrl:{info.Id}", rawBase);
             settings.SaveString("ActiveProviderId", info.Id);
@@ -985,7 +997,7 @@ public partial class Bar
         string visionProviderId = Preferences.ReadString("VisionProviderId");
         if (!string.IsNullOrWhiteSpace(visionProviderId) && ProviderCatalog.Find(visionProviderId) is { } vp)
         {
-            string key = ProviderCatalog.ResolveApiKey(vp, null);
+            string key = ProviderCatalog.ResolveApiKey(vp, null, visionUrl);
             if (key.Length > 0) return key;
         }
         if (hasVisionUri)

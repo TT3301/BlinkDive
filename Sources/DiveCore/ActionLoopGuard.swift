@@ -35,8 +35,11 @@ public struct ActionLoopGuard: Equatable, Sendable {
 
     public static func fingerprint(_ labels: [Label]) -> String {
         labels.prefix(80).map { label in
-            let selected = label.isChecked == true ? "1" : "0"
-            return "\(normalize(label.text)):\(selected)"
-        }.joined(separator: "|")
+            let selected = label.isChecked.map { $0 ? "1" : "0" } ?? "-"
+            let focused = label.isFocused == true ? "1" : "0"
+            let x = Int((label.rect.midX / 4).rounded())
+            let y = Int((label.rect.midY / 4).rounded())
+            return "\(normalize(label.text)):\(label.actionRole ?? label.semanticRole ?? "ocr"):\(selected):\(focused):\(x):\(y)"
+        }.sorted().joined(separator: "|")
     }
 }

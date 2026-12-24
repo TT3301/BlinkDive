@@ -1121,6 +1121,93 @@ private struct SettingsView: View {
 
     // MARK: - 0. GENERAL (Theme + App Language + Icon Colors + Christmas DIY Studio + Shortcuts)
 
+    private func resetAllAppData() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = s.t("Reset BlinkDive?", "重設 BlinkDive？", "重置 BlinkDive？")
+        alert.informativeText = s.t("This permanently removes BlinkDive's local settings, saved keys, learning and cached app data. Other apps, documents, cloud machines, subscriptions and macOS permissions are not changed. BlinkDive will restart into setup.", "永久清除 BlinkDive 本機設定、金鑰、學習及快取資料。不影響其他應用程式、文件、雲端機器、訂閱及 macOS 權限。之後重新啟動引導。", "永久清除 BlinkDive 本地设置、密钥、学习和缓存数据。不影响其他应用、文件、云端机器、订阅及 macOS 权限。之后重新启动引导。")
+        alert.addButton(withTitle: s.t("Cancel", "取消", "取消"))
+        alert.addButton(withTitle: s.t("Reset and restart", "重設並重新啟動", "重置并重新启动"))
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        session.stop()
+        session.resetLocalMemory()
+        DesktopExperience.shared.clear()
+        session.planner = nil
+        connection.close()
+        codexTask?.cancel()
+        preferences.launchAtLogin = false
+        do {
+            guard KeychainStore.resetAllAppKeys() else { throw CocoaError(.fileWriteNoPermission) }
+            let fm = FileManager.default
+            for directory in [FileManager.SearchPathDirectory.applicationSupportDirectory, .cachesDirectory] {
+                if let base = fm.urls(for: directory, in: .userDomainMask).first {
+                    let own = base.appendingPathComponent("BlinkDive", isDirectory: true)
+                    if fm.fileExists(atPath: own.path) { try fm.removeItem(at: own) }
+                }
+            }
+            guard let identifier = Bundle.main.bundleIdentifier else { throw CocoaError(.fileWriteUnknown) }
+            defaults.removePersistentDomain(forName: identifier)
+            // Prevent a first-run reset from automatically reimporting legacy settings.
+            defaults.set(true, forKey: "ImportedPreviewSettings")
+            guard AppPreferencesStore().requiresStartSetup else { throw CocoaError(.fileWriteUnknown) }
+            Desktop.relaunchApp()
+        } catch {
+            let failure = NSAlert()
+            failure.alertStyle = .warning
+            failure.messageText = s.t("Reset incomplete", "重設未完成", "重置未完成")
+            failure.informativeText = s.t("Some BlinkDive data could not be cleared. Retry the reset.", "部分 BlinkDive 資料無法清除，請重試。", "部分 BlinkDive 数据无法清除，请重试。")
+            failure.runModal()
+        }
+    }
+
+    private func experienceNotice(_ title: String, _ message: String) {
+        let alert = NSAlert()
+        alert.messageText = title; alert.informativeText = message
+        alert.runModal()
+    }
+
+    private func exportExperience() {
+        let panel = NSSavePanel()
+        panel.title = s.t("Export BlinkDive experience", "匯出 BlinkDive 經驗", "导出 BlinkDive 经验")
+        panel.nameFieldStringValue = "BlinkDive-Experience.bdive"
+        if let kind = UTType(filenameExtension: "bdive") { panel.allowedContentTypes = [kind] }
+        panel.allowsOtherFileTypes = false
+        panel.message = s.t("Private fingerprint backup. Keep it private; it contains no account credentials or raw screen content.", "私人指紋備份。請妥善保存，不含帳戶憑證或原始螢幕內容。", "私人指纹备份。请妥善保存，不含账户凭证或原始屏幕内容。")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try DesktopExperience.shared.exportArchive()
+            let destination = url.pathExtension.lowercased() == "bdive" ? url : url.appendingPathExtension("bdive")
+            try data.write(to: destination, options: [.atomic])
+            experienceNotice(s.t("Experience exported", "經驗已匯出", "经验已导出"), destination.lastPathComponent)
+        } catch { experienceNotice("Export failed", "Could not save the experience archive.") }
+    }
+
+    private func importExperience() {
+        let panel = NSOpenPanel()
+        panel.title = s.t("Import .bdive experience", "匯入 .bdive 經驗", "导入 .bdive 经验")
+        panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+        if let kind = UTType(filenameExtension: "bdive") { panel.allowedContentTypes = [kind] }
+        panel.allowsOtherFileTypes = false
+        guard panel.runModal() == .OK, let url = panel.url, url.pathExtension.lowercased() == "bdive" else { return }
+        do {
+            let size = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard size.isRegularFile == true, let n = size.fileSize, n <= DesktopExperience.archiveMaxBytes else { throw DesktopExperience.ArchiveError.invalid }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: DesktopExperience.archiveMaxBytes + 1) ?? Data()
+            let entries = try DesktopExperience.shared.inspectArchive(data)
+            let alert = NSAlert()
+            alert.messageText = s.t("Replace local experience?", "取代本機經驗？", "替换本地经验？")
+            alert.informativeText = s.t("This macOS .bdive archive has \(entries) outcome fingerprints. Import replaces your current learned experience; it never authorizes actions.", "此 macOS .bdive 含 \(entries) 條結果指紋。匯入將取代現有經驗，不會授權任何操作。", "此 macOS .bdive 包含 \(entries) 条结果指纹。导入将替换现有经验，不会授权任何操作。")
+            alert.addButton(withTitle: s.t("Cancel", "取消", "取消"))
+            alert.addButton(withTitle: s.t("Import", "匯入", "导入"))
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            session.stop()
+            try DesktopExperience.shared.importArchive(data)
+            experienceNotice(s.t("Experience imported", "經驗已匯入", "经验已导入"), s.t("Future actions still verify the current screen.", "後續操作仍須驗證目前畫面。", "后续操作仍须验证当前屏幕。"))
+        } catch { experienceNotice(s.t("Import rejected", "匯入失敗", "导入失败"), s.t("Select an intact macOS BlinkDive .bdive archive. Existing experience was not replaced.", "請選擇完整的 macOS BlinkDive .bdive 檔案。現有經驗未取代。", "请选择完整的 macOS BlinkDive .bdive 文件。现有经验未替换。")) }
+    }
+
     private var generalPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             pageHeader(
@@ -1227,6 +1314,19 @@ private struct SettingsView: View {
                     .frame(minWidth: 168, idealWidth: 188)
                 }
                 .padding(.horizontal, 20).padding(.vertical, 16)
+            }
+
+            sectionHeading(s.t("Reset", "重設", "重置"))
+            SettingsGroup {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(s.t("Reset BlinkDive", "重設 BlinkDive", "重置 BlinkDive")).font(.system(size: 13.5, weight: .medium))
+                        Text(s.t("Clear local setup, saved connections and experience, then run first-time setup again.", "清除本機設定、已儲存連線及經驗，再重新引導。", "清除本地设置、已保存连接及经验，再重新引导。"))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(s.t("Reset…", "重設…", "重置…"), role: .destructive) { resetAllAppData() }
+                }.padding(.horizontal, 20).padding(.vertical, 16)
             }
 
             // Seasonal extras stay collapsed so General is not crowded.
@@ -1666,8 +1766,14 @@ private struct SettingsView: View {
                 HStack {
                     Text(s.t("Task experience", "任務經驗", "任务经验")).font(.system(size: 13.5, weight: .medium))
                     Spacer()
-                    Button(s.t("Clear experience", "清除經驗", "清除经验")) {
-                        DesktopExperience.shared.clear()
+                    Button(s.t("Export .bdive", "匯出 .bdive", "导出 .bdive")) { exportExperience() }.controlSize(.small)
+                    Button(s.t("Import .bdive", "匯入 .bdive", "导入 .bdive")) { importExperience() }.controlSize(.small)
+                    Button(s.t("Clear", "清除", "清除")) {
+                        let alert = NSAlert()
+                        alert.messageText = s.t("Clear learned experience?", "清除學習經驗？", "清除学习经验？")
+                        alert.addButton(withTitle: s.t("Cancel", "取消", "取消"))
+                        alert.addButton(withTitle: s.t("Clear", "清除", "清除"))
+                        if alert.runModal() == .alertSecondButtonReturn { DesktopExperience.shared.clear() }
                     }.controlSize(.small)
                 }.padding(.horizontal, 20).padding(.vertical, 14)
             }
@@ -3075,7 +3181,10 @@ private struct SettingsView: View {
             defaults.set(requiresKey, forKey: "PlannerRequiresKey")
             defaults.set(planUnmatched, forKey: "PlanUnmatchedRequests")
             if !apiKey.isEmpty {
-                KeychainStore.savePlannerKey(apiKey, endpoint: address)
+                guard KeychainStore.saveExplicitPlannerKey(apiKey, endpoint: address) else {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                defaults.set(address, forKey: "SetupVerifiedEndpoint")
             } else if requiresKey, !savedKey.isEmpty {
                 KeychainStore.savePlannerKey(savedKey, endpoint: address)
             }

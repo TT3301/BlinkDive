@@ -29,6 +29,35 @@ enum ModelSettings {
         return "http://127.0.0.1:\(port)/v1/chat/completions"
     }
 
+    static func restoredKeylessLocal() -> Planner? {
+        let defaults = UserDefaults.standard
+        importPreviousSettings(into: defaults)
+        let name = defaults.string(forKey: "PlannerModel")
+        let apiName = defaults.string(forKey: "PlannerAPI")
+        let endpoint = savedEndpoint(defaults)
+        guard ModelAPI.canRestoreKeylessLocal(model: name, api: apiName, endpoint: endpoint,
+            requiresKey: defaults.bool(forKey: "PlannerRequiresKey"),
+            staleTunnelEndpoint: defaults.string(forKey: "InstaBoxPlannerEndpoint")),
+            let name, let apiName, let api = ModelAPI(rawValue: apiName)
+        else { return nil }
+        return try? Planner(model: name, api: api, endpoint: endpoint, apiKey: "",
+                            onTiming: Timings.network)
+    }
+
+    static func restoredExplicitProvider() -> Planner? {
+        let defaults = UserDefaults.standard
+        let endpoint = savedEndpoint(defaults)
+        guard defaults.string(forKey: "SetupVerifiedEndpoint") == endpoint,
+              let model = defaults.string(forKey: "PlannerModel"),
+              let apiName = defaults.string(forKey: "PlannerAPI"),
+              let api = ModelAPI(rawValue: apiName),
+              defaults.string(forKey: "InstaBoxPlannerEndpoint") != endpoint else { return nil }
+        let requiresKey = defaults.bool(forKey: "PlannerRequiresKey")
+        let key = requiresKey ? KeychainStore.loadPlannerKey(endpoint: endpoint) : ""
+        guard !requiresKey || !key.isEmpty else { return nil }
+        return try? Planner(model: model, api: api, endpoint: endpoint, apiKey: key, onTiming: Timings.network)
+    }
+
     static func restored(
         allowKeychain: Bool = true,
         allowCodexConsent: Bool = CodexPrivacy.hasCredentialConsent()

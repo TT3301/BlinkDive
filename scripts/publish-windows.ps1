@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.2.3",
+    [string]$Version = "",
     [string]$OutDir = "",
     [switch]$SkipBaseline,
     [switch]$SkipTests
@@ -8,6 +8,12 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
+
+# Derive package filenames from the project version.
+$ProjectVersion = @(([xml](Get-Content -Raw Windows/BlinkDive/BlinkDive.csproj)).Project.PropertyGroup.Version | Where-Object { $_ })
+if ($ProjectVersion.Count -ne 1) { throw "Expected exactly one project version" }
+if ([string]::IsNullOrWhiteSpace($Version)) { $Version = [string]$ProjectVersion[0] }
+if ($Version -cne [string]$ProjectVersion[0]) { throw "Package version must match BlinkDive project version" }
 
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
     $OutDir = Join-Path $RepoRoot "dist\windows-$Version"

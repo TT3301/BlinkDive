@@ -594,6 +594,7 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             } while (UserTakeover.Paused);
             token.ThrowIfCancellationRequested();
             RequireReady();
+            UserTakeover.ThrowIfStopRequested();
             Native.Send(Native.Input.Unicode(c, false), Native.Input.Unicode(c, true));
             await Task.Delay(4, token);
         }
@@ -707,8 +708,25 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         }
     }
 
+    private Task<string?> ReadFocusedEditorValueAsync(Target editor, CancellationToken token) =>
+        Reads.ReadAsync(Pid, ct =>
+        {
+            if (FocusedEditor(ct) != editor) return null;
+            var element = AutomationElement.FocusedElement;
+            if (element == null || element.Current.IsPassword) return null;
+            string? result = null;
+            if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var value))
+                result = ((ValuePattern)value).Current.Value;
+            else if (element.TryGetCurrentPattern(TextPattern.Pattern, out var text))
+                result = ((TextPattern)text).DocumentRange.GetText(4097);
+            ct.ThrowIfCancellationRequested();
+            if (FocusedEditor(ct) != editor || result == null || result.Length > 4096) return null;
+            return result;
+        }, TimeSpan.FromSeconds(2), token);
+
     public async Task TypeAsync(string text, Target editor, Action checkPreview, CancellationToken token)
     {
+        var before = await ReadFocusedEditorValueAsync(editor, token);
         bool started = false;
         foreach (char c in text)
         {
@@ -722,9 +740,21 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
             RequireReady();
             if (!started) checkPreview();
             started = true;
+            UserTakeover.ThrowIfStopRequested();
             Native.Send(Native.Input.Unicode(c, false), Native.Input.Unicode(c, true));
             await Task.Delay(8, token);
         }
+        // Read back the very same visible non-password editor. Do not
+        // retransmit the text when acknowledgement is delayed or unavailable.
+        for (int attempt=0;attempt<3;attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (attempt>0) await Task.Delay(120,token);
+            if (UserTakeover.Paused) throw new OperationCanceledException("Typing interrupted.");
+            var after=await ReadFocusedEditorValueAsync(editor,token);
+            if (DesktopExecutionGuard.VerifiedTextInsertion(before,after,text)) return;
+        }
+        throw new InvalidOperationException("Text was dispatched once, but the field value could not be verified. Check the field before repeating.");
     }
 
     public async Task TypeDirectAsync(string text, Action admit, CancellationToken token)
@@ -773,13 +803,14 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
 
     internal void RequireReady()
     {
+        UserTakeover.ThrowIfStopRequested();
         RequireFront();
         if (new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(key => Native.GetAsyncKeyState(key) < 0))
             throw new InvalidOperationException("Release the mouse and modifier keys, then try again.");
     }
 
     public async Task PointAsync(Point point, string? scroll, CancellationToken token,
-                                 Func<Task> validateAfterHover, int wheelDelta = 600)
+                                 Func<Task> validateAfterHover, int wheelDelta = 600, bool pacedScroll = false)
     {
         token.ThrowIfCancellationRequested();
         await UserTakeover.WaitWhilePausedAsync(token);
@@ -821,9 +852,24 @@ internal sealed record FrontWindow(nint Handle, uint Pid, Rect Bounds)
         RequireReady();
         if (scroll != null)
         {
-            int magnitude = Math.Clamp(Math.Abs(wheelDelta), 120, 1800);
-            Native.Send(Native.Input.Mouse(0x800, scroll == "up" ? magnitude : -magnitude));
-            LocalTiming.Mark(TimingStage.InputSent);
+            var pulses = DesktopExecutionGuard.WheelPulses(wheelDelta, scroll == "up", pacedScroll);
+            for (int i = 0; i < pulses.Length; i++)
+            {
+                if (i > 0) await Task.Delay(DesktopExecutionGuard.SlowWheelIntervalMs, token);
+                token.ThrowIfCancellationRequested();
+                if (UserTakeover.Paused || UserTakeover.ButtonHeld)
+                    throw new OperationCanceledException("Scroll superseded by user input.");
+                await validateAfterHover();
+                token.ThrowIfCancellationRequested();
+                RequireReady();
+                if (UserTakeover.Paused || UserTakeover.ButtonHeld ||
+                    !VisibleOrUncover(point) || !Native.GetCursorPos(out cursor) ||
+                    Math.Abs(cursor.X - px) > 1 || Math.Abs(cursor.Y - py) > 1)
+                    throw new InvalidOperationException("Scroll target changed. Stopped.");
+                UserTakeover.ThrowIfStopRequested();
+                Native.Send(Native.Input.Mouse(0x800, pulses[i]));
+                LocalTiming.Mark(TimingStage.InputSent);
+            }
         }
         else
         {

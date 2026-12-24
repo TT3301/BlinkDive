@@ -218,7 +218,7 @@ internal sealed class Review(Command command, FrontWindow window, Target? initia
                 CheckPreview();
                 Admit();
                 return Task.CompletedTask;
-            });
+            }, wheelDelta: command.SlowScroll ? 360 : 600, pacedScroll: command.SlowScroll);
             return "Scroll sent.";
         }
         if (command.Kind == Operation.Press && command.Shortcut != null)

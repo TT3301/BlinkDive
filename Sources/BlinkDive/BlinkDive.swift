@@ -468,7 +468,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             accessibilityTrusted: Desktop.isAccessibilityTrusted(),
             screenRecordingAllowed: Desktop.isScreenRecordingTrusted()
         )
-        if AppPreferencesStore().requiresStartSetup {
+        // A completed guide does not silently unlock a new signature or a revoked
+        // system grant. Re-enter setup on a real missing mandatory capability.
+        if AppPreferencesStore().requiresStartSetup ||
+            !Desktop.isAccessibilityTrusted() || !Desktop.isScreenRecordingTrusted() {
+            AppPreferencesStore().completedStartSetup = false
             let own = Int32(ProcessInfo.processInfo.processIdentifier)
             if let frontmost = NSWorkspace.shared.frontmostApplication,
                frontmost.processIdentifier != own {

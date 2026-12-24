@@ -1,0 +1,120 @@
+name: Publish BlinkDive v0.2.4
+
+# One release only. A later version requires its own explicit release workflow.
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/release-v0.2.4.yml", "docs/Release-0.2.4.md"]
+  workflow_dispatch:
+
+# Package filenames are validated against the project version.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blinkdive-release-v0.2.4
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify version and test
+        run: |
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)" = 0.2.4
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist)" = 70
+          swift test
+          bash scripts/test-desktop-experience.sh
+          bash scripts/test-desktop-upgrade.sh
+      - name: Build and verify package
+        run: |
+          ./scripts/build.sh
+          swift run -c release DiveReplay
+          codesign --verify --deep --strict dist/BlinkDive.app
+          lipo dist/BlinkDive.app/Contents/MacOS/BlinkDive -verify_arch arm64
+          ditto -c -k --keepParent dist/BlinkDive.app dist/BlinkDive-0.2.4-macOS-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-v024
+          path: dist/BlinkDive-0.2.4-macOS-arm64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Verify version and test
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw Windows/BlinkDive/BlinkDive.csproj)).Project.PropertyGroup.Version | Where-Object { $_ }
+          if ($version -ne '0.2.4') { throw 'Incorrect version' }
+          dotnet test Windows/LiveReplay.Tests -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test Windows/BlinkDive.Tests -c Release -r win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish and smoke test
+        shell: pwsh
+        run: ./scripts/publish-windows.ps1 -Version 0.2.4 -SkipBaseline -SkipTests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-v024
+          path: dist/windows-0.2.4/BlinkDive-0.2.4-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-v024
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-v024
+          path: artifacts
+      - name: Verify archive integrity and compute checksums
+        run: |
+          cd artifacts
+          test -f BlinkDive-0.2.4-macOS-arm64.zip
+          test -f BlinkDive-0.2.4-Windows-x64.zip
+          unzip -tq BlinkDive-0.2.4-macOS-arm64.zip
+          unzip -tq BlinkDive-0.2.4-Windows-x64.zip
+          sha256sum BlinkDive-0.2.4-macOS-arm64.zip BlinkDive-0.2.4-Windows-x64.zip > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish exact tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v0.2.4 >/dev/null 2>&1; then
+            echo "v0.2.4 already exists. Refusing to overwrite it."
+            exit 1
+          fi
+          gh release create v0.2.4 \
+            artifacts/BlinkDive-0.2.4-macOS-arm64.zip \
+            artifacts/BlinkDive-0.2.4-Windows-x64.zip \
+            artifacts/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "BlinkDive 0.2.4" \
+            --notes-file docs/Release-0.2.4.md --latest

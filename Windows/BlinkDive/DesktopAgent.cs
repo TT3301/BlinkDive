@@ -121,6 +121,7 @@ internal static class DesktopAgent
         string? lastClickBucket = null;
         var clickedBuckets = new HashSet<string>(StringComparer.Ordinal);
         var hitScrollEdges = new HashSet<string>(StringComparer.Ordinal);
+        var attemptedText = new HashSet<(long Window, string Editor, string Text)>();
         bool multiStepGoal = GroundingSkill.IsMultiStepGoal(goal);
         bool zhGoal = ContainsCjk(goal);
         var experience = DesktopExperience.Shared;
@@ -254,7 +255,7 @@ internal static class DesktopAgent
 
                 // Guardrail: never let a small/low-end model abort an action goal with a verbal promise ("好的，我來選藍色").
                 if (action.Action == "reply" && antiPromiseRetries < 2 &&
-                    GroundingSkill.IsActionGoal(goal) && GroundingSkill.IsVerbalPromise(action.Text ?? ""))
+                    (DesktopExecutionGuard.ExplicitExecution(goal) || GroundingSkill.IsActionGoal(goal) && GroundingSkill.IsVerbalPromise(action.Text ?? "")) && !guideMode)
                 {
                     antiPromiseRetries++;
                     trace.Add(GroundingSkill.BuildAntiPromiseCorrection(goal, topCandidates, viewportHint));
@@ -264,10 +265,12 @@ internal static class DesktopAgent
                 switch (action.Action)
                 {
                     case "reply":
+                        if (!guideMode && DesktopExecutionGuard.ExplicitExecution(goal))
+                            return new AgentLoopResult(false, "The model replied without independently completing the requested action.", step - 1, trace, IsQuestion:true);
                         return new AgentLoopResult(true, string.IsNullOrWhiteSpace(action.Text) ? "Hi! How can I help you?" : action.Text!.Trim(), step - 1, trace, IsReply: true);
 
                     case "done":
-                        if (!guideMode && finalEvidence != null)
+                        if (!guideMode && (finalEvidence != null || DesktopExecutionGuard.ExplicitExecution(goal)))
                             return new AgentLoopResult(false, "The requested final state was not independently verified.", step - 1, trace);
                         return new AgentLoopResult(true, string.IsNullOrWhiteSpace(action.Summary) ? "Done." : action.Summary!, step - 1, trace);
 
@@ -445,7 +448,10 @@ internal static class DesktopAgent
                             return new AgentLoopResult(true, $"Guide mode: type “{action.Text}”.", step - 1, trace);
                         progress("Typing…");
                         current = await FrontWindow.ActivateWindowAsync(current.Handle, token);
-                        await current.TypeDirectAsync(action.Text, () => token.ThrowIfCancellationRequested(), token);
+                        var editor = await current.FocusedEditorAsync(token);
+                        if (!attemptedText.Add((current.Handle.ToInt64(), editor.Id, action.Text)))
+                            return new AgentLoopResult(false, "The input was already dispatched to this field. Stopped rather than typing it again.", step - 1, trace);
+                        await current.TypeAsync(action.Text, editor, () => token.ThrowIfCancellationRequested(), token);
                         if (action.Submit)
                             await current.SendShortcutAsync(KeyShortcut.Parse("Enter"), () => token.ThrowIfCancellationRequested(), token);
                         trace.Add($"step {step}: typed text" + (action.Submit ? " + Enter" : ""));

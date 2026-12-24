@@ -8,12 +8,28 @@ enum KeychainStore {
     private static let service = "com.byte271.blinkdive.macos"
 
     static func loadPlannerKey(endpoint: String) -> String {
-        load(account: plannerAccount(endpoint))
+        if !CodexPrivacy.hasCredentialConsent(),
+           UserDefaults.standard.string(forKey: "ExplicitPlannerEndpointConsent") != endpoint { return "" }
+        return load(account: plannerAccount(endpoint))
+    }
+
+    static func resetAllAppKeys() -> Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        let result = SecItemDelete(query as CFDictionary)
+        return result == errSecSuccess || result == errSecItemNotFound
     }
 
     @discardableResult
     static func savePlannerKey(_ key: String, endpoint: String) -> Bool {
         save(key, account: plannerAccount(endpoint))
+    }
+
+    static func saveExplicitPlannerKey(_ key: String, endpoint: String) -> Bool {
+        let account = plannerAccount(endpoint)
+        guard !key.isEmpty, save(key, account: account) else { return false }
+        UserDefaults.standard.set(account, forKey: "ExplicitPlannerKeyConsent")
+        UserDefaults.standard.set(endpoint, forKey: "ExplicitPlannerEndpointConsent")
+        return load(account: account) == key
     }
 
     static func deletePlannerKey(endpoint: String) {
@@ -62,7 +78,9 @@ enum KeychainStore {
     }
 
     private static func load(account: String) -> String {
-        guard CodexPrivacy.hasCredentialConsent() else { return "" }
+        guard CodexPrivacy.hasCredentialConsent() ||
+            (account.hasPrefix("planner:") && UserDefaults.standard.string(forKey: "ExplicitPlannerKeyConsent") == account)
+            else { return "" }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
