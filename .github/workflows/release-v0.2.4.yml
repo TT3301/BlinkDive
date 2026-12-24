@@ -66,7 +66,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish and smoke test
         shell: pwsh
-        run: ./scripts/publish-windows.ps1 -SkipBaseline -SkipTests
+        run: ./scripts/publish-windows.ps1 -Version 0.2.4 -SkipBaseline -SkipTests
       - uses: actions/upload-artifact@v4
         with:
           name: windows-v024
